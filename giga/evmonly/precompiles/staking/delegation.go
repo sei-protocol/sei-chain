@@ -122,16 +122,20 @@ func (p Precompile) redelegateCall(ctx *precompiles.Context, s store, method *ab
 	return method.Outputs.Pack(true)
 }
 
-// delegate adds amount to delegator's delegation to op's validator v and
-// returns the shares it issues, as x/staking's Delegate does, checking the
-// voting power ratio against bondedPower. The tokens come from the balance of
-// from, or, when from is the zero address, from the escrow of a validator whose
-// status was tokenSrc.
+// delegate adds amount to delegator's delegation to op's validator and returns
+// the shares it issues, as x/staking's Delegate does, checking the voting power
+// ratio against bondedPower. The tokens come from the balance of from, or, when
+// from is the zero address, from the escrow of a validator whose status was
+// tokenSrc.
 func (p Precompile) delegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int,
-	delegator, op common.Address, v *validator, amount *big.Int, tokenSrc uint8, from common.Address,
+	delegator, op common.Address, amount *big.Int, tokenSrc uint8, from common.Address,
 ) (*big.Int, error) {
-	if err := checkDelegation(block, bondedPower, params, v, amount); err != nil {
+	v, ok := s.validator(op)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", errNoValidatorFound, op)
+	}
+	if err := checkDelegation(block, bondedPower, params, &v, amount); err != nil {
 		return nil, err
 	}
 	shares, found := s.delegation(delegator, op)
@@ -156,7 +160,7 @@ func (p Precompile) delegate(
 		return nil, err
 	}
 
-	issued, err := s.addTokensFromDelegation(op, v, amount)
+	issued, err := s.addTokensFromDelegation(op, &v, amount)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +354,7 @@ func (p Precompile) undelegate(
 func (p Precompile) redelegate(
 	block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int, delegator, src, dst common.Address, shares *big.Int,
 ) (*big.Int, uint64, error) {
-	srcValidator, dstValidator, err := checkRedelegation(s, delegator, src, dst, stagedDelegation{})
+	srcValidator, _, err := checkRedelegation(s, delegator, src, dst, stagedDelegation{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -361,7 +365,7 @@ func (p Precompile) redelegate(
 	if amount.Sign() == 0 {
 		return nil, 0, errTinyRedelegationAmount
 	}
-	sharesDst, err := p.delegate(block, s, params, bondedPower, delegator, dst, &dstValidator, amount, srcValidator.status, common.Address{})
+	sharesDst, err := p.delegate(block, s, params, bondedPower, delegator, dst, amount, srcValidator.status, common.Address{})
 	if err != nil {
 		return nil, 0, err
 	}
