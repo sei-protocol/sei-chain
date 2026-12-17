@@ -90,11 +90,14 @@ func (p *phaseVotes[V, B, QC]) Push(epoch *types.Epoch, vote phaseVote[V, B]) er
 	return nil
 }
 
-// verifySignedVote checks a prepare or commit vote's message, committee membership, and signature.
-func verifySignedVote[M interface {
+// epochMsg is a message that verifies against an epoch.
+type epochMsg interface {
 	types.Msg
 	Verify(*types.Epoch) error
-}](vote *types.Signed[M], epoch *types.Epoch) error {
+}
+
+// verifySignedVote checks a prepare or commit vote's message, committee membership, and signature.
+func verifySignedVote[M epochMsg](vote *types.Signed[M], epoch *types.Epoch) error {
 	if err := vote.Msg().Verify(epoch); err != nil {
 		return fmt.Errorf("vote.Msg().Verify(): %w", err)
 	}

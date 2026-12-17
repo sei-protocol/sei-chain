@@ -14,7 +14,7 @@ func TestCommitteeTracker(t *testing.T) {
 	b := types.GenSecretKey(rng).Public()
 	c := types.GenSecretKey(rng).Public()
 	d := types.GenSecretKey(rng).Public()
-	committee := utils.OrPanic1(types.NewCommittee(map[types.PublicKey]uint64{a: 2, b: 1, c: 1}))
+	committee := utils.OrPanic1(types.NewCommittee(types.TestChainID, map[types.PublicKey]uint64{a: 2, b: 1, c: 1}))
 	epoch := types.NewEpoch(0, 10, committee, types.DefaultEpochParams())
 	tracker := newCommitteeTracker(epoch)
 
@@ -43,7 +43,7 @@ func TestCommitteeTrackerShouldSkip(t *testing.T) {
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	committee := utils.OrPanic1(types.NewCommittee(weights))
+	committee := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 	epoch := types.NewEpoch(0, 10, committee, types.DefaultEpochParams())
 	tracker := newCommitteeTracker(epoch)
 	spec := types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: epoch}}

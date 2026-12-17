@@ -21,7 +21,7 @@ func newVoteTestEnv(rng utils.Rng) voteTestEnv {
 	for _, k := range keys {
 		weights[k.Public()] = 1
 	}
-	c := utils.OrPanic1(types.NewCommittee(weights))
+	c := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 	ep := types.NewEpoch(0, 0, c, types.DefaultEpochParams())
 	return voteTestEnv{
 		keys:   keys,
@@ -68,7 +68,7 @@ func TestPhaseVotes_RejectsFutureEpoch(t *testing.T) {
 	e := newVoteTestEnv(utils.TestRng())
 	tv := newTimeoutVotes(newCommitteeTracker(e.ep))
 	future := types.View{EpochIndex: e.ep.EpochIndex() + 1, Height: e.ep.RoadRange().Next}
-	vote := types.NewFullTimeoutVote(e.keys[0], future, utils.None[*types.PrepareQC]())
+	vote := types.NewFullTimeoutVote(types.TestChainID, e.keys[0], future, utils.None[*types.PrepareQC]())
 
 	require.Error(t, tv.Push(e.ep, timeoutPhaseVoteForTest(vote)))
 }
@@ -284,11 +284,7 @@ func TestTimeoutVotes_QuorumFormsQC(t *testing.T) {
 	pqc := makePrepareQC(e.keys, types.GenProposalForEpoch(rng, e.ep, e.view))
 
 	for _, k := range e.quorum {
-<<<<<<< HEAD
-		tv.pushVerified(e.ep.Committee(), timeoutPhaseVoteForTest(types.NewFullTimeoutVote(k, e.view, utils.Some(pqc))))
-=======
-		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(types.TestChainID, k, e.view, utils.Some(pqc)))
->>>>>>> origin/main
+		tv.pushVerified(e.ep.Committee(), timeoutPhaseVoteForTest(types.NewFullTimeoutVote(types.TestChainID, k, e.view, utils.Some(pqc))))
 	}
 	got, ok := tv.qc.Load().Get()
 	require.True(t, ok)
@@ -310,11 +306,7 @@ func TestTimeoutVotes_DifferingPrepareQCsFormQC(t *testing.T) {
 		if i == 0 {
 			latest = utils.Some(pqc)
 		}
-<<<<<<< HEAD
-		tv.pushVerified(e.ep.Committee(), timeoutPhaseVoteForTest(types.NewFullTimeoutVote(k, e.view, latest)))
-=======
-		tv.pushVerifiedVote(e.ep.Committee(), types.NewFullTimeoutVote(types.TestChainID, k, e.view, latest))
->>>>>>> origin/main
+		tv.pushVerified(e.ep.Committee(), timeoutPhaseVoteForTest(types.NewFullTimeoutVote(types.TestChainID, k, e.view, latest)))
 	}
 	got, ok := tv.qc.Load().Get()
 	require.True(t, ok)

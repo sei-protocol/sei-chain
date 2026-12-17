@@ -512,20 +512,15 @@ func pushVoteCases() []pushVoteCase {
 		{
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
-<<<<<<< HEAD
 			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
-				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(k, p.View(), utils.None[*types.PrepareQC]()))
+				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(types.TestChainID, k, p.View(), utils.None[*types.PrepareQC]()))
 			},
 			badSig: func(e liveEnv, p *types.Proposal) error {
-				vote := types.SignedForTesting(types.NewTimeoutVote(p.View(), utils.None[types.ViewNumber]()), fakeSig(e.keys[0].Public()))
+				vote := types.SignedForTesting(types.NewTimeoutVote(types.TestChainID, p.View(), utils.None[types.ViewNumber]()), fakeSig(e.keys[0].Public()))
 				fullVote := utils.OrPanic1(types.FullTimeoutVoteConv.Decode(&pb.FullTimeoutVote{
 					VoteV2: types.SignedTimeoutVoteConv.Encode(vote),
 				}))
 				return e.s.PushTimeoutVote(e.t.Context(), fullVote)
-=======
-			push: func(e liveEnv, k types.SecretKey, _ *types.Proposal) error {
-				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(types.TestChainID, k, e.vs.View(), utils.None[*types.PrepareQC]()))
->>>>>>> origin/main
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -781,8 +776,8 @@ func TestPushVoteEpoch(t *testing.T) {
 				e.keys[2].Public(): 1,
 			}
 			params := e.vs.Epoch.Params()
-			light := types.NewEpoch(1, e.vs.Epoch.RoadRange().Next, utils.OrPanic1(types.NewCommittee(lightW)), params)
-			heavy := types.NewEpoch(2, light.RoadRange().Next, utils.OrPanic1(types.NewCommittee(heavyW)), params)
+			light := types.NewEpoch(1, e.vs.Epoch.RoadRange().Next, utils.OrPanic1(types.NewCommittee(types.TestChainID, lightW)), params)
+			heavy := types.NewEpoch(2, light.RoadRange().Next, utils.OrPanic1(types.NewCommittee(types.TestChainID, heavyW)), params)
 			require.NoError(t, e.enterEpoch(t.Context(), light))
 			stale := types.GenProposalForEpoch(rng, light, types.View{Height: light.RoadRange().First})
 			require.NoError(t, tc.push(t.Context(), e, stale, e.keys[0]))
@@ -804,18 +799,6 @@ func TestPushVoteEpoch(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
-=======
-func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *types.Epoch {
-	c := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
-	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, types.DefaultEpochParams().EpochLength()))
-	roads := registry.MustEpoch(0).RoadRange()
-	length := roads.Next - roads.First
-	first := roads.First + types.RoadHeight(idx)*length
-	return types.NewEpoch(idx, first, c, types.DefaultEpochParams())
-}
-
->>>>>>> origin/main
 // --- propose ---
 
 func TestRunPropose(t *testing.T) {

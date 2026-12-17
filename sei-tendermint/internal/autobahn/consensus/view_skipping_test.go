@@ -23,7 +23,7 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 		for _, key := range keys {
 			weights[key.Public()] = 1
 		}
-		committee := utils.OrPanic1(types.NewCommittee(weights))
+		committee := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 		registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 27, 1000))
 		var stop0 atomic.Bool
 		var offlineView atomic.Bool
