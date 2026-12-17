@@ -1,7 +1,6 @@
 package evmonlyapp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -14,6 +13,7 @@ import (
 	"math/big"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,10 +32,8 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
-	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -367,25 +365,6 @@ func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
 	return head.Subscribe()
 }
 
-// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (a *evmOnlyApplication) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	store := a.storage.ReceiptDB()
-	if store == nil {
-		return utils.None[[]common.Hash](), receiptdb.ErrNotConfigured
-	}
-	if height > a.EvmBlockNumber().Load() {
-		return utils.None[[]common.Hash](), nil
-	}
-	hashes, err := store.GetBlockTxHashes(height)
-	if err != nil {
-		return utils.None[[]common.Hash](), err
-	}
-	if !hashes.IsPresent() {
-		return utils.None[[]common.Hash](), &abevm.PrunedError{Height: height}
-	}
-	return hashes, nil
-}
-
 // EvmGasLimit returns the gas limit of the most recently committed block.
 // This application never changes it after InitChain, so it is also the gas
 // limit of every earlier committed block.
@@ -557,14 +536,18 @@ func (a *evmOnlyApplication) AwaitCommits() error {
 }
 
 // openSettledView opens a store view that holds every block finalized so far.
-// A failed commit is logged once rather than returned: the view is still a
-// consistent version, and the failure halts the node through the next
-// FinalizeBlock.
 func (a *evmOnlyApplication) openSettledView() gigatypes.StateView {
+	a.settle()
+	return a.storage.StateDB().OpenView()
+}
+
+// settle waits until every block finalized so far is in the store. A failed commit is logged once rather than
+// returned: the store still holds a consistent version, and the failure halts the node through the next
+// FinalizeBlock.
+func (a *evmOnlyApplication) settle() {
 	if err := a.AwaitCommits(); err != nil && !a.settleFailureLogged.Swap(true) {
 		logger.Error("EVM-only block commit failed; serving the last committed state", "err", err)
 	}
-	return a.storage.StateDB().OpenView()
 }
 
 func (a *evmOnlyApplication) EvmNonce(address common.Address) uint64 {
@@ -593,174 +576,37 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
-// evmStateAt opens the committed EVM state after height: the settled view when it stands at height,
-// and the state store's history otherwise. It fails with abevm.ErrPruned when neither holds that height.
+// evmStateAt opens the committed EVM state after height. It fails with abevm.ErrPruned when this node no longer
+// holds height.
 func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
-	// The newest block is read from the settled view, since the state store applies blocks behind it.
-	view := a.openSettledView()
-	if view.GetBlockHeight() == height {
-		return view, nil
-	}
-	view.Close()
-	view, ok := a.storage.StateDB().OpenViewAt(height)
-	if !ok {
-		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
-	}
-	return view, nil
+	a.settle()
+	return a.storage.StateReader().ViewAt(height)
 }
 
-// EvmNonceAt returns address's nonce in the committed EVM state after height, from the archive when this
-// node no longer holds height.
+// EvmNonceAt returns address's nonce in the committed EVM state after height.
 func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (uint64, error) {
-	nonce, err := a.localNonceAt(address, height)
-	if !a.archiveServes(err) {
-		return nonce, err
-	}
-	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
-	if errors.Is(err, archive.ErrUnchanged) {
-		// The account holds after height what it holds after the archive's newest block.
-		nonce, err := a.localNonceAt(address, utils.Clamp[int64](newest))
-		return nonce, unchangedError(height, err)
-	}
-	if err != nil {
-		return 0, archiveError(height, err)
-	}
-	return account.Nonce, nil
+	a.settle()
+	return a.storage.StateReader().NonceAt(context.Background(), address, height)
 }
 
-// localNonceAt returns address's nonce in the committed EVM state after height that this node holds.
-func (a *evmOnlyApplication) localNonceAt(address common.Address, height int64) (uint64, error) {
-	view, err := a.evmStateAt(height)
-	if err != nil {
-		return 0, err
-	}
-	defer view.Close()
-	return view.GetNonce(evmOnlyStoreAddress(address)), nil
-}
-
-// EvmBalanceAt returns address's balance in the committed EVM state after height, from the archive when
-// this node no longer holds height.
+// EvmBalanceAt returns address's balance in the committed EVM state after height.
 func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
-	balance, err := a.localBalanceAt(address, height)
-	if !a.archiveServes(err) {
-		return balance, err
-	}
-	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
-	if errors.Is(err, archive.ErrUnchanged) {
-		// The account holds after height what it holds after the archive's newest block.
-		balance, err := a.localBalanceAt(address, utils.Clamp[int64](newest))
-		return balance, unchangedError(height, err)
-	}
-	if err != nil {
-		return uint256.Int{}, archiveError(height, err)
-	}
-	return *new(uint256.Int).SetBytes(account.Balance[:]), nil
+	a.settle()
+	return a.storage.StateReader().BalanceAt(context.Background(), address, height)
 }
 
-// localBalanceAt returns address's balance in the committed EVM state after height that this node holds.
-func (a *evmOnlyApplication) localBalanceAt(address common.Address, height int64) (uint256.Int, error) {
-	view, err := a.evmStateAt(height)
-	if err != nil {
-		return uint256.Int{}, err
-	}
-	defer view.Close()
-	return a.balance(view, address), nil
-}
-
-// EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when
-// the account held none, from the archive when this node no longer holds height.
+// EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when the account
+// held none.
 func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
-	code, err := a.localCodeAt(address, height)
-	if !a.archiveServes(err) {
-		return code, err
-	}
-	account, newest, err := a.storage.ArchiveReader().AccountAt(context.Background(), evmOnlyStoreAddress(address), utils.Clamp[uint64](height))
-	if errors.Is(err, archive.ErrUnchanged) {
-		// The account holds after height what it holds after the archive's newest block.
-		code, err := a.localCodeAt(address, utils.Clamp[int64](newest))
-		return code, unchangedError(height, err)
-	}
-	if err != nil {
-		return nil, archiveError(height, err)
-	}
-	if account.CodeHash == gigatypes.EmptyCodeHash {
-		return nil, nil
-	}
-	code, err = a.storage.ArchiveReader().Code(context.Background(), account.CodeHash)
-	if err != nil {
-		return nil, fmt.Errorf("read the code of %s after block %d from the archive: %w", address, height, err)
-	}
-	return code, nil
+	a.settle()
+	return a.storage.StateReader().CodeAt(context.Background(), address, height)
 }
 
-// localCodeAt returns the contract code at address in the committed EVM state after height that this node
-// holds, or nil when the account held none.
-func (a *evmOnlyApplication) localCodeAt(address common.Address, height int64) ([]byte, error) {
-	view, err := a.evmStateAt(height)
-	if err != nil {
-		return nil, err
-	}
-	defer view.Close()
-	return slices.Clone(view.GetCode(evmOnlyStoreAddress(address))), nil
-}
-
-// EvmStorageAt returns the value at key in address's storage in the committed EVM state after height,
-// or the zero hash when the slot was unset, from the archive when this node no longer holds height.
+// EvmStorageAt returns the value at key in address's storage in the committed EVM state after height, or the zero
+// hash when the slot was unset.
 func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
-	value, err := a.localStorageAt(address, key, height)
-	if !a.archiveServes(err) {
-		return value, err
-	}
-	value, newest, err := a.storage.ArchiveReader().StorageAt(context.Background(), evmOnlyStoreAddress(address), key, utils.Clamp[uint64](height))
-	if errors.Is(err, archive.ErrUnchanged) {
-		// The slot holds after height what it holds after the archive's newest block.
-		value, err := a.localStorageAt(address, key, utils.Clamp[int64](newest))
-		return value, unchangedError(height, err)
-	}
-	if err != nil {
-		return common.Hash{}, archiveError(height, err)
-	}
-	return value, nil
-}
-
-// localStorageAt returns the value at key in address's storage in the committed EVM state after height that
-// this node holds, or the zero hash when the slot was unset.
-func (a *evmOnlyApplication) localStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
-	view, err := a.evmStateAt(height)
-	if err != nil {
-		return common.Hash{}, err
-	}
-	defer view.Close()
-	return view.GetStorage(evmOnlyStoreAddress(address), key), nil
-}
-
-// archiveServes reports whether the archive serves a state read that failed on this node with err: an
-// archive is configured and this node no longer holds the height read.
-func (a *evmOnlyApplication) archiveServes(err error) bool {
-	return a.storage.ArchiveReader() != nil && errors.Is(err, abevm.ErrPruned)
-}
-
-// archiveError returns err, from reading the state after height from the archive, as callers see it.
-func archiveError(height int64, err error) error {
-	if errors.Is(err, archive.ErrNotFound) {
-		return heldNeither(height, abevm.ErrPruned)
-	}
-	return fmt.Errorf("read the EVM state after block %d from the archive: %w", height, err)
-}
-
-// unchangedError returns err, from reading this node's state after the archive's newest block for the state
-// after height, as callers see it.
-func unchangedError(height int64, err error) error {
-	if err == nil {
-		return nil
-	}
-	return heldNeither(height, err)
-}
-
-// heldNeither returns the error for the state after height, which neither this node nor the archive holds,
-// with cause.
-func heldNeither(height int64, cause error) error {
-	return fmt.Errorf("the EVM state after block %d is held neither by this node nor by the archive: %w", height, cause)
+	a.settle()
+	return a.storage.StateReader().StorageAt(context.Background(), address, key, height)
 }
 
 // EvmMinGasPrice returns the minimum effective gas price this application admits a transaction
@@ -1185,73 +1031,122 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 func hashEVMOnlyResult(previous common.Hash, height uint64, blockHash common.Hash, baseFee *uint256.Int, result *evmonly.BlockResult) (common.Hash, error) {
 	h := sha256.New()
 	w := newEVMOnlyHashWriter(h)
+	defer w.release()
 	w.write(previous[:])
 	w.writeUint64(height)
 	w.write(blockHash[:])
 	baseFeeBytes := baseFee.Bytes32()
 	w.write(baseFeeBytes[:])
 	w.writeUint64(result.GasUsed)
-	changesets, err := evmonly.EncodeMemoryStoreChangeSet(result.ChangeSet)
-	if err != nil {
+	w.writeSizedString(evmonly.MemoryStoreChangeSetName)
+	if err := evmonly.StreamMemoryStoreChangeSet(result.ChangeSet, w.writePair); err != nil {
 		return common.Hash{}, err
 	}
-	for _, changeset := range changesets {
-		w.writeSizedString(changeset.Name)
-		for _, pair := range changeset.Changeset.Pairs {
-			w.writeSized(pair.Key)
-			if pair.Delete {
-				w.writeByte(1)
-			} else {
-				w.writeByte(0)
-			}
-			w.writeSized(pair.Value)
-		}
-	}
-	if err := w.flush(); err != nil {
-		return common.Hash{}, err
-	}
-	return common.BytesToHash(h.Sum(nil)), nil
+	w.flush()
+	var sum [sha256.Size]byte
+	return common.BytesToHash(h.Sum(sum[:0])), nil
 }
 
 // evmOnlyHashBufferSize is the buffer between the stream and the hash.
 const evmOnlyHashBufferSize = 32 << 10
 
+var evmOnlyHashBufPool = sync.Pool{
+	New: func() any {
+		return new([evmOnlyHashBufferSize]byte)
+	},
+}
+
 // evmOnlyHashWriter buffers the app-hash byte stream into a hash; flush before reading the digest.
 type evmOnlyHashWriter struct {
-	buf     *bufio.Writer
-	scratch [8]byte
+	h   hash.Hash
+	raw *[evmOnlyHashBufferSize]byte
+	buf []byte
 }
 
 func newEVMOnlyHashWriter(h hash.Hash) *evmOnlyHashWriter {
-	return &evmOnlyHashWriter{buf: bufio.NewWriterSize(h, evmOnlyHashBufferSize)}
+	raw := evmOnlyHashBufPool.Get().(*[evmOnlyHashBufferSize]byte)
+	return &evmOnlyHashWriter{h: h, raw: raw, buf: raw[:0]}
+}
+
+func (w *evmOnlyHashWriter) release() {
+	if w.raw != nil {
+		evmOnlyHashBufPool.Put(w.raw)
+		w.raw = nil
+		w.buf = nil
+	}
 }
 
 func (w *evmOnlyHashWriter) write(value []byte) {
-	_, _ = w.buf.Write(value)
-}
-
-func (w *evmOnlyHashWriter) writeByte(value byte) {
-	_ = w.buf.WriteByte(value)
+	if len(w.buf)+len(value) > cap(w.buf) {
+		w.flush()
+		if len(value) > cap(w.buf) {
+			_, _ = w.h.Write(value)
+			return
+		}
+	}
+	w.buf = append(w.buf, value...)
 }
 
 func (w *evmOnlyHashWriter) writeUint64(value uint64) {
-	binary.BigEndian.PutUint64(w.scratch[:], value)
-	_, _ = w.buf.Write(w.scratch[:])
-}
-
-// writeSized writes value behind its length.
-func (w *evmOnlyHashWriter) writeSized(value []byte) {
-	w.writeUint64(uint64(len(value)))
-	_, _ = w.buf.Write(value)
+	if len(w.buf)+8 > cap(w.buf) {
+		w.flush()
+	}
+	w.buf = binary.BigEndian.AppendUint64(w.buf, value)
 }
 
 func (w *evmOnlyHashWriter) writeSizedString(value string) {
 	w.writeUint64(uint64(len(value)))
-	_, _ = w.buf.WriteString(value)
+	if len(w.buf)+len(value) > cap(w.buf) {
+		w.flush()
+		if len(value) > cap(w.buf) {
+			_, _ = w.h.Write([]byte(value))
+			return
+		}
+	}
+	w.buf = append(w.buf, value...)
 }
 
-func (w *evmOnlyHashWriter) flush() error {
-	return w.buf.Flush()
+func (w *evmOnlyHashWriter) writeByte(value byte) {
+	if len(w.buf) == cap(w.buf) {
+		w.flush()
+	}
+	w.buf = append(w.buf, value)
+}
+
+func (w *evmOnlyHashWriter) writePair(key []byte, del bool, value []byte) {
+	const overhead = 8 + 1 + 8
+	if len(key) <= cap(w.buf)-overhead && len(value) <= cap(w.buf)-overhead-len(key) {
+		need := overhead + len(key) + len(value)
+		if len(w.buf)+need > cap(w.buf) {
+			w.flush()
+		}
+		w.buf = binary.BigEndian.AppendUint64(w.buf, uint64(len(key)))
+		w.buf = append(w.buf, key...)
+		if del {
+			w.buf = append(w.buf, 1)
+		} else {
+			w.buf = append(w.buf, 0)
+		}
+		w.buf = binary.BigEndian.AppendUint64(w.buf, uint64(len(value)))
+		w.buf = append(w.buf, value...)
+		return
+	}
+	w.writeUint64(uint64(len(key)))
+	w.write(key)
+	if del {
+		w.writeByte(1)
+	} else {
+		w.writeByte(0)
+	}
+	w.writeUint64(uint64(len(value)))
+	w.write(value)
+}
+
+func (w *evmOnlyHashWriter) flush() {
+	if len(w.buf) > 0 {
+		_, _ = w.h.Write(w.buf)
+		w.buf = w.buf[:0]
+	}
 }
 
 // GenesisAlloc is each listed account's balance, nonce, code and storage at the chain's initial

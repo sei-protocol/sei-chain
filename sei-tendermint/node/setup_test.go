@@ -173,7 +173,7 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	assert.Len(t, result.ValidatorAddrs, 3)
 	assert.Equal(t, 5*time.Second, result.DialInterval)
 
-	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
+	ep := atypes.NewEpoch(0, 0, utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, map[atypes.PublicKey]uint64{result.ValidatorKey.Public(): 1})), utils.OrPanic1(params.GetEpochParams()))
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		require.NoError(t, result.ViewTimeout(t.Context(), atypes.ViewSpec{ConsensusSpec: atypes.ConsensusSpec{Epoch: ep}}))
@@ -365,6 +365,37 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	committee := registry.Epochs()[0].Committee()
 	require.Equal(t, 1, committee.Lanes().Len())
 	require.Equal(t, uint64(1), committee.Weight(validator.ValidatorKey))
+}
+
+// TestCreateRouterTakesTheChainIDFromEVMChainID builds the Giga router of each role from an
+// Autobahn config file whose evm_chain_id is not the chain ID of the test fixtures.
+func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
+	for _, mode := range []string{config.ModeValidator, config.ModeFull} {
+		t.Run(mode, func(t *testing.T) {
+			valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
+			fc := defaultFileConfig(t, []config.AutobahnValidator{makeValidator(valSeed, nodeSeed, "localhost:26660")})
+			fc.EVMChainID = uint64(atypes.OtherTestChainID)
+			cfg := config.DefaultConfig()
+			cfg.RootDir = t.TempDir()
+			cfg.Mode = mode
+			cfg.AutobahnConfigFile = writeAutobahnConfig(t, fc)
+			_, genDoc := makeTestGigaDeps()
+			app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, manager.Close()) }()
+			nodeInfo := types.NodeInfo{}
+
+			router, closer, _, err := createRouter(t.Context(), func() *types.NodeInfo { return &nodeInfo },
+				makeTestNodeKey(nodeSeed), utils.Some(makeTestValidatorKey(valSeed)), cfg,
+				utils.Some(abevm.NewProxy(app)), utils.Some(newTestSigner(app.EvmChainID(), 0)), genDoc,
+				config.DefaultDBProvider, utils.Some(manager), gigaconfig.StateSyncConfig{}, start)
+			defer func() { require.NoError(t, closer()) }()
+			require.NoError(t, err)
+
+			giga := router.Giga().OrPanic("an Autobahn node has a giga router")
+			require.Equal(t, atypes.OtherTestChainID, giga.Common().TestHandshakeChainID())
+		})
+	}
 }
 
 // Every other RouterOptions construction site substitutes rate.Inf, so this

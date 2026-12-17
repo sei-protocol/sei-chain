@@ -201,11 +201,54 @@ func (s *State) PushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 	return s.pushTimeoutQC(ctx, qc)
 }
 
+<<<<<<< HEAD
 // PushPrepareVote verifies a Prepare vote and counts it once the consensus spec reaches its epoch.
 // A vote from an earlier epoch is ignored.
 func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.PrepareVote]) error {
 	incoming := phaseVote[spv, hpv]{vote: vote, key: vote.Key(), view: vote.Msg().View(), bucket: vote.Hash()}
 	current, err := s.innerRecv.Wait(ctx, func(i inner) bool { return i.spec.Epoch.EpochIndex() >= incoming.view.EpochIndex })
+=======
+// epochMsg is a message that verifies against an epoch.
+type epochMsg interface {
+	types.Msg
+	Verify(*types.Epoch) error
+}
+
+// verifyVoteEpoch checks the message of vote against ep and that its signer is on ep's committee.
+func verifyVoteEpoch[M epochMsg](ep *types.Epoch, vote *types.Signed[M]) error {
+	if err := vote.Msg().Verify(ep); err != nil {
+		return err
+	}
+	if !ep.Committee().HasReplica(vote.Key()) {
+		return fmt.Errorf("%q is not a replica", vote.Key())
+	}
+	return nil
+}
+
+// adoptVoteEpoch drops prepare, commit, and timeout votes collected for any other epoch.
+func (s *State) adoptVoteEpoch(epoch types.EpochIndex) {
+	for pv := range s.prepareVotes.Lock() {
+		pv.adoptEpoch(epoch)
+	}
+	for cv := range s.commitVotes.Lock() {
+		cv.adoptEpoch(epoch)
+	}
+	for tv := range s.timeoutVotes.Lock() {
+		tv.adoptEpoch(epoch)
+	}
+}
+
+// pushPhaseVote counts vote once myView has reached voteEpoch.
+// A vote from an earlier epoch is ignored. A later view in voteEpoch is counted immediately.
+func (s *State) pushPhaseVote[V any, B comparable, QC any](
+	ctx context.Context,
+	voteEpoch types.EpochIndex,
+	votes *utils.Mutex[*phaseVotes[V, B, QC]],
+	verify func(*types.Epoch) error,
+	vote V,
+) error {
+	vs, err := s.waitForEpoch(ctx, voteEpoch)
+>>>>>>> origin/main
 	if err != nil {
 		return err
 	}
@@ -223,7 +266,43 @@ func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.Co
 	return s.commitVotes.Push(current.spec.Epoch, incoming)
 }
 
+<<<<<<< HEAD
 // PushTimeoutVote verifies a timeout vote and counts it once the consensus spec reaches its epoch.
+=======
+// PushPrepareVote verifies a Prepare vote and counts it once myView has reached the vote's epoch.
+// A vote from an earlier epoch is ignored.
+// vote carries only a proposal, whose parent PrepareQC.Verify checks when the QC is formed.
+func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.PrepareVote]) error {
+	view := vote.Msg().View()
+	return s.pushPhaseVote(ctx, view.EpochIndex, &s.prepareVotes, func(ep *types.Epoch) error {
+		if err := verifyVoteEpoch(ep, vote); err != nil {
+			return err
+		}
+		if err := vote.VerifySig(); err != nil {
+			return fmt.Errorf("vote.VerifySig(): %w", err)
+		}
+		return nil
+	}, vote)
+}
+
+// PushCommitVote verifies a Commit vote and counts it once myView has reached the vote's epoch.
+// A vote from an earlier epoch is ignored.
+// vote carries only a proposal, whose parent CommitQC.Verify checks when the QC is formed.
+func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.CommitVote]) error {
+	view := vote.Msg().View()
+	return s.pushPhaseVote(ctx, view.EpochIndex, &s.commitVotes, func(ep *types.Epoch) error {
+		if err := verifyVoteEpoch(ep, vote); err != nil {
+			return err
+		}
+		if err := vote.VerifySig(); err != nil {
+			return fmt.Errorf("vote.VerifySig(): %w", err)
+		}
+		return nil
+	}, vote)
+}
+
+// PushTimeoutVote verifies a timeout vote and counts it once myView has reached the vote's epoch.
+>>>>>>> origin/main
 // A vote from an earlier epoch is ignored.
 func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote) error {
 	view := vote.View()

@@ -44,12 +44,6 @@ func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[int64] {
 	return app.app.EvmBlockNumber()
 }
 
-// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-func (app *Proxy) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	defer proxymetrics.Observe("evm_block_tx_hashes", "sync")()
-	return app.app.EvmBlockTxHashes(height)
-}
-
 func (app *Proxy) InitChain(req InitConfig) error {
 	defer proxymetrics.Observe("init_chain", "sync")()
 	return app.app.InitChain(req)
@@ -220,8 +214,16 @@ func (app *Proxy) EvmStorageAt(addr common.Address, key common.Hash, height int6
 	return app.app.EvmStorageAt(addr, key, height)
 }
 
-// EpochRegistry returns the wrapped application's retained epoch window.
+// EpochRegistry returns the wrapped application's retained epoch window. It returns
+// ErrWrongChainID when the committees of the window are not of the application's EVM chain ID.
 func (app *Proxy) EpochRegistry() (*types.EpochRegistry, error) {
 	defer proxymetrics.Observe("epoch_registry", "sync")()
-	return app.app.EpochRegistry()
+	registry, err := app.app.EpochRegistry()
+	if err != nil {
+		return nil, err
+	}
+	if err := registry.VerifyChainID(types.ChainID(app.app.EvmChainID())); err != nil {
+		return nil, err
+	}
+	return registry, nil
 }

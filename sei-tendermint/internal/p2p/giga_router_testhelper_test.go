@@ -14,7 +14,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
@@ -109,23 +108,6 @@ func (a *testApp) LastBlockHeight() int64 {
 
 func (a *testApp) EvmBlockNumber() utils.AtomicRecv[int64] {
 	return a.head.Subscribe()
-}
-
-func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	for state := range a.state.Lock() {
-		for _, block := range state.Blocks {
-			if utils.Clamp[int64](block.Height) != height {
-				continue
-			}
-			hashes := make([]common.Hash, len(block.Txs))
-			for i, raw := range block.Txs {
-				hashes[i] = crypto.Keccak256Hash(raw)
-			}
-			return utils.Some(hashes), nil
-		}
-		return utils.None[[]common.Hash](), nil
-	}
-	panic("unreachable")
 }
 
 func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {

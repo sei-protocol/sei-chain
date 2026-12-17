@@ -18,6 +18,8 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -113,7 +115,7 @@ func TestNewFilterPollStart(t *testing.T) {
 			}
 			id, err := fx.api.NewFilter(t.Context(), tc.crit)
 			if tc.wantPruned {
-				require.ErrorIs(t, err, errLogRangePruned)
+				require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 				return
 			}
 			if tc.wantInvalid {
@@ -126,6 +128,24 @@ func TestNewFilterPollStart(t *testing.T) {
 			require.Equal(t, tc.want, f.cursor)
 		})
 	}
+}
+
+func TestGetFilterChangesRetriesEarliestAfterAReadFailure(t *testing.T) {
+	fx := newPollFixture(t)
+	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(0), Addresses: []common.Address{filterContractA}})
+	require.NoError(t, err)
+	backend := fx.api.backend.(*testBackend)
+	backend.store = logFailingStore{GigaReceiptStore: fx.store, err: errors.New("temporary read failure")}
+	_, err = fx.api.GetFilterChanges(t.Context(), id)
+	require.ErrorContains(t, err, "temporary read failure")
+	f, err := fx.api.filters.get(id)
+	require.NoError(t, err)
+	require.Zero(t, f.cursor)
+
+	backend.store = fx.store
+	got, err := fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 5, 8}, logBlocks(got.([]*ethtypes.Log)))
 }
 
 func TestGetFilterChangesPollsLogsFromCursor(t *testing.T) {
@@ -228,7 +248,7 @@ func TestGetFilterChangesReportsPrunedBlocksOnce(t *testing.T) {
 	require.NoError(t, fx.store.PruneHistory(7))
 
 	_, err = fx.api.GetFilterChanges(t.Context(), id)
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	require.ErrorContains(t, err, "blocks 5 to 6")
 	got, err := fx.api.GetFilterChanges(t.Context(), id)
 	require.NoError(t, err)

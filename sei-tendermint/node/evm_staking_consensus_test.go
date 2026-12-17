@@ -276,7 +276,7 @@ func committeeWeights(e *atypes.Epoch) map[atypes.PublicKey]uint64 {
 
 // withWeights returns e with a committee of weights in place of its own.
 func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.Epoch, error) {
-	committee, err := atypes.NewCommittee(weights)
+	committee, err := atypes.NewCommittee(e.Committee().ChainID(), weights)
 	if err != nil {
 		return nil, err
 	}
@@ -370,6 +370,11 @@ func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T
 			return err
 		}
 		if _, err := a.commitQC(ctx, delegatedEpoch.RoadRange().First); err != nil {
+			return err
+		}
+		// AppQCs are applied in road order, so A cannot leave the delegated epoch until
+		// the genesis committee has certified the last road before it.
+		if _, err := a.router.TestData().AppQC(ctx, delegatedEpoch.RoadRange().First-1); err != nil {
 			return err
 		}
 

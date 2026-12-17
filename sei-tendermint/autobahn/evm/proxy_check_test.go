@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -225,4 +226,13 @@ func BenchmarkParseTxs(b *testing.B) {
 
 func newTestSigner(chainID uint64, workers int) *Signer {
 	return NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+}
+
+func TestEpochRegistryRejectsARegistryOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	weights := map[types.PublicKey]uint64{types.GenSecretKey(rng).Public(): 1}
+	registry := utils.OrPanic1(types.GenesisRegistry(types.TestChainID, weights, 1, types.DefaultEpochParams()))
+	app := NewProxy(epochSnapshotApp{snapshot: func() *types.EpochRegistry { return registry }, chainID: types.OtherTestChainID})
+	_, err := app.EpochRegistry()
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }

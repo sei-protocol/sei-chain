@@ -56,13 +56,25 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 	epoch := types.GenEpochWithCommittee(rng, committee)
 	parent, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
 	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.Some(parent.QC()))
-	appQC := data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), []byte{1, 2, 3}))
+	appQC := data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.QC().View(), []byte{1, 2, 3}))
 	encoded, err := Encode(types.NewRoadBlock(qc, blocks), appQC)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, qc.Height())
 	require.NoError(t, err)
 
 	require.NoError(t, proof.Verify(epoch))
+}
+
+func TestVerifyRejectsAProofOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 4)
+	epoch := types.GenEpochWithCommittee(rng, committee)
+	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, []byte{1, 2, 3})
+	require.NoError(t, err)
+	proof, err := Decode(encoded, epoch.RoadRange().First)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, proof.Verify(types.TestEpochOnChain(epoch, types.OtherTestChainID)), types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }
 
 func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
@@ -83,7 +95,7 @@ func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
 	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-	appQC := data.TestAppQC(keys[:1], types.NewAppProposal(qc.QC().View(), []byte{1, 2, 3}))
+	appQC := data.TestAppQC(keys[:1], types.NewAppProposal(types.TestChainID, qc.QC().View(), []byte{1, 2, 3}))
 	encoded, err := Encode(types.NewRoadBlock(qc, blocks), appQC)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, epoch.RoadRange().First)
@@ -99,7 +111,7 @@ func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
 			committee, keys := types.GenCommittee(rng, 4)
 			epoch := types.GenEpochWithCommittee(rng, committee)
 			qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-			appQC := data.TestAppQC(keys, types.NewAppProposal(otherView(qc.QC().View()), []byte{1, 2, 3}))
+			appQC := data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, otherView(qc.QC().View()), []byte{1, 2, 3}))
 			// Decode rejects this file, so the proof is built directly.
 			proof := &Proof{block: types.NewRoadBlock(qc, blocks), appQC: appQC}
 
@@ -158,7 +170,7 @@ func TestDecodeRejectsAppQCOfAnotherView(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rng := utils.TestRng()
 			block, _ := testProof(t, rng)
-			appQC := data.TestAppQC(testKeys(t, rng), types.NewAppProposal(otherView(block.QC().QC().View()), []byte{1}))
+			appQC := data.TestAppQC(testKeys(t, rng), types.NewAppProposal(types.TestChainID, otherView(block.QC().QC().View()), []byte{1}))
 
 			encoded := frame(&pb.StateSyncProof{
 				CommitQc: types.FullCommitQCConv.Encode(block.QC()),
@@ -185,7 +197,7 @@ func TestEncodeRejectsAppQCOfAnotherView(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rng := utils.TestRng()
 			block, _ := testProof(t, rng)
-			appQC := data.TestAppQC(testKeys(t, rng), types.NewAppProposal(otherView(block.QC().QC().View()), []byte{1}))
+			appQC := data.TestAppQC(testKeys(t, rng), types.NewAppProposal(types.TestChainID, otherView(block.QC().QC().View()), []byte{1}))
 
 			_, err := Encode(block, appQC)
 			require.Error(t, err)
@@ -239,7 +251,7 @@ func testProof(t *testing.T, rng utils.Rng) (*types.RoadBlock, *types.AppQC) {
 	epoch := types.GenEpochWithCommittee(rng, committee)
 	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
 	block := types.NewRoadBlock(qc, blocks)
-	proposal := types.NewAppProposal(qc.QC().View(), []byte{1, 2, 3})
+	proposal := types.NewAppProposal(types.TestChainID, qc.QC().View(), []byte{1, 2, 3})
 	return block, data.TestAppQC(keys, proposal)
 }
 
