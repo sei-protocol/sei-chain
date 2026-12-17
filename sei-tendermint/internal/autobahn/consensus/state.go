@@ -207,13 +207,19 @@ func (s *State) PushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 	return s.pushTimeoutQC(ctx, qc)
 }
 
-// verifyVoteEpoch checks that view belongs to ep and key is on ep's committee.
-func verifyVoteEpoch(ep *types.Epoch, key types.PublicKey, view types.View) error {
-	if err := view.Verify(ep); err != nil {
-		return fmt.Errorf("view: %w", err)
+// epochMsg is a message that verifies against an epoch.
+type epochMsg interface {
+	types.Msg
+	Verify(*types.Epoch) error
+}
+
+// verifyVoteEpoch checks the message of vote against ep and that its signer is on ep's committee.
+func verifyVoteEpoch[M epochMsg](ep *types.Epoch, vote *types.Signed[M]) error {
+	if err := vote.Msg().Verify(ep); err != nil {
+		return err
 	}
-	if !ep.Committee().HasReplica(key) {
-		return fmt.Errorf("%q is not a replica", key)
+	if !ep.Committee().HasReplica(vote.Key()) {
+		return fmt.Errorf("%q is not a replica", vote.Key())
 	}
 	return nil
 }
@@ -264,11 +270,11 @@ func (s *State) pushPhaseVote[V any, B comparable, QC any](
 
 // PushPrepareVote verifies a Prepare vote and counts it once myView has reached the vote's epoch.
 // A vote from an earlier epoch is ignored.
-// vote carries only a proposal, which PrepareQC.Verify checks when the QC is formed.
+// vote carries only a proposal, whose parent PrepareQC.Verify checks when the QC is formed.
 func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.PrepareVote]) error {
 	view := vote.Msg().View()
 	return s.pushPhaseVote(ctx, view.EpochIndex, &s.prepareVotes, func(ep *types.Epoch) error {
-		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
+		if err := verifyVoteEpoch(ep, vote); err != nil {
 			return err
 		}
 		if err := vote.VerifySig(); err != nil {
@@ -280,11 +286,11 @@ func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.P
 
 // PushCommitVote verifies a Commit vote and counts it once myView has reached the vote's epoch.
 // A vote from an earlier epoch is ignored.
-// vote carries only a proposal, which CommitQC.Verify checks when the QC is formed.
+// vote carries only a proposal, whose parent CommitQC.Verify checks when the QC is formed.
 func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.CommitVote]) error {
 	view := vote.Msg().View()
 	return s.pushPhaseVote(ctx, view.EpochIndex, &s.commitVotes, func(ep *types.Epoch) error {
-		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
+		if err := verifyVoteEpoch(ep, vote); err != nil {
 			return err
 		}
 		if err := vote.VerifySig(); err != nil {

@@ -10,6 +10,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -61,7 +63,7 @@ func newTestStateWith(
 func makeTimeoutQC(keys []types.SecretKey, view types.View, pqc utils.Option[*types.PrepareQC]) *types.TimeoutQC {
 	votes := make([]*types.FullTimeoutVote, len(keys))
 	for i, k := range keys {
-		votes[i] = types.NewFullTimeoutVote(k, view, pqc)
+		votes[i] = types.NewFullTimeoutVote(types.TestChainID, k, view, pqc)
 	}
 	return types.NewTimeoutQC(votes)
 }
@@ -79,7 +81,7 @@ func makeFullProposalAt(rng utils.Rng, keys []types.SecretKey, vs types.ViewSpec
 	c := vs.Epoch.Committee()
 	lane := c.Lanes().At(0)
 	prev := types.LaneRangeOpt(vs.CommitQC, lane)
-	header := types.NewLaneBlock(lane, prev.Next(), prev.LastHash(), &types.Payload{}).Header()
+	header := types.NewLaneBlock(types.TestChainID, lane, prev.Next(), prev.LastHash(), &types.Payload{}).Header()
 	laneVote := types.NewLaneVote(vs.Epoch.EpochIndex(), header)
 	laneVotes := make([]*types.Signed[*types.LaneVote], 0, len(keys))
 	for _, key := range types.TestKeysWithWeight(c, keys, c.LaneQuorum()) {
@@ -516,7 +518,7 @@ func pushVoteCases() []pushVoteCase {
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
 			push: func(e liveEnv, k types.SecretKey, _ *types.Proposal) error {
-				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(k, e.vs.View(), utils.None[*types.PrepareQC]()))
+				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(types.TestChainID, k, e.vs.View(), utils.None[*types.PrepareQC]()))
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -648,7 +650,7 @@ func epochVoteCases() []epochVoteCase {
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
 			push: func(ctx context.Context, e liveEnv, p *types.Proposal, k types.SecretKey) error {
-				return e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(k, p.View(), utils.None[*types.PrepareQC]()))
+				return e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, k, p.View(), utils.None[*types.PrepareQC]()))
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -810,7 +812,7 @@ func TestPushVoteEpoch(t *testing.T) {
 }
 
 func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *types.Epoch {
-	c := utils.OrPanic1(types.NewCommittee(weights))
+	c := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, types.DefaultEpochParams().EpochLength()))
 	roads := registry.MustEpoch(0).RoadRange()
 	length := roads.Next - roads.First
@@ -934,7 +936,7 @@ func TestRun(t *testing.T) {
 			e.spawnRun(ctx, sc)
 			c := e.committee()
 			for _, k := range types.TestKeysWithWeight(c, e.keys, c.TimeoutQuorum()) {
-				if err := e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(k, e.vs.View(), utils.None[*types.PrepareQC]())); err != nil {
+				if err := e.s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, k, e.vs.View(), utils.None[*types.PrepareQC]())); err != nil {
 					return err
 				}
 			}
@@ -1490,4 +1492,105 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+// A prepare or commit vote that a committee member signs for a header with a lane outside the
+// committee is rejected when it arrives.
+func TestPushRejectsVoteForHeaderWithLaneOutsideTheCommittee(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        TestViewTimeout,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	// GenProposalAt draws lane ranges on random lanes, which the committee does not have.
+	p := types.GenProposalAt(rng, vs.View())
+	for name, push := range map[string]func() error{
+		"PrepareVote": func() error { return s.PushPrepareVote(ctx, keys[1].Sign(types.NewPrepareVote(p))) },
+		"CommitVote": func() error {
+			return s.PushCommitVote(ctx, keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p))))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, push(), types.ErrNotALane)
+		})
+	}
+}
+
+// A prepare or commit vote that a committee member signs for a header with an invalid lane range of a
+// committee lane is rejected when it arrives.
+func TestPushRejectsVoteForHeaderWithInvalidLaneRange(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        TestViewTimeout,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	lane := vs.Epoch.Committee().Lanes().At(0)
+	capacity := types.LaneHeight(vs.Epoch.Params().LaneRangeCap())
+	block := func(height types.LaneHeight) *types.LaneBlockHeader {
+		return types.NewLaneBlock(types.TestChainID, lane, height, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng)).Header()
+	}
+	last := block(5)
+	for name, laneRange := range map[string]*types.LaneRange{
+		// The range [0, capacity+1) holds one block more than the lane range cap.
+		"longer than the lane range cap": types.NewLaneRange(lane, 0, utils.Some(block(capacity))),
+		// The range [next, next) is empty, and it names the hash of the block before next.
+		"empty with a non-zero hash": types.NewLaneRange(lane, last.Next(), utils.Some(last)),
+	} {
+		p := types.ProposalWithLaneRanges(vs.Epoch, vs.View(), laneRange)
+		t.Run(name+"/PrepareVote", func(t *testing.T) {
+			require.Error(t, s.PushPrepareVote(t.Context(), keys[1].Sign(types.NewPrepareVote(p))))
+		})
+		t.Run(name+"/CommitVote", func(t *testing.T) {
+			require.Error(t, s.PushCommitVote(t.Context(), keys[1].Sign(types.NewCommitVote(types.BuildPrepareQC(keys, p)))))
+		})
+	}
+}
+
+func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	other := types.OtherTestChainID
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, other)}, blockstore.NewTestStore(t)))
+	s := utils.OrPanic1(NewState(&Config{
+		SpecLimiter:        TestSpecLimiter(),
+		Key:                keys[0],
+		ViewTimeout:        TestViewTimeout,
+		PersistentStateDir: utils.None[string](),
+	}, ds))
+	vs := s.myView.Load()
+	p := types.GenProposalForEpoch(rng, vs.Epoch, vs.View())
+	// The PrepareVote and CommitVote signatures are forged, so only a chain ID check that runs before
+	// the signature check returns ErrWrongChainID.
+	for name, push := range map[string]func() error{
+		"PrepareVote": func() error {
+			return s.PushPrepareVote(ctx, types.SignedForTesting(types.NewPrepareVote(p), fakeSig(keys[1].Public())))
+		},
+		"CommitVote": func() error {
+			return s.PushCommitVote(ctx, types.SignedForTesting(types.NewCommitVote(types.BuildPrepareQC(keys, p)), fakeSig(keys[1].Public())))
+		},
+		"TimeoutVote": func() error {
+			return s.PushTimeoutVote(ctx, types.NewFullTimeoutVote(types.TestChainID, keys[1], vs.View(), utils.None[*types.PrepareQC]()))
+		},
+		"Proposal":  func() error { return s.PushProposal(ctx, makeFullProposal(rng, keys, vs, true)) },
+		"PrepareQC": func() error { return s.pushPrepareQC(ctx, makePrepareQC(keys, p)) },
+		"TimeoutQC": func() error {
+			return s.PushTimeoutQC(ctx, makeTimeoutQC(keys, vs.View(), utils.None[*types.PrepareQC]()))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, push(), types.ErrWrongChainID{Got: types.TestChainID, Want: other})
+		})
+	}
 }

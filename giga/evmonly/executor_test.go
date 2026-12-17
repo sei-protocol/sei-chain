@@ -1667,8 +1667,8 @@ func TestStateDBSelfDestructMarksBalanceWrite(t *testing.T) {
 	stateDB.SelfDestruct(contract)
 
 	_, writes := stateDB.takeAccessSets()
-	require.Contains(t, writes, stateAccessKey{kind: stateAccessAccount, address: contract})
-	require.Contains(t, writes, stateAccessKey{kind: stateAccessBalance, address: contract})
+	require.True(t, writes.hasKey(stateAccessKey{kind: stateAccessAccount, address: contract}))
+	require.True(t, writes.hasKey(stateAccessKey{kind: stateAccessBalance, address: contract}))
 }
 
 func TestStateDBSelfDestructKeepsBalance(t *testing.T) {
@@ -1937,15 +1937,14 @@ func TestBlockSTMCommutativeBalanceApplyDoesNotMutatePrior(t *testing.T) {
 	addr := testAddress(0xc3)
 	prior := big.NewInt(10)
 	state := newBlockSTMState(NewMemoryState())
-	state.apply(occTxExecution{
+	state.apply(&occTxExecution{
 		changeSet: StateChangeSet{Accounts: []AccountChange{{
 			Address: addr,
 			Account: AccountState{Balance: big.NewInt(15)},
 			Prior:   AccountState{Balance: prior},
 		}}},
-		writeSet: map[stateAccessKey]struct{}{},
-		commutativeBalanceDeltas: map[common.Address]*big.Int{
-			addr: big.NewInt(5),
+		commutativeBalanceDeltas: []commutativeBalanceDelta{
+			{address: addr, delta: big.NewInt(5)},
 		},
 	})
 
@@ -2276,16 +2275,14 @@ func TestStateDBGetCodeHashTracksCodelessAccountExistenceReads(t *testing.T) {
 
 	require.Equal(t, ethtypes.EmptyCodeHash, stateDB.GetCodeHash(eoa))
 	readSet, _ := stateDB.takeAccessSets()
-	require.Contains(t, readSet, stateAccessKey{kind: stateAccessCode, address: eoa})
-	require.Contains(t, readSet, stateAccessKey{kind: stateAccessBalance, address: eoa})
-	require.Contains(t, readSet, stateAccessKey{kind: stateAccessNonce, address: eoa})
+	require.True(t, readSet.hasKey(stateAccessKey{kind: stateAccessCode, address: eoa}))
+	require.True(t, readSet.hasKey(stateAccessKey{kind: stateAccessBalance, address: eoa}))
+	require.True(t, readSet.hasKey(stateAccessKey{kind: stateAccessNonce, address: eoa}))
 
 	writes := newStateAccessIndex()
-	writes.addAll(map[stateAccessKey]struct{}{
-		{kind: stateAccessBalance, address: eoa}: {},
-	})
+	writes.addAll(occAccessSetFromKeys(stateAccessKey{kind: stateAccessBalance, address: eoa}))
 	validation := occValidationResult{}
-	accepted := validateSTMResultAgainstPrefix(&validation, writes, occTxExecution{gasLimit: 1, readSet: readSet}, 0, 10, 0, math.MaxInt)
+	accepted := validateSTMResultAgainstPrefix(&validation, writes, &occTxExecution{gasLimit: 1, readSet: readSet}, 0, 10, 0, math.MaxInt)
 	require.False(t, accepted)
 	require.Equal(t, occFallbackReasonConflict, validation.fallbackReason)
 }
@@ -2319,9 +2316,7 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		{
 			name: "account_write",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(0, map[stateAccessKey]struct{}{
-					{kind: stateAccessAccount, address: addr}: {},
-				})
+				writes.addAllAt(0, occAccessSetFromKeys(stateAccessKey{kind: stateAccessAccount, address: addr}))
 			},
 			wantConflicts: func(key stateAccessKey) bool {
 				return key.address == addr
@@ -2330,9 +2325,7 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		{
 			name: "balance_write",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(0, map[stateAccessKey]struct{}{
-					{kind: stateAccessBalance, address: addr}: {},
-				})
+				writes.addAllAt(0, occAccessSetFromKeys(stateAccessKey{kind: stateAccessBalance, address: addr}))
 			},
 			wantConflicts: func(key stateAccessKey) bool {
 				return key.address == addr && (key.kind == stateAccessAccount || key.kind == stateAccessBalance)
@@ -2341,9 +2334,7 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		{
 			name: "nonce_write",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(0, map[stateAccessKey]struct{}{
-					{kind: stateAccessNonce, address: addr}: {},
-				})
+				writes.addAllAt(0, occAccessSetFromKeys(stateAccessKey{kind: stateAccessNonce, address: addr}))
 			},
 			wantConflicts: func(key stateAccessKey) bool {
 				return key.address == addr && (key.kind == stateAccessAccount || key.kind == stateAccessNonce)
@@ -2352,9 +2343,7 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		{
 			name: "code_write",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(0, map[stateAccessKey]struct{}{
-					{kind: stateAccessCode, address: addr}: {},
-				})
+				writes.addAllAt(0, occAccessSetFromKeys(stateAccessKey{kind: stateAccessCode, address: addr}))
 			},
 			wantConflicts: func(key stateAccessKey) bool {
 				return key.address == addr && (key.kind == stateAccessAccount || key.kind == stateAccessCode)
@@ -2363,9 +2352,7 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		{
 			name: "storage_write",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(0, map[stateAccessKey]struct{}{
-					{kind: stateAccessStorage, address: addr, slot: slot}: {},
-				})
+				writes.addAllAt(0, occAccessSetFromKeys(stateAccessKey{kind: stateAccessStorage, address: addr, slot: slot}))
 			},
 			wantConflicts: func(key stateAccessKey) bool {
 				return key.address == addr && key.kind == stateAccessStorage && key.slot == slot
@@ -2374,8 +2361,8 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		{
 			name: "commutative_balance_delta",
 			add: func(writes *stateAccessIndex) {
-				writes.addCommutativeBalanceDeltasAt(0, map[common.Address]*big.Int{
-					addr: big.NewInt(1),
+				writes.addCommutativeBalanceDeltasAt(0, []commutativeBalanceDelta{
+					{address: addr, delta: big.NewInt(1)},
 				})
 			},
 			wantConflicts: func(key stateAccessKey) bool {
@@ -2390,14 +2377,14 @@ func TestValidateSTMConflictMatrix(t *testing.T) {
 		result := occTxExecution{gasLimit: 1, gasUsed: 1}
 		switch access {
 		case "read":
-			result.readSet = map[stateAccessKey]struct{}{key: {}}
+			result.readSet = occAccessSetFromKeys(key)
 		case "write":
-			result.writeSet = map[stateAccessKey]struct{}{key: {}}
+			result.writeSet = occAccessSetFromKeys(key)
 		default:
 			t.Fatalf("unknown access mode %q", access)
 		}
 		validation := occValidationResult{}
-		accepted := validateSTMResultAgainstPrefix(&validation, writes, result, 0, 10, 0, math.MaxInt)
+		accepted := validateSTMResultAgainstPrefix(&validation, writes, &result, 0, 10, 0, math.MaxInt)
 		return accepted, validation
 	}
 
@@ -2435,8 +2422,8 @@ func TestValidateSTMConflictSourcePrefix(t *testing.T) {
 		writes := newStateAccessIndex()
 		add(writes)
 		validation := occValidationResult{}
-		accepted := validateSTMResultAgainstPrefix(&validation, writes, occTxExecution{
-			readSet:  map[stateAccessKey]struct{}{key: {}},
+		accepted := validateSTMResultAgainstPrefix(&validation, writes, &occTxExecution{
+			readSet:  occAccessSetFromKeys(key),
 			gasLimit: 1,
 			gasUsed:  1,
 		}, 0, 10, sourcePrefix, math.MaxInt)
@@ -2451,14 +2438,14 @@ func TestValidateSTMConflictSourcePrefix(t *testing.T) {
 		{
 			name: "normal_write_before_source_prefix",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(0, map[stateAccessKey]struct{}{key: {}})
+				writes.addAllAt(0, occAccessSetFromKeys(key))
 			},
 			sourcePrefix: 1,
 		},
 		{
 			name: "normal_write_at_source_prefix",
 			add: func(writes *stateAccessIndex) {
-				writes.addAllAt(1, map[stateAccessKey]struct{}{key: {}})
+				writes.addAllAt(1, occAccessSetFromKeys(key))
 			},
 			sourcePrefix: 1,
 			wantConflict: true,
@@ -2466,14 +2453,14 @@ func TestValidateSTMConflictSourcePrefix(t *testing.T) {
 		{
 			name: "commutative_delta_before_source_prefix",
 			add: func(writes *stateAccessIndex) {
-				writes.addCommutativeBalanceDeltasAt(0, map[common.Address]*big.Int{addr: big.NewInt(1)})
+				writes.addCommutativeBalanceDeltasAt(0, []commutativeBalanceDelta{{address: addr, delta: big.NewInt(1)}})
 			},
 			sourcePrefix: 1,
 		},
 		{
 			name: "commutative_delta_at_source_prefix",
 			add: func(writes *stateAccessIndex) {
-				writes.addCommutativeBalanceDeltasAt(1, map[common.Address]*big.Int{addr: big.NewInt(1)})
+				writes.addCommutativeBalanceDeltasAt(1, []commutativeBalanceDelta{{address: addr, delta: big.NewInt(1)}})
 			},
 			sourcePrefix: 1,
 			wantConflict: true,
@@ -2498,7 +2485,7 @@ func TestNeedsSTMRerunReturnsGasLimitErrorAfterValidatedPrefix(t *testing.T) {
 	result := occTxExecution{gasLimit: 90_000, gasUsed: 21_000}
 	validation := occValidationResult{}
 
-	rerun, err := needsSTMRerun(&validation, newStateAccessIndex(), result, 21_000, 100_000, 1, 1, 1)
+	rerun, err := needsSTMRerun(&validation, newStateAccessIndex(), &result, 21_000, 100_000, 1, 1, 1)
 
 	require.False(t, rerun)
 	require.ErrorIs(t, err, core.ErrGasLimitReached)
@@ -2509,7 +2496,7 @@ func TestNeedsSTMRerunQueuesGasLimitRerunBeforeValidatedPrefix(t *testing.T) {
 	result := occTxExecution{gasLimit: 90_000, gasUsed: 21_000}
 	validation := occValidationResult{}
 
-	rerun, err := needsSTMRerun(&validation, newStateAccessIndex(), result, 21_000, 100_000, 0, 1, 1)
+	rerun, err := needsSTMRerun(&validation, newStateAccessIndex(), &result, 21_000, 100_000, 0, 1, 1)
 
 	require.NoError(t, err)
 	require.True(t, rerun)
@@ -2591,7 +2578,7 @@ func TestNewSTMRerunTaskEnforcesPerTransactionIncarnationLimit(t *testing.T) {
 	validation := occValidationResult{}
 	_, err := newSTMRerunTask(
 		&validation,
-		occTxExecution{incarnation: occMaxTxIncarnations - 1},
+		&occTxExecution{incarnation: occMaxTxIncarnations - 1},
 		3,
 		3,
 		NewMemoryState(),

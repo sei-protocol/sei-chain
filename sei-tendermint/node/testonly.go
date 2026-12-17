@@ -46,7 +46,7 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
+	registry, err := atypes.GenesisRegistry(atypes.TestChainID, weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}

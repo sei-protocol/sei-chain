@@ -72,7 +72,6 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 	require.Equal(t, sender.Hex(), stored.From)
 	require.Equal(t, recipient.Hex(), stored.To)
 	require.Empty(t, stored.VmError)
-	require.Equal(t, stored, ArchivedReceipt(&archiveBlock(block).Txs[0]))
 	require.Equal(t, ethReceipt.Bloom[:], stored.LogsBloom)
 	require.Len(t, stored.Logs, 1)
 	require.Equal(t, recipient.Hex(), stored.Logs[0].Address)

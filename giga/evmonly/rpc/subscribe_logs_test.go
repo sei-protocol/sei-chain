@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
 // logsSubscriptionFixture serves a pollFixture over WebSocket.
@@ -145,7 +146,7 @@ func TestLogsSubscriptionRefusals(t *testing.T) {
 		want    string
 	}{
 		{name: "logs cap", want: errLogsSubscriptionLimit.Error()},
-		{name: "pruned fromBlock", crit: ethereum.FilterQuery{FromBlock: big.NewInt(5)}, pruneTo: 7, want: errLogRangePruned.Error()},
+		{name: "pruned fromBlock", crit: ethereum.FilterQuery{FromBlock: big.NewInt(5)}, pruneTo: 7, want: receiptdb.ErrLogRangePruned.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := noRPCLimits
@@ -220,7 +221,7 @@ func TestLogsErrorNotificationNamesASkippedBlock(t *testing.T) {
 	}{
 		{name: "oversized block", err: &oversizedBlockError{height: 12, err: errLogRangeTooWide},
 			want: logsErrorNotification{Error: (&oversizedBlockError{height: 12, err: errLogRangeTooWide}).Error(), BlockNumber: &skipped}},
-		{name: "other failure", err: errLogRangePruned, want: logsErrorNotification{Error: errLogRangePruned.Error()}},
+		{name: "other failure", err: receiptdb.ErrLogRangePruned, want: logsErrorNotification{Error: receiptdb.ErrLogRangePruned.Error()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, newLogsErrorNotification(tc.err))

@@ -23,6 +23,16 @@ type EpochRegistry struct {
 // Epochs returns the retained epochs, oldest first.
 func (r *EpochRegistry) Epochs() []*Epoch { return r.epochs }
 
+// VerifyChainID returns ErrWrongChainID when the committees of the registry name a chain ID other than want.
+func (r *EpochRegistry) VerifyChainID(want ChainID) error {
+	// checkEpochs rejects a committee that is not derived from the one before, and a derived
+	// committee keeps the chain ID, so every epoch has the chain ID of the first.
+	if err := r.epochs[0].Committee().ChainID().Verify(want); err != nil {
+		return fmt.Errorf("epoch registry: %w", err)
+	}
+	return nil
+}
+
 // Epoch returns the retained epoch at idx.
 // ErrPruned means idx is older than the window. ErrNotFound means idx is newer.
 func (r *EpochRegistry) Epoch(idx EpochIndex) (*Epoch, error) {
@@ -55,9 +65,9 @@ func (r *EpochRegistry) ForAnchor(road RoadHeight) ([2]*Epoch, bool) {
 	return [2]*Epoch{}, false
 }
 
-// GenesisRegistry returns a registry holding genesis epochs 0 and 1, both committed to weights.
+// GenesisRegistry returns a registry of chainID holding genesis epochs 0 and 1, both committed to weights.
 // Epoch 0 starts at firstRoad and each epoch lasts params.EpochLength() roads.
-func GenesisRegistry(weights map[PublicKey]uint64, firstRoad RoadHeight, params *EpochParams) (*EpochRegistry, error) {
+func GenesisRegistry(chainID ChainID, weights map[PublicKey]uint64, firstRoad RoadHeight, params *EpochParams) (*EpochRegistry, error) {
 	length := params.EpochLength()
 	first1, err := roadEnd(firstRoad, length)
 	if err != nil {
@@ -66,7 +76,7 @@ func GenesisRegistry(weights map[PublicKey]uint64, firstRoad RoadHeight, params 
 	if _, err := roadEnd(first1, length); err != nil {
 		return nil, fmt.Errorf("epoch 1: %w", err)
 	}
-	committee, err := NewCommittee(weights)
+	committee, err := NewCommittee(chainID, weights)
 	if err != nil {
 		return nil, fmt.Errorf("genesis committee: %w", err)
 	}
@@ -189,6 +199,9 @@ func checkEpochs(epochs []*Epoch) error {
 
 // checkDerived returns an error if b's committee is not derived from a's.
 func checkDerived(a, b *Epoch) error {
+	if err := b.Committee().ChainID().Verify(a.Committee().ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	want, err := a.Committee().DeriveNext(weightsOf(b.Committee()), b.EpochIndex())
 	if err != nil {
 		return err

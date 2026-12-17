@@ -57,7 +57,7 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 			poolInCommittee:      giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:              giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
 			proxies:              utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
-			gigaSpec:             gigaHandshakeSpec{ValidatorKey: utils.Some(cfg.validatorKey), EVMRPC: testEVMRPCURL()},
+			gigaSpec:             gigaHandshakeSpec{ChainID: atypes.TestChainID, ValidatorKey: utils.Some(cfg.validatorKey), EVMRPC: testEVMRPCURL()},
 			validatorAddrs:       addrs,
 			inboundFullnodeCount: utils.NewMutex(new(int64)),
 		},
@@ -68,6 +68,7 @@ func newJoinTestNode(t *testing.T, cfg *testNodeCfg, ep *atypes.Epoch, book map[
 func (n *joinTestNode) announce() error {
 	ann := n.cfg.validatorKey.Sign(atypes.ValidatorAddrAnnouncement{
 		Version: 1,
+		ChainID: atypes.TestChainID,
 		ValidatorAddr: atypes.ValidatorAddr{
 			NodeKey:  n.cfg.nodeKey.Public(),
 			HostPort: tcp.HostPort{Hostname: n.cfg.addr.Addr().String(), Port: n.cfg.addr.Port()},

@@ -176,6 +176,22 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 
+func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
+	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
+	s := newStateSyncStartTest(t)
+	s.restore(t, fixture)
+	s.writeProof(t, fixture.Proof)
+	// The evm_chain_id of the home names another chain than the chain of the proof.
+	fc, _, err := loadAutobahnCommittee(s.conf.AutobahnConfigFile)
+	require.NoError(t, err)
+	fc.EVMChainID = uint64(atypes.OtherTestChainID)
+	s.conf.AutobahnConfigFile = writeAutobahnConfig(t, fc)
+
+	_, err = s.readStart(t)
+	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
+	require.FileExists(t, s.layout.RestoreMarkerFile)
+}
+
 func TestReadStateSyncStartRefusesACheckpointWithoutTheNextEpoch(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
 	s := newStateSyncStartTest(t)

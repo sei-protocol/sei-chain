@@ -97,7 +97,8 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 
 	accountKeyCount, codeValueBytes := 0, 0
 	fixedValueBytes := len(changes.Storage) * common.HashLength
-	for _, change := range changes.Accounts {
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
 		if change.BalanceChanged() {
 			accountKeyCount++
 			fixedValueBytes += common.HashLength
@@ -123,7 +124,8 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 	}
 	// The EVM-only app hash is taken over these pairs in order, so they are grouped by kind: every
 	// balance, then every nonce, then every code, then storage.
-	for _, change := range changes.Accounts {
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
 		if !change.BalanceChanged() {
 			continue
 		}
@@ -133,7 +135,8 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 			change.Account.Balance.FillBytes(pair.Value)
 		}
 	}
-	for _, change := range changes.Accounts {
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
 		if !change.NonceChanged() {
 			continue
 		}
@@ -141,7 +144,8 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 		pair.Value = builder.takeFixedValue(8)
 		binary.BigEndian.PutUint64(pair.Value, change.Account.Nonce)
 	}
-	for _, change := range changes.Accounts {
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
 		if !change.CodeChanged() {
 			continue
 		}
@@ -152,7 +156,8 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 			copy(pair.Value, code)
 		}
 	}
-	for _, change := range changes.Storage {
+	for i := range changes.Storage {
+		change := &changes.Storage[i]
 		pair := builder.addStoragePair(change.Address, change.Key, change.Delete)
 		if !change.Delete {
 			pair.Value = builder.takeFixedValue(common.HashLength)
@@ -164,6 +169,75 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 		Name:      MemoryStoreChangeSetName,
 		Changeset: proto.ChangeSet{Pairs: builder.pairPtrs},
 	}}, nil
+}
+
+// StreamMemoryStoreChangeSet validates changes and passes each encoded pair in
+// canonical order (balances, nonces, code, storage) to visit without allocating
+// intermediate proto.NamedChangeSet slices. Slices passed to visit are reused
+// across calls and must not be retained.
+func StreamMemoryStoreChangeSet(changes StateChangeSet, visit func(key []byte, delete bool, value []byte)) error {
+	if err := validateMemoryStoreChangeSet(changes); err != nil {
+		return err
+	}
+
+	var accountKey [memoryStoreAccountKeyLen]byte
+	var balanceVal [common.HashLength]byte
+	var zeroVal [common.HashLength]byte
+	accountKey[0] = memoryStoreBalanceKey
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
+		if !change.BalanceChanged() {
+			continue
+		}
+		copy(accountKey[1:], change.Address[:])
+		if change.Account.Balance != nil {
+			change.Account.Balance.FillBytes(balanceVal[:])
+			visit(accountKey[:], false, balanceVal[:])
+		} else {
+			visit(accountKey[:], false, zeroVal[:])
+		}
+	}
+
+	var nonceVal [8]byte
+	accountKey[0] = memoryStoreNonceKey
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
+		if !change.NonceChanged() {
+			continue
+		}
+		copy(accountKey[1:], change.Address[:])
+		binary.BigEndian.PutUint64(nonceVal[:], change.Account.Nonce)
+		visit(accountKey[:], false, nonceVal[:])
+	}
+
+	accountKey[0] = memoryStoreCodeKey
+	for i := range changes.Accounts {
+		change := &changes.Accounts[i]
+		if !change.CodeChanged() {
+			continue
+		}
+		copy(accountKey[1:], change.Address[:])
+		code := change.Account.Code
+		if len(code) == 0 {
+			visit(accountKey[:], true, nil)
+		} else {
+			visit(accountKey[:], false, code)
+		}
+	}
+
+	var storageKey [memoryStoreStorageKeyLen]byte
+	storageKey[0] = memoryStoreStorageKeyKind
+	for i := range changes.Storage {
+		change := &changes.Storage[i]
+		copy(storageKey[1:memoryStoreAccountKeyLen], change.Address[:])
+		copy(storageKey[memoryStoreAccountKeyLen:], change.Key[:])
+		if change.Delete {
+			visit(storageKey[:], true, nil)
+		} else {
+			visit(storageKey[:], false, change.Value[:])
+		}
+	}
+	return nil
 }
 
 type memoryStoreChangeSetBuilder struct {
@@ -613,8 +687,8 @@ func validateMemoryStoreBalance(balance *big.Int) error {
 }
 
 func validateMemoryStoreChangeSet(changes StateChangeSet) error {
-	for i, change := range changes.Accounts {
-		if err := validateMemoryStoreBalance(change.Account.Balance); err != nil {
+	for i := range changes.Accounts {
+		if err := validateMemoryStoreBalance(changes.Accounts[i].Account.Balance); err != nil {
 			return fmt.Errorf("memory store account change %d: %w", i, err)
 		}
 	}

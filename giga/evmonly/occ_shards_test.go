@@ -1,13 +1,17 @@
 package evmonly
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,7 +45,7 @@ func TestConflictsWithinHonoursBothBounds(t *testing.T) {
 	addr := testAddress(0xa1)
 	key := stateAccessKey{kind: stateAccessBalance, address: addr}
 	writes := newStateAccessIndex()
-	writes.addAllAt(5, map[stateAccessKey]struct{}{key: {}})
+	writes.addAllAt(5, occAccessSetFromKeys(key))
 
 	require.False(t, writes.conflictsWithin(key, 0, 5), "a write at the reader's own index is not a conflict")
 	require.False(t, writes.conflictsWithin(key, 0, 3), "a write above the reader is not a conflict")
@@ -56,8 +60,8 @@ func TestConflictsWithinSpanOnlyOverApproximates(t *testing.T) {
 	addr := testAddress(0xa1)
 	key := stateAccessKey{kind: stateAccessBalance, address: addr}
 	writes := newStateAccessIndex()
-	writes.addAllAt(2, map[stateAccessKey]struct{}{key: {}})
-	writes.addAllAt(9, map[stateAccessKey]struct{}{key: {}})
+	writes.addAllAt(2, occAccessSetFromKeys(key))
+	writes.addAllAt(9, occAccessSetFromKeys(key))
 
 	require.True(t, writes.conflictsWithin(key, 4, 7), "a gap inside the span is reported as a conflict")
 	require.False(t, writes.conflictsWithin(key, 0, 2))
@@ -140,9 +144,9 @@ func TestFirstUnacceptedResultRejectsGasAndConflicts(t *testing.T) {
 	for i := range results {
 		results[i] = occTxExecution{gasLimit: 10, gasUsed: 10}
 	}
-	results[150].readSet = map[stateAccessKey]struct{}{key: {}}
+	results[150].readSet = occAccessSetFromKeys(key)
 	writes := newStateAccessIndex()
-	writes.addAllAt(20, map[stateAccessKey]struct{}{key: {}})
+	writes.addAllAt(20, occAccessSetFromKeys(key))
 	cumulative, to := cumulativeGasFrom(nil, results, 0, 0)
 
 	stop, err := firstUnacceptedResult(context.Background(), pool, results, writes, math.MaxUint64, 0, to, cumulative)
@@ -164,8 +168,8 @@ func TestTouchedShardsCoversEveryAddressTheResultChanged(t *testing.T) {
 	credited := common.Address{0x40}
 	changed := common.Address{0x80}
 	result := occTxExecution{
-		writeSet:                 map[stateAccessKey]struct{}{{kind: stateAccessNonce, address: written}: {}},
-		commutativeBalanceDeltas: map[common.Address]*big.Int{credited: big.NewInt(1)},
+		writeSet:                 occAccessSetFromKeys(stateAccessKey{kind: stateAccessNonce, address: written}),
+		commutativeBalanceDeltas: []commutativeBalanceDelta{{address: credited, delta: big.NewInt(1)}},
 	}
 	result.changeSet.Storage = append(result.changeSet.Storage, StorageChange{Address: changed})
 
@@ -180,7 +184,9 @@ func TestSmallMergeStaysOnTheCallingGoroutine(t *testing.T) {
 	pool := newOCCWorkerPool(4)
 	pool.Close()
 	state := newBlockSTMState(NewMemoryState())
-	state.shards[0].accounts[common.Address{0x00}] = &AccountChange{Account: AccountState{Nonce: 1}}
+	state.apply(&occTxExecution{
+		changeSet: StateChangeSet{Accounts: []AccountChange{{Address: common.Address{0x00}, Account: AccountState{Nonce: 1}}}},
+	})
 	require.Less(t, state.keyCount(), occMinParallelMergeKeys)
 
 	var changes StateChangeSet
@@ -188,21 +194,25 @@ func TestSmallMergeStaysOnTheCallingGoroutine(t *testing.T) {
 	require.Equal(t, state.ChangeSet(), changes)
 }
 
-func TestReleaseOCCFragmentsClearsBlockData(t *testing.T) {
-	fragments := new(occChangeSetFragments)
-	for i := range fragments {
-		addr := common.Address{byte(i)}
-		fragments[i].Accounts = append(fragments[i].Accounts, AccountChange{
-			Address: addr,
-			Account: AccountState{Balance: big.NewInt(int64(i + 1)), Code: []byte{0x60, byte(i)}},
+func TestReleaseBlockSTMStateClearsBlockData(t *testing.T) {
+	state := acquireBlockSTMState(NewMemoryState())
+	for i := range occStateShards {
+		addr := common.Address{byte(i * 4)}
+		state.apply(&occTxExecution{
+			changeSet: StateChangeSet{Accounts: []AccountChange{{
+				Address: addr,
+				Account: AccountState{Balance: big.NewInt(int64(i + 1)), Code: []byte{0x60, byte(i)}},
+			}}},
 		})
 	}
-	releaseOCCFragments(fragments)
-	for i := range fragments {
-		require.Empty(t, fragments[i].Accounts)
-		account := fragments[i].Accounts[:1][0].Account
-		require.Nil(t, account.Balance, "a released fragment must not keep a balance reachable")
-		require.Nil(t, account.Code, "a released fragment must not keep code reachable")
+	releaseBlockSTMState(state)
+	for i := range state.shards {
+		shard := &state.shards[i]
+		require.Empty(t, shard.accounts)
+		require.Empty(t, shard.accountIndex)
+		account := shard.accounts[:1][0].change.Account
+		require.Nil(t, account.Balance, "a released shard must not keep a balance reachable")
+		require.Nil(t, account.Code, "a released shard must not keep code reachable")
 	}
 }
 
@@ -215,7 +225,7 @@ func TestParallelPassLooksAheadTwiceWhatItLastAccepted(t *testing.T) {
 		results[i] = occTxExecution{gasLimit: 1, gasUsed: 1}
 	}
 	results[occMinPassLookahead+100].err = errOCCMaxIncarnation
-	state := newBlockSTMValidationState(NewMemoryState())
+	state := newBlockSTMValidationState(NewMemoryState(), len(results))
 	var validation occValidationResult
 	pass := func() int {
 		accepted, err := (&Executor{}).acceptValidatedPrefix(t.Context(), runner, pool, results, state, &validation)
@@ -233,4 +243,140 @@ func TestParallelPassLooksAheadTwiceWhatItLastAccepted(t *testing.T) {
 	buffer := &state.passCumulative[:1][0]
 	require.Equal(t, occMinPassLookahead, pass())
 	require.Same(t, buffer, &state.passCumulative[:1][0], "the cumulative-gas buffer is reused")
+}
+
+func TestSortShardAddrEntriesMatchesBytesCompare(t *testing.T) {
+	cases := []struct {
+		name  string
+		build func() []addrSortEntry
+	}{
+		{
+			name:  "empty",
+			build: func() []addrSortEntry { return nil },
+		},
+		{
+			name: "small_inline",
+			build: func() []addrSortEntry {
+				entries := make([]addrSortEntry, 32)
+				for i := range entries {
+					entries[i] = addrSortEntry{
+						address: common.Address{0x40 | byte(i%4), byte(31 - i), byte(i * 7)},
+						index:   int32(i), //nolint:gosec // bounded by test slice length.
+					}
+				}
+				return entries
+			},
+		},
+		{
+			name: "uniform_radix",
+			build: func() []addrSortEntry {
+				entries := make([]addrSortEntry, 1500)
+				for i := range entries {
+					x := uint64(i*2654435761 + 17)
+					var addr common.Address
+					addr[0] = 0x80 | byte(x&0x03)
+					addr[1] = byte(x >> 2)
+					addr[2] = byte(x >> 10)
+					addr[19] = byte(i)
+					entries[i] = addrSortEntry{address: addr, index: int32(i)} //nolint:gosec // bounded by test slice length.
+				}
+				return entries
+			},
+		},
+		{
+			name: "skewed_single_bucket",
+			build: func() []addrSortEntry {
+				entries := make([]addrSortEntry, 200)
+				for i := range entries {
+					var addr common.Address
+					addr[18] = byte((200 - i) >> 8)
+					addr[19] = byte(200 - i)
+					entries[i] = addrSortEntry{address: addr, index: int32(i)} //nolint:gosec // bounded by test slice length.
+				}
+				return entries
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.build()
+			want := append([]addrSortEntry(nil), got...)
+			slices.SortFunc(want, func(a, b addrSortEntry) int {
+				return bytes.Compare(a.address[:], b.address[:])
+			})
+			got = sortShardAddrEntries(got, nil)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestOCCLargeBlockDeterminismAndPoolReuse(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping multi-pass determinism test in short mode")
+	}
+	profile := occScenarioProfile{name: "conflict_free_2500", blockTxs: 2_500, independentPercent: 100}
+	scenario := newOCCScenario(t, profile, 1)
+	block1 := scenario.block(t, 1)
+	block2 := scenario.block(t, 2)
+
+	runPair := func(workers int) (*BlockResult, *BlockResult) {
+		state := scenario.genesis()
+		exec := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: workers}, withTestState(state))
+		defer exec.Close()
+		r1, err := exec.ExecuteBlock(t.Context(), block1)
+		require.NoError(t, err)
+		state.ApplyChangeSet(r1.ChangeSet)
+		r2, err := exec.ExecuteBlock(t.Context(), block2)
+		require.NoError(t, err)
+		return r1, r2
+	}
+
+	seq1, seq2 := runPair(1)
+	par1, par2 := runPair(8)
+
+	for i, pair := range [][2]*BlockResult{{seq1, par1}, {seq2, par2}} {
+		seq, par := pair[0], pair[1]
+		require.Equal(t, seq.GasUsed, par.GasUsed, "block %d gas used", i+1)
+		require.Equal(t, seq.Txs, par.Txs, "block %d tx results", i+1)
+		require.Equal(t, seq.Receipts, par.Receipts, "block %d receipts", i+1)
+		for k := 1; k < len(par.ChangeSet.Accounts); k++ {
+			require.Negative(t, bytes.Compare(par.ChangeSet.Accounts[k-1].Address[:], par.ChangeSet.Accounts[k].Address[:]), "block %d account order", i+1)
+		}
+		require.Equal(t, canonicalChangeSet(seq.ChangeSet), canonicalChangeSet(par.ChangeSet), "block %d changeset", i+1)
+	}
+}
+
+func TestOCCAccessSetAndDeltaLookupThreshold(t *testing.T) {
+	for _, count := range []int{8, occLinearLookupThreshold, occLinearLookupThreshold + 1, 128} {
+		t.Run(fmt.Sprintf("n=%d", count), func(t *testing.T) {
+			stateDB := newNativeStateDB(nil)
+			stateDB.enableAccessTracking()
+			addrs := make([]common.Address, count)
+			for i := range count {
+				addr := common.BigToAddress(big.NewInt(int64(count - i + 100)))
+				addrs[i] = addr
+				if i%2 == 0 {
+					stateDB.markWrite(stateAccessKey{kind: stateAccessBalance, address: addr})
+				} else {
+					stateDB.markWrite(stateAccessKey{kind: stateAccessNonce, address: addr})
+				}
+				stateDB.addCommutativeBalance(addr, uint256.NewInt(uint64(i+1)))
+			}
+
+			_, writes := stateDB.takeAccessSets()
+			deltas := stateDB.takeCommutativeBalanceDeltas()
+
+			for i, addr := range addrs {
+				require.Equal(t, i%2 == 0, writes.hasBalanceWrite(addr))
+				require.Equal(t, i%2 != 0, writes.hasKey(stateAccessKey{kind: stateAccessNonce, address: addr}))
+				got := findCommutativeBalanceDelta(deltas, addr)
+				require.NotNil(t, got)
+				require.Equal(t, int64(i+1), got.Int64())
+			}
+			absent := common.BigToAddress(big.NewInt(999999))
+			require.False(t, writes.hasBalanceWrite(absent))
+			require.Nil(t, findCommutativeBalanceDelta(deltas, absent))
+		})
+	}
 }

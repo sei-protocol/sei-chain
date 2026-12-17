@@ -73,7 +73,10 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		missingState: e.missingState,
 	})
 
-	ordered := req.orderTxs(source)
+	ordered, err := e.orderTxs(ctx, req, source)
+	if err != nil {
+		return nil, err
+	}
 
 	e.blockPhases.SetPhase(phaseExecute)
 	result, err := e.executeOrderedBlock(ctx, ordered, source)
