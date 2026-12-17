@@ -620,6 +620,25 @@ func TestDebugTraceCall(t *testing.T) {
 		require.Equal(t, uint64(9), got[chain.sender].Nonce)
 	})
 
+	t.Run("the default struct logger fails past the node's cap, and truncates at a smaller requested limit", func(t *testing.T) {
+		const capBytes = 4096
+		limited := chain.client(t, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxTraceStructLogBytes: capBytes})
+		// JUMPDEST; PUSH1 0; JUMP loops until the call runs out of gas, logging far past the cap.
+		loop := map[string]any{"from": chain.sender, "to": traceRecipient, "gas": "0x186a0"}
+		overrides := map[string]any{traceRecipient.Hex(): map[string]any{"code": "0x5b600056"}}
+
+		var got json.RawMessage
+		err := limited.CallContext(t.Context(), &got, "debug_traceCall", loop, "latest", map[string]any{"stateOverrides": overrides})
+		requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
+		require.ErrorContains(t, err, tracerlogger.ErrTraceLimitExceeded.Error())
+
+		var truncated tracerlogger.ExecutionResult
+		require.NoError(t, limited.CallContext(t.Context(), &truncated, "debug_traceCall", loop, "latest",
+			map[string]any{"stateOverrides": overrides, "limit": capBytes / 2}))
+		require.True(t, truncated.Failed)
+		require.NotEmpty(t, truncated.StructLogs)
+	})
+
 	t.Run("an override above the limits is refused", func(t *testing.T) {
 		limited := chain.client(t, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxStateOverrideAccounts: 1})
 		config := map[string]any{"stateOverrides": map[string]any{
@@ -737,16 +756,19 @@ func TestPrepareTraceConfigCapsTheStructLogger(t *testing.T) {
 		config    *tracers.TraceConfig
 		maxBytes  int
 		wantLimit int
+		wantFail  bool
 	}{
-		{name: "unset limit takes the cap", config: &tracers.TraceConfig{}, maxBytes: capBytes, wantLimit: capBytes},
-		{name: "larger limit is lowered", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: 2 * capBytes}}, maxBytes: capBytes, wantLimit: capBytes},
-		{name: "smaller limit is kept", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: capBytes / 2}}, maxBytes: capBytes, wantLimit: capBytes / 2},
+		{name: "unset limit takes the cap and fails past it", config: &tracers.TraceConfig{}, maxBytes: capBytes, wantLimit: capBytes, wantFail: true},
+		{name: "larger limit is lowered to the cap and fails past it", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: 2 * capBytes}}, maxBytes: capBytes, wantLimit: capBytes, wantFail: true},
+		{name: "smaller limit is kept and truncates", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: capBytes / 2}}, maxBytes: capBytes, wantLimit: capBytes / 2},
+		{name: "limit at the cap is kept and truncates", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: capBytes}}, maxBytes: capBytes, wantLimit: capBytes},
 		{name: "zero cap leaves the limit", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: 7}}, wantLimit: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxTraceStructLogBytes: tc.maxBytes})
 			require.NoError(t, api.prepareTraceConfig(tc.config))
 			require.Equal(t, tc.wantLimit, tc.config.Limit)
+			require.Equal(t, tc.wantFail, tc.config.FailOnLimit)
 		})
 	}
 
