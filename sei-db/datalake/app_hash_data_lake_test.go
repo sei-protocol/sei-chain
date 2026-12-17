@@ -17,7 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const testAppHashChainID uint64 = 713700
+const testAppHashChainID abevm.ChainID = 713700
 
 // appHashInput returns an input hash unique to a block and a tag.
 func appHashInput(block uint64, tag byte) [32]byte {
@@ -49,7 +49,7 @@ func openTestHashVault(
 ) vault.HashVault {
 	t.Helper()
 	hashVault, err := vault.NewStandardHashVault(
-		*seiwal.DefaultConfig(t.TempDir(), "app_hash_vault"), abevm.ChainID(testAppHashChainID), abevm.EvmHeight(gigaActivationHeight))
+		*seiwal.DefaultConfig(t.TempDir(), "app_hash_vault"), testAppHashChainID, abevm.EvmHeight(gigaActivationHeight))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, hashVault.Close()) })
 	require.NoError(t, hashVault.Append(records))

@@ -19,7 +19,7 @@ type AppHashData struct {
 	version uint8
 
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64
+	chainID abevm.ChainID
 
 	// The block height corresponding to this
 	// app hash.
@@ -65,7 +65,7 @@ type ReceiptHash [32]byte
 // Construct a new AppHashData object at the current schema version.
 func NewAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The block height corresponding to this app hash.
 	blockHeight abevm.EvmHeight,
 	// The hash of the block.
@@ -98,7 +98,7 @@ func NewAppHashData(
 // zeros. It cannot be serialized.
 func NewZeroAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The first block whose app hash is computed. Must be at least 1.
 	gigaActivationHeight abevm.EvmHeight,
 ) *AppHashData {
@@ -115,7 +115,7 @@ func NewZeroAppHashData(
 // current app hash schema version, not the one the app hash was computed under.
 func NewRestoreAnchorAppHashData(
 	// The EVM chain ID of the chain the block belongs to.
-	chainID uint64,
+	chainID abevm.ChainID,
 	// The block height corresponding to this app hash.
 	blockHeight abevm.EvmHeight,
 	// The app hash of the block.
@@ -141,7 +141,7 @@ func (ahd *AppHashData) Version() uint8 {
 }
 
 // ChainID returns the EVM chain ID of the chain the block belongs to.
-func (ahd *AppHashData) ChainID() uint64 {
+func (ahd *AppHashData) ChainID() abevm.ChainID {
 	return ahd.chainID
 }
 

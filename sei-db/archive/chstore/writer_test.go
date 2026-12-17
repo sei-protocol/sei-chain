@@ -21,7 +21,7 @@ import (
 )
 
 // testChain is the EVM chain the tests' archives hold.
-const testChain = 713715
+const testChain abevm.ChainID = 713715
 
 func TestMain(m *testing.M) { os.Exit(clickhouse.RunTests(m)) }
 
@@ -495,7 +495,7 @@ func TestArchiveRefusesAnotherChain(t *testing.T) {
 
 	// A lost or removed metadata row leaves an archive no chain can claim, until the row is restored.
 	exec(t, cfg, cfg.Database, "TRUNCATE TABLE "+tableMeta)
-	for _, chain := range []uint64{1328, 1329} {
+	for _, chain := range []abevm.ChainID{1328, 1329} {
 		_, err = StartExporter(t.Context(), cfg, chain, 1, nil)
 		require.ErrorContains(t, err, "the archive is not empty but records no chain")
 	}

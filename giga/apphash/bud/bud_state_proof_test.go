@@ -108,7 +108,7 @@ func TestBUDStateProofAccessors(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []byte(testStateKey), stateProof.Key())
-	require.Equal(t, uint64(testChainID), stateProof.ChainID())
+	require.Equal(t, abevm.ChainID(testChainID), stateProof.ChainID())
 	require.Equal(t, abevm.EvmHeight(testNotModifiedSince), stateProof.StartHeight())
 	require.Equal(t, abevm.EvmHeight(testWriteHeight), stateProof.EndHeight())
 	require.Equal(t, appHashData.AppHash(), stateProof.AppHash())

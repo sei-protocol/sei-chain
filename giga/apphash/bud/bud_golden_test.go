@@ -215,7 +215,7 @@ func verifyBUDGoldenStateProof(
 	}
 
 	require.Equal(t, recorded.Key, hex.EncodeToString(stateProof.Key()), "state proof %d key", index)
-	require.Equal(t, recorded.ChainID, strconv.FormatUint(stateProof.ChainID(), 10), "state proof %d", index)
+	require.Equal(t, recorded.ChainID, strconv.FormatUint(uint64(stateProof.ChainID()), 10), "state proof %d", index)
 	require.Equal(t, recorded.StartHeight, strconv.FormatUint(uint64(stateProof.StartHeight()), 10),
 		"state proof %d", index)
 	require.Equal(t, recorded.EndHeight, strconv.FormatUint(uint64(stateProof.EndHeight()), 10), "state proof %d", index)
@@ -278,7 +278,7 @@ func newBUDGoldenStateProof(t *testing.T, stateProof *BUDStateProof) budGoldenSt
 	return budGoldenStateProof{
 		Proof:       hex.EncodeToString(mustSerializeBUDStateProof(t, stateProof)),
 		Key:         hex.EncodeToString(stateProof.Key()),
-		ChainID:     strconv.FormatUint(stateProof.ChainID(), 10),
+		ChainID:     strconv.FormatUint(uint64(stateProof.ChainID()), 10),
 		StartHeight: strconv.FormatUint(uint64(stateProof.StartHeight()), 10),
 		EndHeight:   strconv.FormatUint(uint64(stateProof.EndHeight()), 10),
 		AppHash:     hex.EncodeToString(appHash[:]),

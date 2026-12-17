@@ -486,7 +486,7 @@ func buildGigaStorageConfig(
 
 // gigaActivationHeight returns the first block that has an app hash on the chain that genDoc
 // starts, which is its initial height.
-func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
+func gigaActivationHeight(genDoc *types.GenesisDoc) (abevm.EvmHeight, error) {
 	initialHeight := int64(0)
 	if genDoc != nil {
 		initialHeight = genDoc.InitialHeight
@@ -495,7 +495,7 @@ func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
 		return 0, fmt.Errorf("initial height = %d, want >= 1", initialHeight)
 	}
 	//nolint:gosec // G115: InitialHeight is at least 1.
-	return uint64(initialHeight), nil
+	return abevm.EvmHeight(initialHeight), nil
 }
 
 // persistentPeerIDSet returns the node IDs in peers.

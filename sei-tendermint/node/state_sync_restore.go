@@ -52,12 +52,12 @@ var ErrBelowGigaActivation = errors.New("height is below the giga activation hei
 
 // RequireRestoreHeight returns ErrBelowGigaActivation unless height is at or above the giga
 // activation height of the chain that genDoc starts.
-func RequireRestoreHeight(genDoc *types.GenesisDoc, height int64) error {
+func RequireRestoreHeight(genDoc *types.GenesisDoc, height abevm.EvmHeight) error {
 	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return err
 	}
-	if height < 1 || uint64(height) < activationHeight { //nolint:gosec // height is positive.
+	if height < activationHeight {
 		return fmt.Errorf("%w: height %d, activation height %d", ErrBelowGigaActivation, height, activationHeight)
 	}
 	return nil
@@ -72,7 +72,7 @@ func WriteRestoredAppHash(
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
 	evmChainID uint64,
-	height int64,
+	height abevm.EvmHeight,
 	appHash [32]byte,
 ) (retErr error) {
 	if err := RequireRestoreHeight(genDoc, height); err != nil {
@@ -89,7 +89,7 @@ func WriteRestoredAppHash(
 		return fmt.Errorf("open the app-hash vault: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, hashVault.Close()) }()
-	anchor := apphash.NewRestoreAnchorAppHashData(uint64(cfg.ChainID), abevm.EvmHeight(height), appHash) //nolint:gosec // height is positive.
+	anchor := apphash.NewRestoreAnchorAppHashData(cfg.ChainID, height, appHash)
 	if err := hashVault.Append([]*apphash.AppHashData{anchor}); err != nil {
 		return fmt.Errorf("store the restore anchor of height %d: %w", height, err)
 	}

@@ -40,7 +40,7 @@ func (ahd *AppHashData) Serialize() ([]byte, error) {
 func (ahd *AppHashData) canonicalBytes() []byte {
 	data := make([]byte, 0, serializedSize)
 	data = append(data, ahd.version)
-	data = binary.BigEndian.AppendUint64(data, ahd.chainID)
+	data = binary.BigEndian.AppendUint64(data, uint64(ahd.chainID))
 	data = binary.BigEndian.AppendUint64(data, uint64(ahd.blockHeight))
 	data = append(data, ahd.blockHash[:]...)
 	data = append(data, ahd.stateHash[:]...)
@@ -63,7 +63,7 @@ func Deserialize(data []byte) (*AppHashData, error) {
 		return nil, fmt.Errorf("app hash data is %d bytes, want %d", len(data), serializedSize)
 	}
 	return NewAppHashData(
-		binary.BigEndian.Uint64(data[chainIDOffset:blockHeightOffset]),
+		abevm.ChainID(binary.BigEndian.Uint64(data[chainIDOffset:blockHeightOffset])),
 		abevm.EvmHeight(binary.BigEndian.Uint64(data[blockHeightOffset:blockHashOffset])),
 		[32]byte(data[blockHashOffset:stateHashOffset]),
 		[32]byte(data[stateHashOffset:budHashOffset]),

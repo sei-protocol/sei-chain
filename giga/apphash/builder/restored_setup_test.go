@@ -49,7 +49,7 @@ func requirePublishedAnchor(t *testing.T, b AppHashBuilder, blockHeight abevm.Ev
 func storeRestoreAnchor(t *testing.T, dir string, blockHeight abevm.EvmHeight) {
 	t.Helper()
 	config := testConfig(dir, 1)
-	hashVault, err := vault.NewStandardHashVault(config.HashVaultConfig, abevm.ChainID(testChainID), 1)
+	hashVault, err := vault.NewStandardHashVault(config.HashVaultConfig, testChainID, 1)
 	require.NoError(t, err)
 	anchor := apphash.NewRestoreAnchorAppHashData(testChainID, blockHeight, testRestoredAppHash)
 	require.NoError(t, hashVault.Append([]*apphash.AppHashData{anchor}))

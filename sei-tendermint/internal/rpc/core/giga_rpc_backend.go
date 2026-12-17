@@ -112,7 +112,9 @@ func (b GigaRPCBackend) BlockHeaderWithTxHashesByNumber(ctx context.Context, hei
 
 // BlockHeaderWithTxHashesByHash returns the header and transaction hashes of the finalized block identified by hash.
 func (b GigaRPCBackend) BlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
-	return readBlockByHash(ctx, b, hash, returnBlockSummary, receiptdb.BlockHeaderWithTxHashes)
+	return readBlockByHash(ctx, b, hash, func(_ context.Context, summary receiptdb.EvmBlockHeaderWithTxHashes) (receiptdb.EvmBlockHeaderWithTxHashes, error) {
+		return summary, nil
+	}, receiptdb.BlockHeaderWithTxHashes)
 }
 
 func (b GigaRPCBackend) indexedHeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
@@ -273,7 +275,9 @@ func (b GigaRPCBackend) blockTxCountByHeight(ctx context.Context, height abevm.E
 }
 
 func (b GigaRPCBackend) blockHeaderWithTxHashesByHeight(ctx context.Context, height abevm.EvmHeight) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
-	return readBlockByHeight(ctx, b, height, returnBlockSummary, receiptdb.BlockHeaderWithTxHashes)
+	return readBlockByHeight(ctx, b, height, func(_ context.Context, summary receiptdb.EvmBlockHeaderWithTxHashes) (receiptdb.EvmBlockHeaderWithTxHashes, error) {
+		return summary, nil
+	}, receiptdb.BlockHeaderWithTxHashes)
 }
 
 func readBlockByHash[T any](ctx context.Context, b GigaRPCBackend, hash common.Hash, fromIndex func(context.Context, receiptdb.EvmBlockHeaderWithTxHashes) (T, error), fromArchive func(*abevm.EvmBlock) (T, error)) (utils.Option[T], error) {
@@ -344,10 +348,6 @@ func countBlockTransactions(found utils.Option[*abevm.EvmBlock], err error) (uti
 func (b GigaRPCBackend) indexedBlockTxCount(ctx context.Context, height abevm.EvmHeight) (utils.Option[uint], error) {
 	stats, err := b.rpcBlockStats(ctx, height)
 	return stats.Map(func(stats receipttypes.BlockStats) uint { return uint(stats.TxCount) }), err
-}
-
-func returnBlockSummary(_ context.Context, summary receiptdb.EvmBlockHeaderWithTxHashes) (receiptdb.EvmBlockHeaderWithTxHashes, error) {
-	return summary, nil
 }
 
 func (b GigaRPCBackend) rpcBlockStats(ctx context.Context, height abevm.EvmHeight) (utils.Option[receipttypes.BlockStats], error) {

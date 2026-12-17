@@ -18,7 +18,7 @@ func testRecord(blockHeight abevm.EvmHeight) *apphash.AppHashData {
 	var hash [32]byte
 	hash[0] = byte(blockHeight)
 	hash[1] = byte(blockHeight >> 8)
-	return apphash.NewAppHashData(uint64(testChainID), blockHeight, hash, hash, hash, hash, hash)
+	return apphash.NewAppHashData(testChainID, blockHeight, hash, hash, hash, hash, hash)
 }
 
 // testRecords returns testRecord() for every height from first through last.
@@ -88,7 +88,7 @@ func requireSameRecords(t *testing.T, expected []*apphash.AppHashData, actual []
 // requireZeroHashRecord fails unless record is the record of the block before gigaActivationHeight.
 func requireZeroHashRecord(t *testing.T, record *apphash.AppHashData, gigaActivationHeight abevm.EvmHeight) {
 	t.Helper()
-	require.Equal(t, uint64(testChainID), record.ChainID())
+	require.Equal(t, testChainID, record.ChainID())
 	require.Equal(t, gigaActivationHeight-1, record.BlockHeight())
 	require.Equal(t, [32]byte{}, record.AppHash())
 }
@@ -146,7 +146,7 @@ func TestBoundsStartBeforeGigaActivation(t *testing.T) {
 
 func TestAppendRejectsZeroHashRecord(t *testing.T) {
 	v := openTestVaultAt(t, t.TempDir(), 5)
-	require.Error(t, v.Append([]*apphash.AppHashData{apphash.NewZeroAppHashData(uint64(testChainID), 5)}))
+	require.Error(t, v.Append([]*apphash.AppHashData{apphash.NewZeroAppHashData(testChainID, 5)}))
 }
 
 func TestZeroGigaActivationHeightFails(t *testing.T) {
@@ -359,7 +359,7 @@ func TestRecordCodecRejectsMalformedData(t *testing.T) {
 
 // testRestoreAnchor returns a restore anchor for blockHeight whose app hash is derived from it.
 func testRestoreAnchor(blockHeight abevm.EvmHeight) *apphash.AppHashData {
-	return apphash.NewRestoreAnchorAppHashData(uint64(testChainID), blockHeight, [32]byte{0xa5, byte(blockHeight)})
+	return apphash.NewRestoreAnchorAppHashData(testChainID, blockHeight, [32]byte{0xa5, byte(blockHeight)})
 }
 
 // requireRestoreAnchor fails unless record is a restore anchor equal to expected.

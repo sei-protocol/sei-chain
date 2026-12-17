@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -42,9 +43,9 @@ func (s *stateSyncStartTest) readStart(t *testing.T) (stateSyncStart, error) {
 }
 
 // mark writes the state sync restore marker for height and the restore anchor of height.
-func (s *stateSyncStartTest) mark(t *testing.T, height int64) {
+func (s *stateSyncStartTest) mark(t *testing.T, height abevm.EvmHeight) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatInt(height, 10)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatUint(uint64(height), 10)+"\n"), 0o600))
 	require.NoError(t, WriteRestoredAppHash(
 		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, height, [32]byte{1}))
 }

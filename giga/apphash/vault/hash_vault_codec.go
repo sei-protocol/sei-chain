@@ -41,7 +41,7 @@ func serializeRecord(record *apphash.AppHashData) ([]byte, error) {
 func serializeRestoreAnchor(anchor *apphash.AppHashData) []byte {
 	data := make([]byte, restoreAnchorRecordSize)
 	data[0] = restoreAnchorRecordVersion
-	binary.BigEndian.PutUint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset], anchor.ChainID())
+	binary.BigEndian.PutUint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset], uint64(anchor.ChainID()))
 	binary.BigEndian.PutUint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset], uint64(anchor.BlockHeight()))
 	appHash := anchor.AppHash()
 	copy(data[restoreAnchorAppHashOffset:restoreAnchorRecordSize], appHash[:])
@@ -74,7 +74,7 @@ func deserializeRestoreAnchor(data []byte) (*apphash.AppHashData, error) {
 		return nil, fmt.Errorf("restore anchor record is %d bytes, want %d", len(data), restoreAnchorRecordSize)
 	}
 	return apphash.NewRestoreAnchorAppHashData(
-		binary.BigEndian.Uint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset]),
+		abevm.ChainID(binary.BigEndian.Uint64(data[restoreAnchorChainIDOffset:restoreAnchorBlockHeightOffset])),
 		abevm.EvmHeight(binary.BigEndian.Uint64(data[restoreAnchorBlockHeightOffset:restoreAnchorAppHashOffset])),
 		[32]byte(data[restoreAnchorAppHashOffset:restoreAnchorRecordSize]),
 	), nil

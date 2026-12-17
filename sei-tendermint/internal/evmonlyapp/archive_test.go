@@ -248,7 +248,7 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	contract, slot, funded := common.Address{0xc0}, common.Hash{0x02}, common.Address{0xf0}
 	archiveConfig := emptyArchiveTestConfig(t)
 	// The archive starts at block 3, as one enabled on a node that has executed blocks 1 and 2 does.
-	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
+	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, abevm.ChainID(evmOnlyTestChainID), 3, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
 	app := openArchivedTestApp(t, archiveConfig, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
@@ -413,7 +413,7 @@ func generate(seed uint64, n uint64) dataset {
 
 // writeArchive writes blocks through the exporter the node runs, and closes it so every block is committed.
 func writeArchive(t *testing.T, cfg clickhouse.Config, blocks []archive.ExecutedBlock) {
-	exporter, err := chstore.StartExporter(t.Context(), cfg, evmOnlyTestChainID, 1, nil)
+	exporter, err := chstore.StartExporter(t.Context(), cfg, abevm.ChainID(evmOnlyTestChainID), 1, nil)
 	require.NoError(t, err)
 	for i := range blocks {
 		require.NoError(t, exporter.ArchiveBlock(t.Context(), &blocks[i]))

@@ -18,7 +18,7 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
-const testAppHashChainID uint64 = 713700
+const testAppHashChainID abevm.ChainID = 713700
 
 // How long a test waits for the app hash builder to publish an app hash.
 const appHashPublishTimeout = 10 * time.Second
@@ -73,7 +73,7 @@ func requireCrashes(t *testing.T, want string, crash func(t *testing.T)) {
 // hash, and the receipt hasher reports the receipt hash.
 func TestAppHashesBuiltFromCommittedBlocks(t *testing.T) {
 	manager, _ := openManager(t, func(cfg *config.GigaStorageConfig) {
-		cfg.AppHashBuilderConfig.ChainID = abevm.ChainID(testAppHashChainID)
+		cfg.AppHashBuilderConfig.ChainID = testAppHashChainID
 	})
 	requireNotPublished(t, manager, 1)
 

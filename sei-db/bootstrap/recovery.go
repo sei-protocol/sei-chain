@@ -323,7 +323,7 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first abevm
 	if err != nil {
 		return nil, nil, err
 	}
-	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, uint64(cfg.AppHashBuilderConfig.ChainID), first, reader.SetHead)
+	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.ChainID, first, reader.SetHead)
 	if err != nil {
 		return nil, nil, errors.Join(err, reader.Close())
 	}

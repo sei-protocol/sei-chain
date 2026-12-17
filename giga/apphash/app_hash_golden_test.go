@@ -108,8 +108,9 @@ func TestCurrentVersionHasGoldenFile(t *testing.T) {
 func verifyGoldenRecord(t *testing.T, index int, version uint8, record goldenRecord) {
 	t.Helper()
 
-	chainID, err := strconv.ParseUint(record.ChainID, 10, 64)
+	rawChainID, err := strconv.ParseUint(record.ChainID, 10, 64)
 	require.NoError(t, err, "record %d chainID", index)
+	chainID := abevm.ChainID(rawChainID)
 	blockHeight, err := strconv.ParseUint(record.BlockHeight, 10, 64)
 	require.NoError(t, err, "record %d blockHeight", index)
 	blockHash := decodeGoldenHash(t, index, "blockHash", record.BlockHash)
@@ -202,7 +203,7 @@ func buildGoldenChain() []*AppHashData {
 		return h
 	}
 
-	chainID := rng.Uint64()
+	chainID := abevm.ChainID(rng.Uint64())
 	startHeight := rng.Uint64() >> 1
 	chain := make([]*AppHashData, 0, goldenChainLength)
 	var previousAppHash [32]byte
@@ -230,7 +231,7 @@ func newGoldenRecord(t *testing.T, ahd *AppHashData) goldenRecord {
 	previousAppHash := ahd.PreviousAppHash()
 	appHash := ahd.AppHash()
 	return goldenRecord{
-		ChainID:         strconv.FormatUint(ahd.ChainID(), 10),
+		ChainID:         strconv.FormatUint(uint64(ahd.ChainID()), 10),
 		BlockHeight:     strconv.FormatUint(uint64(ahd.BlockHeight()), 10),
 		BlockHash:       hex.EncodeToString(blockHash[:]),
 		StateHash:       hex.EncodeToString(stateHash[:]),

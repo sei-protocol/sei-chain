@@ -58,7 +58,7 @@ func TestConstructorAndGetters(t *testing.T) {
 	ahd := goldenData()
 
 	require.Equal(t, uint8(1), ahd.Version())
-	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
+	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, abevm.EvmHeight(0x0102030405060708), ahd.BlockHeight())
 	require.Equal(t, filledHash(0xa1), ahd.BlockHash())
 	require.Equal(t, filledHash(0xb2), ahd.StateHash())
@@ -174,7 +174,7 @@ func TestZeroAppHashData(t *testing.T) {
 	ahd := NewZeroAppHashData(0x1112131415161718, 5)
 
 	require.Equal(t, uint8(1), ahd.Version())
-	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
+	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, abevm.EvmHeight(4), ahd.BlockHeight())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())
@@ -194,7 +194,7 @@ func TestRestoreAnchorAppHashData(t *testing.T) {
 
 	require.True(t, ahd.IsRestoreAnchor())
 	require.Equal(t, uint8(1), ahd.Version())
-	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
+	require.Equal(t, abevm.ChainID(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, abevm.EvmHeight(42), ahd.BlockHeight())
 	require.Equal(t, appHash, ahd.AppHash())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())

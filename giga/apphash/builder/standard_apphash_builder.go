@@ -343,7 +343,7 @@ func loadStartupState(hashVault vault.HashVault, chainID abevm.ChainID) (startup
 	if err != nil {
 		return startupState{}, fmt.Errorf("failed to read the newest app hash: %w", err)
 	}
-	if abevm.ChainID(newest.ChainID()) != chainID {
+	if newest.ChainID() != chainID {
 		return startupState{}, fmt.Errorf("hash vault holds app hashes for chain ID %d, not %d",
 			newest.ChainID(), chainID)
 	}
@@ -891,7 +891,7 @@ func (b *StandardAppHashBuilder) compareStoredRecord(record *apphash.AppHashData
 // chained from the app hash of the block before it, and writes it to the hash log.
 func (b *StandardAppHashBuilder) buildRecord(blockHeight abevm.EvmHeight, block *pendingBlock) *apphash.AppHashData {
 	record := apphash.NewAppHashData(
-		uint64(b.chainID),
+		b.chainID,
 		blockHeight,
 		block.values[blockHashInput],
 		block.values[stateHashInput],

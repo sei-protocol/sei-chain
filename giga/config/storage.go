@@ -296,7 +296,7 @@ func (c StorageConfig) ResolveMode(fullNode bool) string {
 func (c StorageConfig) GigaStorageConfig(
 	dir string,
 	fullNode bool,
-	activationHeight uint64,
+	activationHeight abevm.EvmHeight,
 	evmChainID abevm.ChainID,
 ) (*seidbconfig.GigaStorageConfig, error) {
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(dir)
@@ -304,7 +304,7 @@ func (c StorageConfig) GigaStorageConfig(
 		return nil, err
 	}
 	storageConfig.AppHashBuilderConfig.ChainID = evmChainID
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = abevm.EvmHeight(activationHeight)
+	storageConfig.AppHashBuilderConfig.GigaActivationHeight = activationHeight
 	storageConfig.PruningConfig.RollbackWindow = c.RollbackWindow
 	storageConfig.PruningConfig.LookbackWindow = c.LookbackWindow
 	storageConfig.PruningConfig.BlockDBLookbackWindow = optionFromPtr(c.BlockDBLookbackWindow)

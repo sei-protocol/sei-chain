@@ -21,6 +21,7 @@ import (
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	sctypes "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/types"
 	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/statesyncproof"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -140,7 +141,7 @@ func prepareHome(t target, lock *flatkv.RootLock, src source, m *ssarchive.Manif
 	if src.height != 0 && m.Height != src.height {
 		return fmt.Errorf("%w: archive height %d, want %d", errOtherHeight, m.Height, src.height)
 	}
-	if err := node.RequireRestoreHeight(t.genDoc, m.Height); err != nil {
+	if err := node.RequireRestoreHeight(t.genDoc, abevm.EvmHeight(m.Height)); err != nil { //nolint:gosec // the manifest height is positive.
 		return err
 	}
 	if resume {
@@ -260,7 +261,7 @@ func installRestore(
 		return err
 	}
 	if err := node.WriteRestoredAppHash(
-		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, height, appHash); err != nil {
+		t.layout, t.mode, t.storage, t.genDoc, t.evmChainID, abevm.EvmHeight(height), appHash); err != nil { //nolint:gosec // the manifest height is positive.
 		return err
 	}
 	if err := stop(importStepAnchorStored); err != nil {

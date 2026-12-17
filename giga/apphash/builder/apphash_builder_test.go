@@ -20,7 +20,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 )
 
-const testChainID uint64 = 713700
+const testChainID abevm.ChainID = 713700
 
 // How long a test waits for the builder to publish an app hash.
 const publishTimeout = 10 * time.Second
@@ -64,7 +64,7 @@ func expectedChain(gigaActivationHeight abevm.EvmHeight, first abevm.EvmHeight, 
 func openTestBuilder(
 	t *testing.T,
 	dir string,
-	chainID uint64,
+	chainID abevm.ChainID,
 	gigaActivationHeight abevm.EvmHeight,
 ) *StandardAppHashBuilder {
 	t.Helper()
@@ -78,11 +78,11 @@ func openTestBuilder(
 func openBuilder(
 	ctx context.Context,
 	dir string,
-	chainID uint64,
+	chainID abevm.ChainID,
 	gigaActivationHeight abevm.EvmHeight,
 ) (*StandardAppHashBuilder, error) {
 	config := testConfig(dir, gigaActivationHeight)
-	config.ChainID = abevm.ChainID(chainID)
+	config.ChainID = chainID
 	return openBuilderWithConfig(ctx, config)
 }
 
@@ -115,7 +115,7 @@ func closeBuilder(b *StandardAppHashBuilder) error {
 // at gigaActivationHeight, and no hash log.
 func testConfig(dir string, gigaActivationHeight abevm.EvmHeight) AppHashBuilderConfig {
 	config := DefaultAppHashBuilderConfig()
-	config.ChainID = abevm.ChainID(testChainID)
+	config.ChainID = testChainID
 	config.GigaActivationHeight = gigaActivationHeight
 	config.HashVaultConfig.Path = dir
 	config.HashLogEnabled = false

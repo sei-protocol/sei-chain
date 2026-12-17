@@ -14,7 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const testChainID uint64 = 713700
+const testChainID abevm.ChainID = 713700
 
 // openTestDataLake opens an app hash data lake in the configured bucket, and closes it when the test finishes.
 func openTestDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *AppHashDataLake {

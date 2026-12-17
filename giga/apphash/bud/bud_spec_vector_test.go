@@ -89,7 +89,7 @@ func TestBUDSpecEmptyTreeVector(t *testing.T) {
 
 // TestBUDSpecStateProofVector pins every value of the BUD state proof test vector in bud_spec.md.
 func TestBUDSpecStateProofVector(t *testing.T) {
-	const chainID = 0x1112131415161718
+	const chainID abevm.ChainID = 0x1112131415161718
 	filled := func(b byte) [32]byte {
 		return [32]byte(bytes.Repeat([]byte{b}, 32))
 	}
@@ -123,7 +123,7 @@ func TestBUDSpecStateProofVector(t *testing.T) {
 	deserialized, err := DeserializeBUDStateProof(decodeSpecHex(t, serializedStateProof))
 	require.NoError(t, err)
 	require.Equal(t, stateProof, deserialized)
-	require.Equal(t, uint64(chainID), deserialized.ChainID())
+	require.Equal(t, chainID, deserialized.ChainID())
 	require.Equal(t, abevm.EvmHeight(7), deserialized.StartHeight())
 	require.Equal(t, abevm.EvmHeight(9), deserialized.EndHeight())
 	appHash := deserialized.AppHash()

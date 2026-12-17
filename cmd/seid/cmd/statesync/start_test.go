@@ -12,6 +12,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
@@ -185,7 +186,7 @@ func writeAnchor(t *testing.T, home fullnodeHome, height int64, appHash [32]byte
 	tg := home.target
 	require.NoError(t, os.RemoveAll(tg.layout.AppHashVaultDir))
 	require.NoError(t, node.WriteRestoredAppHash(
-		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, height, appHash))
+		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, abevm.EvmHeight(height), appHash)) //nolint:gosec // test heights are positive.
 }
 
 // TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign starts a restored home whose restore

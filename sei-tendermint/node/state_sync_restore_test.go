@@ -101,7 +101,7 @@ func TestWriteRestoredAppHash(t *testing.T) {
 	anchor, err := ReadNewestAppHashForTesting(layout, genDoc, testEVMChainID)
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
-	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
+	require.Equal(t, abevm.ChainID(testEVMChainID), anchor.ChainID())
 	require.Equal(t, abevm.EvmHeight(9), anchor.BlockHeight())
 	require.Equal(t, appHash, anchor.AppHash())
 	// The anchor is the first record of an empty vault only.

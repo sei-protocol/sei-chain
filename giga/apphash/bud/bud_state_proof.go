@@ -109,7 +109,7 @@ func (p *BUDStateProof) Key() []byte {
 }
 
 // ChainID returns the EVM chain ID of the chain the proof's block belongs to.
-func (p *BUDStateProof) ChainID() uint64 {
+func (p *BUDStateProof) ChainID() abevm.ChainID {
 	appHashData, _ := p.parts()
 	return appHashData.ChainID()
 }

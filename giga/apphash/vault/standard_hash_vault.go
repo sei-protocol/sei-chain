@@ -180,7 +180,7 @@ func (v *StandardHashVault) Iterator(start abevm.EvmHeight, end abevm.EvmHeight)
 
 // Returns an iterator over the record of block gigaActivationHeight-1 followed by the stored records through end.
 func (v *StandardHashVault) zeroHashIterator(end abevm.EvmHeight) (*hashVaultIterator, error) {
-	zeroHash := apphash.NewZeroAppHashData(uint64(v.chainID), v.gigaActivationHeight)
+	zeroHash := apphash.NewZeroAppHashData(v.chainID, v.gigaActivationHeight)
 	if end == zeroHash.BlockHeight() {
 		lowest, _, err := v.Bounds()
 		if err != nil {

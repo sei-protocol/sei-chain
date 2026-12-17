@@ -224,7 +224,7 @@ func requireRestored(t *testing.T, tg target, p *producer, height int64) {
 	anchor, err := node.ReadNewestAppHashForTesting(tg.layout, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
 	require.True(t, anchor.IsRestoreAnchor())
-	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
+	require.Equal(t, abevm.ChainID(testEVMChainID), anchor.ChainID())
 	require.Equal(t, abevm.EvmHeight(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
 	require.Equal(t, fixtureAt(t, height).AppHash, anchor.AppHash())
 	require.NoDirExists(t, tg.layout.ImportStagingDir)

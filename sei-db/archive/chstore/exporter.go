@@ -89,13 +89,13 @@ var _ archive.ArchivalStore = (*Exporter)(nil)
 // interrupted before its commit is expected again, and written with the same blocks. An empty archive
 // records first as its start before StartExporter returns. onCommit, when not nil, is called with the
 // archive's newest committed block before StartExporter returns, and again after every commit.
-func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID uint64, first abevm.EvmHeight,
+func StartExporter(ctx context.Context, cfg clickhouse.Config, chainID abevm.ChainID, first abevm.EvmHeight,
 	onCommit func(block abevm.EvmHeight)) (*Exporter, error) {
 	return startExporter(ctx, cfg, chainID, first, onCommit, otel.Meter(meterName))
 }
 
 // startExporter is StartExporter recording the exporter's metrics in meter.
-func startExporter(ctx context.Context, cfg clickhouse.Config, chainID uint64, first abevm.EvmHeight, onCommit func(block abevm.EvmHeight),
+func startExporter(ctx context.Context, cfg clickhouse.Config, chainID abevm.ChainID, first abevm.EvmHeight, onCommit func(block abevm.EvmHeight),
 	meter metric.Meter) (*Exporter, error) {
 	if chainID == 0 {
 		return nil, errors.New("an archive needs an EVM chain ID")
