@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -19,6 +20,8 @@ const (
 	BlocksStoreName = "blocks"
 	AppQCsStoreName = "app_qcs"
 )
+
+var _ controllertypes.PrunableStore = (*BlockDataLake)(nil)
 
 // BlockDataLake writes the block and AppQC records of a block store to a data lake, in a store each keyed by road
 // height. Each of the two data lake stores is optional: writes to one that is off do nothing.
@@ -222,4 +225,46 @@ func (l *BlockDataLake) Close() error {
 		return fmt.Errorf("close block data lake: %w", err)
 	}
 	return nil
+}
+
+// Returns the name of the block data lake.
+func (l *BlockDataLake) Name() string {
+	return "BlockDataLake"
+}
+
+// Returns true: the block data lake never prunes itself.
+func (l *BlockDataLake) ExternalPruning() bool {
+	return true
+}
+
+// Does nothing: the block data lake is never pruned.
+func (l *BlockDataLake) PruneHistory(uint64) error {
+	return nil
+}
+
+// Does nothing: the block data lake keeps no snapshots.
+func (l *BlockDataLake) PruneSnapshots(uint64) error {
+	return nil
+}
+
+// Returns the highest crash durable block minus rollbackWindow, or 0 when no block is crash durable or rollbackWindow
+// reaches back to block 0.
+func (l *BlockDataLake) GetRollbackFloor(rollbackWindow uint64) uint64 {
+	// Measured against the highest crash durable block rather than the highest written, so the floor stays below
+	// every block this data lake could still lose to a crash, and the block store keeps those blocks to backfill
+	// it.
+	head, err := l.GetLatestBlock()
+	if err != nil || head <= rollbackWindow {
+		return 0
+	}
+	return head - rollbackWindow
+}
+
+// Returns the highest block whose records in every enabled store are crash durable, or 0 when there is none.
+func (l *BlockDataLake) GetLatestBlock() (uint64, error) {
+	durableWatermark := l.DurableWatermark()
+	if durableWatermark == 0 {
+		return 0, nil
+	}
+	return uint64(durableWatermark) - 1, nil
 }
