@@ -155,9 +155,6 @@ func newTraceChain(t *testing.T) *traceChain {
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			ref := chain.blockRef(2)
-			if height == ethrpc.LatestBlockNumber.Int64() {
-				height = int64(chain.backend.blockNumber()) //nolint:gosec // G115: a test height fits in int64.
-			}
 			switch height {
 			case 0, 1:
 				// Block 1 is empty, so it left the state block 0 did.
@@ -243,7 +240,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 			case 0:
 				view := genesis.OpenView()
 				return executor.ViewState(view), view.Close, nil
-			case 1, ethrpc.LatestBlockNumber.Int64():
+			case 1:
 				return replay(ctx, chain.blockRef(1), chain.blocks[1].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
