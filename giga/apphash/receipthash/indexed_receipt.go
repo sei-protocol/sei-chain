@@ -3,6 +3,8 @@ package receipthash
 import (
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -14,7 +16,7 @@ type IndexedReceipt struct {
 	Receipt HashableReceipt
 
 	// The block that holds the receipt.
-	BlockNumber uint64
+	BlockNumber abevm.EvmHeight
 
 	// The receipt's position among its block's receipts.
 	TransactionIndex uint32
@@ -30,7 +32,7 @@ type IndexedReceipt struct {
 // more receipts or logs than a uint32 indexes.
 func NewIndexedReceipts(
 	// The block that holds the receipts.
-	blockNumber uint64,
+	blockNumber abevm.EvmHeight,
 	// The block's receipts, in block order.
 	receipts []HashableReceipt,
 ) ([]IndexedReceipt, error) {
@@ -70,7 +72,7 @@ func ConvertToEthLogs(receipt *IndexedReceipt) []*ethtypes.Log {
 			Address:     receiptLogs[i].Address(),
 			Topics:      receiptLogs[i].Topics(),
 			Data:        receiptLogs[i].Data(),
-			BlockNumber: receipt.BlockNumber,
+			BlockNumber: uint64(receipt.BlockNumber),
 			TxHash:      txHash,
 			TxIndex:     uint(receipt.TransactionIndex),
 			//nolint:gosec // a slice index is never negative

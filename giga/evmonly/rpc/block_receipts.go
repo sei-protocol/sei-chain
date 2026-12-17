@@ -22,15 +22,15 @@ var (
 // indexed, and an error for a pruned height or pruned receipts. Current-state
 // tags resolve to the latest block whose receipts are indexed.
 func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) ([]map[string]any, error) {
-	block, err := api.resolveReceiptsBlock(ctx, blockNrOrHash)
-	if err != nil || block == nil {
+	header, err := api.resolveReceiptsHeader(ctx, blockNrOrHash)
+	if err != nil || header == nil {
 		return nil, err
 	}
-	height := uint64(block.Height)
+	height := uint64(header.Height)
 	if _, latest := indexedRange(ctx, api.backend); height > latest {
 		return nil, nil
 	}
-	records, err := storedBlockReceiptRecords(api.backend, block.Height)
+	records, err := storedBlockReceiptRecords(api.backend, header.Height)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if earliest, _ := indexedRange(ctx, api.backend); height < earliest {
 		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
-	blockHash := block.Hash
+	blockHash := header.Hash()
 	receipts := make([]map[string]any, len(records))
 	for i, record := range records {
 		receipts[i] = encodeReceipt(record.TxHash, record.Receipt, blockHash)
@@ -46,12 +46,12 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	return receipts, nil
 }
 
-// resolveReceiptsBlock returns the block blockNrOrHash names, or a nil block
+// resolveReceiptsHeader returns the header blockNrOrHash names, or nil
 // when there is none. Current-state tags name the latest block whose receipts
 // are indexed rather than the committed head.
-func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (*abevm.EvmBlock, error) {
+func (api *blockAPI) resolveReceiptsHeader(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (*abevm.EvmBlockHeader, error) {
 	if hash, ok := blockNrOrHash.Hash(); ok {
-		return resolveBlockByHash(ctx, api.backend, hash, false)
+		return resolveHeaderByHash(ctx, api.backend, hash)
 	}
 	number, ok := blockNrOrHash.Number()
 	if !ok {
@@ -63,7 +63,11 @@ func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash eth
 	}
 	if kind == headBlock {
 		_, latest := indexedRange(ctx, api.backend)
-		return fetchBlock(ctx, api.backend, utils.Some(abevm.EvmHeight(latest)), false)
+		return fetchHeader(ctx, api.backend, utils.Some(abevm.EvmHeight(latest)))
 	}
-	return api.resolveBlockByNumber(ctx, number, false)
+	height, err := requestedBlockHeight(ctx, api.backend, number)
+	if err != nil {
+		return nil, err
+	}
+	return fetchHeader(ctx, api.backend, height)
 }

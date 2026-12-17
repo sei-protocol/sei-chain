@@ -2,7 +2,9 @@ package evmonly
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"sort"
@@ -15,7 +17,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -26,7 +27,7 @@ import (
 var _ receiptdb.GigaReceiptStore = (*MemoryReceiptStore)(nil)
 
 type memoryReceiptEntry struct {
-	blockNumber uint64
+	blockNumber abevm.EvmHeight
 	receipt     *evmtypes.Receipt
 }
 
@@ -36,10 +37,10 @@ type MemoryReceiptStore struct {
 	mu sync.RWMutex
 
 	latestVersion   tutils.AtomicSend[abevm.EvmHeight]
-	earliestVersion int64
-	blocks          map[uint64]map[common.Hash]*evmtypes.Receipt
+	earliestVersion abevm.EvmHeight
+	blocks          map[abevm.EvmHeight]map[common.Hash]*evmtypes.Receipt
 	byTxHash        map[common.Hash]memoryReceiptEntry
-	blockStats      map[uint64]receipttypes.BlockStats
+	blockStats      map[abevm.EvmHeight]receipttypes.BlockStats
 	headers         map[abevm.EvmHeight]abevm.EvmBlockHeader
 	headerHeights   map[common.Hash]abevm.EvmHeight
 }
@@ -48,9 +49,9 @@ type MemoryReceiptStore struct {
 func NewMemoryReceiptStore() *MemoryReceiptStore {
 	return &MemoryReceiptStore{
 		latestVersion: tutils.NewAtomicSend[abevm.EvmHeight](0),
-		blocks:        make(map[uint64]map[common.Hash]*evmtypes.Receipt),
+		blocks:        make(map[abevm.EvmHeight]map[common.Hash]*evmtypes.Receipt),
 		byTxHash:      make(map[common.Hash]memoryReceiptEntry),
-		blockStats:    make(map[uint64]receipttypes.BlockStats),
+		blockStats:    make(map[abevm.EvmHeight]receipttypes.BlockStats),
 		headers:       make(map[abevm.EvmHeight]abevm.EvmBlockHeader),
 		headerHeights: make(map[common.Hash]abevm.EvmHeight),
 	}
@@ -62,8 +63,8 @@ func (*MemoryReceiptStore) Name() string {
 }
 
 // LatestVersion returns the greatest block height recorded by the store.
-func (s *MemoryReceiptStore) LatestVersion() int64 {
-	return tutils.Clamp[int64](s.latestVersion.Load())
+func (s *MemoryReceiptStore) LatestVersion() abevm.EvmHeight {
+	return s.latestVersion.Load()
 }
 
 // Head observes the highest block whose receipts and stats are queryable.
@@ -72,7 +73,7 @@ func (s *MemoryReceiptStore) Head() tutils.AtomicRecv[abevm.EvmHeight] {
 }
 
 // EarliestVersion returns the current receipt retention floor.
-func (s *MemoryReceiptStore) EarliestVersion() int64 {
+func (s *MemoryReceiptStore) EarliestVersion() abevm.EvmHeight {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.earliestVersion
@@ -82,11 +83,10 @@ func (s *MemoryReceiptStore) EarliestVersion() int64 {
 func (s *MemoryReceiptStore) GetBlockTxHashes(height abevm.EvmHeight) (tutils.Option[[]common.Hash], error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if height < tutils.Clamp[abevm.EvmHeight](s.earliestVersion) || height > s.latestVersion.Load() {
+	if height < s.earliestVersion || height > s.latestVersion.Load() {
 		return tutils.None[[]common.Hash](), nil
 	}
-	blockNumber := uint64(height)
-	block, stored := s.blocks[uint64(blockNumber)]
+	block, stored := s.blocks[height]
 	if !stored {
 		return tutils.None[[]common.Hash](), nil
 	}
@@ -97,13 +97,10 @@ func (s *MemoryReceiptStore) GetBlockTxHashes(height abevm.EvmHeight) (tutils.Op
 func (s *MemoryReceiptStore) GetBlockReceipts(blockNumber abevm.EvmHeight) (tutils.Option[[]receipttypes.ReceiptRecord], error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	latest := s.LatestVersion()
-	belowFloor := s.earliestVersion > 0 && blockNumber < tutils.Clamp[abevm.EvmHeight](s.earliestVersion) //nolint:gosec // positive
-	aboveHead := latest < 0 || blockNumber > tutils.Clamp[abevm.EvmHeight](latest)                        //nolint:gosec // non-negative
-	if belowFloor || aboveHead {
+	if blockNumber < s.earliestVersion || blockNumber > s.latestVersion.Load() {
 		return tutils.None[[]receipttypes.ReceiptRecord](), nil
 	}
-	block, stored := s.blocks[uint64(blockNumber)]
+	block, stored := s.blocks[blockNumber]
 	if !stored {
 		return tutils.None[[]receipttypes.ReceiptRecord](), nil
 	}
@@ -137,8 +134,9 @@ func (s *MemoryReceiptStore) SetLatestVersion(version int64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if version > s.LatestVersion() {
-		s.latestVersion.Store(tutils.Clamp[abevm.EvmHeight](version))
+	height := abevm.EvmHeight(version) //nolint:gosec // Non-negative above.
+	if height > s.LatestVersion() {
+		s.latestVersion.Store(height)
 	}
 	return nil
 }
@@ -150,15 +148,16 @@ func (s *MemoryReceiptStore) SetEarliestVersion(version int64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if version > s.earliestVersion {
-		s.earliestVersion = version
+	height := abevm.EvmHeight(version) //nolint:gosec // Non-negative above.
+	if height > s.earliestVersion {
+		s.earliestVersion = height
 	}
 	return nil
 }
 
 // GetReceipt returns a caller-owned copy of the receipt for txHash.
-func (s *MemoryReceiptStore) GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
-	if err := receiptContextError(ctx); err != nil {
+func (s *MemoryReceiptStore) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	s.mu.RLock()
@@ -167,81 +166,86 @@ func (s *MemoryReceiptStore) GetReceipt(ctx sdk.Context, txHash common.Hash) (*e
 	if !ok {
 		return nil, receiptdb.ErrNotFound
 	}
-	if s.earliestVersion > 0 && entry.blockNumber < uint64(s.earliestVersion) { //nolint:gosec // earliestVersion is positive.
+	if s.earliestVersion > 0 && entry.blockNumber < s.earliestVersion {
 		return nil, receiptdb.ErrNotFound
 	}
 	return cloneStoredReceipt(entry.receipt), nil
 }
 
-// Flush returns immediately, since every write lands before SetReceipts() returns.
+// Flush returns immediately, since every write lands before SetBlock() returns.
 func (s *MemoryReceiptStore) Flush() error {
 	return nil
 }
 
-// SetReceipts stores caller-owned copies of receipt records. It refuses a write for a block the store already holds,
-// leaving the store unchanged.
-func (s *MemoryReceiptStore) SetReceipts(ctx sdk.Context, records []receipttypes.ReceiptRecord) error {
-	if err := receiptContextError(ctx); err != nil {
+// SetBlock stores a finalized EVM header and its receipts.
+func (s *MemoryReceiptStore) SetBlock(ctx context.Context, header abevm.EvmBlockHeader, txBytes uint64, records []receipttypes.ReceiptRecord) error {
+	if err := receiptdb.ValidateBlockReceipts(header, records); err != nil {
 		return err
 	}
-	if ctx.BlockHeight() < 0 {
-		return fmt.Errorf("receipt block height must not be negative: %d", ctx.BlockHeight())
-	}
+	return s.writeReceipts(ctx, header.Height, header.BaseFee.ToBig(), txBytes, records, tutils.Some(header))
+}
 
-	header, err := receiptdb.ReceiptBlockHeader(ctx, records)
-	if err != nil {
+// SetReceiptsForTesting writes synthetic receipt fixtures.
+func (s *MemoryReceiptStore) SetReceiptsForTesting(ctx context.Context, height int64, baseFee *big.Int, records []receipttypes.ReceiptRecord) error {
+	if height < 0 {
+		return fmt.Errorf("receipt block height must not be negative: %d", height)
+	}
+	return s.writeReceipts(ctx, abevm.EvmHeight(height), baseFee, 0, records, tutils.None[abevm.EvmBlockHeader]())
+}
+
+func (s *MemoryReceiptStore) writeReceipts(ctx context.Context, height abevm.EvmHeight, baseFee *big.Int, txBytes uint64, records []receipttypes.ReceiptRecord, header tutils.Option[abevm.EvmBlockHeader]) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	stored := make([]receipttypes.ReceiptRecord, 0, len(records))
-	latestVersion := ctx.BlockHeight()
+	latestVersion := height
 	for _, record := range records {
 		if record.Receipt == nil {
 			continue
 		}
-		blockVersion, ok := tutils.SafeCast[int64](record.Receipt.BlockNumber)
-		if !ok {
+		if record.Receipt.BlockNumber > math.MaxInt64 {
 			return fmt.Errorf("receipt block number %d exceeds int64", record.Receipt.BlockNumber)
 		}
-		latestVersion = max(latestVersion, blockVersion)
+		latestVersion = max(latestVersion, abevm.EvmHeight(record.Receipt.BlockNumber))
 		stored = append(stored, receipttypes.ReceiptRecord{
 			TxHash:  record.TxHash,
 			Receipt: cloneStoredReceipt(record.Receipt),
 			Reward:  record.Reward,
 		})
 	}
-	if err := receiptContextError(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	stats := receiptBlockStats(ctx, stored)
+	stats := receiptBlockStats(height, baseFee, txBytes, stored)
 	if err := s.storeRecords(ctx, stored, stats, latestVersion, header); err != nil {
 		return err
 	}
 
-	receiptmetrics.RecordReceiptsWritten(ctx.Context(), stored)
+	receiptmetrics.RecordReceiptsWritten(ctx, stored)
 	return nil
 }
 
 // receiptBlockStats returns the per-block statistics for a receipt write.
-func receiptBlockStats(ctx sdk.Context, stored []receipttypes.ReceiptRecord) map[uint64]receipttypes.BlockStats {
+func receiptBlockStats(height abevm.EvmHeight, baseFee *big.Int, txBytes uint64, stored []receipttypes.ReceiptRecord) map[abevm.EvmHeight]receipttypes.BlockStats {
 	// Aggregate the stored receipts by block.
-	byBlock := make(map[uint64][]receipttypes.ReceiptRecord)
+	byBlock := make(map[abevm.EvmHeight][]receipttypes.ReceiptRecord)
 	for _, record := range stored {
-		byBlock[record.Receipt.BlockNumber] = append(byBlock[record.Receipt.BlockNumber], record)
+		blockNumber := abevm.EvmHeight(record.Receipt.BlockNumber)
+		byBlock[blockNumber] = append(byBlock[blockNumber], record)
 	}
-	baseFee := receiptdb.BlockBaseFee(ctx)
 	if baseFee != nil {
 		baseFee = new(big.Int).Set(baseFee)
 	}
-	height := uint64(ctx.BlockHeight()) //nolint:gosec // guarded non-negative above
-	statsByBlock := make(map[uint64]receipttypes.BlockStats, len(byBlock))
+	statsByBlock := make(map[abevm.EvmHeight]receipttypes.BlockStats, len(byBlock))
 	for blockNumber, blockRecords := range byBlock {
 		stats := receiptmetrics.ComputeBlockStats(blockRecords, receiptmetrics.DefaultRewardPercentiles)
 		if blockNumber == height {
 			stats.BaseFee = baseFee
+			stats.TxBytes = txBytes
 		}
 		statsByBlock[blockNumber] = stats
 	}
-	if len(byBlock) == 0 && ctx.BlockHeight() > 0 {
+	if len(byBlock) == 0 && height > 0 {
 		// An empty block still executed; record it as a real, zero-stat block rather than leaving
 		// it unrecorded, which GetBlockStats would otherwise report as ErrBlockStatsNotSupported.
 		statsByBlock[height] = receipttypes.BlockStats{BaseFee: baseFee}
@@ -250,13 +254,13 @@ func receiptBlockStats(ctx sdk.Context, stored []receipttypes.ReceiptRecord) map
 }
 
 // GetBlockStats returns the aggregate stats recorded for blockNumber when its receipts were set.
-func (s *MemoryReceiptStore) GetBlockStats(_ sdk.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
+func (s *MemoryReceiptStore) GetBlockStats(_ context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.earliestVersion > 0 && blockNumber < tutils.Clamp[abevm.EvmHeight](s.earliestVersion) { //nolint:gosec // earliestVersion is positive.
+	if s.earliestVersion > 0 && blockNumber < s.earliestVersion {
 		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
-	stats, ok := s.blockStats[uint64(blockNumber)]
+	stats, ok := s.blockStats[blockNumber]
 	if !ok {
 		return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 	}
@@ -264,16 +268,16 @@ func (s *MemoryReceiptStore) GetBlockStats(_ sdk.Context, blockNumber abevm.EvmH
 }
 
 // storeRecords atomically installs receipts, block stats, and the store version.
-func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes.ReceiptRecord, stats map[uint64]receipttypes.BlockStats, latestVersion int64, header tutils.Option[abevm.EvmBlockHeader]) error {
+func (s *MemoryReceiptStore) storeRecords(ctx context.Context, stored []receipttypes.ReceiptRecord, stats map[abevm.EvmHeight]receipttypes.BlockStats, latestVersion abevm.EvmHeight, header tutils.Option[abevm.EvmBlockHeader]) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := receiptContextError(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	for blockNumber := range stats {
 		if s.blocks[blockNumber] != nil {
 			return fmt.Errorf("receipt block %d was already written; a block's receipts must arrive in one "+
-				"SetReceipts() call", blockNumber)
+				"SetBlock() call", blockNumber)
 		}
 	}
 	for blockNumber := range stats {
@@ -291,7 +295,7 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 				delete(s.blockStats, previous.blockNumber)
 			}
 		}
-		blockNumber := record.Receipt.BlockNumber
+		blockNumber := abevm.EvmHeight(record.Receipt.BlockNumber)
 		if s.blocks[blockNumber] == nil {
 			s.blocks[blockNumber] = make(map[common.Hash]*evmtypes.Receipt)
 		}
@@ -310,7 +314,7 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 		s.headerHeights[block.Hash()] = block.Height
 	}
 	if latestVersion > s.LatestVersion() {
-		s.latestVersion.Store(tutils.Clamp[abevm.EvmHeight](latestVersion))
+		s.latestVersion.Store(latestVersion)
 	}
 	return nil
 }
@@ -320,12 +324,12 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 // code as the disk-backed stores: BlockHash is zero and Index is the stored
 // block-wide index.
 func (s *MemoryReceiptStore) FilterLogs(
-	ctx sdk.Context,
-	fromBlock, toBlock uint64,
+	ctx context.Context,
+	fromBlock, toBlock abevm.EvmHeight,
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	if err := receiptContextError(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if fromBlock > toBlock {
@@ -338,7 +342,7 @@ func (s *MemoryReceiptStore) FilterLogs(
 		}
 		stored := cloneStoredReceipt(entry.receipt)
 		for _, lg := range logfilter.LogsForTx(stored) {
-			if !logfilter.MatchLogForQuery(ctx.Context(), lg, crit) {
+			if !logfilter.MatchLogForQuery(ctx, lg, crit) {
 				continue
 			}
 			if err := budget.Reserve(lg); err != nil {
@@ -352,11 +356,11 @@ func (s *MemoryReceiptStore) FilterLogs(
 
 // retainedReceiptsFrom returns a snapshot of the retained receipts at or above startBlock, in block then
 // transaction order.
-func (s *MemoryReceiptStore) retainedReceiptsFrom(startBlock uint64) []memoryReceiptEntry {
+func (s *MemoryReceiptStore) retainedReceiptsFrom(startBlock abevm.EvmHeight) []memoryReceiptEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.earliestVersion > 0 && startBlock < uint64(s.earliestVersion) { //nolint:gosec // earliestVersion is positive.
-		startBlock = uint64(s.earliestVersion) //nolint:gosec // earliestVersion is positive.
+	if s.earliestVersion > 0 && startBlock < s.earliestVersion {
+		startBlock = s.earliestVersion
 	}
 	var entries []memoryReceiptEntry
 	for blockNumber, blockReceipts := range s.blocks {
@@ -390,17 +394,18 @@ func (*MemoryReceiptStore) ExternalPruning() bool {
 func (s *MemoryReceiptStore) PruneHistory(blockNumber uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.LatestVersion() <= 0 || blockNumber > uint64(s.LatestVersion()) { //nolint:gosec // latestVersion is positive.
+	cutoff := abevm.EvmHeight(blockNumber)
+	if s.LatestVersion() == 0 || cutoff > s.LatestVersion() {
 		return nil
 	}
 	for height, blockReceipts := range s.blocks {
-		if height >= blockNumber {
+		if height >= cutoff {
 			continue
 		}
 		for txHash := range blockReceipts {
 			delete(s.byTxHash, txHash)
 		}
-		if header, ok := s.headers[abevm.EvmHeight(height)]; ok {
+		if header, ok := s.headers[height]; ok {
 			delete(s.headerHeights, header.Hash())
 			delete(s.headers, header.Height)
 		}
@@ -410,13 +415,11 @@ func (s *MemoryReceiptStore) PruneHistory(blockNumber uint64) error {
 	// A stats entry can outlive its s.blocks entry (an empty block, or a receipt moved away by
 	// storeRecords), so it needs its own pass rather than piggybacking on the loop above.
 	for height := range s.blockStats {
-		if height < blockNumber {
+		if height < cutoff {
 			delete(s.blockStats, height)
 		}
 	}
-	if n, ok := tutils.SafeCast[int64](blockNumber); ok {
-		s.earliestVersion = max(s.earliestVersion, n)
-	}
+	s.earliestVersion = max(s.earliestVersion, cutoff)
 	return nil
 }
 
@@ -436,11 +439,7 @@ func (s *MemoryReceiptStore) GetRollbackFloor(rollbackWindow uint64) uint64 {
 
 // GetLatestBlock returns the greatest block height recorded by the store.
 func (s *MemoryReceiptStore) GetLatestBlock() (uint64, error) {
-	latest := s.LatestVersion()
-	if latest <= 0 {
-		return 0, nil
-	}
-	return uint64(latest), nil //nolint:gosec // latest is positive.
+	return uint64(s.LatestVersion()), nil
 }
 
 func cloneStoredReceipt(stored *evmtypes.Receipt) *evmtypes.Receipt {
@@ -460,11 +459,4 @@ func cloneStoredReceipt(stored *evmtypes.Receipt) *evmtypes.Receipt {
 		cloned.Logs[i] = &clonedLog
 	}
 	return &cloned
-}
-
-func receiptContextError(ctx sdk.Context) error {
-	if ctx.Context() == nil {
-		return nil
-	}
-	return ctx.Context().Err()
 }

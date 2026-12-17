@@ -57,10 +57,10 @@ func (s store) start(block precompiles.BlockContext) {
 // sendBaseFees sends block's base fees, its gas used times its base fee, from
 // the fee collector to the epoch's DAO.
 func (s store) sendBaseFees(block precompiles.BlockContext) error {
-	if block.BaseFee == nil {
+	if block.BaseFee.IsZero() {
 		return nil
 	}
-	fees := new(big.Int).Mul(new(big.Int).SetUint64(block.GasUsed), block.BaseFee)
+	fees := new(big.Int).Mul(new(big.Int).SetUint64(block.GasUsed), block.BaseFee.ToBig())
 	if err := s.transfer(precompiles.FeeCollector, s.epochDAO(), fees); err != nil {
 		return fmt.Errorf("%w: block %d's base fees stay in the fee collector: %w", precompiles.ErrDegraded, block.Number, err)
 	}
@@ -90,7 +90,7 @@ func (s store) settle(block precompiles.BlockContext) ([]error, error) {
 	// epoch's tips.
 	tips := s.State.GetBalance(precompiles.FeeCollector)
 	var failures []error
-	minted, err := s.mint(block.UnixNano)
+	minted, err := s.mint(block.UnixNano.UnixNano())
 	if err != nil {
 		// A release schedule that does not add up holds up only the mint. The
 		// failed mint records nothing, so once the schedule is repaired the next

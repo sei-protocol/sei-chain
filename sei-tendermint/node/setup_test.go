@@ -437,7 +437,7 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 	}
 }
 
-func (setupEVMApp) EvmChainID() uint64 { return 1 }
+func (setupEVMApp) EvmChainID() abevm.ChainID { return 1 }
 
 func TestBuildGigaConfigLocalEVMRPC(t *testing.T) {
 	validator := makeValidator([]byte("local-rpc-validator"), []byte("local-rpc-node"), "localhost:26660")

@@ -18,15 +18,14 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
 var _ abevm.Application = (*MockApp)(nil)
@@ -81,7 +80,7 @@ type MockApp struct {
 
 func NewMockApp(app abevm.Application) *MockApp {
 	chainConfig := *params.AllDevChainProtocolChanges
-	chainConfig.ChainID = new(big.Int).SetUint64(app.EvmChainID())
+	chainConfig.ChainID = app.EvmChainID().ToBig()
 	state := &mockAppState{
 		nextNonce:      map[common.Address]uint64{},
 		nextTransition: mockAppTransitionInitialize,
@@ -111,7 +110,7 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 		state.lastBlockHeight = initialHeight - 1
 		state.lastBlockAppHash = nil
 		state.nextTransition = mockAppTransitionFinalize
-		state.finalized.Store(utils.Clamp[abevm.EvmHeight](state.lastBlockHeight))
+		state.finalized.Store(abevm.EvmHeight(req.InitialHeight) - 1)
 		return nil
 	}
 	panic("unreachable")
@@ -207,7 +206,7 @@ func (app *MockApp) EvmStorageAt(common.Address, common.Hash, abevm.EvmHeight) (
 }
 
 // EvmChainID returns the chain ID of the EVM-only app this app wraps.
-func (app *MockApp) EvmChainID() uint64 { return app.app.EvmChainID() }
+func (app *MockApp) EvmChainID() abevm.ChainID { return app.app.EvmChainID() }
 
 // EvmChainConfig returns the dev chain configuration with the Autobahn EVM-only
 // chain ID.
@@ -282,42 +281,38 @@ func (app *MockApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockRe
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
-	if _, err := app.finalized.Wait(ctx, func(h abevm.EvmHeight) bool { return h+1 >= abevm.EvmHeight(req.Height) }); err != nil {
+	height := abevm.EvmHeight(req.Height)
+	if _, err := app.finalized.Wait(ctx, func(h abevm.EvmHeight) bool { return h+1 >= height }); err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
 	// A cancel must not abort a block after some stores have taken its writes.
 	ctx = context.WithoutCancel(ctx)
 	var response abevm.FinalizeBlockResp
-	var height int64
 	for state := range app.state.Lock() {
 		response, err = state.finalizeBlock(req, txs)
 		if err != nil {
 			return abevm.FinalizeBlockResp{}, err
 		}
-		height = state.lastBlockHeight
 	}
 	if err := app.commitEmptyBlock(ctx, height); err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
 	for state := range app.state.Lock() {
 		state.nextTransition = mockAppTransitionFinalize
-		state.finalized.Store(utils.Clamp[abevm.EvmHeight](height))
+		state.finalized.Store(height)
 	}
 	return response, nil
 }
 
 // commitEmptyBlock feeds a committed mock block to every store as a block with no account changes
 // and no receipts. It writes the epoch registry row of that road.
-func (app *MockApp) commitEmptyBlock(ctx context.Context, height int64) error {
+func (app *MockApp) commitEmptyBlock(ctx context.Context, height abevm.EvmHeight) error {
 	if height < 1 {
 		return fmt.Errorf("mock app commit height = %d, want >= 1", height)
 	}
 	var misc []gigatypes.MiscChange
 	if app.epochRegistry != nil {
-		road, ok := utils.SafeCast[atypes.RoadHeight](height)
-		if !ok {
-			return fmt.Errorf("mock app commit height = %d does not fit a road height", height)
-		}
+		road := atypes.RoadHeight(height)
 		var err error
 		// A mock block runs no staking, so each closing road derives the configured validators.
 		misc, err = app.epochRegistry.Changes(road, func() (map[atypes.PublicKey]uint64, error) { return nil, nil }, nil)
@@ -329,17 +324,15 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, height int64) error {
 	if !ok {
 		return nil
 	}
-	if err := storage.StateDB().CommitStateChanges(abevm.EvmHeight(height), &gigatypes.StateChangeSet{Misc: misc}); err != nil {
+	if err := storage.StateDB().CommitStateChanges(height, &gigatypes.StateChangeSet{Misc: misc}); err != nil {
 		return fmt.Errorf("commit the state of block %d: %w", height, err)
 	}
 	if receiptDB := storage.ReceiptDB(); receiptDB != nil {
-		receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: height}, false).WithContext(ctx)
-		if err := receiptDB.SetReceipts(receiptCtx, nil); err != nil {
+		if err := receiptfixture.SetBlockForTesting(ctx, receiptDB, height, nil); err != nil {
 			return fmt.Errorf("store the receipts of block %d: %w", height, err)
 		}
 	}
-	//nolint:gosec // height is at least 1
-	if err := storage.ReceiptHasher().Submit(ctx, uint64(height), nil); err != nil {
+	if err := storage.ReceiptHasher().Submit(ctx, height, nil); err != nil {
 		return fmt.Errorf("submit the receipts of block %d to be hashed: %w", height, err)
 	}
 	return nil

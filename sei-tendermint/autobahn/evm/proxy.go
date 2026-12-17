@@ -127,7 +127,7 @@ func (app *Proxy) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, 
 	return app.app.EvmCreateAccessListAt(ctx, msg, block)
 }
 
-func (app *Proxy) EvmChainID() uint64 {
+func (app *Proxy) EvmChainID() ChainID {
 	defer proxymetrics.Observe("evm_chain_id", "sync")()
 	return app.app.EvmChainID()
 }

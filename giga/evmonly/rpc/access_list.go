@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"math/big"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -34,7 +33,7 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 		return nil, err
 	}
 	baseFee := api.backend.EvmBaseFee()
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	chainID := api.backend.EvmChainID().ToBig()
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}

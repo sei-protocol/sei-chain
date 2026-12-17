@@ -1,4 +1,4 @@
-package evmonly
+package evm
 
 import (
 	"testing"

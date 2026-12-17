@@ -12,7 +12,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
@@ -141,7 +140,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		defer closeOnFailure(&retErr, "archive reader", archiveReader.Close)
 		// The archive is never rolled back, so the stores align at or below its head and the node executes the
 		// blocks it lacks again. Like the app hash vault's, its head counts even when it is 0.
-		target = min(target, archiveStore.LatestBlock())
+		target = min(target, uint64(archiveStore.LatestBlock()))
 	}
 	timer.SetPhase("align_stores")
 	if err := alignStores(ctx, cfg, target); err != nil {
@@ -520,25 +519,16 @@ type archiveReceiptStore struct {
 
 // GetBlockStats returns blockNumber's stats from the local store, or its gas used and base fee from the archive
 // when the local store no longer holds the block. It returns receiptdb.ErrNotFound when neither does.
-func (s *archiveReceiptStore) GetBlockStats(ctx sdk.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
+func (s *archiveReceiptStore) GetBlockStats(ctx context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	stats, err := s.GigaReceiptStore.GetBlockStats(ctx, blockNumber)
 	if !errors.Is(err, receiptdb.ErrNotFound) {
 		return stats, err
 	}
-	reqCtx := requestContext(ctx)
-	header, err := s.archive.BlockHeader(reqCtx, blockNumber)
+	header, err := s.archive.BlockHeader(ctx, blockNumber)
 	if err != nil {
-		return receipttypes.BlockStats{}, archiveReadError(reqCtx, err, fmt.Sprintf("block %d", blockNumber))
+		return receipttypes.BlockStats{}, archiveReadError(ctx, err, fmt.Sprintf("block %d", blockNumber))
 	}
 	return receipttypes.BlockStats{TotalGasUsed: header.GasUsed, BaseFee: header.BaseFee}, nil
-}
-
-// requestContext returns the request context ctx carries, or the background context when it carries none.
-func requestContext(ctx sdk.Context) context.Context {
-	if reqCtx := ctx.Context(); reqCtx != nil {
-		return reqCtx
-	}
-	return context.Background()
 }
 
 // archiveReadError returns err, the failure of the archive read of what under ctx, as a receipt store reports it.

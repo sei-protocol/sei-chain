@@ -29,7 +29,7 @@ func (s *MemoryReceiptStore) GetBlockMetadataByHash(ctx context.Context, hash co
 }
 
 func (s *MemoryReceiptStore) blockMetadata(height abevm.EvmHeight) utils.Option[abevm.EvmBlockHeader] {
-	if height < utils.Clamp[abevm.EvmHeight](s.earliestVersion) || height > s.latestVersion.Load() {
+	if height < s.earliestVersion || height > s.latestVersion.Load() {
 		return utils.None[abevm.EvmBlockHeader]()
 	}
 	return utils.MapAt(s.headers, height)

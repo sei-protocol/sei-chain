@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -219,10 +221,10 @@ func (b *StandardAppHashBuilder) ReportBUDHash(ctx context.Context, blockHeight 
 
 func (b *StandardAppHashBuilder) ReportReceiptHash(
 	ctx context.Context,
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	receiptHash apphash.ReceiptHash,
 ) error {
-	request := reportRequest{input: receiptHashInput, blockHeight: blockHeight, value: receiptHash}
+	request := reportRequest{input: receiptHashInput, blockHeight: uint64(blockHeight), value: receiptHash}
 	if err := b.submit(ctx, request); err != nil {
 		return fmt.Errorf("failed to report the receipt hash of block %d: %w", blockHeight, err)
 	}

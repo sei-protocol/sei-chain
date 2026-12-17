@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -70,11 +69,11 @@ func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (
 	if stored == nil {
 		return api.historyReceipt(ctx, hash)
 	}
-	block, err := finalizedBlock(ctx, api.backend, stored, false)
+	block, err := finalizedHeader(ctx, api.backend, stored)
 	if err != nil || block == nil {
 		return nil, err
 	}
-	return encodeReceipt(hash, stored, block.Hash), nil
+	return encodeReceipt(hash, stored, block.Hash()), nil
 }
 
 // historyReceipt returns hash's receipt from history, or nil when the node has no history, history holds no
@@ -95,7 +94,7 @@ func (api *txAPI) historyReceipt(ctx context.Context, hash common.Hash) (map[str
 	default:
 		return nil, fmt.Errorf("read transaction receipt from history: %w", err)
 	}
-	if tx.Receipt.BlockNumber.Uint64() > utils.Clamp[uint64](committedHead(ctx, api.backend)) {
+	if tx.Receipt.BlockNumber.Uint64() > uint64(committedHead(ctx, api.backend)) {
 		// A restarted node executes again blocks history already holds.
 		return nil, nil
 	}
@@ -115,7 +114,7 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	if stored == nil {
 		return api.historyTransactionByHash(ctx, hash)
 	}
-	block, err := finalizedBlock(ctx, api.backend, stored, true)
+	block, err := finalizedBlock(ctx, api.backend, stored)
 	if err != nil || block == nil {
 		return nil, err
 	}
@@ -135,7 +134,7 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 			return nil, err
 		}
 	}
-	result := export.NewRPCTransaction(ethtx, block.Hash, stored.BlockNumber, block.Timestamp.Unix(),
+	result := export.NewRPCTransaction(ethtx, block.Hash(), stored.BlockNumber, block.Timestamp.Unix(),
 		uint64(stored.TransactionIndex), baseFee, chainConfig)
 	replaceFrom(result, stored)
 	return result, nil
@@ -148,7 +147,7 @@ func (api *txAPI) historyTransactionByHash(ctx context.Context, hash common.Hash
 	if err != nil || tx == nil {
 		return nil, err
 	}
-	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, uint64(tx.BlockNumber), tx.BlockUnixNano/uint64(time.Second), uint64(tx.Index),
+	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, uint64(tx.BlockNumber), tx.BlockUnixNano.Unix(), uint64(tx.Index),
 		tx.BaseFee, api.backend.EvmChainConfig())
 	if result.From == (common.Address{}) {
 		result.From = tx.Sender
@@ -206,7 +205,7 @@ func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash)
 	if stored == nil {
 		return api.historyRawTransactionByHash(ctx, hash)
 	}
-	block, err := finalizedBlock(ctx, api.backend, stored, true)
+	block, err := finalizedBlock(ctx, api.backend, stored)
 	if err != nil || block == nil {
 		return nil, err
 	}
@@ -220,7 +219,7 @@ func (api *txAPI) GetRawTransactionByHash(ctx context.Context, hash common.Hash)
 // GetVMError returns the EVM error hash's transaction failed with, or "" when it
 // succeeded. It returns an error when hash has no finalized receipt.
 func (api *txAPI) GetVMError(ctx context.Context, hash common.Hash) (string, error) {
-	stored, _, err := lookupFinalizedTx(ctx, api.backend, hash, false)
+	stored, _, err := lookupFinalized(ctx, api.backend, hash, loadBackendHeader)
 	if err != nil {
 		return "", err
 	}
@@ -233,22 +232,22 @@ func (api *txAPI) GetVMError(ctx context.Context, hash common.Hash) (string, err
 // GetTransactionErrorByHash returns the EVM error hash's transaction failed with,
 // or "" when it succeeded or has no finalized receipt.
 func (api *txAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Hash) (string, error) {
-	stored, _, err := lookupFinalizedTx(ctx, api.backend, hash, false)
+	stored, _, err := lookupFinalized(ctx, api.backend, hash, loadBackendHeader)
 	if err != nil || stored == nil {
 		return "", err
 	}
 	return stored.VmError, nil
 }
 
-// lookupFinalizedTx resolves hash's stored receipt and finalized block. It
+// lookupFinalized resolves hash's stored receipt and finalized block. It
 // returns a nil receipt with a nil error when hash is unknown or its block is
 // not yet finalized.
-func lookupFinalizedTx(ctx context.Context, backend Backend, hash common.Hash, transactions bool) (*evmtypes.Receipt, *abevm.EvmBlock, error) {
+func lookupFinalized[T any](ctx context.Context, backend Backend, hash common.Hash, load func(context.Context, Backend, utils.Option[abevm.EvmHeight]) (*T, error)) (*evmtypes.Receipt, *T, error) {
 	stored, err := lookupReceipt(ctx, backend, hash)
 	if err != nil || stored == nil {
 		return nil, nil, err
 	}
-	block, err := finalizedBlock(ctx, backend, stored, transactions)
+	block, err := loadFinalized(ctx, backend, stored, load)
 	if err != nil || block == nil {
 		return nil, nil, err
 	}
@@ -272,12 +271,20 @@ func lookupReceipt(ctx context.Context, backend Backend, hash common.Hash) (*evm
 
 // finalizedBlock returns the block of stored's transaction, or nil when that block is not yet finalized.
 // It returns a resource unavailable error when that block is pruned.
-func finalizedBlock(ctx context.Context, backend Backend, stored *evmtypes.Receipt, transactions bool) (*abevm.EvmBlock, error) {
+func finalizedBlock(ctx context.Context, backend Backend, stored *evmtypes.Receipt) (*abevm.EvmBlock, error) {
+	return loadFinalized(ctx, backend, stored, loadBackendBlock)
+}
+
+func finalizedHeader(ctx context.Context, backend Backend, stored *evmtypes.Receipt) (*abevm.EvmBlockHeader, error) {
+	return loadFinalized(ctx, backend, stored, loadBackendHeader)
+}
+
+func loadFinalized[T any](ctx context.Context, backend Backend, stored *evmtypes.Receipt, load func(context.Context, Backend, utils.Option[abevm.EvmHeight]) (*T, error)) (*T, error) {
 	if stored.BlockNumber > math.MaxInt64 {
 		return nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
 	}
 	height := abevm.EvmHeight(stored.BlockNumber)
-	block, err := loadBackendBlock(ctx, backend, utils.Some(height), transactions)
+	block, err := load(ctx, backend, utils.Some(height))
 	if errors.Is(err, errBlockAboveHead) {
 		return nil, nil
 	}

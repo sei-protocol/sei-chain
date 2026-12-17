@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 )
@@ -36,7 +38,7 @@ func newResultSinks(cfg config, metrics *loadMetrics) (*resultSinks, error) {
 	}
 }
 
-func (s *resultSinks) StoreBlockResult(ctx context.Context, height uint64, result *evmonly.BlockResult, release func()) error {
+func (s *resultSinks) StoreBlockResult(ctx context.Context, height abevm.EvmHeight, result *evmonly.BlockResult, release func()) error {
 	return s.sink.StoreBlockResult(ctx, height, result, release)
 }
 
@@ -59,7 +61,7 @@ func (s *resultSinks) Cleanup() error {
 
 type discardResultSink struct{}
 
-func (discardResultSink) StoreBlockResult(_ context.Context, _ uint64, _ *evmonly.BlockResult, release func()) error {
+func (discardResultSink) StoreBlockResult(_ context.Context, _ abevm.EvmHeight, _ *evmonly.BlockResult, release func()) error {
 	defer release()
 	return nil
 }
@@ -181,9 +183,9 @@ func newAsyncFileResultSinks(files *fileResultSinks, queueSize int, metrics *loa
 	return s
 }
 
-func (s *asyncFileResultSinks) StoreBlockResult(ctx context.Context, height uint64, result *evmonly.BlockResult, release func()) error {
+func (s *asyncFileResultSinks) StoreBlockResult(ctx context.Context, height abevm.EvmHeight, result *evmonly.BlockResult, release func()) error {
 	return s.enqueue(ctx, resultSinkRecord{
-		height:  height,
+		height:  uint64(height),
 		result:  result,
 		release: release,
 	})

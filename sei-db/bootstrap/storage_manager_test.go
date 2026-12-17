@@ -10,7 +10,6 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
@@ -519,7 +518,7 @@ type localStats struct {
 	notFound error
 }
 
-func (s *localStats) GetBlockStats(_ sdk.Context, n abevm.EvmHeight) (receipttypes.BlockStats, error) {
+func (s *localStats) GetBlockStats(_ context.Context, n abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	if stats, ok := s.stats[uint64(n)]; ok {
 		return stats, nil
 	}
@@ -546,8 +545,6 @@ func (a *archivedHeaders) BlockHeader(_ context.Context, n abevm.EvmHeight) (*ar
 	return nil, archive.ErrNotFound
 }
 
-func requestCtx(ctx context.Context) sdk.Context { return sdk.Context{}.WithContext(ctx) }
-
 func TestArchiveReceiptStoreReadsTheArchiveForBlockStatsTheLocalStoreDoesNotHold(t *testing.T) {
 	local := &localStats{
 		stats:    map[uint64]receipttypes.BlockStats{9: {TotalGasUsed: 1}},
@@ -557,7 +554,7 @@ func TestArchiveReceiptStoreReadsTheArchiveForBlockStatsTheLocalStoreDoesNotHold
 		headers: map[uint64]*archive.Block{5: {Number: 5, GasUsed: 81_000, BaseFee: big.NewInt(7)}},
 	}
 	store := (&GigaStorageManager{receiptDB: local, archiveReader: history}).ReceiptReader()
-	ctx := requestCtx(t.Context())
+	ctx := t.Context()
 
 	stats, err := store.GetBlockStats(ctx, 9)
 	require.NoError(t, err)
@@ -576,7 +573,7 @@ func TestArchiveReceiptStoreReadsTheArchiveOnlyForBlockStatsTheLocalStoreDoesNot
 	history := &archivedHeaders{}
 	for _, err := range []error{failure, receiptdb.ErrBlockStatsNotSupported} {
 		store := (&GigaStorageManager{receiptDB: &localStats{notFound: err}, archiveReader: history}).ReceiptReader()
-		_, gotErr := store.GetBlockStats(requestCtx(t.Context()), 1)
+		_, gotErr := store.GetBlockStats(t.Context(), 1)
 		require.ErrorIs(t, gotErr, err)
 	}
 	require.Zero(t, history.reads)
@@ -586,15 +583,15 @@ func TestArchiveReceiptStoreReportsAnArchiveFailure(t *testing.T) {
 	history := &archivedHeaders{err: errors.New("archive unreachable")}
 	store := (&GigaStorageManager{receiptDB: &localStats{notFound: receiptdb.ErrNotFound}, archiveReader: history}).ReceiptReader()
 
-	_, err := store.GetBlockStats(requestCtx(t.Context()), 1)
+	_, err := store.GetBlockStats(t.Context(), 1)
 	require.ErrorIs(t, err, history.err)
 	require.NotErrorIs(t, err, receiptdb.ErrNotFound)
 
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = store.GetBlockStats(requestCtx(ended), 1)
+	_, err = store.GetBlockStats(ended, 1)
 	require.ErrorIs(t, err, context.Canceled, "a read the request ended reports the request's end")
-	_, err = store.GetBlockStats(sdk.Context{}, 1)
+	_, err = store.GetBlockStats(context.Background(), 1)
 	require.ErrorIs(t, err, history.err, "a context without a request")
 }
 

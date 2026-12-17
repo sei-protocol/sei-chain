@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -59,7 +61,7 @@ func customBeginBlockers(registry precompiles.Registry) []beginBlocker {
 func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay bool) (StateChangeSet, error) {
 	stateDB := e.acquireStateDB(source)
 	defer e.releaseStateDB(stateDB)
-	if e.genesis.appliesTo(uint64(block.Number)) {
+	if e.genesis.appliesTo(block.Number) {
 		e.genesis.apply(stateDB)
 	}
 	if err := e.storeParentHash(block, stateDB); err != nil {
@@ -97,12 +99,16 @@ func (e *Executor) runBeginBlockers(block BlockContext, stateDB *nativeStateDB, 
 		return nil
 	}
 	chainConfig := e.chainConfig(block)
-	blockCtx := endBlockContext(block, chainConfig.ChainID, 0)
+	chainID, err := abevm.ChainIDFromBig(chainConfig.ChainID)
+	if err != nil {
+		return err
+	}
+	blockCtx := endBlockContext(block, chainID, 0)
 	blockCtx.Replay = replay
 	for _, blocker := range e.beginBlockers {
 		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.BeginBlock(blockCtx, state)
-		logBeginBlockFailures(uint64(block.Number), blocker.address, failures)
+		logBeginBlockFailures(block.Number, blocker.address, failures)
 		if err != nil {
 			return fmt.Errorf("begin block %d for custom precompile %s: %w", block.Number, blocker.address, err)
 		}
@@ -120,7 +126,7 @@ func (e *Executor) runBeginBlockers(block BlockContext, stateDB *nativeStateDB, 
 // logBeginBlockFailures logs each of a begin blocker's failures, its message
 // cut to maxFailureLength bytes: a failure over stored data that does not add
 // up as an error, any other at info.
-func logBeginBlockFailures(height uint64, address common.Address, failures []error) {
+func logBeginBlockFailures(height abevm.EvmHeight, address common.Address, failures []error) {
 	for _, failure := range failures {
 		msg := truncateUTF8(failure.Error(), maxFailureLength)
 		if errors.Is(failure, precompiles.ErrDegraded) {

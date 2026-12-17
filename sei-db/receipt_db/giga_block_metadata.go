@@ -10,57 +10,38 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/rlp"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-type blockHeaderKey struct{}
+const blockHeaderVersion byte = 2
 
-const blockHeaderVersion byte = 1
-
-// WithBlockHeader attaches a finalized EVM header to the receipt write.
-func WithBlockHeader(ctx sdk.Context, header abevm.EvmBlockHeader) sdk.Context {
-	ctx = WithBlockBaseFee(ctx, header.BaseFee.ToBig())
-	return ctx.WithContext(context.WithValue(ctx.Context(), blockHeaderKey{}, header))
-}
-
-// ReceiptBlockHeader returns the validated header attached to a receipt write, if present.
-func ReceiptBlockHeader(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) (utils.Option[abevm.EvmBlockHeader], error) {
-	if ctx.Context() == nil {
-		return utils.None[abevm.EvmBlockHeader](), nil
-	}
-	header, ok := ctx.Context().Value(blockHeaderKey{}).(abevm.EvmBlockHeader)
-	if !ok {
-		return utils.None[abevm.EvmBlockHeader](), nil
-	}
+// ValidateBlockReceipts checks the finalized header against its receipts.
+func ValidateBlockReceipts(header abevm.EvmBlockHeader, receipts []receipttypes.ReceiptRecord) error {
 	if err := validateBlockHeader(header); err != nil {
-		return utils.None[abevm.EvmBlockHeader](), err
-	}
-	if int64(header.Height) != ctx.BlockHeight() { //nolint:gosec // Validated above.
-		return utils.None[abevm.EvmBlockHeader](), fmt.Errorf("EVM header height %d does not match receipt write at %d", header.Height, ctx.BlockHeight())
+		return err
 	}
 	var gasUsed uint64
 	var bloom ethtypes.Bloom
 	for i, record := range receipts {
 		receipt := record.Receipt
 		if receipt == nil || receipt.BlockNumber != uint64(header.Height) || uint64(receipt.TransactionIndex) != uint64(i) { //nolint:gosec // i is a slice index.
-			return utils.None[abevm.EvmBlockHeader](), fmt.Errorf("invalid receipt %d for EVM block %d", i, header.Height)
+			return fmt.Errorf("invalid receipt %d for EVM block %d", i, header.Height)
 		}
 		if receipt.GasUsed > header.GasUsed-gasUsed {
-			return utils.None[abevm.EvmBlockHeader](), fmt.Errorf("receipt gas exceeds EVM block %d gas used", header.Height)
+			return fmt.Errorf("receipt gas exceeds EVM block %d gas used", header.Height)
 		}
 		if len(receipt.LogsBloom) != 0 && len(receipt.LogsBloom) != len(bloom) {
-			return utils.None[abevm.EvmBlockHeader](), fmt.Errorf("invalid bloom for receipt %d in EVM block %d", i, header.Height)
+			return fmt.Errorf("invalid bloom for receipt %d in EVM block %d", i, header.Height)
 		}
 		gasUsed += receipt.GasUsed
 		bitutil.ORBytes(bloom[:], bloom[:], receipt.LogsBloom)
 	}
 	if gasUsed != header.GasUsed || bloom != header.LogsBloom {
-		return utils.None[abevm.EvmBlockHeader](), fmt.Errorf("receipts disagree with EVM block %d gas used or logs bloom", header.Height)
+		return fmt.Errorf("receipts disagree with EVM block %d gas used or logs bloom", header.Height)
 	}
-	return utils.Some(header), nil
+	return nil
 }
 
 // EncodeBlockHeader encodes a finalized EVM header for receipt storage.
@@ -87,6 +68,9 @@ func DecodeBlockHeader(raw []byte) (abevm.EvmBlockHeader, error) {
 func validateBlockHeader(header abevm.EvmBlockHeader) error {
 	if header.Height == 0 || header.Height > math.MaxInt64 {
 		return fmt.Errorf("invalid EVM block height %d", header.Height)
+	}
+	if header.TxRoot == (common.Hash{}) {
+		return fmt.Errorf("missing transaction root for EVM block %d", header.Height)
 	}
 	if header.GasLimit == 0 || header.GasUsed > header.GasLimit {
 		return fmt.Errorf("invalid gas used %d or limit %d for EVM block %d", header.GasUsed, header.GasLimit, header.Height)

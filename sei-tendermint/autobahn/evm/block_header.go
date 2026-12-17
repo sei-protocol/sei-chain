@@ -44,6 +44,11 @@ func (t EvmTimestamp) PrevRandao() common.Hash {
 	return crypto.Keccak256Hash(binary.BigEndian.AppendUint64(nil, uint64(t)))
 }
 
+// PrevRandao returns the PREVRANDAO for a block time within the unsigned Unix nanosecond range.
+func PrevRandao(blockTime time.Time) common.Hash {
+	return utils.OrPanic1(EvmTimestampFromTime(blockTime)).PrevRandao()
+}
+
 // EvmBlockHeader contains an EVM block's header and execution context.
 type EvmBlockHeader struct {
 	// Field order and types define the RLP encoding used for the block hash.
@@ -54,6 +59,7 @@ type EvmBlockHeader struct {
 	GasLimit   uint64
 	GasUsed    uint64
 	LogsBloom  ethtypes.Bloom
+	TxRoot     common.Hash
 }
 
 // PrevRandao returns the PREVRANDAO derived from the header timestamp.

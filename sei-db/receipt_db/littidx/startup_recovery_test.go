@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -90,12 +92,12 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.
 	for block := from; block <= through; block++ {
 		height := int64(block) //nolint:gosec // small test heights
 		require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), nonceChange(block)))
-		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), block, nil))
-		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx.WithBlockHeight(height),
+		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(block), nil))
+		require.NoError(t, receiptfixture.SetReceipts(manager.ReceiptDB(), ctx.WithBlockHeight(height),
 			[]receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
 	}
 	require.Eventually(t, func() bool {
-		return manager.ReceiptDB().LatestVersion() == int64(through) //nolint:gosec // small test heights
+		return manager.ReceiptDB().LatestVersion() == abevm.EvmHeight(through) //nolint:gosec // small test heights
 	}, 5*time.Second, time.Millisecond)
 	require.NoError(t, reportMissingBlockHashes(manager))
 }
@@ -107,14 +109,14 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 	var want []uint64
 	for block := uint64(1); block <= through; block++ {
 		want = append(want, block)
-		got, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		got, err := store.GetReceipt(ctx.Context(), litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d", block)
 		require.Equal(t, block, got.BlockNumber)
-		_, err = store.GetBlockStats(ctx, abevm.EvmHeight(block))
+		_, err = store.GetBlockStats(ctx.Context(), abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
 
-	logs, err := store.FilterLogs(ctx, 1, through,
+	logs, err := store.FilterLogs(ctx.Context(), 1, abevm.EvmHeight(through),
 		filters.FilterCriteria{Addresses: []common.Address{startupAddr}}, nil)
 	require.NoError(t, err)
 	logBlocks := make([]uint64, 0, len(logs))
@@ -166,7 +168,7 @@ func TestStartupRecoveryRollsBackToTheLowerReceiptHead(t *testing.T) {
 			blockHead, err := manager.BlockStore().GetLatestBlock()
 			require.NoError(t, err)
 			require.Equal(t, uint64(6), blockHead, "recovery never cuts the block store")
-			require.Equal(t, int64(4), manager.ReceiptDB().LatestVersion())
+			require.Equal(t, abevm.EvmHeight(4), manager.ReceiptDB().LatestVersion())
 			require.Equal(t, int64(4), manager.StateDB().LiveStateDB().Version(),
 				"state must follow the receipt store back")
 

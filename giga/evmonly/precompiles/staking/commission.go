@@ -67,7 +67,7 @@ func stageCommissionChange(ctx *precompiles.Context, s store, op common.Address,
 	if _, ok := s.pendingCommission(op); ok {
 		return pendingCommission{}, fmt.Errorf("%w: %s", errCommissionChangePending, op)
 	}
-	if err := c.checkNewRate(rate, ctx.Block.UnixNano); err != nil {
+	if err := c.checkNewRate(rate, ctx.Block.UnixNano.UnixNano()); err != nil {
 		return pendingCommission{}, err
 	}
 	if err := chargeStaging(ctx, s, 1); err != nil {
@@ -115,7 +115,7 @@ func (p Precompile) applyCommissionChange(block precompiles.BlockContext, s stor
 		return err
 	}
 	c := s.commission(op)
-	c.rate, c.updateTime = pending.rate, block.UnixNano
+	c.rate, c.updateTime = pending.rate, block.UnixNano.UnixNano()
 	s.setCommission(op, c)
 	return nil
 }

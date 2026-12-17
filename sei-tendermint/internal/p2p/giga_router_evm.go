@@ -14,32 +14,14 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// BlockByNumber returns a legacy EVM block at the height of its RoadBlock.
-// Future heights return None, and pruned or invalid heights return ErrPruned.
-func (r *GigaRouterCommon) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight], transactions bool) (utils.Option[*abevm.EvmBlock], error) {
-	latest := r.cfg.App.EvmBlockNumber().Load()
-	resolved := height.Or(latest)
-	if !height.IsPresent() && resolved == 0 || resolved > latest {
-		return utils.None[*abevm.EvmBlock](), nil
-	}
-	if resolved == 0 {
-		return utils.None[*abevm.EvmBlock](), abevm.ErrPruned
-	}
-	block, err := r.data.RoadBlock(ctx, atypes.RoadHeight(resolved))
-	if err != nil {
-		return utils.None[*abevm.EvmBlock](), fmt.Errorf("read RoadBlock %d: %w", resolved, err)
-	}
-	return r.legacyEvmBlock(block, transactions)
-}
-
 // HighestFinalizedBlock returns the highest block this node holds a CommitQC for, or 0 when it holds
 // none. The node holds CommitQCs only a bounded number of blocks past the ones it has executed.
-func (r *GigaRouterCommon) HighestFinalizedBlock() int64 {
+func (r *GigaRouterCommon) HighestFinalizedBlock() abevm.EvmHeight {
 	next := r.data.NextQC()
 	if next == 0 {
 		return 0
 	}
-	return utils.Clamp[int64](next - 1)
+	return abevm.EvmHeight(next - 1)
 }
 
 // WaitForEvmHeight waits for the receipt index to reach height.
@@ -51,19 +33,6 @@ func (r *GigaRouterCommon) WaitForEvmHeight(ctx context.Context, height abevm.Ev
 		return head >= height
 	})
 	return err
-}
-
-// BlockByHash returns the legacy EVM block with hash, or None when unknown.
-func (r *GigaRouterCommon) BlockByHash(ctx context.Context, hash common.Hash, transactions bool) (utils.Option[*abevm.EvmBlock], error) {
-	block, err := r.data.RoadBlockByHash(atypes.RoadBlockHeaderHash(hash))
-	if err != nil {
-		return utils.None[*abevm.EvmBlock](), fmt.Errorf("data.RoadBlockByHash: %w", err)
-	}
-	b, ok := block.Get()
-	if !ok {
-		return utils.None[*abevm.EvmBlock](), nil
-	}
-	return r.legacyEvmBlock(b, transactions)
 }
 
 // EvmTransactions returns indexed transactions from the RoadBlock in hash order.
@@ -94,39 +63,6 @@ func orderedEvmTransactions(block *atypes.RoadBlock, hashes []common.Hash) ([]ab
 		txs[i] = raw
 	}
 	return txs, nil
-}
-
-func (r *GigaRouterCommon) legacyEvmBlock(block *atypes.RoadBlock, transactions bool) (utils.Option[*abevm.EvmBlock], error) {
-	header := block.Header()
-	height := abevm.EvmHeight(header.Height())
-	found, err := r.cfg.App.EvmBlockTxHashes(height)
-	if err != nil {
-		return utils.None[*abevm.EvmBlock](), err
-	}
-	hashes, ok := found.Get()
-	if !ok {
-		return utils.None[*abevm.EvmBlock](), nil
-	}
-	timestamp, err := abevm.EvmTimestampFromTime(header.Timestamp())
-	if err != nil {
-		return utils.None[*abevm.EvmBlock](), err
-	}
-	result := &abevm.EvmBlock{
-		EvmBlockHeader: abevm.EvmBlockHeader{
-			Height:     abevm.EvmHeight(header.Height()),
-			Timestamp:  timestamp,
-			ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
-		},
-		Hash:     common.Hash(header.Hash()),
-		TxHashes: hashes,
-	}
-	if transactions {
-		result.Txs, err = orderedEvmTransactions(block, hashes)
-		if err != nil {
-			return utils.None[*abevm.EvmBlock](), err
-		}
-	}
-	return utils.Some(result), nil
 }
 
 // laneClient is the EVM RPC client of a lane, with the validator that owns the lane.

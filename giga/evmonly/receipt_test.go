@@ -7,6 +7,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -100,7 +102,7 @@ func TestReceiptRecordsRewardThePriorityFee(t *testing.T) {
 			}
 
 			block := finalizeReceiptTestBlock(t, 1, result)
-			block.context.BaseFee = tc.baseFee
+			block.context.BaseFee = *uint256.MustFromBig(tc.baseFee)
 			records, err := receiptRecords(block)
 
 			require.NoError(t, err)
@@ -184,12 +186,12 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
 
 	type report struct {
-		blockHeight uint64
+		blockHeight abevm.EvmHeight
 		receiptHash apphash.ReceiptHash
 	}
 	reported := make(chan report, 1)
 	hasher, err := receipthash.NewReceiptHasher(t.Context(), receipthash.DefaultReceiptHasherConfig(),
-		func(_ context.Context, blockHeight uint64, receiptHash apphash.ReceiptHash) error {
+		func(_ context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error {
 			reported <- report{blockHeight: blockHeight, receiptHash: receiptHash}
 			return nil
 		})

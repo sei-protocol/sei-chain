@@ -90,7 +90,7 @@ func (app *testEVMApp) EvmCreateAccessListAt(_ context.Context, msg *core.Messag
 
 func (app *testEVMApp) EvmCommittedNonce(common.Address) uint64 { return 6 }
 
-func (app *testEVMApp) EvmChainID() uint64                  { return 713700 }
+func (app *testEVMApp) EvmChainID() ChainID                 { return 713700 }
 func (app *testEVMApp) EvmChainConfig() *params.ChainConfig { return testChainConfig }
 func (app *testEVMApp) EvmBaseFee() *big.Int                { return testBaseFee }
 func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBaseFee }
@@ -103,7 +103,7 @@ func (app *testEVMApp) EvmBlockContext(block EvmBlockHeader, _ vm.StateDB) (vm.B
 }
 
 func (app *testEVMApp) EvmStateAt(_ context.Context, height utils.Option[EvmHeight]) (*StateHandle, error) {
-	app.gotHeight = utils.Clamp[int64](height.OrPanic("expected a height"))
+	app.gotHeight = int64(height.OrPanic("expected a height"))
 	return NewStateHandle(&testStateDB{}, func() { app.released++ }), nil
 }
 
@@ -239,7 +239,7 @@ func TestEVMProxyDelegatesToTheApplication(t *testing.T) {
 
 	t.Run("execution parameters", func(t *testing.T) {
 		// Verify: chain ID, chain config, base fees, gas limit and min gas price come from the app.
-		require.Equal(t, uint64(713700), evm.EvmChainID())
+		require.Equal(t, ChainID(713700), evm.EvmChainID())
 		require.Same(t, testChainConfig, evm.EvmChainConfig())
 		require.Same(t, testBaseFee, evm.EvmBaseFee())
 		require.Same(t, testNextBaseFee, evm.EvmNextBaseFee())

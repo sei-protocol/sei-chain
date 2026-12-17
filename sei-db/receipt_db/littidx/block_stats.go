@@ -35,13 +35,17 @@ func blockStatsKey(blockNumber uint64) []byte {
 //
 //	TotalGasUsed (8 BE) + TxCount (4 BE) + RewardGasUsed (8 BE) + count (2 BE) +
 //	  count * (percentile*100 rounded, 4 BE signed + reward, 8 BE) +
-//	  BaseFee (32 BE), present only when stats has one
+//	  BaseFee (32 BE), present only when stats has one +
+//	  TxBytes (8 BE), omitted when zero
 //
 // A BaseFee must pass checkBlockBaseFee.
 func encodeBlockStats(stats receipttypes.BlockStats) []byte {
 	size := 8 + 4 + 8 + 2 + len(stats.RewardPercentiles)*(percentileFixedPointLen+rewardLen)
 	if stats.BaseFee != nil {
 		size += baseFeeLen
+	}
+	if stats.TxBytes != 0 {
+		size += 8
 	}
 	buf := make([]byte, size)
 	off := 0
@@ -65,6 +69,10 @@ func encodeBlockStats(stats receipttypes.BlockStats) []byte {
 	}
 	if stats.BaseFee != nil {
 		stats.BaseFee.FillBytes(buf[off : off+baseFeeLen])
+		off += baseFeeLen
+	}
+	if stats.TxBytes != 0 {
+		binary.BigEndian.PutUint64(buf[off:], stats.TxBytes)
 	}
 	return buf
 }
@@ -95,13 +103,20 @@ func decodeBlockStats(bz []byte) (receipttypes.BlockStats, error) {
 	off += 2
 	entryLen := percentileFixedPointLen + rewardLen
 	withoutBaseFee := headerLen + int(count)*entryLen
-	switch len(bz) {
-	case withoutBaseFee:
-	case withoutBaseFee + baseFeeLen:
-		stats.BaseFee = new(big.Int).SetBytes(bz[withoutBaseFee:])
+	if len(bz) < withoutBaseFee {
+		return receipttypes.BlockStats{}, fmt.Errorf("truncated block stats with %d percentiles", count)
+	}
+	trailing := bz[withoutBaseFee:]
+	if len(trailing) == baseFeeLen || len(trailing) == baseFeeLen+8 {
+		stats.BaseFee = new(big.Int).SetBytes(trailing[:baseFeeLen])
+		trailing = trailing[baseFeeLen:]
+	}
+	switch len(trailing) {
+	case 0:
+	case 8:
+		stats.TxBytes = binary.BigEndian.Uint64(trailing)
 	default:
-		return receipttypes.BlockStats{}, fmt.Errorf("block stats value has %d bytes, want %d or %d for %d percentiles",
-			len(bz), withoutBaseFee, withoutBaseFee+baseFeeLen, count)
+		return receipttypes.BlockStats{}, fmt.Errorf("invalid block stats suffix length %d for %d percentiles", len(trailing), count)
 	}
 	if count > 0 {
 		stats.RewardPercentiles = make([]receipttypes.RewardPercentile, count)

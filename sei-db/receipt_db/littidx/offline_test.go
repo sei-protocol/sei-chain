@@ -121,10 +121,10 @@ func TestOfflinePruneAfter(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	require.Equal(t, int64(keepThrough), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(keepThrough), store.LatestVersion())
 
 	for block := uint64(1); block <= count; block++ {
-		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		r, err := store.GetReceipt(ctx.Context(), litTxHash(block, 0))
 		if block <= keepThrough {
 			require.NoErrorf(t, err, "block %d should survive", block)
 			require.Equal(t, block, r.BlockNumber)
@@ -134,7 +134,7 @@ func TestOfflinePruneAfter(t *testing.T) {
 		}
 	}
 
-	logs, err := store.FilterLogs(ctx, 1, count, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 1, count, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, keepThrough, "tag index should only report surviving blocks")
 }
@@ -161,7 +161,7 @@ func TestOfflinePruneAfterRemovesBlockStats(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	for block := uint64(1); block <= count; block++ {
-		stats, err := store.GetBlockStats(ctx, abevm.EvmHeight(block))
+		stats, err := store.GetBlockStats(ctx.Context(), abevm.EvmHeight(block))
 		if block <= keepThrough {
 			require.NoErrorf(t, err, "block %d's stats should survive", block)
 			require.Equal(t, uint32(1), stats.TxCount)
@@ -191,9 +191,9 @@ func TestOfflinePruneAfterNoOp(t *testing.T) {
 
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.Equal(t, int64(count), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(count), store.LatestVersion())
 	for block := uint64(1); block <= count; block++ {
-		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		r, err := store.GetReceipt(ctx.Context(), litTxHash(block, 0))
 		require.NoError(t, err)
 		require.Equal(t, block, r.BlockNumber)
 	}
@@ -229,10 +229,10 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.Equal(t, int64(3), store.LatestVersion())
-	require.Equal(t, int64(4), store.EarliestVersion(), "the floor must drop to the block after the target")
+	require.Equal(t, abevm.EvmHeight(3), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(4), store.EarliestVersion(), "the floor must drop to the block after the target")
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
-	r, err := store.GetReceipt(ctx, litTxHash(4, 0))
+	r, err := store.GetReceipt(ctx.Context(), litTxHash(4, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(4), r.BlockNumber)
 }
@@ -276,7 +276,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 	require.Zero(t, store.LatestVersion())
 	require.Zero(t, store.EarliestVersion(), "the floor must drop to 0")
 	writeLitBlock(t, store, ctx, 1, litReceipt(1, 0, addr, topic))
-	r, err := store.GetReceipt(ctx, litTxHash(1, 0))
+	r, err := store.GetReceipt(ctx.Context(), litTxHash(1, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), r.BlockNumber)
 }
@@ -318,14 +318,14 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	require.Equal(t, int64(highest), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(highest), store.LatestVersion())
 	for block := uint64(lowest); block <= highest; block++ {
-		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		r, err := store.GetReceipt(ctx.Context(), litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d should still be readable", block)
 		require.Equal(t, block, r.BlockNumber)
 	}
 
-	logs, err := store.FilterLogs(ctx, 1, highest, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 1, abevm.EvmHeight(highest), filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, highest-lowest+1, "tag index should be untouched")
 }
@@ -353,10 +353,10 @@ func TestOfflinePruneAfterBelowFirstWrittenBlock(t *testing.T) {
 
 	store, ctx = setupLittIdx(t, dir)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.Equal(t, int64(lowest-1), store.LatestVersion())
-	require.Equal(t, int64(lowest), store.EarliestVersion(), "the floor drops to the block after the target")
+	require.Equal(t, abevm.EvmHeight(lowest-1), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(lowest), store.EarliestVersion(), "the floor drops to the block after the target")
 	writeLitBlock(t, store, ctx, lowest, litReceipt(lowest, 0, addr, topic))
-	r, err := store.GetReceipt(ctx, litTxHash(lowest, 0))
+	r, err := store.GetReceipt(ctx.Context(), litTxHash(lowest, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(lowest), r.BlockNumber)
 }

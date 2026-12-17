@@ -1,6 +1,9 @@
 package littidx
 
-import controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+import (
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+)
 
 // littReceiptStore joins the shared prune cycle as a contiguous store: it holds every block from its
 // retention floor up to its head, so any height in between can serve a rollback.
@@ -24,7 +27,7 @@ func (s *littReceiptStore) ExternalPruning() bool {
 // Receipt bodies are released to litt's GC rather than deleted here, and are reclaimed once they are
 // also past the TTL (see gcFilter). Reads below the floor return not-found in the meantime.
 func (s *littReceiptStore) PruneHistory(blockNumber uint64) error {
-	return s.pruneBlocksBelow(blockNumber)
+	return s.pruneBlocksBelow(abevm.EvmHeight(blockNumber))
 }
 
 // PruneSnapshots does nothing: this store keeps no snapshots.
@@ -45,9 +48,5 @@ func (s *littReceiptStore) GetRollbackFloor(rollbackWindow uint64) uint64 {
 
 // GetLatestBlock returns the newest block whose receipts have been written, or 0 when none have.
 func (s *littReceiptStore) GetLatestBlock() (uint64, error) {
-	latest := s.latestVersion.Load()
-	if latest <= 0 {
-		return 0, nil
-	}
-	return uint64(latest), nil //nolint:gosec // guarded non-negative above
+	return uint64(s.LatestVersion()), nil
 }

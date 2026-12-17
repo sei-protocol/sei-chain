@@ -173,7 +173,7 @@ func requirePastBlock(t *testing.T, number int64, ref abevm.EvmBlockHeader) {
 	executedAt := traceBlockTime.Add(time.Duration(number) * time.Second)
 	require.Equal(t, uint64(executedAt.UnixNano()), ref.Timestamp.UnixNano(), "the block's own nanoseconds") //nolint:gosec // G115: test times are positive.
 	require.Equal(t, traceBlockHash(number-1), ref.ParentHash)
-	require.Equal(t, evmonly.PrevRandao(executedAt), ref.PrevRandao())
+	require.Equal(t, abevm.PrevRandao(executedAt), ref.PrevRandao())
 }
 
 // A past block's call runs against the state after that block, in the context it executed at.
@@ -241,7 +241,7 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 	stored := backend.block
 	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height < 3 {
-			return nil, &abevm.PrunedError{Height: int64(*req.Height), Base: utils.Some(int64(3))}
+			return nil, &abevm.PrunedError{Height: abevm.EvmHeight(*req.Height), Base: utils.Some[abevm.EvmHeight](3)}
 		}
 		return stored(ctx, req)
 	}

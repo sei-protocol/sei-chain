@@ -16,17 +16,17 @@ import (
 // speculationState is the executor's early-speculation bookkeeping.
 type speculationState struct {
 	// blocks holds each block being speculated ahead of execution, by block number.
-	blocks map[uint64]*earlySpeculation
+	blocks map[abevm.EvmHeight]*earlySpeculation
 	// recentChanges indexes, by block number, the changes of the executed blocks a speculation in
 	// blocks may still be checked against, and of the last block executed.
-	recentChanges map[uint64]*pendingIndex
+	recentChanges map[abevm.EvmHeight]*pendingIndex
 }
 
 // earlySpeculation is a block's transactions speculated before the block executes.
 type earlySpeculation struct {
 	block PreparedBlock
 	// base is the last block executed when the state was read; the state holds at least its writes.
-	base    uint64
+	base    abevm.EvmHeight
 	results []occTxExecution
 	// done[i] reports that results[i] holds a finished speculation.
 	done    []atomic.Bool
@@ -44,10 +44,10 @@ func (e *Executor) SpeculateEarly(ctx context.Context, b PreparedBlock) {
 	if e.speculationSlots == nil || !e.useOCC(len(b.Txs)) {
 		return
 	}
-	number := uint64(b.Context.Number)
+	number := b.Context.Number
 	// Read in this order so that the state holds at least base's writes: a block finishing in between
 	// only adds writes that the check at execution treats as changes.
-	base := e.lastExecuted.Load()
+	base := abevm.EvmHeight(e.lastExecuted.Load())
 	if number <= base {
 		return
 	}
@@ -136,7 +136,7 @@ type parentOnlyHashes struct {
 }
 
 func (h *parentOnlyHashes) get(n uint64) common.Hash {
-	if n+1 == uint64(h.block.Number) && h.block.ParentHash != (common.Hash{}) {
+	if abevm.EvmHeight(n)+1 == h.block.Number && h.block.ParentHash != (common.Hash{}) {
 		return h.block.ParentHash
 	}
 	h.missed = true
@@ -145,7 +145,7 @@ func (h *parentOnlyHashes) get(n uint64) common.Hash {
 
 // recordExecutedChanges keeps the changes of the block whose commit just started, for checking early
 // results against, and marks it the last block executed. It drops the changes no speculation needs.
-func (e *Executor) recordExecutedChanges(blockNumber uint64, changes *pendingIndex) {
+func (e *Executor) recordExecutedChanges(blockNumber abevm.EvmHeight, changes *pendingIndex) {
 	if e.speculationSlots == nil {
 		return
 	}
@@ -162,7 +162,7 @@ func (e *Executor) recordExecutedChanges(blockNumber uint64, changes *pendingInd
 			}
 		}
 	}
-	e.lastExecuted.Store(blockNumber)
+	e.lastExecuted.Store(uint64(blockNumber))
 }
 
 // reuseEarlySpeculation fills results with the early speculation of req's block that neither a block
@@ -173,7 +173,7 @@ func (e *Executor) reuseEarlySpeculation(ctx context.Context, req OrderedBlock, 
 	if e.speculationSlots == nil {
 		return nil
 	}
-	number := uint64(req.Context.Number)
+	number := req.Context.Number
 	var s *earlySpeculation
 	var between []*pendingIndex
 	checkable := false
@@ -263,7 +263,7 @@ func (s *earlySpeculation) matchResults(txs []abevm.EvmTx) []int {
 	return matched
 }
 
-func (s *earlySpeculation) baseOrZero() uint64 {
+func (s *earlySpeculation) baseOrZero() abevm.EvmHeight {
 	if s == nil {
 		return 0
 	}
@@ -364,8 +364,8 @@ func newestAccountState(blocks []*pendingIndex, addr common.Address, prior *big.
 func sameBlockContext(a BlockContext, b BlockContext) bool {
 	return a.Number == b.Number && a.UnixNano == b.UnixNano && a.GasLimit == b.GasLimit &&
 		a.Coinbase == b.Coinbase && a.ParentHash == b.ParentHash && a.BlockHash == b.BlockHash &&
-		a.PrevRandao == b.PrevRandao && sameOptionalBig(a.ChainID, b.ChainID) &&
-		sameOptionalBig(a.BaseFee, b.BaseFee) && sameOptionalBig(a.BlobBaseFee, b.BlobBaseFee)
+		a.PrevRandao == b.PrevRandao && a.ChainID == b.ChainID &&
+		a.BaseFee == b.BaseFee && sameOptionalBig(a.BlobBaseFee, b.BlobBaseFee)
 }
 
 // sameOptionalBig reports whether a and b hold the same value, treating nil as its own value.

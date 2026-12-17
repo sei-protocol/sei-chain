@@ -16,6 +16,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/trie"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
@@ -66,7 +67,7 @@ func TestEvmBlockTxHashes(t *testing.T) {
 	require.ErrorIs(t, err, abevm.ErrPruned)
 	var pruned *abevm.PrunedError
 	require.True(t, errors.As(err, &pruned))
-	require.Equal(t, int64(2), pruned.Height)
+	require.Equal(t, abevm.EvmHeight(2), pruned.Height)
 	require.False(t, pruned.Base.IsPresent())
 }
 
@@ -191,7 +192,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			header := qc.Header()
 			road, err := state.RoadBlock(t.Context(), header.Height())
 			require.NoError(t, err)
-			signer := newTestSigner(evmOnlyTestChainID, 0)
+			signer := newTestSigner(abevm.ChainID(evmOnlyTestChainID), 0)
 			raw := make([]abevm.RawTx, len(road.Txs()))
 			for i, tx := range road.Txs() {
 				raw[i] = tx
@@ -210,11 +211,11 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()}, hashes.OrPanic("executed block"))
 			for i, raw := range []abevm.RawTx{first, second} {
-				receipt, err := storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), raw.Hash())
+				receipt, err := storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1).Context(), raw.Hash())
 				require.NoError(t, err)
 				require.Equal(t, uint32(i), receipt.TransactionIndex) //nolint:gosec // i indexes two transactions.
 			}
-			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), rejectedTx.Hash())
+			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1).Context(), rejectedTx.Hash())
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 
 			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
@@ -226,36 +227,47 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, err)
 			env := &rpccore.GigaEnvironment{Proxy: proxy, Router: router.Common(), GenDoc: genDoc, Receipts: storage.ReceiptDB()}
 			height := abevm.EvmHeight(header.Height())
-			found, err := env.BlockByNumber(t.Context(), utils.Some(height), true)
+			found, err := env.BlockByNumber(t.Context(), utils.Some(height))
 			require.NoError(t, err)
 			byNumber := found.OrPanic("finalized block")
 			require.Equal(t, []abevm.RawTx{first, second}, byNumber.Txs)
 			require.Equal(t, height, byNumber.Height)
-			require.Equal(t, byNumber.EvmBlockHeader.Hash(), byNumber.Hash)
 			require.Equal(t, response.GasUsed, byNumber.GasUsed)
-			legacy, err := env.BlockByHash(t.Context(), common.Hash(header.Hash()), false)
+			legacy, err := env.BlockByHash(t.Context(), common.Hash(header.Hash()))
 			require.NoError(t, err)
 			require.False(t, legacy.IsPresent())
-			headerOnly, err := env.BlockByNumber(t.Context(), utils.Some(height), false)
+			headerOnly, err := env.HeaderByNumber(t.Context(), utils.Some(height))
 			require.NoError(t, err)
-			require.Empty(t, headerOnly.OrPanic("header-only block").Txs)
-			byHash, err := env.BlockByHash(t.Context(), byNumber.Hash, true)
+			require.Equal(t, byNumber.EvmBlockHeader, headerOnly.OrPanic("finalized header"))
+			byHash, err := env.BlockByHash(t.Context(), byNumber.Hash())
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))
+			finalizedTxs := make(ethtypes.Transactions, len(byNumber.Txs))
+			for i, raw := range []abevm.RawTx{first, second} {
+				var tx ethtypes.Transaction
+				require.NoError(t, tx.UnmarshalBinary(raw))
+				finalizedTxs[i] = &tx
+			}
+			txRoot := ethtypes.DeriveSha(finalizedTxs, trie.NewStackTrie(nil))
+			require.Equal(t, txRoot, byNumber.TxRoot)
 			requireRPCBlockGasMatchesListedReceipts(t,
 				env,
 				response.GasUsed,
+				txRoot,
 				[]common.Hash{abevm.RawTx(first).Hash(), abevm.RawTx(second).Hash()},
 				[]common.Hash{abevm.RawTx(afterGap).Hash(), rejectedTx.Hash()})
 
 			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
+			empty, err := env.HeaderByNumber(t.Context(), utils.Some[abevm.EvmHeight](2))
+			require.NoError(t, err)
+			require.Equal(t, ethtypes.EmptyTxsHash, empty.OrPanic("empty block header").TxRoot)
 			require.NoError(t, storage.ReceiptDB().PruneHistory(2))
-			pruned, err := env.BlockByNumber(t.Context(), utils.Some(height), true)
+			pruned, err := env.BlockByNumber(t.Context(), utils.Some(height))
 			require.ErrorIs(t, err, abevm.ErrPruned)
 			require.False(t, pruned.IsPresent())
-			pruned, err = env.BlockByHash(t.Context(), byNumber.Hash, false)
+			pruned, err = env.BlockByHash(t.Context(), byNumber.Hash())
 			require.NoError(t, err)
 			require.False(t, pruned.IsPresent())
 		})
@@ -278,8 +290,16 @@ type rpcReceipt struct {
 type blockRPCResult struct {
 	block struct {
 		GasUsed      hexutil.Uint64 `json:"gasUsed"`
+		TxRoot       common.Hash    `json:"transactionsRoot"`
+		Hash         common.Hash    `json:"hash"`
+		Size         hexutil.Uint64 `json:"size"`
 		Transactions []rpcTx        `json:"transactions"`
 	}
+	hashOnly struct {
+		Size         hexutil.Uint64 `json:"size"`
+		Transactions []common.Hash  `json:"transactions"`
+	}
+	countByHash     hexutil.Uint
 	receipts        []rpcReceipt
 	byHash, atIndex []rpcTx
 	count           hexutil.Uint
@@ -290,7 +310,7 @@ type blockRPCResult struct {
 // requireRPCBlockGasMatchesListedReceipts serves env's block 1 over the EVM-only JSON-RPC and
 // requires it to list executed in order, with a header gasUsed of gasUsed that equals the sum of
 // the listed transactions' receipts, each at its receipt's index, and dropped to be null by hash.
-func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, gasUsed uint64, executed, dropped []common.Hash) {
+func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvironment, gasUsed uint64, txRoot common.Hash, executed, dropped []common.Hash) {
 	t.Helper()
 	got, err := fetchBlockOverRPC(t.Context(), env, dropped)
 	require.NoError(t, err)
@@ -307,7 +327,11 @@ func requireRPCBlockGasMatchesListedReceipts(t *testing.T, env *rpccore.GigaEnvi
 	}
 	require.Equal(t, gasUsed, listedGas)
 	require.Equal(t, hexutil.Uint64(listedGas), got.block.GasUsed)
+	require.Equal(t, txRoot, got.block.TxRoot)
 	require.Equal(t, hexutil.Uint(len(executed)), got.count)
+	require.Equal(t, got.count, got.countByHash)
+	require.Equal(t, executed, got.hashOnly.Transactions)
+	require.Equal(t, got.block.Size, got.hashOnly.Size)
 	require.Len(t, got.blockReceipts, len(executed))
 	var receiptsGas uint64
 	for _, receipt := range got.blockReceipts {
@@ -342,6 +366,12 @@ func fetchBlockOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, droppe
 
 		var got blockRPCResult
 		if err := client.CallContext(ctx, &got.block, "eth_getBlockByNumber", "0x1", true); err != nil {
+			return got, err
+		}
+		if err := client.CallContext(ctx, &got.hashOnly, "eth_getBlockByHash", got.block.Hash, false); err != nil {
+			return got, err
+		}
+		if err := client.CallContext(ctx, &got.countByHash, "eth_getBlockTransactionCountByHash", got.block.Hash); err != nil {
 			return got, err
 		}
 		n := len(got.block.Transactions)

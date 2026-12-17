@@ -16,7 +16,6 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -163,7 +162,7 @@ func TestEVMOnlyApplicationExposesChainMetadata(t *testing.T) {
 	gasLimit := evmApp.EvmGasLimit()
 
 	// Verify: InitChain values, not the BaseApplication zeros.
-	require.Equal(t, evmOnlyTestChainID, chainID)
+	require.Equal(t, abevm.ChainID(evmOnlyTestChainID), chainID)
 	require.NotNil(t, chainConfig)
 	require.Equal(t, new(big.Int).SetUint64(evmOnlyTestChainID), chainConfig.ChainID)
 	require.Zero(t, big.NewInt(evmOnlyGenesisMinFeePerGas).Cmp(baseFee), "a chain starts at its minimum fee")
@@ -358,8 +357,8 @@ func TestEVMOnlyApplicationDerivesPrevRandaoFromTheFullBlockTime(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, first)
 	finalizeEVMOnlyTestBlock(t, app, second)
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
-	firstPrevRandao := evmonly.PrevRandao(first.Time)
-	secondPrevRandao := evmonly.PrevRandao(second.Time)
+	firstPrevRandao := abevm.PrevRandao(first.Time)
+	secondPrevRandao := abevm.PrevRandao(second.Time)
 	require.NotEqual(t, firstPrevRandao, secondPrevRandao, "blocks in the same second must differ")
 	checker := common.HexToAddress("0x2000000000000000000000000000000000000002")
 

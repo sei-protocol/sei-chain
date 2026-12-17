@@ -3,6 +3,8 @@ package receipthash
 import (
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
@@ -31,7 +33,7 @@ func TestNewIndexedReceiptsOfAnEmptyBlock(t *testing.T) {
 func TestIndexedReceiptsRoundTripThroughSerialization(t *testing.T) {
 	blocks := append([][]HashableReceipt{specHashableReceipts()}, randomBlocks(8)...)
 	for i, receipts := range blocks {
-		blockNumber := uint64(1000 + i) //nolint:gosec // G115 - small test values
+		blockNumber := abevm.EvmHeight(1000 + i) //nolint:gosec // G115 - small test values
 		want, err := NewIndexedReceipts(blockNumber, receipts)
 		require.NoError(t, err, "block %d", i)
 

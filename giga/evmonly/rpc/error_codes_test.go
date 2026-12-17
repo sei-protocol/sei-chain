@@ -21,7 +21,6 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -111,7 +110,7 @@ type cappedReceiptStore struct {
 	*evmonly.MemoryReceiptStore
 }
 
-func (cappedReceiptStore) FilterLogs(sdk.Context, uint64, uint64, filters.FilterCriteria, *logfilter.LogBudget) ([]*ethtypes.Log, error) {
+func (cappedReceiptStore) FilterLogs(context.Context, abevm.EvmHeight, abevm.EvmHeight, filters.FilterCriteria, *logfilter.LogBudget) ([]*ethtypes.Log, error) {
 	return nil, logfilter.ErrTooManyLogs
 }
 
@@ -120,7 +119,7 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 	block := backend.block
 	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if req.Height != nil && *req.Height == 1 {
-			return nil, &abevm.PrunedError{Height: 1, Base: utils.Some(int64(2))}
+			return nil, &abevm.PrunedError{Height: 1, Base: utils.Some[abevm.EvmHeight](2)}
 		}
 		return block(ctx, req)
 	}

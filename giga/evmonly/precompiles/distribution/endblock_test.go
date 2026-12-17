@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -47,7 +49,7 @@ func TestBaseFeesGoToTheEpochsDAO(t *testing.T) {
 	h := newHarness(t)
 	h.state.AddBalance(precompiles.FeeCollector, big.NewInt(1000))
 	block := h.block()
-	block.BaseFee, block.GasUsed = big.NewInt(7), 100
+	block.BaseFee, block.GasUsed = *uint256.NewInt(7), 100
 	require.Empty(t, h.distribute(block))
 	require.Equal(t, big.NewInt(700), h.balance(dao))
 	require.Equal(t, big.NewInt(300), h.balance(precompiles.FeeCollector))
@@ -99,7 +101,7 @@ func TestDAOChangeTakesEffectTheNextEpoch(t *testing.T) {
 	h.epoch++
 	h.state.AddBalance(precompiles.FeeCollector, big.NewInt(5))
 	block := h.block()
-	block.BaseFee, block.GasUsed = big.NewInt(1), 5
+	block.BaseFee, block.GasUsed = *uint256.NewInt(1), 5
 	require.Empty(t, h.distribute(block))
 	require.Equal(t, big.NewInt(5), h.balance(other))
 }

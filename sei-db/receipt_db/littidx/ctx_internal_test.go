@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -83,7 +85,7 @@ func TestBlockLogsReturnsCanceledContextBeforeScanning(t *testing.T) {
 	addr := common.HexToAddress("0xabc1")
 	topic := common.HexToHash("0xdef1")
 	txHash, rcpt := littCtxTestReceipt(1, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1),
+	require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(1),
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 1)
 
@@ -103,7 +105,7 @@ func TestCandidateBlockLogsReturnsCanceledContextBeforeTx(t *testing.T) {
 	addr := common.HexToAddress("0xabc2")
 	topic := common.HexToHash("0xdef2")
 	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(2),
+	require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(2),
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 2)
 
@@ -132,7 +134,7 @@ func TestCandidateBlockLogsCancelsMidLoopOverLogs(t *testing.T) {
 	addr := common.HexToAddress("0xabc3")
 	topic := common.HexToHash("0xdef3")
 	txHash, rcpt := littCtxTestReceipt(3, 0, addr, topic, 5)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(3),
+	require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(3),
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 3)
 
@@ -162,7 +164,7 @@ func TestCandidateBlockLogsTripsBudgetMidLoopOverLogs(t *testing.T) {
 	addr := common.HexToAddress("0xabc4")
 	topic := common.HexToHash("0xdef4")
 	txHash, rcpt := littCtxTestReceipt(4, 0, addr, topic, 2)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(4),
+	require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(4),
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 4)
 
@@ -192,7 +194,7 @@ func TestFilterLogsByTagsPreCanceledContextReturnsEmptyFast(t *testing.T) {
 	topic := common.HexToHash("0xdef5")
 	for block := uint64(1); block <= 5; block++ {
 		txHash, rcpt := littCtxTestReceipt(block, 0, addr, topic, 1)
-		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block),
+		require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(block),
 			[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 		requireReceiptVersion(t, s, int64(block))
 	}
@@ -205,35 +207,28 @@ func TestFilterLogsByTagsPreCanceledContextReturnsEmptyFast(t *testing.T) {
 	require.Empty(t, logs)
 }
 
-// TestFilterLogsThreadsSDKContext verifies the public FilterLogs entrypoint
-// derives its context from the sdk.Context (via ctx.Context()) rather than
-// always using context.Background(): a canceled context reaches the tag scan
-// and short-circuits it, while an sdk.Context with no wrapped context.Context
-// falls back to a live context and completes normally.
-func TestFilterLogsThreadsSDKContext(t *testing.T) {
+// TestFilterLogsUsesRequestContext checks that cancellation stops the scan.
+func TestFilterLogsUsesRequestContext(t *testing.T) {
 	s, closeFn := setupLittCtxStore(t)
 	defer closeFn()
 
 	addr := common.HexToAddress("0xabc6")
 	topic := common.HexToHash("0xdef6")
 	txHash, rcpt := littCtxTestReceipt(6, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(6),
+	require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(6),
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
 	requireReceiptVersion(t, s, 6)
 
 	crit := filters.FilterCriteria{Addresses: []common.Address{addr}}
 
-	// No wrapped context.Context: FilterLogs must fall back to a usable
-	// context rather than panicking or erroring.
-	logs, err := s.FilterLogs(newTestCtxAtHeight(6), 6, 6, crit, nil)
+	logs, err := s.FilterLogs(t.Context(), 6, 6, crit, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 
-	// A canceled wrapped context.Context must short-circuit the scan and
-	// surface the cancellation error.
+	// A canceled request stops the scan.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	logs, err = s.FilterLogs(newTestCtxAtHeight(6).WithContext(canceledCtx), 6, 6, crit, nil)
+	logs, err = s.FilterLogs(canceledCtx, 6, 6, crit, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, logs)
 }

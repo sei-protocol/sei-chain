@@ -84,7 +84,7 @@ func castVote(ctx *precompiles.Context, s store, id uint64, options []weightedVo
 	if !ok {
 		return fmt.Errorf("%w: %d", errUnknownProposal, id)
 	}
-	if !votingOpen(s, id, prop, ctx.Block.UnixNano) {
+	if !votingOpen(s, id, prop, ctx.Block.UnixNano.UnixNano()) {
 		return fmt.Errorf("%w: %d", errInactiveProposal, id)
 	}
 	s.setVote(id, ctx.Caller, options)
@@ -165,8 +165,8 @@ func createProposal(ctx *precompiles.Context, s store, content govContent, conte
 	prop := proposal{
 		status:          StatusDepositPeriod,
 		isExpedited:     isExpedited,
-		submitTime:      ctx.Block.UnixNano,
-		depositEndTime:  ctx.Block.UnixNano + params.MaxDepositPeriod,
+		submitTime:      ctx.Block.UnixNano.UnixNano(),
+		depositEndTime:  ctx.Block.UnixNano.UnixNano() + params.MaxDepositPeriod,
 		totalDeposit:    new(big.Int),
 		tallyYes:        new(big.Int),
 		tallyAbstain:    new(big.Int),
@@ -193,8 +193,8 @@ func createProposal(ctx *precompiles.Context, s store, content govContent, conte
 // reporting whether it did.
 func addDeposit(ctx *precompiles.Context, s store, params Params, id uint64, prop proposal, amount *big.Int) (bool, error) {
 	switch {
-	case prop.status == StatusDepositPeriod && ctx.Block.UnixNano <= prop.depositEndTime:
-	case votingOpen(s, id, prop, ctx.Block.UnixNano):
+	case prop.status == StatusDepositPeriod && ctx.Block.UnixNano.UnixNano() <= prop.depositEndTime:
+	case votingOpen(s, id, prop, ctx.Block.UnixNano.UnixNano()):
 	default:
 		return false, fmt.Errorf("%w: %d", errInactiveProposal, id)
 	}
@@ -230,8 +230,8 @@ func activateVotingPeriod(ctx *precompiles.Context, s store, params Params, id u
 		period = params.ExpeditedVotingPeriod
 	}
 	prop.status = StatusVotingPeriod
-	prop.votingStartTime = ctx.Block.UnixNano
-	prop.votingEndTime = ctx.Block.UnixNano + period
+	prop.votingStartTime = ctx.Block.UnixNano.UnixNano()
+	prop.votingEndTime = ctx.Block.UnixNano.UnixNano() + period
 	s.depositQueue().remove(id, prop.depositEndTime)
 	s.votingQueue().add(id, prop.votingEndTime)
 }

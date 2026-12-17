@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -68,7 +67,7 @@ func newTestApp(genesis []byte) *testApp {
 	}
 }
 
-func (a *testApp) EvmChainID() uint64 { return 1 }
+func (a *testApp) EvmChainID() abevm.ChainID { return 1 }
 
 func (a *testApp) EvmNonce(common.Address) uint64 { return 0 }
 
@@ -272,8 +271,8 @@ func testGigaConsensusParams() *tmtypes.ConsensusParams {
 	return params
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 func testEVMRPCURL() url.URL {

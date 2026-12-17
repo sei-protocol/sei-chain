@@ -182,7 +182,7 @@ func buildEstimateHeader(ctx BlockContext) *ethtypes.Header {
 		Time:       ctx.Unix(),
 		Difficulty: new(big.Int),
 		MixDigest:  ctx.PrevRandao,
-		BaseFee:    cloneOptionalBig(ctx.BaseFee),
+		BaseFee:    ctx.BaseFee.ToBig(),
 	}
 }
 

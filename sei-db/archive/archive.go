@@ -24,7 +24,7 @@ type ArchivalStore interface {
 	ArchiveBlock(ctx context.Context, block *ExecutedBlock) error
 	// LatestBlock returns the newest block the store holds, or the block before its first when it holds
 	// none.
-	LatestBlock() uint64
+	LatestBlock() abevm.EvmHeight
 	// Close stores the blocks the store still holds and releases it.
 	Close() error
 }
@@ -84,7 +84,7 @@ type Transaction struct {
 	BlockNumber abevm.EvmHeight
 	BlockHash   common.Hash
 	// BlockUnixNano is the block's unix time in nanoseconds.
-	BlockUnixNano uint64
+	BlockUnixNano abevm.EvmTimestamp
 	BaseFee       *big.Int
 }
 
@@ -94,7 +94,8 @@ type Block struct {
 	Hash       common.Hash
 	ParentHash common.Hash
 	// UnixNano is the block's unix time in nanoseconds.
-	UnixNano uint64
+	UnixNano abevm.EvmTimestamp
+	GasLimit uint64
 	GasUsed  uint64
 	BaseFee  *big.Int
 	// Txs holds the canonical encoding of each of the block's transactions, in the block's order.
@@ -106,7 +107,7 @@ type ExecutedBlock struct {
 	Number     abevm.EvmHeight
 	Hash       common.Hash
 	ParentHash common.Hash
-	UnixNano   uint64
+	UnixNano   abevm.EvmTimestamp
 	GasLimit   uint64
 	GasUsed    uint64
 	BaseFee    *big.Int

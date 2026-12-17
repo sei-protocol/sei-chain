@@ -1,9 +1,12 @@
 package rpc
 
 import (
+	"encoding/json"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,15 +46,15 @@ func TestV2Parity(t *testing.T) {
 // requireParity sends every request in fixture to a replay of it and reports
 // the differences no known difference accepts, one line per method and path.
 func requireParity(t *testing.T, fixture *parity.Fixture, known *parity.KnownDiffs) {
-	call := serveFixture(t, fixture)
+	call, hashes := serveFixture(t, fixture)
 	unexpected := map[string]*diffGroup{}
 	for _, request := range fixture.Requests {
-		got, err := call(t.Context(), request.Method, request.Params)
+		got, err := call(t.Context(), request.Method, replaceFixtureHashes(request.Params, hashes))
 		require.NoError(t, err, "%s%s", request.Method, parity.FormatParams(request.Params))
 		diffs, err := parity.Compare(request.V2, got)
 		require.NoError(t, err, "%s%s", request.Method, parity.FormatParams(request.Params))
 		for _, diff := range diffs {
-			if known.Accepts(fixture.Name, request, diff) {
+			if matchesEvmHash(hashes, request.Method, diff) || known.Accepts(fixture.Name, request, diff) {
 				continue
 			}
 			key := request.Method + " " + parity.PathPattern(diff.Path)
@@ -69,6 +72,33 @@ func requireParity(t *testing.T, fixture *parity.Fixture, known *parity.KnownDif
 		t.Errorf("%s (%d occurrences), e.g. %s%s at %s:\n    v2:       %s\n    evm-only: %s",
 			key, group.count, group.example.Method, parity.FormatParams(group.example.Params), group.diff.Path, v2, evmOnly)
 	}
+}
+
+// replaceFixtureHashes translates block hash selectors from the recorded chain to the replay.
+func replaceFixtureHashes(params []json.RawMessage, hashes map[string]string) []json.RawMessage {
+	translated := make([]json.RawMessage, len(params))
+	for i, param := range params {
+		value := string(param)
+		for v2, evm := range hashes {
+			value = strings.ReplaceAll(value, strconv.Quote(v2), strconv.Quote(evm))
+		}
+		translated[i] = json.RawMessage(value)
+	}
+	return translated
+}
+
+// matchesEvmHash checks block identities against the corresponding replay block.
+func matchesEvmHash(hashes map[string]string, method string, diff parity.Difference) bool {
+	isBlockResult := method == "eth_getBlockByHash" || method == "eth_getBlockByNumber"
+	if !strings.HasSuffix(diff.Path, ".blockHash") && !(isBlockResult && diff.Path == "result.hash") {
+		return false
+	}
+	v2, err := strconv.Unquote(diff.V2)
+	if err != nil {
+		return false
+	}
+	evm, ok := hashes[v2]
+	return ok && diff.EvmOnly == strconv.Quote(evm)
 }
 
 type diffGroup struct {

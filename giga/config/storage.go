@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cast"
 
-	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
@@ -319,9 +318,6 @@ func (c StorageConfig) GigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = c.Receipts
-	if seidVersion := seiversion.Version; seidVersion != "" {
-		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
-	}
 	return storageConfig, nil
 }
 

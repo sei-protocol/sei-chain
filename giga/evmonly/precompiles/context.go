@@ -4,6 +4,10 @@ import (
 	"errors"
 	"math/big"
 
+	"github.com/holiman/uint256"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
@@ -84,10 +88,10 @@ type GasMeter interface {
 
 // BlockContext is the block data custom precompiles may read.
 type BlockContext struct {
-	Number      uint64
-	UnixNano    uint64 // block time in Unix nanoseconds
-	ChainID     *big.Int
-	BaseFee     *big.Int
+	Number      abevm.EvmHeight
+	UnixNano    abevm.EvmTimestamp // block time in Unix nanoseconds
+	ChainID     abevm.ChainID
+	BaseFee     uint256.Int
 	BlobBaseFee *big.Int
 	Coinbase    common.Address
 	PrevRandao  common.Hash

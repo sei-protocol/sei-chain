@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
@@ -22,7 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
@@ -34,7 +35,7 @@ const (
 )
 
 type recordingResultSink struct {
-	heights  []uint64
+	heights  []abevm.EvmHeight
 	results  []*BlockResult
 	releases []func()
 }
@@ -44,14 +45,14 @@ type failingReceiptStore struct {
 	err error
 }
 
-func (s *failingReceiptStore) SetReceipts(ctx sdk.Context, records []receipttypes.ReceiptRecord) error {
+func (s *failingReceiptStore) SetBlock(ctx context.Context, header abevm.EvmBlockHeader, txBytes uint64, records []receipttypes.ReceiptRecord) error {
 	if s.err != nil {
 		return s.err
 	}
-	return s.MemoryReceiptStore.SetReceipts(ctx, records)
+	return s.MemoryReceiptStore.SetBlock(ctx, header, txBytes, records)
 }
 
-func (s *recordingResultSink) StoreBlockResult(_ context.Context, height uint64, result *BlockResult, release func()) error {
+func (s *recordingResultSink) StoreBlockResult(_ context.Context, height abevm.EvmHeight, result *BlockResult, release func()) error {
 	s.heights = append(s.heights, height)
 	s.results = append(s.results, result)
 	s.releases = append(s.releases, release)
@@ -123,7 +124,7 @@ func TestExecutorInvokesResultSink(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sink.results, 1)
 	require.Len(t, sink.releases, 1)
-	require.Equal(t, []uint64{uint64(ctx.Number)}, sink.heights)
+	require.Equal(t, []abevm.EvmHeight{ctx.Number}, sink.heights)
 	require.Same(t, result, sink.results[0])
 	sink.releases[0]()
 }
@@ -143,7 +144,7 @@ func TestExecutorStoresReceipts(t *testing.T) {
 	executor := NewExecutor(Config{}, withTestStores(stateStore, receiptStore))
 	ctx := blockContext(chainID)
 	ctx.Number = 77
-	ctx.BaseFee = big.NewInt(3)
+	ctx.BaseFee = *uint256.NewInt(3)
 
 	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
@@ -152,7 +153,7 @@ func TestExecutorStoresReceipts(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, result.Receipts, 1)
-	stored, err := receiptStore.GetReceipt(newReceiptContext(t.Context(), int64(ctx.Number)), result.Receipts[0].TxHash)
+	stored, err := receiptStore.GetReceipt(t.Context(), result.Receipts[0].TxHash)
 	require.NoError(t, err)
 	require.Equal(t, result.Receipts[0].TxHash.Hex(), stored.TxHashHex)
 	require.Equal(t, uint64(ctx.Number), stored.BlockNumber)
@@ -160,7 +161,7 @@ func TestExecutorStoresReceipts(t *testing.T) {
 	require.Equal(t, recipient.Hex(), stored.To)
 	require.Equal(t, uint64(ethtypes.ReceiptStatusSuccessful), uint64(stored.Status))
 	// The block's stats record the base fee it ran at.
-	stats, err := receiptStore.GetBlockStats(newReceiptContext(t.Context(), int64(ctx.Number)), ctx.Number)
+	stats, err := receiptStore.GetBlockStats(t.Context(), ctx.Number)
 	require.NoError(t, err)
 	require.Equal(t, ctx.BaseFee.String(), stats.BaseFee.String())
 }
@@ -580,7 +581,7 @@ func TestExecutorRejectsBlobTxUntilBlockAccountingIsWired(t *testing.T) {
 		[]common.Hash{blobHash},
 	)
 	ctx := blockContext(chainID)
-	ctx.BaseFee = big.NewInt(2)
+	ctx.BaseFee = *uint256.NewInt(2)
 	ctx.BlobBaseFee = blobBaseFee
 
 	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0)}, withTestState(state))
@@ -606,7 +607,7 @@ func TestExecutorRejectsBlobTxUntilBlockAccountingIsWired(t *testing.T) {
 	require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
 }
 
-func TestExecutorRequiresBaseFeeAfterLondon(t *testing.T) {
+func TestExecutorAcceptsZeroBaseFee(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
@@ -617,16 +618,16 @@ func TestExecutorRequiresBaseFeeAfterLondon(t *testing.T) {
 	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
 	rawTx := signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(1), nil)
 	ctx := blockContext(chainID)
-	ctx.BaseFee = nil
+	ctx.BaseFee = uint256.Int{}
 
 	result, err := NewExecutor(Config{}, withTestState(state)).ExecuteBlock(t.Context(), BlockRequest{
 		Context: ctx,
 		Txs:     []abevm.RawTx{rawTx},
 	})
 
-	require.ErrorIs(t, err, errMissingBaseFee)
-	require.Nil(t, result)
-	require.Equal(t, big.NewInt(0), state.GetBalance(recipient))
+	require.NoError(t, err)
+	defer result.Release()
+	require.Equal(t, uint64(1), result.Receipts[0].Status)
 }
 
 func TestExecutorRequiresNonZeroBlockGasLimit(t *testing.T) {
@@ -1459,7 +1460,7 @@ func TestExecutorHandlesValidationFailures(t *testing.T) {
 			DisableGasPriceCheck: true,
 		}, withTestState(state))
 		ctx := blockContext(chainID)
-		ctx.BaseFee = big.NewInt(2 * testGasPriceWei)
+		ctx.BaseFee = *uint256.NewInt(2 * testGasPriceWei)
 
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			TxsOrdered: true,
@@ -2765,8 +2766,8 @@ func blockContext(chainID *big.Int) BlockContext {
 		Number:      1,
 		UnixNano:    1_000_000_000,
 		GasLimit:    30_000_000,
-		ChainID:     chainID,
-		BaseFee:     big.NewInt(0),
+		ChainID:     utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(chainID))),
+		BaseFee:     uint256.Int{},
 		BlobBaseFee: big.NewInt(0),
 		Coinbase:    common.HexToAddress("0x00000000000000000000000000000000000000cb"),
 	}

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -117,7 +119,7 @@ func signedArchiveTestTx(t *testing.T, key *ecdsa.PrivateKey, nonce uint64, to *
 func awaitArchive(t *testing.T, app *evmOnlyApplication, block uint64) {
 	t.Helper()
 	require.NoError(t, app.AwaitCommits())
-	require.Eventually(t, func() bool { return app.storage.Archive().LatestBlock() >= block },
+	require.Eventually(t, func() bool { return app.storage.Archive().LatestBlock() >= abevm.EvmHeight(block) },
 		30*time.Second, 50*time.Millisecond, "the archive holds block %d", block)
 }
 
@@ -158,23 +160,23 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	awaitArchive(t, app, 3)
 
 	for height := int64(1); height <= 2; height++ {
-		_, err := app.localNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		_, err := app.localNonceAt(sender, abevm.EvmHeight(height))
 		require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block %d", height)
 		want := after[height]
 
-		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		nonce, err := app.EvmNonceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderNonce, nonce, "sender nonce after block %d", height)
-		balance, err := app.EvmBalanceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		balance, err := app.EvmBalanceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderBalance, balance, "sender balance after block %d", height)
-		balance, err = app.EvmBalanceAt(recipient, utils.Clamp[abevm.EvmHeight](height))
+		balance, err = app.EvmBalanceAt(recipient, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.recipientBalance, balance, "recipient balance after block %d", height)
-		code, err := app.EvmCodeAt(contract, utils.Clamp[abevm.EvmHeight](height))
+		code, err := app.EvmCodeAt(contract, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.code, code, "contract code after block %d", height)
-		value, err := app.EvmStorageAt(contract, slot, utils.Clamp[abevm.EvmHeight](height))
+		value, err := app.EvmStorageAt(contract, slot, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.value, value, "contract slot after block %d", height)
 	}
@@ -323,19 +325,19 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	ctx := sdk.Context{}.WithContext(t.Context())
 	want := make([]*evmtypes.Receipt, len(txs))
 	for i, raw := range txs {
-		want[i], err = local.GetReceipt(ctx, raw.Hash())
+		want[i], err = local.GetReceipt(ctx.Context(), raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
 	}
 	require.NotEmpty(t, want[1].Logs, "the creation logs")
 	require.Zero(t, want[2].Status, "the failed creation")
 	require.NotEmpty(t, want[2].VmError)
-	wantStats, err := local.GetBlockStats(ctx, 1)
+	wantStats, err := local.GetBlockStats(ctx.Context(), 1)
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
 
 	evmHash := finalizedTestHeader(t, app, 1).Hash()
 	require.NoError(t, local.PruneHistory(2))
-	_, err = local.GetReceipt(ctx, txs[0].Hash())
+	_, err = local.GetReceipt(ctx.Context(), txs[0].Hash())
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
 	history := app.storage.ArchiveReader()
 	for i, raw := range txs {
@@ -346,7 +348,7 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		want[i].VmError = ""
 		require.Equal(t, want[i], evmonly.ArchivedReceipt(archived), "transaction %d", i)
 	}
-	stats, err := app.storage.ReceiptReader().GetBlockStats(ctx, 1)
+	stats, err := app.storage.ReceiptReader().GetBlockStats(ctx.Context(), 1)
 	require.NoError(t, err)
 	require.Equal(t, wantStats.TotalGasUsed, stats.TotalGasUsed)
 	require.Zero(t, wantStats.BaseFee.Cmp(stats.BaseFee), "base fee %s", stats.BaseFee)
@@ -376,7 +378,7 @@ func generate(seed uint64, n uint64) dataset {
 			Number:     abevm.EvmHeight(number),
 			Hash:       common.BytesToHash([]byte{0xb0, byte(number)}),
 			ParentHash: common.BytesToHash([]byte{0xb0, byte(number - 1)}),
-			UnixNano:   (1_700_000_000 + number) * uint64(time.Second),
+			UnixNano:   abevm.EvmTimestamp((1_700_000_000 + number) * uint64(time.Second)),
 			GasLimit:   10_000_000,
 			GasUsed:    21_000,
 			BaseFee:    big.NewInt(7),
@@ -460,7 +462,7 @@ func openMemory(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRece
 	store := evmonly.NewMemoryReceiptStore()
 	ctx := sdk.Context{}.WithContext(t.Context())
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx, recordsOf(&blocks[i])))
+		require.NoError(t, receiptfixture.SetReceipts(store, ctx, recordsOf(&blocks[i])))
 	}
 	return store
 }
@@ -477,7 +479,7 @@ func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRec
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(blocks[i].Number)), recordsOf(&blocks[i]))) //nolint:gosec // small test heights
+		require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(int64(blocks[i].Number)), recordsOf(&blocks[i]))) //nolint:gosec // small test heights
 	}
 	require.NoError(t, store.Flush())
 	return store
@@ -504,7 +506,7 @@ func keyOf(lg *ethtypes.Log) logKey {
 // localLogs returns the logs of the local store over [from, to] matching crit, as the RPC asks for them.
 func localLogs(t *testing.T, store receiptdb.GigaReceiptStore, from, to uint64, crit filters.FilterCriteria) []logKey {
 	ctx := sdk.Context{}.WithContext(logfilter.WithStrictTopicCount(t.Context()))
-	logs, err := store.FilterLogs(ctx, from, to, crit, nil)
+	logs, err := store.FilterLogs(ctx.Context(), abevm.EvmHeight(from), abevm.EvmHeight(to), crit, nil)
 	require.NoError(t, err)
 	return keysOf(logs)
 }

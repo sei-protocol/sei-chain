@@ -15,7 +15,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	flatkvconfig "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/config"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 var (
@@ -61,7 +60,7 @@ func (r endBlockRecorder) EndBlock(block precompiles.BlockContext, state precomp
 	blocks := state.GetState(r.address, blocksSlot).Big()
 	state.SetState(r.address, blocksSlot, common.BigToHash(blocks.Add(blocks, big.NewInt(1))))
 	state.SetState(r.address, observedSlot, state.GetState(r.address, callsSlot))
-	state.SetState(r.address, timeSlot, common.BigToHash(new(big.Int).SetUint64(block.UnixNano)))
+	state.SetState(r.address, timeSlot, common.BigToHash(new(big.Int).SetUint64(block.UnixNano.UnixNano())))
 	if r.pay != nil {
 		state.AddBalance(r.payee, r.pay)
 	}
@@ -309,7 +308,7 @@ func (s flatKVStateDB) CommitStateChanges(blockNum abevm.EvmHeight, changes *gig
 	if err != nil {
 		return err
 	}
-	return s.CommitStore.CommitStateChanges(utils.Clamp[int64](blockNum), mutations)
+	return s.CommitStore.CommitStateChanges(int64(blockNum), mutations)
 }
 
 func TestEndBlockerStorageReadsBackFromFlatKV(t *testing.T) {

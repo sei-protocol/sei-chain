@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
@@ -85,7 +87,7 @@ func setupScanTestStore(t *testing.T, rng *rand.Rand) *littReceiptStore {
 		for i := range records {
 			records[i] = scanTestRecord(rng, block, uint32(i)) //nolint:gosec // small test indices
 		}
-		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), records))
+		require.NoError(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(block), records))
 	}
 	require.NoError(t, s.Flush())
 	requireReceiptVersion(t, s, scanTestBlocks)
@@ -164,7 +166,7 @@ func TestScanAndSeekFindTheSameCandidates(t *testing.T) {
 	s := setupScanTestStore(t, rng)
 	ctx := newTestCtxAtHeight(1)
 
-	all, err := s.FilterLogs(ctx, 1, scanTestBlocks, filters.FilterCriteria{}, nil)
+	all, err := s.FilterLogs(ctx.Context(), 1, scanTestBlocks, filters.FilterCriteria{}, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, all)
 
@@ -194,7 +196,7 @@ func TestScanAndSeekFindTheSameCandidates(t *testing.T) {
 				want = append(want, lg)
 			}
 		}
-		got, err := s.FilterLogs(ctx, 1, scanTestBlocks, crit, nil)
+		got, err := s.FilterLogs(ctx.Context(), 1, scanTestBlocks, crit, nil)
 		require.NoError(t, err)
 		require.Equal(t, logKeys(want), logKeys(got), describeCriteria(crit))
 		if len(got) > 0 {
@@ -281,14 +283,14 @@ func TestLargeGroupOpensOneIteratorPerBlock(t *testing.T) {
 		return out
 	}
 
-	_, err := s.FilterLogs(ctx, 1, scanTestBlocks, filters.FilterCriteria{Addresses: absent(scanMinTags)}, nil)
+	_, err := s.FilterLogs(ctx.Context(), 1, scanTestBlocks, filters.FilterCriteria{Addresses: absent(scanMinTags)}, nil)
 	require.NoError(t, err)
 	require.EqualValues(t, scanTestBlocks*scanMinTags, counter.iterators.Load(),
 		"a group of scanMinTags tags opens one iterator per tag per block")
 
 	for _, n := range []int{scanMinTags + 1, 10 * scanMinTags} {
 		counter.iterators.Store(0)
-		_, err = s.FilterLogs(ctx, 1, scanTestBlocks, filters.FilterCriteria{Addresses: absent(n)}, nil)
+		_, err = s.FilterLogs(ctx.Context(), 1, scanTestBlocks, filters.FilterCriteria{Addresses: absent(n)}, nil)
 		require.NoError(t, err)
 		require.EqualValues(t, scanTestBlocks, counter.iterators.Load(),
 			"a group of %d tags opens one iterator per block", n)

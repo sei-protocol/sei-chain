@@ -72,7 +72,7 @@ func TestHTTPBatchResolvesCurrentStateTagsToOneHead(t *testing.T) {
 		head.Add(1)
 		return &abevm.EvmBlock{
 			EvmBlockHeader: abevm.EvmBlockHeader{
-				Height:    utils.Clamp[abevm.EvmHeight](height),
+				Height:    abevm.EvmHeight(height),
 				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 			},
 		}, nil

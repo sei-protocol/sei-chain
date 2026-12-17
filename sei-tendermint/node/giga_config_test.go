@@ -102,7 +102,7 @@ func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
-	require.Equal(t, uint64(713701), app.EvmChainID())
+	require.Equal(t, abevm.ChainID(713701), app.EvmChainID())
 }
 
 func TestMakeEVMApplicationRemovesTheStagingDirOfAStoppedImport(t *testing.T) {

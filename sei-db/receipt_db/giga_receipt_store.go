@@ -1,54 +1,59 @@
 package receiptdb
 
 import (
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"context"
 
 	"github.com/ethereum/go-ethereum/common"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/eth/filters"
+
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
+// EvmBlockHeaderWithTxHashes contains the metadata for an EVM block response with transaction hashes.
+type EvmBlockHeaderWithTxHashes struct {
+	abevm.EvmBlockHeader
+	TxHashes []common.Hash
+	TxBytes  uint64
+}
+
 // GigaReceiptStore stores EVM block receipts and indexes for Giga.
 type GigaReceiptStore interface {
 	controllertypes.PrunableStore
-	LogReader
 	BlockHeaderReader
 
-	// LatestVersion is the highest block whose receipts are queryable. A write may land after
-	// SetReceipts returns, so a reader follows this rather than the height it last wrote.
-	LatestVersion() int64
+	// FilterLogs returns matching logs within the inclusive block range.
+	FilterLogs(ctx context.Context, fromBlock, toBlock abevm.EvmHeight, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
+
+	// LatestVersion is the highest block whose receipts are queryable.
+	LatestVersion() abevm.EvmHeight
 
 	// Head observes the highest block whose receipts are queryable.
 	Head() tmutils.AtomicRecv[abevm.EvmHeight]
 
-	EarliestVersion() int64
+	EarliestVersion() abevm.EvmHeight
 
-	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
-	// block returns Some(empty); an unrecorded or pruned block returns None.
+	// GetBlockTxHashes returns a retained block's transaction hashes in execution order.
+	// A stored empty block returns Some(empty). An absent block returns None.
 	GetBlockTxHashes(height abevm.EvmHeight) (tmutils.Option[[]common.Hash], error)
 
-	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
+	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 
-	// SetReceipts writes the block's receipts, carrying the version markers with them. An
-	// implementation may apply the write in the background; LatestVersion reports when it lands.
-	//
-	// Every block must be written, one that produced no receipts included; an implementation may
-	// refuse a write that skips a block. A block's receipts arrive in one call; an implementation may
-	// refuse a second write of the same block. One that keeps BlockStats records BlockBaseFee(ctx) as
-	// the block's BaseFee. Each log's Index is its position in the block, counted across the block's
-	// transactions, and is returned as stored.
-	SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error
+	// SetBlock stores the finalized header and receipts in one write. Head advances
+	// when both are queryable.
+	SetBlock(ctx context.Context, header abevm.EvmBlockHeader, txBytes uint64, receipts []receipttypes.ReceiptRecord) error
 
-	// Flush returns once every write made by a SetReceipts() call that returned before it has landed
-	// and is reflected in LatestVersion().
+	// Flush waits for all previously accepted block writes to become queryable.
 	Flush() error
 
 	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
 	// See ErrNotFound and ErrBlockStatsNotSupported.
-	GetBlockStats(ctx sdk.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error)
+	GetBlockStats(ctx context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error)
 
 	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
 	// Some(empty); an unrecorded or pruned block returns None.

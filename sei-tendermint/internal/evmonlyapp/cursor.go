@@ -3,7 +3,9 @@ package evmonlyapp
 import (
 	"encoding/binary"
 	"fmt"
-	"math/big"
+	"math"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -29,7 +31,7 @@ type evmOnlyBaseFees []uint256.Int
 // evmOnlyCursor identifies a block whose state is committed to storage and
 // what the next block executes against.
 type evmOnlyCursor struct {
-	height    int64
+	height    abevm.EvmHeight
 	appHash   common.Hash
 	blockHash common.Hash
 	gasLimit  uint64
@@ -37,32 +39,35 @@ type evmOnlyCursor struct {
 }
 
 // baseFee returns the base fee this block ran at.
-func (c evmOnlyCursor) baseFee() *big.Int {
-	return c.baseFees[0].ToBig()
+func (c evmOnlyCursor) baseFee() uint256.Int {
+	return c.baseFees[0]
 }
 
 // nextBaseFee returns the base fee the block after this one runs at.
-func (c evmOnlyCursor) nextBaseFee() *big.Int {
-	return c.baseFees[1].ToBig()
+func (c evmOnlyCursor) nextBaseFee() uint256.Int {
+	return c.baseFees[1]
 }
 
 // scheduledBaseFee returns the base fee set for the block at height, or the nearest one set when
 // height is outside the blocks this cursor sets one for.
-func (c evmOnlyCursor) scheduledBaseFee(height int64) *big.Int {
-	i := min(max(height-c.height, 0), int64(len(c.baseFees)-1))
-	return c.baseFees[i].ToBig()
+func (c evmOnlyCursor) scheduledBaseFee(height abevm.EvmHeight) uint256.Int {
+	if height <= c.height {
+		return c.baseFees[0]
+	}
+	i := min(height-c.height, abevm.EvmHeight(len(c.baseFees)-1)) //nolint:gosec // A cursor holds at least two fees.
+	return c.baseFees[i]
 }
 
 // highestScheduledBaseFee returns the highest base fee set for the blocks
 // after this one.
-func (c evmOnlyCursor) highestScheduledBaseFee() *big.Int {
+func (c evmOnlyCursor) highestScheduledBaseFee() uint256.Int {
 	highest := c.baseFees[1]
 	for _, fee := range c.baseFees[2:] {
 		if fee.Gt(&highest) {
 			highest = fee
 		}
 	}
-	return highest.ToBig()
+	return highest
 }
 
 // nextBaseFees returns the base fees of the next block's cursor when the next block used gasUsed
@@ -91,7 +96,7 @@ func (c evmOnlyCursor) miscChange() gigatypes.MiscChange {
 
 func (c evmOnlyCursor) encode() []byte {
 	buf := make([]byte, 0, evmOnlyCursorHeaderSize+len(c.baseFees)*32)
-	buf = binary.BigEndian.AppendUint64(buf, uint64(c.height)) //nolint:gosec // G115: height is non-negative.
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.height))
 	buf = append(buf, c.appHash[:]...)
 	buf = append(buf, c.blockHash[:]...)
 	buf = binary.BigEndian.AppendUint64(buf, c.gasLimit)
@@ -108,8 +113,8 @@ func decodeEVMOnlyCursor(raw []byte) (evmOnlyCursor, error) {
 	if feeBytes < 0 || feeBytes%32 != 0 || fees < 2 || fees > int(chainparams.MaxBaseFeeLag)+1 {
 		return evmOnlyCursor{}, fmt.Errorf("EVM-only cursor is %d bytes, want %d plus 2 to %d base fees of 32", len(raw), evmOnlyCursorHeaderSize, chainparams.MaxBaseFeeLag+1)
 	}
-	height, ok := utils.SafeCast[int64](binary.BigEndian.Uint64(raw))
-	if !ok {
+	height := abevm.EvmHeight(binary.BigEndian.Uint64(raw))
+	if height > math.MaxInt64 {
 		return evmOnlyCursor{}, fmt.Errorf("EVM-only cursor height exceeds int64")
 	}
 	raw = raw[8:]
@@ -143,7 +148,7 @@ func loadEVMOnlyCursor(store gigatypes.LiveStateStore) (utils.Option[evmOnlyCurs
 	if err != nil {
 		return utils.None[evmOnlyCursor](), err
 	}
-	if cursor.height != latest {
+	if int64(cursor.height) != latest { //nolint:gosec // The cursor decoder checks the height range.
 		return utils.None[evmOnlyCursor](), fmt.Errorf("EVM-only cursor is at height %d but state is at %d", cursor.height, latest)
 	}
 	return utils.Some(cursor), nil

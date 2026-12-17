@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/stretchr/testify/require"
@@ -44,7 +46,7 @@ func commitBlock(t *testing.T, manager *GigaStorageManager, height int64, change
 	reportTestBlockHash(t, manager, blockHeight)
 	require.NoError(t, manager.StateDB().CommitStateChanges(abevm.EvmHeight(height), changes))
 	writeBlockReceipts(t, manager, height)
-	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), blockHeight, nil))
+	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), abevm.EvmHeight(blockHeight), nil))
 }
 
 // writeBlockReceipts writes an empty receipt list for block height to the manager's receipt store, if it has one.
@@ -56,7 +58,7 @@ func writeBlockReceipts(t *testing.T, manager *GigaStorageManager, height int64)
 	}
 	storeKey := storetypes.NewKVStoreKey("evm")
 	ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
-	require.NoError(t, receiptDB.SetReceipts(ctx.WithBlockHeight(height), nil))
+	require.NoError(t, receiptfixture.SetReceipts(receiptDB, ctx.WithBlockHeight(height), nil))
 }
 
 // historicalStateDB returns the manager's historical state DB.
@@ -261,7 +263,7 @@ func TestAnEmptyBlockStoreStillAlignsTheOtherStores(t *testing.T) {
 	manager := startManager(t, cfg)
 
 	require.Equal(t, int64(2), manager.StateDB().LiveStateDB().Version())
-	require.Equal(t, int64(2), manager.ReceiptDB().LatestVersion())
+	require.Equal(t, abevm.EvmHeight(2), manager.ReceiptDB().LatestVersion())
 	commitBlock(t, manager, 3, evmBlock(3, 3))
 }
 
@@ -278,7 +280,7 @@ func TestAnEmptyWALAlignsTheOtherStoresOnTheLiveStateDB(t *testing.T) {
 	manager := startManager(t, cfg)
 
 	require.Equal(t, int64(3), manager.StateDB().LiveStateDB().Version())
-	require.Equal(t, int64(3), manager.ReceiptDB().LatestVersion())
+	require.Equal(t, abevm.EvmHeight(3), manager.ReceiptDB().LatestVersion())
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 }
 

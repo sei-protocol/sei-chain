@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	seiversion "github.com/sei-protocol/sei-chain/sei-cosmos/version"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
@@ -472,7 +474,14 @@ func buildGigaStorageConfig(
 	if err != nil {
 		return nil, err
 	}
-	return storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, evmChainID)
+	storageConfig, err := storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, evmChainID)
+	if err != nil {
+		return nil, err
+	}
+	if seiversion.Version != "" {
+		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seiversion.Version
+	}
+	return storageConfig, nil
 }
 
 // gigaActivationHeight returns the first block that has an app hash on the chain that genDoc

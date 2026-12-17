@@ -100,7 +100,7 @@ func (api *filterAPI) readLogs(
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
 	strict := logfilter.WithStrictTopicCount(ctx)
-	if floor := api.backend.EarliestReceiptVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); api.history != nil && floor > 0 && fromBlock < uint64(floor) {
 		return api.readArchivedLogs(strict, crit, fromBlock, toBlock, budget)
 	}
 	return api.readLocalLogs(strict, crit, fromBlock, toBlock, budget)
@@ -120,9 +120,9 @@ func (api *filterAPI) readArchivedLogs(
 		return api.archiveLogs(ctx, crit, fromBlock, toBlock, budget)
 	}
 	// fromBlock is at or below head here: the floor is above fromBlock and at most head+1.
-	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && uint64(floor) > head+1 { //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && uint64(floor) > head+1 {
 		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: blocks %d through %d are neither archived nor retained",
-			errLogRangeNotIndexed, head+1, uint64(floor)-1)) //nolint:gosec // floor is positive
+			errLogRangeNotIndexed, head+1, uint64(floor)-1))
 	}
 	older, err := api.archiveLogs(ctx, crit, fromBlock, head, budget)
 	if err != nil {
@@ -142,14 +142,14 @@ func (api *filterAPI) readLocalLogs(
 	fromBlock, toBlock uint64,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	logs, err := api.backend.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
+	logs, err := api.backend.FilterLogs(ctx, abevm.EvmHeight(fromBlock), abevm.EvmHeight(toBlock), crit, budget)
 	if err != nil {
 		return nil, fmt.Errorf("filter logs: %w", err)
 	}
 	// The store clamps to the retention floor it sees at read time. A floor
 	// that rose since resolveLogRange means the answer covers less than asked.
-	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < uint64(floor) { //nolint:gosec // floor is positive
-		return nil, prunedError(errLogRangePruned, fromBlock, uint64(floor)) //nolint:gosec // floor is positive
+	if floor := api.backend.EarliestReceiptVersion(); floor > 0 && fromBlock < uint64(floor) {
+		return nil, prunedError(errLogRangePruned, fromBlock, uint64(floor))
 	}
 	return logs, nil
 }
@@ -219,7 +219,7 @@ func (api *filterAPI) archiveFirstBlock(ctx context.Context) (uint64, bool) {
 // range within the heights the receipt store has indexed.
 func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCriteria) (uint64, uint64, error) {
 	if crit.BlockHash != nil {
-		found, err := api.backend.BlockByHash(ctx, *crit.BlockHash, false)
+		found, err := api.backend.HeaderByHash(ctx, *crit.BlockHash)
 		if err != nil {
 			return 0, 0, translateBlockError(err, utils.None[abevm.EvmHeight]())
 		}
@@ -252,11 +252,11 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 // the last block whose receipts it has indexed.
 func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
 	latest := committedHead(ctx, backend)
-	if stored := backend.LatestReceiptVersion(); stored >= 0 {
-		latest = min(latest, abevm.EvmHeight(stored)) //nolint:gosec // stored is non-negative.
+	if stored, ok := backend.LatestReceiptVersion().Get(); ok {
+		latest = min(latest, stored)
 	}
-	earliest := uint64(earliestRetainedHeight(backend)) //nolint:gosec // never below the first block
-	return earliest, utils.Clamp[uint64](latest)
+	earliest := uint64(earliestRetainedHeight(backend))
+	return earliest, uint64(latest)
 }
 
 // checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource
@@ -327,9 +327,9 @@ func (api *filterAPI) blockHash(ctx context.Context, blockNumber uint64) (common
 	if blockNumber > math.MaxInt64 {
 		return common.Hash{}, fmt.Errorf("log block number %d exceeds int64", blockNumber)
 	}
-	block, err := loadBackendBlock(ctx, api.backend, utils.Some(abevm.EvmHeight(blockNumber)), false)
+	block, err := loadBackendHeader(ctx, api.backend, utils.Some(abevm.EvmHeight(blockNumber)))
 	if err != nil {
 		return common.Hash{}, fmt.Errorf("read log block %d: %w", blockNumber, err)
 	}
-	return block.Hash, nil
+	return block.Hash(), nil
 }

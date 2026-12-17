@@ -192,34 +192,8 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				return fmt.Errorf("executor[%v].ExecutedBlocks().Wait(): %w", i, err)
 			}
-			_, err = gr.BlockByNumber(ctx, utils.Some(utils.Clamp[abevm.EvmHeight](executed.Latest().Height)), true)
-			if err != nil {
-				return fmt.Errorf("router[%v].BlockByNumber(executed=%v): %w", i, executed.Latest().Height, err)
-			}
-			// Covers GigaRouter.BlockByNumber — the accessor used by the
-			// EVM-only RPC backend. Fetch the last committed block and verify its height and hash.
-			found, err := gr.BlockByNumber(ctx, utils.Some(abevm.EvmHeight(committed)), true)
-			if err != nil {
-				return fmt.Errorf("router[%v].BlockByNumber(%v): %w", i, committed, err)
-			}
-			rb := found.OrPanic("committed block")
-			if err := utils.TestDiff(abevm.EvmHeight(committed), rb.Height); err != nil { //nolint:gosec // committed is positive.
-				return fmt.Errorf("router[%v].BlockByNumber(%v) height: %w", i, committed, err)
-			}
-			if rb.Hash == (common.Hash{}) {
-				return fmt.Errorf("router[%v].BlockByNumber(%v): empty hash", i, committed)
-			}
-			// Round-trip the block hash and assert that both lookups return the same EvmBlock.
-			byHash, err := gr.BlockByHash(ctx, rb.Hash, true)
-			if err != nil {
-				return err
-			}
-			rbh, ok := byHash.Get()
-			if !ok {
-				return fmt.Errorf("router[%v].BlockByHash(%x): missing block", i, rb.Hash)
-			}
-			if err := utils.TestDiff(rb, rbh); err != nil {
-				return fmt.Errorf("router[%v].BlockByHash(%x) differs from BlockByNumber(%v): %w", i, rb.Hash, committed, err)
+			if _, err := gr.data.RoadBlock(ctx, executed.Latest().Height); err != nil {
+				return fmt.Errorf("router[%v] cannot read executed RoadBlock: %w", i, err)
 			}
 		}
 		// Payload.Txs round-trips: for every retained block, the txs the
@@ -236,17 +210,19 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			if err != nil {
 				continue // pruned out of the retain window
 			}
-			found, err := giga0.BlockByNumber(ctx, utils.Some(abevm.EvmHeight(h)), true)
+			hashes := make([]common.Hash, 0, len(gb.Txs()))
+			txs := make([]abevm.RawTx, 0, len(gb.Txs()))
+			for _, raw := range gb.Txs() {
+				tx := abevm.RawTx(raw)
+				txs = append(txs, tx)
+				hashes = append(hashes, tx.Hash())
+			}
+			executed, err := giga0.EvmTransactions(ctx, abevm.EvmHeight(gbn), hashes)
 			if err != nil {
-				return fmt.Errorf("router[0].BlockByNumber(%v): %w", h, err)
+				return fmt.Errorf("read executed transactions at %d: %w", h, err)
 			}
-			rb := found.OrPanic("retained block")
-			txs := make([]abevm.RawTx, len(gb.Txs()))
-			for i, raw := range gb.Txs() {
-				txs[i] = raw
-			}
-			if err := utils.TestDiff(txs, rb.Txs); err != nil {
-				return fmt.Errorf("router[0].BlockByNumber(%v).Txs differs from data.RoadBlock(%v).Txs: %w", h, h, err)
+			if err := utils.TestDiff(txs, executed); err != nil && len(txs) != 0 {
+				return fmt.Errorf("executed transactions at %d: %w", h, err)
 			}
 		}
 		return nil

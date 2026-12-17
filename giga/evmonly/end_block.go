@@ -5,9 +5,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"unicode/utf8"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/params"
@@ -65,11 +66,15 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 	stateDB := e.acquireStateDB(newPendingOverlay(source, &result.ChangeSet))
 	defer e.releaseStateDB(stateDB)
 	chainConfig := e.chainConfig(block)
-	blockCtx := endBlockContext(block, chainConfig.ChainID, result.GasUsed)
+	chainID, err := abevm.ChainIDFromBig(chainConfig.ChainID)
+	if err != nil {
+		return err
+	}
+	blockCtx := endBlockContext(block, chainID, result.GasUsed)
 	for _, blocker := range e.endBlockers {
 		state := &precompileState{db: stateDB, sstoreSetGas: chainConfig.SstoreSetGasEIP2200()}
 		failures, err := blocker.contract.EndBlock(blockCtx, state)
-		logEndBlockFailures(uint64(block.Number), blocker.address, failures)
+		logEndBlockFailures(block.Number, blocker.address, failures)
 		if err != nil {
 			return fmt.Errorf("end block %d for custom precompile %s: %w", block.Number, blocker.address, err)
 		}
@@ -91,7 +96,7 @@ func (e *Executor) runEndBlockers(block BlockContext, source StateReader, result
 // logEndBlockFailures logs each of an end blocker's failures, its message cut
 // to maxFailureLength bytes: a failure over stored data that does not add up as
 // an error, any other at info.
-func logEndBlockFailures(height uint64, address common.Address, failures []error) {
+func logEndBlockFailures(height abevm.EvmHeight, address common.Address, failures []error) {
 	for _, failure := range failures {
 		msg := truncateUTF8(failure.Error(), maxFailureLength)
 		if errors.Is(failure, precompiles.ErrDegraded) {
@@ -113,12 +118,12 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
-func endBlockContext(block BlockContext, chainID *big.Int, gasUsed uint64) precompiles.BlockContext {
+func endBlockContext(block BlockContext, chainID abevm.ChainID, gasUsed uint64) precompiles.BlockContext {
 	return precompiles.BlockContext{
-		Number:       uint64(block.Number),
+		Number:       block.Number,
 		UnixNano:     block.UnixNano,
-		ChainID:      cloneOptionalBig(chainID),
-		BaseFee:      cloneOptionalBig(block.BaseFee),
+		ChainID:      chainID,
+		BaseFee:      block.BaseFee,
 		BlobBaseFee:  cloneOptionalBig(block.BlobBaseFee),
 		Coinbase:     block.Coinbase,
 		PrevRandao:   block.PrevRandao,

@@ -17,7 +17,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
@@ -112,7 +111,7 @@ func TestStateHeight(t *testing.T) {
 		name          string
 		block         ethrpc.BlockNumberOrHash
 		byHashErr     error
-		initialHeight int64
+		initialHeight abevm.EvmHeight
 		pruneTo       uint64
 		wantHeight    int64
 		wantLatest    bool
@@ -159,7 +158,7 @@ func TestStateHeight(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.wantLatest, latest)
-			require.Equal(t, utils.Clamp[abevm.EvmHeight](tc.wantHeight), height)
+			require.Equal(t, abevm.EvmHeight(tc.wantHeight), height)
 		})
 	}
 }

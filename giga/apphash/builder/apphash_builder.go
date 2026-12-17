@@ -3,6 +3,8 @@ package builder
 import (
 	"context"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 )
 
@@ -50,7 +52,7 @@ type AppHashBuilder interface {
 	// may not cause it to return an error immediately, since hash data may be ingested asynchronously. Illegal
 	// input will, however, eventually cause the app hash builder to shut down and start returning errors from all
 	// methods.
-	ReportReceiptHash(ctx context.Context, blockHeight uint64, receiptHash apphash.ReceiptHash) error
+	ReportReceiptHash(ctx context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error
 
 	// Returns the app hash of the block, blocking until it is available. May be called before SetupComplete(). An
 	// available app hash never changes. Reading blocks in ascending order is cheap; reading them in random order is

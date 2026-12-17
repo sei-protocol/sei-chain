@@ -92,7 +92,7 @@ func (app *testEVMApp) EvmCreateAccessListAt(_ context.Context, msg *ethcore.Mes
 
 func (app *testEVMApp) EvmCommittedNonce(common.Address) uint64 { return 6 }
 
-func (app *testEVMApp) EvmChainID() uint64                  { return 713700 }
+func (app *testEVMApp) EvmChainID() abevm.ChainID           { return 713700 }
 func (app *testEVMApp) EvmChainConfig() *params.ChainConfig { return testChainConfig }
 func (app *testEVMApp) EvmBaseFee() *big.Int                { return testBaseFee }
 func (app *testEVMApp) EvmNextBaseFee() *big.Int            { return testNextBaseFee }
@@ -105,7 +105,7 @@ func (app *testEVMApp) EvmBlockContext(block abevm.EvmBlockHeader, _ vm.StateDB)
 }
 
 func (app *testEVMApp) EvmStateAt(_ context.Context, height utils.Option[abevm.EvmHeight]) (*abevm.StateHandle, error) {
-	app.gotHeight = utils.Clamp[int64](height.OrPanic("expected a height"))
+	app.gotHeight = int64(height.OrPanic("expected a height"))
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
@@ -242,7 +242,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		minGasPrice := env.EvmMinGasPrice()
 
 		// Verify: each returns the app's value.
-		require.Equal(t, uint64(713700), chainID)
+		require.Equal(t, abevm.ChainID(713700), chainID)
 		require.Equal(t, testChainConfig, chainConfig)
 		require.Equal(t, testBaseFee, baseFee)
 		require.Equal(t, uint64(35_000_000), gasLimit)
@@ -286,8 +286,8 @@ func TestGigaEnvironmentReceiptMethodsWithoutAReceiptStore(t *testing.T) {
 	_, err = env.GetBlockStats(t.Context(), 1)
 	require.ErrorIs(t, err, receiptdb.ErrNotConfigured)
 
-	require.Equal(t, int64(-1), env.LatestReceiptVersion())
-	require.Equal(t, int64(0), env.EarliestReceiptVersion())
+	require.False(t, env.LatestReceiptVersion().IsPresent())
+	require.Equal(t, abevm.EvmHeight(0), env.EarliestReceiptVersion())
 	require.Equal(t, abevm.EvmHeight(0), env.ReceiptHead().Load())
 
 	_, err = env.FilterLogs(t.Context(), 0, 1, filters.FilterCriteria{}, nil)

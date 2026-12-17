@@ -8,19 +8,20 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) {
 	records := make([]receipttypes.ReceiptRecord, len(block.receipts))
+	if len(records) == 0 {
+		return records, nil
+	}
+	baseFee := block.context.BaseFee.ToBig()
 	for i := range block.receipts {
-		record, err := encodeReceiptRecord(block, i)
+		record, err := encodeReceiptRecord(block, i, baseFee)
 		if err != nil {
 			return nil, err
 		}
@@ -30,7 +31,7 @@ func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) 
 }
 
 // encodeReceiptRecord builds the stored receipt for transaction i of a finalized block.
-func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecord, error) {
+func encodeReceiptRecord(block finalizedBlock, i int, baseFee *big.Int) (receipttypes.ReceiptRecord, error) {
 	ethReceipt := block.receipts[i]
 	txResult := block.results[i]
 	transactionIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
@@ -67,7 +68,7 @@ func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecor
 	}
 	var reward *big.Int
 	if ethReceipt.EffectiveGasPrice != nil {
-		reward = PriorityFee(ethReceipt.EffectiveGasPrice, block.context.BaseFee)
+		reward = PriorityFee(ethReceipt.EffectiveGasPrice, baseFee)
 	}
 	return receipttypes.ReceiptRecord{
 		TxHash: ethReceipt.TxHash, Receipt: stored, Reward: reward,
@@ -112,6 +113,7 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 		return receiptRecords(block)
 	}
 	records := make([]receipttypes.ReceiptRecord, count)
+	baseFee := block.context.BaseFee.ToBig()
 	chunk := occChunkSize(count, e.cfg.OCCWorkers)
 	ranges := occRanges(count, chunk)
 	err := e.occPool.Run(ctx, len(ranges), func(workerCtx context.Context, workerID int, workers int) error {
@@ -120,7 +122,7 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 				if err := workerCtx.Err(); err != nil {
 					return err
 				}
-				record, err := encodeReceiptRecord(block, i)
+				record, err := encodeReceiptRecord(block, i, baseFee)
 				if err != nil {
 					return err
 				}
@@ -141,10 +143,6 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 // occParallelReceiptThreshold is the block size below which fanning receipt encoding out costs more
 // than it saves.
 const occParallelReceiptThreshold = 64
-
-func newReceiptContext(ctx context.Context, blockHeight int64) sdk.Context {
-	return sdk.NewContext(nil, tmproto.Header{Height: blockHeight}, false).WithContext(ctx)
-}
 
 // PriorityFee returns effectiveGasPrice less baseFee, a nil baseFee counting as zero, or nil when
 // effectiveGasPrice is below baseFee.

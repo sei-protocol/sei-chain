@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/ch-go/proto"
 	"github.com/sei-protocol/seilog"
@@ -188,8 +190,8 @@ func (e *Exporter) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock)
 
 // LatestBlock returns the newest block the archive has committed, or the block before its first when it
 // holds none.
-func (e *Exporter) LatestBlock() uint64 {
-	return e.latest.Load()
+func (e *Exporter) LatestBlock() abevm.EvmHeight {
+	return abevm.EvmHeight(e.latest.Load())
 }
 
 // Close writes the blocks the exporter holds, giving up on a batch after closingAttempts, and stops it,

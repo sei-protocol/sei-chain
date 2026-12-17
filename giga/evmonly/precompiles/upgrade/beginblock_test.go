@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -15,12 +17,12 @@ import (
 var handlerSlot = common.Hash{0xaa}
 
 func block(n uint64) precompiles.BlockContext {
-	return precompiles.BlockContext{Number: n}
+	return precompiles.BlockContext{Number: abevm.EvmHeight(n)}
 }
 
 // markingHandler writes the block number it ran at to handlerSlot.
 func markingHandler(block precompiles.BlockContext, state precompiles.State) error {
-	state.SetState(Address, handlerSlot, common.BigToHash(new(big.Int).SetUint64(block.Number)))
+	state.SetState(Address, handlerSlot, common.BigToHash(new(big.Int).SetUint64(uint64(block.Number))))
 	return nil
 }
 

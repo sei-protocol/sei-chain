@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"testing"
 	"time"
 
@@ -68,7 +67,7 @@ func newRecordingApp(events *eventLog, last int64) *recordingApp {
 	return &recordingApp{events: events, state: utils.NewWatch(&recordingAppState{last: last})}
 }
 
-func (a *recordingApp) EvmChainID() uint64 { return 1 }
+func (a *recordingApp) EvmChainID() abevm.ChainID { return 1 }
 
 func (a *recordingApp) Info() *abevm.ResponseInfo {
 	return &abevm.ResponseInfo{LastBlockHeight: a.LastBlockHeight()}
@@ -84,7 +83,7 @@ func (a *recordingApp) LastBlockHeight() int64 {
 func (a *recordingApp) InitChain(req abevm.InitConfig) error {
 	for state := range a.state.Lock() {
 		state.inited = true
-		state.last = utils.Clamp[int64](req.InitialHeight) - 1
+		state.last = int64(req.InitialHeight) - 1
 	}
 	return nil
 }
@@ -97,7 +96,7 @@ func (a *recordingApp) RestoreBlockTime(blockTime time.Time) {
 
 // FinalizeBlock waits until the previous block has finalized, as execution may call it ahead.
 func (a *recordingApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
-	height := utils.Clamp[int64](req.Height)
+	height := int64(req.Height)
 	for state, ctrl := range a.state.Lock() {
 		state.entered++
 		ctrl.Updated()
@@ -425,15 +424,15 @@ func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 func TestExecutionReusesAndEvictsInjectedSignerCache(t *testing.T) {
 	rng := utils.TestRng()
 	env := newTestEnv(t, rng, 1)
 	app := newRecordingApp(env.events, 0)
-	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
+	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig())}
 	executor := env.executorWithSigner(app, abevm.NewSigner(recoverer, 1024, 1))
 	_, err := executor.initApp(t.Context())
 	require.NoError(t, err)

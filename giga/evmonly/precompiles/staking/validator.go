@@ -295,8 +295,8 @@ func (p Precompile) beginUnbonding(block precompiles.BlockContext, s store, op c
 	}
 	q := s.validatorQueue()
 	v.status = statusUnbonding
-	v.unbondingTime = q.clamp(block.UnixNano + unbondingTime)
-	v.unbondingHeight = block.Number
+	v.unbondingTime = q.clamp(block.UnixNano.UnixNano() + unbondingTime)
+	v.unbondingHeight = uint64(block.Number)
 	s.setValidator(op, *v)
 	e, err := q.push(v.unbondingTime)
 	if err != nil {

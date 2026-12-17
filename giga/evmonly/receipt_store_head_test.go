@@ -3,8 +3,9 @@ package evmonly_test
 import (
 	"testing"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
@@ -37,24 +38,24 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				}
 				t.Cleanup(func() { require.NoError(t, store.Close()) })
 				head := store.Head()
-				require.Equal(t, utils.Clamp[abevm.EvmHeight](store.LatestVersion()), head.Load())
+				require.Equal(t, store.LatestVersion(), head.Load())
 				height := store.LatestVersion() + 1
 				hash := common.Hash{1}
-				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height)
-				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
+				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(int64(height))
+				require.NoError(t, receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
 				}}}))
-				published, err := head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest >= abevm.EvmHeight(height) })
+				published, err := head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest >= height })
 				require.NoError(t, err)
-				require.Equal(t, abevm.EvmHeight(height), published)
-				stored, err := store.GetReceipt(ctx, hash)
+				require.Equal(t, height, published)
+				stored, err := store.GetReceipt(ctx.Context(), hash)
 				require.NoError(t, err)
 				require.Equal(t, uint64(height), stored.BlockNumber)
 				require.Equal(t, uint64(21_000), stored.GasUsed)
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height+1), nil))
-				published, err = head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest > abevm.EvmHeight(height) })
+				require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(int64(height+1)), nil))
+				published, err = head.Wait(t.Context(), func(latest abevm.EvmHeight) bool { return latest > height })
 				require.NoError(t, err)
-				require.Equal(t, abevm.EvmHeight(height+1), published)
+				require.Equal(t, height+1, published)
 			})
 		}
 	}
@@ -87,10 +88,10 @@ func TestReceiptBlockPresence(t *testing.T) {
 				require.False(t, present.IsPresent())
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(5000)
 				hash := common.Hash{1}
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5000), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
+				require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(5000), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: 5000,
 				}}}))
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5001), nil))
+				require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(5001), nil))
 				require.NoError(t, store.Flush())
 				pinner, ok := store.(receiptdb.VersionPinner)
 				require.True(t, ok)
@@ -142,8 +143,8 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 					}}
 				}
 				first, middle, last := record(0), record(1), record(2)
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(6), nil))
-				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{last, first, middle}))
+				require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(6), nil))
+				require.NoError(t, receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{last, first, middle}))
 				require.NoError(t, store.Flush())
 				for range 2 {
 					block, err := store.GetBlockTxHashes(7)

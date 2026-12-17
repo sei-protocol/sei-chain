@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/holiman/uint256"
+	"github.com/ethereum/go-ethereum/trie"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
@@ -17,6 +17,7 @@ type finalizedBlock struct {
 	results  []TxResult
 	receipts ethtypes.Receipts
 	gasUsed  uint64
+	txBytes  uint64
 	changes  StateChangeSet
 }
 
@@ -56,6 +57,7 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 		txResult := result.Txs[i]
 		txResult.Logs = receipt.Logs
 		finalized.txs = append(finalized.txs, tx)
+		finalized.txBytes += tx.Transaction().Size()
 		finalized.results = append(finalized.results, txResult)
 		finalized.receipts = append(finalized.receipts, &receipt)
 	}
@@ -63,19 +65,20 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 }
 
 // sealHeader assigns the finalized header hash to the block and its receipts and logs.
-func (b *finalizedBlock) sealHeader() (abevm.EvmBlockHeader, error) {
-	fee, overflow := uint256.FromBig(b.context.BaseFee)
-	if fee == nil || overflow || b.context.BaseFee.Sign() < 0 {
-		return abevm.EvmBlockHeader{}, fmt.Errorf("invalid base fee for block %d: %v", b.context.Number, b.context.BaseFee)
+func (b *finalizedBlock) sealHeader() abevm.EvmBlockHeader {
+	txs := make(ethtypes.Transactions, len(b.txs))
+	for i, tx := range b.txs {
+		txs[i] = tx.Transaction()
 	}
 	header := abevm.EvmBlockHeader{
 		Height:     b.context.Number,
-		Timestamp:  abevm.EvmTimestamp(b.context.UnixNano),
+		Timestamp:  b.context.UnixNano,
 		ParentHash: b.context.ParentHash,
-		BaseFee:    *fee,
+		BaseFee:    b.context.BaseFee,
 		GasLimit:   b.context.GasLimit,
 		GasUsed:    b.gasUsed,
 		LogsBloom:  ethtypes.MergeBloom(b.receipts),
+		TxRoot:     ethtypes.DeriveSha(txs, trie.NewStackTrie(nil)),
 	}
 	hash := header.Hash()
 	b.context.BlockHash = hash
@@ -85,5 +88,5 @@ func (b *finalizedBlock) sealHeader() (abevm.EvmBlockHeader, error) {
 			log.BlockHash = hash
 		}
 	}
-	return header, nil
+	return header
 }

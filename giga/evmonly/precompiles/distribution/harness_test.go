@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -77,7 +79,7 @@ func (h *harness) store() store {
 }
 
 func (h *harness) block() precompiles.BlockContext {
-	return precompiles.BlockContext{Number: h.number, UnixNano: h.time, GasLimit: 100_000_000, Epoch: utils.Some(h.epoch)}
+	return precompiles.BlockContext{Number: abevm.EvmHeight(h.number), UnixNano: abevm.EvmTimestamp(h.time), GasLimit: 100_000_000, Epoch: utils.Some(h.epoch)}
 }
 
 // endBlock runs staking's EndBlock at the current block, which closes no

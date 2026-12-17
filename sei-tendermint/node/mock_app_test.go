@@ -53,7 +53,7 @@ func TestMockAppFinalizeBlockBumpsNoncesAndUsesGasWanted(t *testing.T) {
 func TestMockAppServesTheEVMOnlyChainWithoutExecution(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
 
-	require.Equal(t, mockAppFixtureEVMChainID, app.EvmChainID())
+	require.Equal(t, abevm.ChainID(mockAppFixtureEVMChainID), app.EvmChainID())
 	require.Equal(t, new(big.Int).SetUint64(mockAppFixtureEVMChainID), app.EvmChainConfig().ChainID)
 	require.Equal(t, 0, app.EvmBaseFee().Sign())
 	require.Equal(t, 0, app.EvmMinGasPrice().Sign())
@@ -290,7 +290,7 @@ type mockAppFixture struct {
 func (mockAppFixture) InitChain(abevm.InitConfig) error {
 	return nil
 }
-func (mockAppFixture) EvmChainID() uint64        { return mockAppFixtureEVMChainID }
+func (mockAppFixture) EvmChainID() abevm.ChainID { return abevm.ChainID(mockAppFixtureEVMChainID) }
 func (mockAppFixture) Info() *abevm.ResponseInfo { return &abevm.ResponseInfo{} }
 
 type mockAppForwardTarget struct {
@@ -432,7 +432,7 @@ type checkTxCountingApp struct {
 	called bool
 }
 
-func (*checkTxCountingApp) EvmChainID() uint64 { return mockAppFixtureEVMChainID }
+func (*checkTxCountingApp) EvmChainID() abevm.ChainID { return abevm.ChainID(mockAppFixtureEVMChainID) }
 
 func (app *checkTxCountingApp) CheckTx(abevm.EvmTx) (abevm.CheckTxResp, error) {
 	app.called = true
@@ -482,6 +482,6 @@ func TestABCINodeIgnoresMockAppSetting(t *testing.T) {
 	require.False(t, node.gigaRPCEnv.IsPresent())
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }

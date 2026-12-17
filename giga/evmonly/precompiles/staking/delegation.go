@@ -325,9 +325,9 @@ func (p Precompile) undelegate(
 	}
 
 	q := s.unbondingQueue()
-	completionTime := q.clamp(block.UnixNano + params.UnbondingTime)
+	completionTime := q.clamp(block.UnixNano.UnixNano() + params.UnbondingTime)
 	s.appendUnbondingEntry(delegator, op, unbondingEntry{
-		creationHeight: block.Number,
+		creationHeight: uint64(block.Number),
 		completionTime: completionTime,
 		initialBalance: amount,
 		balance:        amount,
@@ -399,7 +399,7 @@ func redelegationBeginInfo(block precompiles.BlockContext, s store, params chain
 	v, ok := s.validator(src)
 	switch {
 	case !ok || v.status == statusBonded:
-		return block.UnixNano + params.UnbondingTime, block.Number, false
+		return block.UnixNano.UnixNano() + params.UnbondingTime, uint64(block.Number), false
 	case v.status == statusUnbonding:
 		return v.unbondingTime, v.unbondingHeight, false
 	default:

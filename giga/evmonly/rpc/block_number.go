@@ -5,7 +5,6 @@ import (
 	"math/big"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
@@ -59,5 +58,5 @@ func firstBlockHeight(backend Backend) abevm.EvmHeight {
 // earliestRetainedHeight returns the lowest block height store retains, never below the chain's
 // first block.
 func earliestRetainedHeight(backend Backend) abevm.EvmHeight {
-	return max(firstBlockHeight(backend), utils.Clamp[abevm.EvmHeight](backend.EarliestReceiptVersion()))
+	return max(firstBlockHeight(backend), backend.EarliestReceiptVersion())
 }

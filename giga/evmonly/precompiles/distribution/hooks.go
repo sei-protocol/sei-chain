@@ -34,7 +34,7 @@ func (Hooks) BeforeDelegationCreated(_ precompiles.BlockContext, state precompil
 }
 
 func (Hooks) BeforeDelegationSharesModified(block precompiles.BlockContext, state precompiles.State, delegator, val common.Address) error {
-	_, err := newStore(state).withdrawDelegationRewards(block.Number, val, delegator)
+	_, err := newStore(state).withdrawDelegationRewards(uint64(block.Number), val, delegator)
 	return err
 }
 
@@ -43,7 +43,7 @@ func (Hooks) BeforeDelegationRemoved(precompiles.BlockContext, precompiles.State
 }
 
 func (Hooks) AfterDelegationModified(block precompiles.BlockContext, state precompiles.State, delegator, val common.Address) error {
-	return newStore(state).initializeDelegation(block.Number, val, delegator)
+	return newStore(state).initializeDelegation(uint64(block.Number), val, delegator)
 }
 
 func (Hooks) AfterValidatorBonded(precompiles.BlockContext, precompiles.State, common.Address) error {

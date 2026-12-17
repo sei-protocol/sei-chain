@@ -127,7 +127,7 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		cfg.AutobahnConfigFile = writeAutobahnConfig(t, fc)
 		buildStakingNetworkValidator(t, v, cfg, nodeKeys[i], genDoc)
 	}
-	net.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(net.validators[0].app.EvmChainID()))
+	net.ethSigner = ethtypes.LatestSignerForChainID(net.validators[0].app.EvmChainID().ToBig())
 	return net
 }
 
@@ -138,7 +138,7 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
 	require.NoError(t, err)
 	proxy := abevm.NewProxy(app)
-	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1<<10, 0)
+	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig()), 1<<10, 0)
 	nodeInfo, err := makeNodeInfo(cfg, nodeKey, nil, genDoc, version.Consensus{Block: version.BlockProtocol}, false)
 	require.NoError(t, err)
 	memDB := func(*config.DBContext) (dbm.DB, error) { return dbm.NewMemDB(), nil }

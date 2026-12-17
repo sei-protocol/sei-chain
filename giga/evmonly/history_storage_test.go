@@ -46,7 +46,7 @@ func TestHistoryStorageHoldsEachParentHash(t *testing.T) {
 		parent := common.Hash{0xbb, byte(number)}
 		changes := executeHistoryBlock(t, executor, state, number, parent)
 		require.Empty(t, changes.Accounts, "block %d", number)
-		require.Equal(t, []StorageChange{{Address: params.HistoryStorageAddress, Key: historySlot(number - 1), Value: parent}}, changes.Storage, "block %d", number)
+		require.Equal(t, []StorageChange{{Address: params.HistoryStorageAddress, Key: historySlot(abevm.EvmHeight(number - 1)), Value: parent}}, changes.Storage, "block %d", number)
 	}
 }
 
@@ -131,7 +131,7 @@ func TestBlockHashAnswersFromTheParentAndHistoryStorage(t *testing.T) {
 	const number = params.HistoryServeWindow + 809
 	history := NewMemoryState()
 	for _, n := range []uint64{number - 1, number - 2, number - blockHashWindow, number - blockHashWindow - 1} {
-		history.SetState(params.HistoryStorageAddress, historySlot(n), historyTestHash(n))
+		history.SetState(params.HistoryStorageAddress, historySlot(abevm.EvmHeight(n)), historyTestHash(n))
 	}
 	parent := common.Hash{0xfe}
 
@@ -164,7 +164,7 @@ func TestEstimateHeaderChainWalksBlockHashes(t *testing.T) {
 	const number = 300
 	history := NewMemoryState()
 	for n := uint64(number - blockHashWindow); n < number; n++ {
-		history.SetState(params.HistoryStorageAddress, historySlot(n), historyTestHash(n))
+		history.SetState(params.HistoryStorageAddress, historySlot(abevm.EvmHeight(n)), historyTestHash(n))
 	}
 	ctx := blockContext(big.NewInt(testChainID))
 	ctx.Number = abevm.EvmHeight(number)
@@ -183,7 +183,7 @@ func BenchmarkBlockHash(b *testing.B) {
 	const number = 10_000
 	history := NewMemoryState()
 	for n := uint64(number - blockHashWindow); n < number; n++ {
-		history.SetState(params.HistoryStorageAddress, historySlot(n), historyTestHash(n))
+		history.SetState(params.HistoryStorageAddress, historySlot(abevm.EvmHeight(n)), historyTestHash(n))
 	}
 	getHash := EVMBlockContext(BlockContext{Number: number}, history).GetHash
 	b.ReportAllocs()

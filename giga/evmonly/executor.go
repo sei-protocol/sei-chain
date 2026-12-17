@@ -40,7 +40,6 @@ type Executor struct {
 	storeMu         sync.Mutex
 	stateStore      gigatypes.StateDB
 	receiptStore    receiptdb.GigaReceiptStore
-	hashEvmHeaders  bool
 	receiptHasher   *receipthash.ReceiptHasher
 	archive         archive.ArchivalStore
 	// Optional: nil commits only the block's EVM state changes.
@@ -94,15 +93,10 @@ func WithMissingAccountState(state StateReader) Option {
 // at the start of block height, the chain's initial height. NewExecutor panics
 // if alloc sets a protocol account, or credits a balance and is combined with
 // WithMissingAccountState, whose balances it would be credited on top of.
-func WithGenesisAlloc(height uint64, alloc map[common.Address]GenesisAccount) Option {
+func WithGenesisAlloc(height abevm.EvmHeight, alloc map[common.Address]GenesisAccount) Option {
 	return func(e *Executor) {
 		e.genesis = newGenesisAlloc(height, alloc)
 	}
-}
-
-// WithEvmBlockHeaders derives block hashes from finalized EVM headers and saves them with receipts.
-func WithEvmBlockHeaders() Option {
-	return func(e *Executor) { e.hashEvmHeaders = true }
 }
 
 // WithStoreIndependentBlockChangeSetEncoder registers an encoder that reads only
@@ -153,8 +147,8 @@ func NewExecutor(cfg Config, opts ...Option) *Executor {
 	if e.cfg.EarlySpeculationWorkers > 0 && e.stateStore != nil && e.occPool != nil {
 		e.speculationSlots = utils.NewSemaphore(e.cfg.EarlySpeculationWorkers)
 		e.speculation = utils.NewMutex(&speculationState{
-			blocks:        map[uint64]*earlySpeculation{},
-			recentChanges: map[uint64]*pendingIndex{},
+			blocks:        map[abevm.EvmHeight]*earlySpeculation{},
+			recentChanges: map[abevm.EvmHeight]*pendingIndex{},
 		})
 	}
 	return e
@@ -289,7 +283,7 @@ func (b PreparedBlock) orderTxs(source StateReader) OrderedBlock {
 	txs := b.Txs
 	if !b.TxsOrdered {
 		txs = abevm.CanonicalOrder{
-			BaseFee:  b.Context.BaseFee,
+			BaseFee:  b.Context.BaseFee.ToBig(),
 			GetNonce: source.GetNonce,
 			Txs:      txs,
 		}.Run()
@@ -307,7 +301,7 @@ func (e *Executor) ExecutePreparedBlock(ctx context.Context, req PreparedBlock) 
 	}
 	recordOCCStats(ctx, len(req.Txs), result.OCCStats)
 	recordTxExecutionStats(ctx, result.Txs)
-	if err := e.sinkBlockResult(ctx, uint64(req.Context.Number), result); err != nil {
+	if err := e.sinkBlockResult(ctx, req.Context.Number, result); err != nil {
 		result.Release()
 		return nil, err
 	}
@@ -352,7 +346,7 @@ func (e *Executor) acquireBlockResult(ctx context.Context, txCapacity int) (*Blo
 	return e.resultPool.acquire(ctx, txCapacity)
 }
 
-func (e *Executor) sinkBlockResult(ctx context.Context, height uint64, result *BlockResult) error {
+func (e *Executor) sinkBlockResult(ctx context.Context, height abevm.EvmHeight, result *BlockResult) error {
 	if e.resultSink == nil || result == nil {
 		return nil
 	}
@@ -398,7 +392,7 @@ func (e *Executor) executeBlockSequential(ctx context.Context, req OrderedBlock,
 	stateDB.SetEVM(evm)
 
 	gasPool := core.NewGasPool(req.Context.GasLimit)
-	baseFee := cloneOptionalBig(req.Context.BaseFee)
+	baseFee := blockCtx.BaseFee
 
 	result, err := e.acquireBlockResult(ctx, len(req.Txs))
 	if err != nil {
@@ -621,7 +615,7 @@ type HistoryReader interface {
 // history answers only the parent.
 func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 	prevRandao := ctx.PrevRandao
-	baseFee := cloneOptionalBig(ctx.BaseFee)
+	baseFee := ctx.BaseFee.ToBig()
 	blobBaseFee := cloneOptionalBig(ctx.BlobBaseFee)
 	return vm.BlockContext{
 		CanTransfer: core.CanTransfer,
@@ -631,7 +625,7 @@ func EVMBlockContext(ctx BlockContext, history HistoryReader) vm.BlockContext {
 		GasLimit:    ctx.GasLimit,
 		BlockNumber: new(big.Int).SetUint64(uint64(ctx.Number)),
 		Time:        ctx.Unix(),
-		SeiTimeNano: ctx.UnixNano,
+		SeiTimeNano: ctx.UnixNano.UnixNano(),
 		Difficulty:  new(big.Int),
 		BaseFee:     baseFee,
 		BlobBaseFee: blobBaseFee,
@@ -655,15 +649,16 @@ func newBlockHashes(ctx BlockContext, history HistoryReader) *blockHashes {
 }
 
 // get returns the hash of block n: zero unless n is one of the blockHashWindow blocks before ctx's.
-func (b *blockHashes) get(n uint64) common.Hash {
-	if n >= uint64(b.ctx.Number) || uint64(b.ctx.Number)-n > blockHashWindow {
+func (b *blockHashes) get(number uint64) common.Hash {
+	height := abevm.EvmHeight(number)
+	if height >= b.ctx.Number || b.ctx.Number-height > blockHashWindow {
 		return common.Hash{}
 	}
-	read := &b.read[uint64(b.ctx.Number)-n-1]
+	read := &b.read[b.ctx.Number-height-1]
 	if hash := read.Load(); hash != nil {
 		return *hash
 	}
-	hash := b.lookup(n)
+	hash := b.lookup(height)
 	read.Store(&hash)
 	return hash
 }
@@ -671,8 +666,8 @@ func (b *blockHashes) get(n uint64) common.Hash {
 // lookup returns the hash of block n, a block within blockHashWindow before ctx's. The parent comes
 // from ctx when ctx sets it, every other block from history. A block's history is fixed from its
 // start: only the system call at block start writes the contract's storage.
-func (b *blockHashes) lookup(n uint64) common.Hash {
-	if n == uint64(b.ctx.Number)-1 && b.ctx.ParentHash != (common.Hash{}) {
+func (b *blockHashes) lookup(n abevm.EvmHeight) common.Hash {
+	if n == b.ctx.Number-1 && b.ctx.ParentHash != (common.Hash{}) {
 		return b.ctx.ParentHash
 	}
 	if b.history == nil {
@@ -682,9 +677,9 @@ func (b *blockHashes) lookup(n uint64) common.Hash {
 }
 
 // historySlot returns the EIP-2935 history storage slot holding the hash of block n.
-func historySlot(n uint64) common.Hash {
+func historySlot(n abevm.EvmHeight) common.Hash {
 	var slot common.Hash
-	binary.BigEndian.PutUint64(slot[common.HashLength-8:], n%params.HistoryServeWindow)
+	binary.BigEndian.PutUint64(slot[common.HashLength-8:], uint64(n%params.HistoryServeWindow))
 	return slot
 }
 
@@ -725,8 +720,8 @@ func (e *Executor) chainConfig(ctx BlockContext) *params.ChainConfig {
 	} else {
 		cfg = *DefaultChainConfig()
 	}
-	if ctx.ChainID != nil {
-		cfg.ChainID = new(big.Int).Set(ctx.ChainID)
+	if id, ok := ctx.ChainID.Get(); ok {
+		cfg.ChainID = id.ToBig()
 	} else if cfg.ChainID != nil {
 		cfg.ChainID = new(big.Int).Set(cfg.ChainID)
 	} else {
@@ -749,9 +744,6 @@ func validateBlockContext(chainConfig *params.ChainConfig, ctx BlockContext) err
 	}
 	if !chainConfig.IsCancun(new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix()) {
 		return errPreCancunBlock
-	}
-	if ctx.BaseFee == nil {
-		return errMissingBaseFee
 	}
 	if ctx.BlobBaseFee == nil {
 		return errMissingBlobBaseFee
@@ -777,7 +769,6 @@ var (
 	errInsufficientGasPrice = fmt.Errorf("insufficient gas price")
 	errInvalidBlockGasLimit = fmt.Errorf("block gas limit must be non-zero")
 	errPreCancunBlock       = fmt.Errorf("pre-Cancun blocks are not supported")
-	errMissingBaseFee       = fmt.Errorf("missing base fee")
 	errMissingBlobBaseFee   = fmt.Errorf("missing blob base fee")
 	errUnsupportedBlobTx    = fmt.Errorf("blob transactions require block-level blob gas accounting")
 )

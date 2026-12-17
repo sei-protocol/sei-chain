@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -38,7 +40,7 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 			receipts := evmonly.NewMemoryReceiptStore()
 			executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: chainConfig, OCCWorkers: workers}, evmonly.WithStore(store), evmonly.WithReceiptStore(receipts))
 			defer executor.Close()
-			blockCtx := evmonly.BlockContext{Number: 1, UnixNano: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: chainID, BaseFee: new(big.Int), BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
+			blockCtx := evmonly.BlockContext{Number: 1, UnixNano: 1_700_000_000_000_000_000, GasLimit: 1_000_000, ChainID: utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(chainID))), BaseFee: uint256.Int{}, BlobBaseFee: big.NewInt(1), BlockHash: common.Hash{1}}
 			result, err := executor.ExecuteBlock(t.Context(), evmonly.BlockRequest{Context: blockCtx, Txs: []abevm.RawTx{rawRejected, rawFirst, rawSecond}, TxsOrdered: true})
 			require.NoError(t, err)
 			defer result.Release()
@@ -48,7 +50,6 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 					Height:    1,
 					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(0, int64(blockCtx.UnixNano)))),
 				},
-				Hash: blockCtx.BlockHash,
 			}
 			byHash := map[common.Hash]abevm.RawTx{first.Hash(): rawFirst, second.Hash(): rawSecond, rejected.Hash(): rawRejected}
 			hashes, err := receipts.GetBlockTxHashes(1)

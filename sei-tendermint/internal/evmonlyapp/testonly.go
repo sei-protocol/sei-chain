@@ -3,6 +3,8 @@ package evmonlyapp
 import (
 	"encoding/binary"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 )
@@ -16,7 +18,7 @@ func EpochRegistryRowForTesting(registry *atypes.EpochRegistry) (string, []byte,
 // CursorRowForTesting returns the module, key and value of the cursor row of block height, with the
 // genesis base fees. Intended for use in tests only.
 func CursorRowForTesting(height int64) (string, []byte, []byte) {
-	cursor := evmOnlyCursor{height: height, baseFees: genesisBaseFees()}
+	cursor := evmOnlyCursor{height: abevm.EvmHeight(height), baseFees: genesisBaseFees()}
 	return evmOnlyCursorModule, []byte(evmOnlyCursorKey), cursor.encode()
 }
 

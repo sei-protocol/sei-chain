@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -51,8 +53,7 @@ var (
 )
 
 // traceChain is a two-block chain served to the debug API: block 1 is empty, and block 2 holds two
-// transfers from one sender around two spent-nonce transactions the block rejected: a duplicate,
-// which stored no receipt, and one with a new hash, which stored a receipt that used no gas.
+// transfers from one sender. A spent-nonce attempt has a receipt that used no gas.
 type traceChain struct {
 	sender   common.Address
 	blocks   map[int64]*abevm.EvmBlock
@@ -67,8 +68,7 @@ type traceChain struct {
 func newTraceChain(t *testing.T) *traceChain {
 	t.Helper()
 	first, rawFirst := testSignedTransactionWithNonce(t, 0)
-	_, rawDuplicate := testSignedTransactionWithNonce(t, 0)
-	stale, rawStale := dynamicFeeTransfer(t, 0)
+	stale, _ := dynamicFeeTransfer(t, 0)
 	second, rawSecond := dynamicFeeTransfer(t, 1)
 	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(traceChainID)), first)
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func newTraceChain(t *testing.T) *traceChain {
 		sender: sender,
 		blocks: map[int64]*abevm.EvmBlock{
 			1: traceResultBlock(1, nil),
-			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawDuplicate, rawStale, rawSecond}),
+			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawSecond}),
 		},
 		executed: []*ethtypes.Transaction{first, second},
 		rejected: stale,
@@ -92,9 +92,9 @@ func newTraceChain(t *testing.T) *traceChain {
 		}}
 	}
 	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), nil))
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
-		stored(first, 0, traceTransfer), stored(stale, 2, 0), stored(second, 3, traceTransfer),
+	require.NoError(t, receiptfixture.SetReceipts(chain.store, ctx.WithBlockHeight(1), nil))
+	require.NoError(t, receiptfixture.SetReceipts(chain.store, ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
+		stored(first, 0, traceTransfer), stored(second, 1, traceTransfer), stored(stale, 2, 0),
 	}))
 
 	chainConfig := *params.AllDevChainProtocolChanges
@@ -106,10 +106,10 @@ func newTraceChain(t *testing.T) *traceChain {
 	blockContext := func(ref abevm.EvmBlockHeader) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      ref.Height,
-			UnixNano:    ref.Timestamp.UnixNano(),
+			UnixNano:    ref.Timestamp,
 			GasLimit:    traceGasLimit,
-			ChainID:     big.NewInt(traceChainID),
-			BaseFee:     new(big.Int),
+			ChainID:     utils.Some[abevm.ChainID](traceChainID),
+			BaseFee:     uint256.Int{},
 			BlobBaseFee: new(big.Int),
 			ParentHash:  ref.ParentHash,
 		}
@@ -138,7 +138,7 @@ func newTraceChain(t *testing.T) *traceChain {
 		},
 		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for _, block := range chain.blocks {
-				if block.Hash == common.BytesToHash(req.Hash) {
+				if block.Hash() == common.BytesToHash(req.Hash) {
 					return block, nil
 				}
 			}
@@ -186,7 +186,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
 	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceipts(chain.store, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
 		Receipt: &evmtypes.Receipt{
 			TxHashHex: tx.Hash().Hex(), BlockNumber: 1, From: sender.Hex(), GasUsed: traceTransfer,
@@ -199,8 +199,8 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	executor := evmonly.NewExecutor(evmonly.Config{ChainConfig: &chainConfig}, evmonly.WithGenesisAlloc(1, alloc))
 	blockContext := func(ref abevm.EvmBlockHeader) evmonly.BlockContext {
 		return evmonly.BlockContext{
-			Number: ref.Height, UnixNano: ref.Timestamp.UnixNano(), GasLimit: traceGasLimit, ChainID: big.NewInt(traceChainID),
-			BaseFee: new(big.Int), BlobBaseFee: new(big.Int), ParentHash: ref.ParentHash,
+			Number: ref.Height, UnixNano: ref.Timestamp, GasLimit: traceGasLimit, ChainID: utils.Some[abevm.ChainID](traceChainID),
+			BaseFee: uint256.Int{}, BlobBaseFee: new(big.Int), ParentHash: ref.ParentHash,
 		}
 	}
 	// genesis is the state before block 1: empty, since the alloc lands at block 1's start.
@@ -273,28 +273,31 @@ func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, abev
 	return tx, raw
 }
 
-// traceResultBlock returns the stored block at height, whose hash is its height.
+// traceResultBlock returns the stored block at height, with the supplied transactions.
 func traceResultBlock(height int64, txs []abevm.RawTx) *abevm.EvmBlock {
 	return &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
 			ParentHash: traceBlockHash(height - 1),
-			Height:     utils.Clamp[abevm.EvmHeight](height),
+			Height:     abevm.EvmHeight(height),
 			Timestamp:  utils.OrPanic1(abevm.EvmTimestampFromTime(traceBlockTime.Add(time.Duration(height) * time.Second))),
 		},
-		Hash: traceBlockHash(height),
-		Txs:  txs,
+
+		Txs: txs,
 	}
 }
 
 func traceBlockHash(height int64) common.Hash {
-	return common.BigToHash(big.NewInt(height))
+	if height <= 0 {
+		return common.Hash{}
+	}
+	return traceResultBlock(height, nil).Hash()
 }
 
 // blockRef returns the execution context the chain executed block height at.
 func (c *traceChain) blockRef(height int64) abevm.EvmBlockHeader {
 	return abevm.EvmBlockHeader{
-		Height:     utils.Clamp[abevm.EvmHeight](height),
-		Timestamp:  abevm.EvmTimestamp(uint64(traceBlockTime.Add(time.Duration(height) * time.Second).UnixNano())),
+		Height:     abevm.EvmHeight(height),
+		Timestamp:  utils.OrPanic1(abevm.EvmTimestampFromTime(traceBlockTime.Add(time.Duration(height) * time.Second))),
 		ParentHash: traceBlockHash(height - 1),
 	}
 }
@@ -419,7 +422,7 @@ func TestDebugTraceBlock(t *testing.T) {
 				require.Empty(t, result.Error)
 				require.Equal(t, hexutil.Uint64(traceTransfer), result.Result.GasUsed)
 			}
-			// Neither rejected transaction is traced, so the sender's nonce carries over intact.
+			// The rejected transaction is excluded, so the sender's nonce carries over intact.
 			require.Equal(t, want, hashes)
 		})
 	}
@@ -570,7 +573,7 @@ func TestDebugTraceCall(t *testing.T) {
 		{name: "a block hash reads the state after it", block: traceBlockHash(2), wantNonce: 2},
 		{name: "the block before reads its state", block: "0x1", wantNonce: 0},
 		{name: "block 0 reads the state the chain started from", block: "0x0", wantNonce: 0},
-		{name: "txIndex reads the state before that transaction", block: "0x2", txIndex: utilsPtr(hexutil.Uint(2)), wantNonce: 1},
+		{name: "txIndex reads the state before that transaction", block: "0x2", txIndex: utilsPtr(hexutil.Uint(1)), wantNonce: 1},
 		{name: "txIndex 0 of an empty block reads the state it started from", block: "0x1", txIndex: utilsPtr(hexutil.Uint(0)), wantNonce: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -792,7 +795,7 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
 	hash := common.HexToHash("0x01")
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
 		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
 	}))
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {

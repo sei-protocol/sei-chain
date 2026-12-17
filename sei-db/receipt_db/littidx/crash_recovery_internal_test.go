@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -63,7 +65,7 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 	ctx, _ := newTestContext()
 	for block := from; block <= through; block++ {
 		//nolint:gosec // small test heights
-		require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(int64(block)),
+		require.NoError(t, receiptfixture.SetReceipts(s, ctx.WithBlockHeight(int64(block)),
 			[]receipttypes.ReceiptRecord{crashRecord(block)}))
 	}
 	requireReceiptVersion(t, s, int64(through)) //nolint:gosec // small test heights
@@ -71,14 +73,14 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 	var want []uint64
 	for block := uint64(1); block <= through; block++ {
 		want = append(want, block)
-		got, err := s.GetReceipt(ctx, crashRecord(block).TxHash)
+		got, err := s.GetReceipt(ctx.Context(), crashRecord(block).TxHash)
 		require.NoErrorf(t, err, "block %d", block)
 		require.Equal(t, block, got.BlockNumber)
-		_, err = s.GetBlockStats(ctx, abevm.EvmHeight(block))
+		_, err = s.GetBlockStats(ctx.Context(), abevm.EvmHeight(block))
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
 
-	logs, err := s.FilterLogs(ctx, 1, through, filters.FilterCriteria{Addresses: []common.Address{crashAddr}}, nil)
+	logs, err := s.FilterLogs(ctx.Context(), 1, abevm.EvmHeight(through), filters.FilterCriteria{Addresses: []common.Address{crashAddr}}, nil)
 	require.NoError(t, err)
 	logBlocks := make([]uint64, 0, len(logs))
 	for _, lg := range logs {
@@ -111,7 +113,7 @@ func TestRecoveryRollsLittBackToTheIndexHead(t *testing.T) {
 	requireStoredRange(t, dir, 1, 4)
 
 	s := openStore(t, dir)
-	require.Equal(t, int64(4), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(4), s.LatestVersion())
 	replayAndRequireEachBlockOnce(t, s, 5, 6)
 }
 
@@ -128,7 +130,7 @@ func TestRecoveryRollsTheIndexBackToTheLittHead(t *testing.T) {
 
 	require.NoError(t, PruneAfter(littIdxCfg(dir), head))
 	s := openStore(t, dir)
-	require.Equal(t, int64(4), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(4), s.LatestVersion())
 	replayAndRequireEachBlockOnce(t, s, 5, 6)
 }
 
@@ -148,12 +150,12 @@ func TestRecoveryRollsTheIndexBackBelowTheRetentionFloor(t *testing.T) {
 	require.NoError(t, PruneAfter(littIdxCfg(dir), head))
 
 	s = openStore(t, dir)
-	require.Equal(t, int64(5), s.LatestVersion())
-	require.Equal(t, int64(6), s.EarliestVersion(), "the floor names the block after the rollback target")
+	require.Equal(t, abevm.EvmHeight(5), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(6), s.EarliestVersion(), "the floor names the block after the rollback target")
 	ctx, _ := newTestContext()
-	require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(6), []receipttypes.ReceiptRecord{crashRecord(6)}))
+	require.NoError(t, receiptfixture.SetReceipts(s, ctx.WithBlockHeight(6), []receipttypes.ReceiptRecord{crashRecord(6)}))
 	requireReceiptVersion(t, s, 6)
-	got, err := s.GetReceipt(ctx, crashRecord(6).TxHash)
+	got, err := s.GetReceipt(ctx.Context(), crashRecord(6).TxHash)
 	require.NoError(t, err)
 	require.Equal(t, uint64(6), got.BlockNumber)
 }
@@ -165,7 +167,7 @@ func TestPruneAfterAboveBothHeadsRollsTheIndexBack(t *testing.T) {
 	require.NoError(t, LoseLittAbove(dir, 4))
 
 	require.NoError(t, PruneAfter(littIdxCfg(dir), 100))
-	require.Equal(t, int64(4), openStore(t, dir).LatestVersion())
+	require.Equal(t, abevm.EvmHeight(4), openStore(t, dir).LatestVersion())
 }
 
 // With no index head, PruneAfter still deletes the litt receipts above highestBlockToKeep, which a replay
@@ -206,7 +208,7 @@ func TestPruneAfterRefusesAFloorBlockMissingFromLitt(t *testing.T) {
 		ctx, _ := newTestContext()
 		for block := from; block <= through; block++ {
 			//nolint:gosec // small test heights
-			require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(int64(block)),
+			require.NoError(t, receiptfixture.SetReceipts(s, ctx.WithBlockHeight(int64(block)),
 				[]receipttypes.ReceiptRecord{crashRecord(block)}))
 		}
 		require.NoError(t, s.Close())
@@ -259,8 +261,8 @@ func TestPruneAfterBelowTheRetentionFloorCompletesAfterAnInterruption(t *testing
 	require.NoError(t, PruneAfter(littIdxCfg(dir), 3))
 
 	s = openStore(t, dir)
-	require.Equal(t, int64(3), s.LatestVersion())
-	require.Equal(t, int64(4), s.EarliestVersion())
+	require.Equal(t, abevm.EvmHeight(3), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(4), s.EarliestVersion())
 }
 
 // A write for a block below the head is refused, so the newest block in LittDB is always the highest one.
@@ -272,11 +274,11 @@ func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{crashRecord(1)}))
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{crashRecord(2)}))
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{crashRecord(1)}))
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{crashRecord(2)}))
 
 	late := makeTestReceipt(common.HexToHash("0x1a7e"), 1, 1, crashAddr, []common.Hash{crashTopic})
-	err = store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{TxHash: common.HexToHash("0x1a7e"), Receipt: late}})
+	err = receiptfixture.SetReceipts(store, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{TxHash: common.HexToHash("0x1a7e"), Receipt: late}})
 	require.ErrorContains(t, err, "below the store's head 2")
 }
 
@@ -291,12 +293,12 @@ func TestWriteRefusesAnOrphanedBlockAboveTheHead(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	s := store.(*littReceiptStore)
 
-	require.NoError(t, s.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{crashRecord(1)}))
+	require.NoError(t, receiptfixture.SetReceipts(s, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{crashRecord(1)}))
 	require.NoError(t, s.receipts.Put(littBlockKey(2), []byte{}))
 
-	err = s.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{crashRecord(2)})
+	err = receiptfixture.SetReceipts(s, ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{crashRecord(2)})
 	require.ErrorContains(t, err, "above the store's head 1")
-	require.Equal(t, int64(1), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(1), s.LatestVersion())
 
 	exists, err := s.receipts.Exists(blockTxHashesKey(2))
 	require.NoError(t, err)

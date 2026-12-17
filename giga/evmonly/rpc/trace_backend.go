@@ -55,19 +55,26 @@ func (b *traceBackend) forCalls() *traceBackend {
 }
 
 func (b *traceBackend) HeaderByHash(ctx context.Context, hash common.Hash) (*ethtypes.Header, error) {
-	block, err := b.BlockByHash(ctx, hash)
-	if err != nil || block == nil {
+	ref, err := resolveHeaderByHash(ctx, b.backend, hash)
+	if err != nil || ref == nil {
 		return nil, err
 	}
-	return block.Header(), nil
+	return b.traceHeader(ctx, *ref)
 }
 
 func (b *traceBackend) HeaderByNumber(ctx context.Context, number ethrpc.BlockNumber) (*ethtypes.Header, error) {
-	block, err := b.BlockByNumber(ctx, number)
-	if err != nil || block == nil {
+	if number >= 0 && abevm.EvmHeight(number) < firstBlockHeight(b.backend) {
+		return preChainBlock(abevm.EvmHeight(number)).Header(), nil
+	}
+	height, err := b.traceHeight(ctx, number)
+	if err != nil {
 		return nil, err
 	}
-	return block.Header(), nil
+	ref, err := fetchHeader(ctx, b.backend, utils.Some(height))
+	if err != nil || ref == nil {
+		return nil, err
+	}
+	return b.traceHeader(ctx, *ref)
 }
 
 // CurrentHeader returns the header of the latest block BlockByNumber serves, or nil when there is none.
@@ -90,7 +97,15 @@ func (b *traceBackend) BlockByNumber(ctx context.Context, number ethrpc.BlockNum
 
 // BlockWithTraceMetadataByHash returns the block with hash, or nil when hash is unknown.
 func (b *traceBackend) BlockWithTraceMetadataByHash(ctx context.Context, hash common.Hash) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
-	block, err := resolveBlockByHash(ctx, b.backend, hash, !b.headersOnly)
+	if b.headersOnly {
+		ref, err := resolveHeaderByHash(ctx, b.backend, hash)
+		if err != nil || ref == nil {
+			return nil, nil, err
+		}
+		eth, err := b.ethBlockFromHeader(ctx, *ref, nil)
+		return eth, nil, err
+	}
+	block, err := resolveBlockByHash(ctx, b.backend, hash)
 	if err != nil || block == nil {
 		return nil, nil, err
 	}
@@ -112,7 +127,15 @@ func (b *traceBackend) BlockWithTraceMetadataByNumber(ctx context.Context, numbe
 	if err != nil {
 		return nil, nil, err
 	}
-	block, err := fetchBlock(ctx, b.backend, utils.Some(height), !b.headersOnly)
+	if b.headersOnly {
+		ref, err := fetchHeader(ctx, b.backend, utils.Some(height))
+		if err != nil || ref == nil {
+			return nil, nil, err
+		}
+		eth, err := b.ethBlockFromHeader(ctx, *ref, nil)
+		return eth, nil, err
+	}
+	block, err := fetchBlock(ctx, b.backend, utils.Some(height))
 	if err != nil || block == nil {
 		return nil, nil, err
 	}
@@ -148,25 +171,44 @@ func preChainBlock(height abevm.EvmHeight) *ethtypes.Block {
 	return block
 }
 
-// ethBlock returns block as go-ethereum's tracer reads it: carrying the block's own hash, and holding
-// the transactions that executed, in execution order, unless b serves headers only.
+// ethBlock returns the block that go-ethereum's tracer reads.
 func (b *traceBackend) ethBlock(ctx context.Context, block *abevm.EvmBlock) (*ethtypes.Block, error) {
-	var txs []*ethtypes.Transaction
-	if !b.headersOnly {
-		var err error
-		if txs, err = b.executedTxs(ctx, block); err != nil {
+	height := uint64(block.Height)
+	earliest, latest := indexedRange(ctx, b.backend)
+	if height > latest {
+		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height))
+	}
+	if height < earliest {
+		return nil, prunedError(errTraceBlockPruned, height, earliest)
+	}
+	txs := make([]*ethtypes.Transaction, len(block.Txs))
+	for i, raw := range block.Txs {
+		tx, err := decodeBlockTx(raw, block.Height, i)
+		if err != nil {
 			return nil, err
 		}
+		txs[i] = tx
 	}
-	header, err := executionHeader(ctx, b.backend, block)
+	return b.ethBlockFromHeader(ctx, block.EvmBlockHeader, txs)
+}
+
+func (b *traceBackend) traceHeader(ctx context.Context, ref abevm.EvmBlockHeader) (*ethtypes.Header, error) {
+	header, err := executionHeader(ctx, b.backend, ref)
 	if err != nil {
 		return nil, err
 	}
-	// The tracer hands this block back for each transaction, so the header carries the block time
-	// in nanoseconds in Nonce, which a header leaves zero after the merge, for tracedBlockRef.
-	header.Nonce = ethtypes.EncodeNonce(block.Timestamp.UnixNano())
+	// The tracer carries the block time in nanoseconds in Nonce for tracedBlockRef.
+	header.Nonce = ethtypes.EncodeNonce(ref.Timestamp.UnixNano())
+	return header, nil
+}
+
+func (b *traceBackend) ethBlockFromHeader(ctx context.Context, ref abevm.EvmBlockHeader, txs []*ethtypes.Transaction) (*ethtypes.Block, error) {
+	header, err := b.traceHeader(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
 	eth := ethtypes.NewBlockWithHeader(header).WithBody(ethtypes.Body{Transactions: txs})
-	eth.OverwriteHash(block.Hash)
+	eth.OverwriteHash(ref.Hash())
 	return eth, nil
 }
 
@@ -181,42 +223,14 @@ func tracedBlockRef(block *ethtypes.Block) abevm.EvmBlockHeader {
 		GasLimit:   header.GasLimit,
 		GasUsed:    header.GasUsed,
 		LogsBloom:  header.Bloom,
+		TxRoot:     header.TxHash,
 	}
-}
-
-// executedTxs returns the transactions of block that executed, in execution order, read from its
-// indexed receipts.
-func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) ([]*ethtypes.Transaction, error) {
-	height := uint64(block.Height)
-	if _, latest := indexedRange(ctx, b.backend); height > latest {
-		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height))
-	}
-	records, err := storedBlockReceiptRecords(b.backend, block.Height)
-	if err != nil {
-		return nil, err
-	}
-	// Checked after the read, so a retention floor that rose during it is caught too.
-	if earliest, _ := indexedRange(ctx, b.backend); height < earliest {
-		return nil, prunedError(errTraceBlockPruned, height, earliest)
-	}
-	txs := make([]*ethtypes.Transaction, 0, len(records))
-	for _, record := range records {
-		if !executed(record.Receipt) {
-			continue
-		}
-		tx, err := blockTx(block, int(record.Receipt.TransactionIndex))
-		if err != nil {
-			return nil, err
-		}
-		txs = append(txs, tx)
-	}
-	return txs, nil
 }
 
 // GetTransaction locates a finalized transaction by its stored receipt. Its index is its position in
 // the stored block.
 func (b *traceBackend) GetTransaction(ctx context.Context, hash common.Hash) (bool, *ethtypes.Transaction, common.Hash, uint64, uint64, error) {
-	stored, block, err := lookupFinalizedTx(ctx, b.backend, hash, true)
+	stored, block, err := lookupFinalized(ctx, b.backend, hash, loadBackendBlock)
 	if err != nil || stored == nil {
 		return false, nil, common.Hash{}, 0, 0, err
 	}
@@ -224,7 +238,7 @@ func (b *traceBackend) GetTransaction(ctx context.Context, hash common.Hash) (bo
 	if err != nil {
 		return false, nil, common.Hash{}, 0, 0, err
 	}
-	return true, tx, block.Hash, stored.BlockNumber, uint64(stored.TransactionIndex), nil
+	return true, tx, block.Hash(), stored.BlockNumber, uint64(stored.TransactionIndex), nil
 }
 
 // GetCanonicalTransaction returns the finalized transaction with hash, its block hash and number,
@@ -286,7 +300,7 @@ func (b *traceBackend) committedState(ctx context.Context, block *ethtypes.Block
 // block context and state it executed against. Index 0 of an empty block returns no transaction
 // and the state the block started from.
 func (b *traceBackend) StateAtTransaction(ctx context.Context, block *ethtypes.Block, txIndex int) (*ethtypes.Transaction, vm.BlockContext, vm.SeiStateDB, tracers.StateReleaseFunc, error) {
-	stored, err := fetchBlock(ctx, b.backend, utils.Some(abevm.EvmHeight(block.NumberU64())), true)
+	stored, err := fetchBlock(ctx, b.backend, utils.Some(abevm.EvmHeight(block.NumberU64())))
 	if err != nil {
 		return nil, vm.BlockContext{}, nil, nil, err
 	}

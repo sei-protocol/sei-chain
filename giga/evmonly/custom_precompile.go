@@ -2,8 +2,11 @@ package evmonly
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
@@ -85,6 +88,10 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 	if hooks != nil && hooks.OnGasChange != nil {
 		hooks.OnGasChange(suppliedGas, suppliedGas-gasCost, tracing.GasChangeCallPrecompiledContract)
 	}
+	block, err := precompileBlockContext(evm)
+	if err != nil {
+		return nil, 0, err
+	}
 	if !readOnly {
 		materializeAccount(evm.StateDB, p.address)
 	}
@@ -98,7 +105,7 @@ func (p registeredCustomPrecompile) RunAndCalculateGas(
 		DelegateCall:  isFromDelegateCall,
 		GasRemaining:  start,
 		Gas:           state,
-		Block:         precompileBlockContext(evm),
+		Block:         block,
 		State:         state,
 		Logs:          state,
 	}
@@ -127,12 +134,22 @@ func materializeAccount(db vm.StateDB, addr common.Address) {
 	}
 }
 
-func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
+func precompileBlockContext(evm *vm.EVM) (precompiles.BlockContext, error) {
+	chainID, err := abevm.ChainIDFromBig(evm.ChainConfig().ChainID)
+	if err != nil {
+		return precompiles.BlockContext{}, err
+	}
+	var baseFee uint256.Int
+	if fee := evm.Context.BaseFee; fee != nil {
+		if baseFee.SetFromBig(fee) || fee.Sign() < 0 {
+			return precompiles.BlockContext{}, fmt.Errorf("invalid EVM base fee: %s", fee)
+		}
+	}
 	block := precompiles.BlockContext{
-		Number:      evm.Context.BlockNumber.Uint64(),
-		UnixNano:    evm.Context.SeiTimeNano,
-		ChainID:     cloneOptionalBig(evm.ChainConfig().ChainID),
-		BaseFee:     cloneOptionalBig(evm.Context.BaseFee),
+		Number:      abevm.EvmHeight(evm.Context.BlockNumber.Uint64()),
+		UnixNano:    abevm.EvmTimestamp(evm.Context.SeiTimeNano),
+		ChainID:     chainID,
+		BaseFee:     baseFee,
 		BlobBaseFee: cloneOptionalBig(evm.Context.BlobBaseFee),
 		Coinbase:    evm.Context.Coinbase,
 		GasLimit:    evm.Context.GasLimit,
@@ -140,7 +157,7 @@ func precompileBlockContext(evm *vm.EVM) precompiles.BlockContext {
 	if evm.Context.Random != nil {
 		block.PrevRandao = *evm.Context.Random
 	}
-	return block
+	return block, nil
 }
 
 // precompileState exposes the calling EVM's StateDB to a custom precompile, so

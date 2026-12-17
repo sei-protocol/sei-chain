@@ -123,4 +123,4 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	}
 }
 
-func (broadcastEVMApp) EvmChainID() uint64 { return 1 }
+func (broadcastEVMApp) EvmChainID() abevm.ChainID { return 1 }

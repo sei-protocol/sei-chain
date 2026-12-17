@@ -1,12 +1,14 @@
 package gigasim
 
 import (
+	"context"
 	"fmt"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
 // receiptWriter persists a block's receipts through the production write path. It exists only when
@@ -32,7 +34,7 @@ func newReceiptWriter(store receiptdb.GigaReceiptStore, gigasimMetrics *GigasimM
 // block — heights recovery takes the minimum of, so a run interrupted during setup over an existing
 // directory would roll state back to a height the ledger has passed and then refuse to reopen.
 func (w *receiptWriter) writeBlock(number int64, records []receipttypes.ReceiptRecord, encodedBytes int64) error {
-	if err := w.store.SetReceipts(sdk.NewContext(nil, tmproto.Header{Height: number}, false), records); err != nil {
+	if err := receiptfixture.SetBlockForTesting(context.Background(), w.store, abevm.EvmHeight(number), records); err != nil {
 		return fmt.Errorf("failed to write the receipts for block %d: %w", number, err)
 	}
 	w.metrics.ReportReceiptsWritten(int64(len(records)))

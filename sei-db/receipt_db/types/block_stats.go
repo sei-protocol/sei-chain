@@ -14,6 +14,8 @@ type BlockStats struct {
 	// TotalGasUsed is summed over every receipt in the block, for gasUsedRatio.
 	TotalGasUsed uint64
 	TxCount      uint32
+	// TxBytes is the sum of the encoded lengths of the included transactions.
+	TxBytes uint64
 	// RewardGasUsed is summed over only the reward-eligible receipts (see ReceiptRecord.Reward) —
 	// the weighting denominator for RewardPercentiles.
 	RewardGasUsed uint64

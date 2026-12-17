@@ -10,7 +10,6 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"golang.org/x/sync/errgroup"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -38,7 +37,7 @@ type blockChaser struct {
 	skipToHead bool
 
 	// The next block to read.
-	next uint64
+	next abevm.EvmHeight
 
 	// Where the client's measurements go.
 	stats *queryStats
@@ -64,7 +63,7 @@ func newBlockChaser(
 		head:                 store.Head(),
 		transactionsPerBlock: transactionsPerBlock,
 		skipToHead:           skipToHead,
-		next:                 uint64(max(store.LatestVersion(), 1)), //nolint:gosec // G115 - positive
+		next:                 max(store.LatestVersion(), 1),
 		stats:                stats,
 	}
 	group.Go(c.run)
@@ -79,12 +78,12 @@ func (c *blockChaser) run() error {
 		if err != nil {
 			return nil
 		}
-		behind := uint64(head) - c.next //nolint:gosec // G115 - head reached c.next
+		behind := uint64(head - c.next)
 		c.stats.RecordLag(behind)
 		if c.skipToHead {
 			// Tip following: the blocks written during the previous read are never read.
 			c.stats.RecordSkipped(behind)
-			c.next = uint64(head) //nolint:gosec // G115 - head reached c.next
+			c.next = head
 		} else {
 			c.stats.RecordSkipped(0)
 		}
@@ -97,7 +96,7 @@ func (c *blockChaser) run() error {
 
 // reached reports whether head has reached the next block to read.
 func (c *blockChaser) reached(head abevm.EvmHeight) bool {
-	return head >= abevm.EvmHeight(c.next)
+	return head >= c.next
 }
 
 // readNextBlock reads c.next, records the read, and counts an error if its result does not hold the block's
@@ -117,7 +116,7 @@ func (c *blockChaser) readNextBlock() error {
 
 	if !retained {
 		c.stats.RecordError(fmt.Errorf("%s: block %d is not retained", c.kind, c.next))
-		earliest := uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative
+		earliest := c.store.EarliestVersion()
 		if c.next < earliest {
 			// The client fell behind the retention floor, so the blocks below it are gone.
 			c.next = earliest
@@ -136,14 +135,14 @@ func (c *blockChaser) readNextBlock() error {
 func (c *blockChaser) read() (int, bool, error) {
 	switch c.kind {
 	case queryBlockReceipts:
-		found, err := c.store.GetBlockReceipts(abevm.EvmHeight(c.next))
+		found, err := c.store.GetBlockReceipts(c.next)
 		if err != nil {
 			return 0, false, fmt.Errorf("get block receipts: %w", err)
 		}
 		records, retained := found.Get()
 		return len(records), retained, nil
 	case queryLogs:
-		ctx := sdk.Context{}.WithContext(logfilter.WithStrictTopicCount(c.ctx))
+		ctx := logfilter.WithStrictTopicCount(c.ctx)
 		// Giga's eth_getLogs handler also caps a query at 10,000 logs (giga/evmonly/rpc/filter.go), fewer
 		// than a large block holds. The client reads every log of a block, so it keeps only the byte budget.
 		budget := logfilter.NewLogBudgetBytesOnly(logfilter.DefaultMaxLogBytes)
@@ -152,10 +151,10 @@ func (c *blockChaser) read() (int, bool, error) {
 			return 0, false, fmt.Errorf("filter logs: %w", err)
 		}
 		// FilterLogs() clamps to the retention floor, so a pruned block reads as one without logs.
-		retained := c.next >= uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative
+		retained := c.next >= c.store.EarliestVersion()
 		return len(logs), retained, nil
 	case queryBlockTxHashes:
-		found, err := c.store.GetBlockTxHashes(abevm.EvmHeight(c.next))
+		found, err := c.store.GetBlockTxHashes(c.next)
 		if err != nil {
 			return 0, false, fmt.Errorf("get block tx hashes: %w", err)
 		}

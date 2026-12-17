@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/params"
@@ -23,7 +25,7 @@ type GenesisAccount struct {
 // genesisAlloc is the accounts set up at the start of block height. The zero
 // value sets up nothing.
 type genesisAlloc struct {
-	height   uint64
+	height   abevm.EvmHeight
 	accounts []common.Address
 	alloc    map[common.Address]GenesisAccount
 }
@@ -38,7 +40,7 @@ func ProtocolAccounts() map[common.Address]GenesisAccount {
 
 // newGenesisAlloc returns alloc and the protocol accounts, set up at the start
 // of block height. It panics when alloc sets a protocol account.
-func newGenesisAlloc(height uint64, alloc map[common.Address]GenesisAccount) genesisAlloc {
+func newGenesisAlloc(height abevm.EvmHeight, alloc map[common.Address]GenesisAccount) genesisAlloc {
 	all := ProtocolAccounts()
 	for addr, account := range alloc {
 		if _, ok := all[addr]; ok {
@@ -49,7 +51,7 @@ func newGenesisAlloc(height uint64, alloc map[common.Address]GenesisAccount) gen
 	return genesisAlloc{height: height, accounts: slices.SortedFunc(maps.Keys(all), common.Address.Cmp), alloc: all}
 }
 
-func (g genesisAlloc) appliesTo(height uint64) bool {
+func (g genesisAlloc) appliesTo(height abevm.EvmHeight) bool {
 	return len(g.accounts) > 0 && height == g.height
 }
 

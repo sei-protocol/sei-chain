@@ -48,7 +48,7 @@ func TestExecutorNativeTransferFeeAccountingMatchesGeth(t *testing.T) {
 
 	rawTx := signDynamicFeeTxWithFees(t, key, chainID, 0, &recipient, value, nil, tipCap, feeCap, 100_000)
 	ctx := blockContext(chainID)
-	ctx.BaseFee = baseFee
+	ctx.BaseFee = *uint256.MustFromBig(baseFee)
 	ctx.Coinbase = testAddress(0xd2)
 	cfg := Config{MinGasPrice: big.NewInt(0)}
 
@@ -109,7 +109,7 @@ func TestExecutorNativeTransferEdgeCasesMatchGeth(t *testing.T) {
 			name:  "dynamic fee effective price is capped by fee cap",
 			value: big.NewInt(17),
 			configureCtx: func(ctx *BlockContext, _ common.Address) {
-				ctx.BaseFee = big.NewInt(7)
+				ctx.BaseFee = *uint256.NewInt(7)
 			},
 			sign: func(t *testing.T, key *ecdsa.PrivateKey, _ BlockContext, recipient common.Address) []byte {
 				t.Helper()
@@ -558,7 +558,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	ctx.Number = 99
 	ctx.UnixNano = 12345_000_000_678
 	ctx.GasLimit = 9_000_000
-	ctx.BaseFee = big.NewInt(11)
+	ctx.BaseFee = *uint256.NewInt(11)
 	ctx.BlobBaseFee = big.NewInt(13)
 	ctx.Coinbase = testAddress(0xe1)
 	ctx.ParentHash = testHash(0x64)
@@ -592,7 +592,7 @@ func TestExecutorEnvironmentOpcodeCorpusMatchesGeth(t *testing.T) {
 	require.Equal(t, common.BigToHash(new(big.Int).SetUint64(ctx.GasLimit)), state.GetState(contract, slots.gasLimit))
 	require.Equal(t, common.BigToHash(chainID), state.GetState(contract, slots.chainID))
 	require.Equal(t, common.BigToHash(contractBalance), state.GetState(contract, slots.selfBalance))
-	require.Equal(t, common.BigToHash(ctx.BaseFee), state.GetState(contract, slots.baseFee))
+	require.Equal(t, common.BigToHash(ctx.BaseFee.ToBig()), state.GetState(contract, slots.baseFee))
 	require.Equal(t, common.BigToHash(ctx.BlobBaseFee), state.GetState(contract, slots.blobBaseFee))
 }
 
@@ -810,7 +810,7 @@ func TestExecutorRejectionCausesMatchGeth(t *testing.T) {
 			state, rawTx := tc.setup(t)
 			testCtx := ctx
 			if errors.Is(tc.want, core.ErrFeeCapTooLow) {
-				testCtx.BaseFee = big.NewInt(2)
+				testCtx.BaseFee = *uint256.NewInt(2)
 			}
 			cfg := tc.cfg
 			if cfg.MinGasPrice == nil {
@@ -976,7 +976,7 @@ func executeGethReferenceBlock(t *testing.T, initial *MemoryState, cfg Config, c
 		core.ProcessParentBlockHash(ctx.ParentHash, evm, nil)
 	}
 	gasPool := core.NewGasPool(ctx.GasLimit)
-	baseFee := cloneOptionalBig(ctx.BaseFee)
+	baseFee := ctx.BaseFee.ToBig()
 	signer := ethtypes.MakeSigner(chainConfig, new(big.Int).SetUint64(uint64(ctx.Number)), ctx.Unix())
 	result := &gethReferenceResult{}
 

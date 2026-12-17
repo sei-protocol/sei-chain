@@ -47,7 +47,7 @@ func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView,
 	stop := context.AfterFunc(ctx, evm.Cancel)
 	defer stop()
 	gasPool := core.NewGasPool(ordered.Context.GasLimit)
-	baseFee := cloneOptionalBig(ordered.Context.BaseFee)
+	baseFee := evm.Context.BaseFee
 	for txIndex, p := range ordered.Txs {
 		if err := ctx.Err(); err != nil {
 			return nil, err

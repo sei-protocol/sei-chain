@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
@@ -58,17 +60,17 @@ func TestPipelinedWriteRefusesTheBlockInFlight(t *testing.T) {
 	s.index = index
 
 	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	_, err := s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}, utils.None[abevm.EvmBlockHeader]())
+	_, err := s.writeReceipts(2, nil, 0, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}, utils.None[abevm.EvmBlockHeader]())
 	require.NoError(t, err)
 	<-index.entered
 
 	txHash, rcpt = littCtxTestReceipt(2, 1, addr, topic, 1)
-	_, err = s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}, utils.None[abevm.EvmBlockHeader]())
+	_, err = s.writeReceipts(2, nil, 0, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}, utils.None[abevm.EvmBlockHeader]())
 	require.ErrorContains(t, err, "receipt block 2 was already written")
 
 	close(index.release)
 	require.NoError(t, s.Close())
-	require.Equal(t, int64(2), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(2), s.LatestVersion())
 }
 
 // TestPipelinedCommitFailureHoldsTheHead covers a background index commit that fails: the next block is
@@ -96,12 +98,12 @@ func TestPipelinedCommitFailureHoldsTheHead(t *testing.T) {
 
 	index.failing.Store(false)
 	txHash, rcpt := littCtxTestReceipt(3, 0, addr, topic, 1)
-	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(3),
+	require.ErrorIs(t, receiptfixture.SetReceipts(s, newTestCtxAtHeight(3),
 		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}), errIndexCommit)
 	require.ErrorIs(t, s.Close(), errIndexCommit)
-	require.Equal(t, int64(1), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(1), s.LatestVersion())
 
-	require.Equal(t, int64(1), openPipelinedStore(t, dir).LatestVersion())
+	require.Equal(t, abevm.EvmHeight(1), openPipelinedStore(t, dir).LatestVersion())
 }
 
 // Flush returns only once every write queued before it has landed, its index commit included, so the
@@ -120,5 +122,5 @@ func TestFlushWaitsForEveryQueuedWrite(t *testing.T) {
 	close(index.release)
 
 	require.NoError(t, s.Flush())
-	require.Equal(t, int64(2), s.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(2), s.LatestVersion())
 }

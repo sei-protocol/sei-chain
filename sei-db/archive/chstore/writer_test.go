@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 // testChain is the EVM chain the tests' archives hold.
@@ -131,7 +132,7 @@ func TestWrite(t *testing.T) {
 		"SELECT location AS a FROM transaction_hash_locator WHERE hash_prefix = %d",
 		binary.BigEndian.Uint64(txHash[:8]))))
 	// A block's time is kept to the nanosecond.
-	require.Equal(t, []uint64{testBlock(2).UnixNano}, query(t, cfg,
+	require.Equal(t, []uint64{testBlock(2).UnixNano.UnixNano()}, query(t, cfg,
 		"SELECT toUInt64(toUnixTimestamp64Nano(block_time)) AS a FROM blocks WHERE block_number = 2"))
 	require.Equal(t, []uint64{900}, query(t, cfg,
 		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 6"))
@@ -150,7 +151,7 @@ func TestTransactionLocatorAliases(t *testing.T) {
 	// A block number above 2^32, so a decoding that keeps only 32 bits fails.
 	number := uint64(1)<<39 | 300
 	block := testBlock(number)
-	block.UnixNano = 1_700_000_000 * uint64(time.Second)
+	block.UnixNano = 1_700_000_000 * abevm.EvmTimestamp(time.Second)
 	b := newBatch()
 	require.NoError(t, b.add(&block))
 	require.NoError(t, w.write(t.Context(), b, time.Now()))
@@ -265,7 +266,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
-	require.Equal(t, uint64(2), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(2), exporter.LatestBlock())
 	block := testBlock(4)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 3")
 	for n := uint64(3); n <= 4; n++ {
@@ -274,7 +275,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	}
 	// The batch is written only once it holds every block it held before, whatever the time.
 	time.Sleep(3 * flushInterval)
-	require.Equal(t, uint64(2), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(2), exporter.LatestBlock())
 	block = testBlock(5)
 	require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 	require.Eventually(t, func() bool { return exporter.LatestBlock() == 5 }, 30*time.Second, 50*time.Millisecond)
@@ -331,7 +332,7 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 	// A restarted exporter expects the block after the archived ones and refuses one it holds.
 	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(3), exporter.LatestBlock())
 	block := testBlock(3)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 4")
 	store(4)
@@ -339,7 +340,7 @@ func TestExporterWritesExecutedBlocks(t *testing.T) {
 	block = testBlock(6)
 	require.ErrorContains(t, exporter.ArchiveBlock(t.Context(), &block), "expects block 5")
 	require.NoError(t, exporter.Close())
-	require.Equal(t, uint64(4), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(4), exporter.LatestBlock())
 	counts := rowCounts(t, cfg)
 	require.Equal(t, uint64(4), counts[tableBlocks])
 	require.Equal(t, uint64(8), counts[tableTxs])
@@ -474,7 +475,7 @@ func TestEmptyArchiveStartsMidChain(t *testing.T) {
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 234234, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = exporter.Close() })
-	require.Equal(t, uint64(234233), exporter.LatestBlock())
+	require.Equal(t, abevm.EvmHeight(234233), exporter.LatestBlock())
 	block := testBlock(234234)
 	require.NoError(t, exporter.ArchiveBlock(t.Context(), &block))
 }

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/sei-protocol/seilog"
 
@@ -19,7 +21,7 @@ var logger = seilog.NewLogger("giga", "apphash", "receipthash")
 type ReceiptHasher struct {
 
 	// Called with each block's receipt hash. An error stops the hasher.
-	report func(ctx context.Context, blockHeight uint64, receiptHash apphash.ReceiptHash) error
+	report func(ctx context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error
 
 	// The messages waiting to be handled, in submission order: each a receiptHashRequest, receiptFlushRequest or
 	// receiptCloseRequest.
@@ -43,7 +45,7 @@ type ReceiptHasher struct {
 type receiptHashRequest struct {
 
 	// The height of the block whose receipts these are.
-	blockHeight uint64
+	blockHeight abevm.EvmHeight
 
 	// The block's receipts, as passed to ComputeReceiptHash().
 	receipts []*ethtypes.Receipt
@@ -69,7 +71,7 @@ func NewReceiptHasher(
 	config ReceiptHasherConfig,
 	// Called with each block's receipt hash, in submission order. An error stops the hasher. Its signature matches
 	// AppHashBuilder.ReportReceiptHash().
-	report func(ctx context.Context, blockHeight uint64, receiptHash apphash.ReceiptHash) error,
+	report func(ctx context.Context, blockHeight abevm.EvmHeight, receiptHash apphash.ReceiptHash) error,
 ) (*ReceiptHasher, error) {
 	if err := config.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid receipt hasher config: %w", err)
@@ -91,7 +93,7 @@ func NewReceiptHasher(
 func (h *ReceiptHasher) Submit(
 	ctx context.Context,
 	// The height of the block whose receipts these are.
-	blockHeight uint64,
+	blockHeight abevm.EvmHeight,
 	// The block's receipts, as passed to ComputeReceiptHash(). Must not be mutated after the call.
 	receipts []*ethtypes.Receipt,
 ) error {

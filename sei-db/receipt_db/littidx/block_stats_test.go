@@ -18,6 +18,7 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 			stats: receipttypes.BlockStats{
 				TotalGasUsed:  1234,
 				TxCount:       7,
+				TxBytes:       1600,
 				RewardGasUsed: 900,
 				RewardPercentiles: []receipttypes.RewardPercentile{
 					{Percentile: 0, Reward: 10},
@@ -39,6 +40,7 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 			stats: receipttypes.BlockStats{
 				TotalGasUsed:      21_000,
 				TxCount:           1,
+				TxBytes:           256,
 				RewardGasUsed:     21_000,
 				RewardPercentiles: []receipttypes.RewardPercentile{{Percentile: 50, Reward: 5}},
 				BaseFee:           big.NewInt(1_000_000_000),
@@ -55,6 +57,7 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.stats.TotalGasUsed, got.TotalGasUsed)
 			require.Equal(t, tc.stats.TxCount, got.TxCount)
+			require.Equal(t, tc.stats.TxBytes, got.TxBytes)
 			require.Equal(t, tc.stats.RewardGasUsed, got.RewardGasUsed)
 			require.Equal(t, tc.stats.RewardPercentiles, got.RewardPercentiles)
 			require.Equal(t, tc.stats.BaseFee.String(), got.BaseFee.String())

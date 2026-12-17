@@ -249,7 +249,11 @@ func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisD
 	if len(fc.EVMAlloc) == 0 {
 		return evmonlyapp.GenesisAlloc{}, errors.New("autobahn config sets no evm_alloc")
 	}
-	return evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: fc.EVMGenesisAlloc()}, nil
+	height, ok := utils.SafeCast[abevm.EvmHeight](genDoc.InitialHeight)
+	if !ok || height == 0 {
+		return evmonlyapp.GenesisAlloc{}, fmt.Errorf("EVM-only genesis alloc initial height must be positive: %d", genDoc.InitialHeight)
+	}
+	return evmonlyapp.GenesisAlloc{InitialHeight: height, Accounts: fc.EVMGenesisAlloc()}, nil
 }
 
 func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeights, error) {

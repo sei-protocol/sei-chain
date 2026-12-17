@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
@@ -75,7 +74,7 @@ func BuildFullnodeRouterForTesting(
 		return none, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, manager.Close()) }()
-	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1024, giga.Execution.ParseWorkers)
+	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig()), 1024, giga.Execution.ParseWorkers)
 	_, err = buildGigaRouter(
 		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abevm.NewProxy(app), signer, genDoc,
 		manager.BlockStore(), manager.AppHashBuilder(), nil, start,
@@ -101,7 +100,7 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 // EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records the
 // evm_alloc of fc as the one an EVM-only chain started with at initialHeight. Intended for use in
 // tests only.
-func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight int64) (string, []byte, []byte) {
+func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight abevm.EvmHeight) (string, []byte, []byte) {
 	accounts := fc.EVMGenesisAlloc()
 	return evmonlyapp.GenesisAllocRowForTesting(evmonlyapp.GenesisAlloc{InitialHeight: initialHeight, Accounts: accounts})
 }

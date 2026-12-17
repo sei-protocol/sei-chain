@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -305,7 +307,7 @@ func rawParams(t *testing.T, params ...any) []json.RawMessage {
 // that block reads as its parent.
 type traceReplayBackend struct {
 	*replayBackend
-	contexts map[uint64]evmonly.BlockContext
+	contexts map[abevm.EvmHeight]evmonly.BlockContext
 	parent   *abevm.EvmBlock
 }
 
@@ -327,9 +329,9 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 	first := fixture.Blocks[0]
 	parentCtx := evmOnlyReplayContext(chainID, first)
 	parentCtx.Number--
-	parentCtx.UnixNano -= uint64(time.Second)
+	parentCtx.UnixNano -= abevm.EvmTimestamp(time.Second)
 	parentCtx.ParentHash = common.Hash{}
-	parentCtx.BlockHash = first.Header.ParentHash
+	parentCtx.BlockHash = common.Hash{}
 	backend := &traceReplayBackend{
 		replayBackend: &replayBackend{
 			chainID:     chainID,
@@ -339,28 +341,26 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 			receipts:    receipts,
 			byHash:      map[common.Hash]*abevm.EvmBlock{},
 		},
-		contexts: map[uint64]evmonly.BlockContext{uint64(parentCtx.Number): parentCtx},
-		parent: &abevm.EvmBlock{
-			EvmBlockHeader: abevm.EvmBlockHeader{
-				Height:    utils.Clamp[abevm.EvmHeight](parentCtx.Number),
-				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(first.Header.Time.Add(-time.Second).UTC())),
-			},
-			Hash: first.Header.ParentHash,
-		},
+		contexts: map[abevm.EvmHeight]evmonly.BlockContext{parentCtx.Number: parentCtx},
 	}
-	execute := func(blockCtx evmonly.BlockContext, txs []abevm.RawTx) {
+	execute := func(blockCtx evmonly.BlockContext, txs []abevm.RawTx) abevm.EvmBlockHeader {
 		result, err := executor.ExecuteBlock(t.Context(), evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true})
 		require.NoError(t, err, "execute block %d", blockCtx.Number)
 		result.Release()
+		return fixtureHeader(t, receipts, blockCtx.Number)
 	}
-	execute(parentCtx, nil)
+	backend.parent = &abevm.EvmBlock{EvmBlockHeader: execute(parentCtx, nil)}
+	backend.byHash[backend.parent.Hash()] = backend.parent
+	parentHash := backend.parent.Hash()
 	for _, block := range fixture.Blocks {
 		blockCtx := evmOnlyReplayContext(chainID, block)
-		resultBlock := fixtureBlock(block)
-		execute(blockCtx, resultBlock.Txs)
+		blockCtx.ParentHash = parentHash
+		txs := fixtureTransactions(block)
+		resultBlock := &abevm.EvmBlock{EvmBlockHeader: execute(blockCtx, txs), Txs: txs}
+		parentHash = resultBlock.Hash()
 		backend.blocks = append(backend.blocks, resultBlock)
-		backend.byHash[block.Header.Hash] = resultBlock
-		backend.contexts[uint64(blockCtx.Number)] = blockCtx
+		backend.byHash[parentHash] = resultBlock
+		backend.contexts[blockCtx.Number] = blockCtx
 		backend.tip = blockCtx
 	}
 	require.NoError(t, executor.AwaitCommits())
@@ -370,7 +370,7 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 // evmOnlyReplayContext returns the context v2 executed block at, with a zero base fee and coinbase.
 func evmOnlyReplayContext(chainID uint64, block parity.Block) evmonly.BlockContext {
 	blockCtx := replayBlockContext(chainID, block)
-	blockCtx.BaseFee = new(big.Int)
+	blockCtx.BaseFee = uint256.Int{}
 	blockCtx.Coinbase = common.Address{}
 	return blockCtx
 }
@@ -388,11 +388,15 @@ func (b *traceReplayBackend) client(t *testing.T) *ethrpc.Client {
 	return client
 }
 
-func (b *traceReplayBackend) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight], transactions bool) (utils.Option[*abevm.EvmBlock], error) {
+func (b *traceReplayBackend) BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error) {
 	if h, ok := height.Get(); ok && h == b.parent.Height {
-		return optionalTestBlock(b.parent, nil, transactions)
+		return optionalTestBlock(b.parent, nil)
 	}
-	return b.replayBackend.BlockByNumber(ctx, height, transactions)
+	return b.replayBackend.BlockByNumber(ctx, height)
+}
+
+func (b *traceReplayBackend) HeaderByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error) {
+	return testBlockHeader(b.BlockByNumber(ctx, height))
 }
 
 func (b *traceReplayBackend) EvmBlockContext(block abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error) {
@@ -405,7 +409,7 @@ func (b *traceReplayBackend) EvmBlockContext(block abevm.EvmBlockHeader, state v
 
 func (b *traceReplayBackend) EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
 	number := height.Or(b.EvmBlockNumber().Load())
-	view, err := b.stateAt(utils.Clamp[int64](number))
+	view, err := b.stateAt(number)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -417,25 +421,25 @@ func (b *traceReplayBackend) EvmStateBeforeTx(ctx context.Context, block abevm.E
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.replayState(ctx, int64(block.Height)-1, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true}) //nolint:gosec // G115: replayed heights are small.
+	return b.replayState(ctx, block.Height-1, evmonly.BlockRequest{Context: blockCtx, Txs: txs, TxsOrdered: true})
 }
 
 // contextFor returns the context block executed with. It refuses a reference whose fields an
 // EVM-only node builds the context from differ from that block's.
 func (b *traceReplayBackend) contextFor(block abevm.EvmBlockHeader) (evmonly.BlockContext, error) {
-	blockCtx, ok := b.contexts[uint64(block.Height)]
+	blockCtx, ok := b.contexts[block.Height]
 	if !ok {
 		return evmonly.BlockContext{}, fmt.Errorf("block %d was not replayed", block.Height)
 	}
-	if block.Timestamp.UnixNano() != blockCtx.UnixNano || block.ParentHash != blockCtx.ParentHash || block.BaseFee.ToBig().Cmp(blockCtx.BaseFee) != 0 {
+	if block.Timestamp != blockCtx.UnixNano || block.ParentHash != blockCtx.ParentHash || block.BaseFee != blockCtx.BaseFee {
 		return evmonly.BlockContext{}, fmt.Errorf("block %d (time %d, parent %s, base fee %s) differs from the block replayed (time %d, parent %s, base fee %s)",
-			block.Height, block.Timestamp.UnixNano(), block.ParentHash, block.BaseFee.ToBig(), blockCtx.UnixNano, blockCtx.ParentHash, blockCtx.BaseFee)
+			block.Height, block.Timestamp.UnixNano(), block.ParentHash, block.BaseFee.ToBig(), blockCtx.UnixNano, blockCtx.ParentHash, blockCtx.BaseFee.ToBig())
 	}
 	return blockCtx, nil
 }
 
 // replayState opens the replayed state after height and applies req's transactions to it.
-func (b *traceReplayBackend) replayState(ctx context.Context, height int64, req evmonly.BlockRequest) (vm.SeiStateDB, func(), error) {
+func (b *traceReplayBackend) replayState(ctx context.Context, height abevm.EvmHeight, req evmonly.BlockRequest) (vm.SeiStateDB, func(), error) {
 	view, err := b.stateAt(height)
 	if err != nil {
 		return nil, nil, err

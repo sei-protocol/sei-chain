@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
@@ -50,7 +49,7 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 		return nil, err
 	}
 	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	chainID := api.backend.EvmChainID().ToBig()
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}

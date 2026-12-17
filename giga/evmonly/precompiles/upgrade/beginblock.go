@@ -37,7 +37,7 @@ func (p Precompile) BeginBlock(block precompiles.BlockContext, state precompiles
 	if err != nil {
 		return clearUndecodablePlan(state, err)
 	}
-	if scheduled && plan.Height <= block.Number {
+	if scheduled && plan.Height <= uint64(block.Number) {
 		if plan.Info, err = planInfoOf(state); err != nil {
 			return clearUndecodablePlan(state, err)
 		}
@@ -80,7 +80,7 @@ func (p Precompile) checkEarlyBinary(state precompiles.State, plan Plan, failure
 // applyDue runs the due plan's handler and records it applied at this block,
 // clears the plan when this is a block the node skips, or halts.
 func (p Precompile) applyDue(block precompiles.BlockContext, state precompiles.State, plan Plan) ([]error, error) {
-	if slices.Contains(p.SkipHeights, block.Number) {
+	if slices.Contains(p.SkipHeights, uint64(block.Number)) {
 		failures, err := p.checkLastApplied(block, state)
 		if err != nil {
 			return nil, err
@@ -92,14 +92,14 @@ func (p Precompile) applyDue(block precompiles.BlockContext, state precompiles.S
 	}
 	handler, ok := p.Handlers[plan.Name]
 	if !ok {
-		return nil, &NeededError{Plan: plan, Block: block.Number}
+		return nil, &NeededError{Plan: plan, Block: uint64(block.Number)}
 	}
 	if handler != nil {
 		if err := handler(block, state); err != nil {
 			return nil, fmt.Errorf("upgrade %q handler: %w", plan.Name, err)
 		}
 	}
-	return nil, markApplied(newStore(state), plan.Name, block.Number)
+	return nil, markApplied(newStore(state), plan.Name, uint64(block.Number))
 }
 
 // checkLastApplied returns ErrWrongBinary when this binary has no handler for

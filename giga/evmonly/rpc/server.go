@@ -52,9 +52,10 @@ var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 type Backend interface {
 	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
 	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
-	BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight], transactions bool) (utils.Option[*abevm.EvmBlock], error)
-	BlockByHash(ctx context.Context, hash common.Hash, transactions bool) (utils.Option[*abevm.EvmBlock], error)
-	EvmBlockTxHashes(height abevm.EvmHeight) (utils.Option[[]common.Hash], error)
+	BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error)
+	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	HeaderByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error)
+	HeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalance(address common.Address) uint256.Int
 	EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error)
@@ -69,9 +70,9 @@ type Backend interface {
 	EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight]
 	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
 	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
-	HighestFinalizedBlock() int64
-	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
-	EvmWaitForBlock(ctx context.Context, height abevm.EvmHeight) (*abevm.EvmBlock, error)
+	HighestFinalizedBlock() abevm.EvmHeight
+	// EvmWaitForHeader waits for the indexed header at height.
+	EvmWaitForHeader(ctx context.Context, height abevm.EvmHeight) (abevm.EvmBlockHeader, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
 	GenesisInitialHeight() abevm.EvmHeight
 	// PeerCount returns the number of remote nodes this node exchanges blocks with.
@@ -81,7 +82,7 @@ type Backend interface {
 	// the context that block executed at, with overrides applied.
 	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
-	EvmChainID() uint64
+	EvmChainID() abevm.ChainID
 	EvmCode(address common.Address) ([]byte, error)
 	EvmCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error)
 	// EvmEstimateGas returns the lowest gas limit that lets msg succeed with overrides applied,
@@ -129,14 +130,14 @@ type Backend interface {
 	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
 	GetBlockStats(ctx context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
-	LatestReceiptVersion() int64
+	LatestReceiptVersion() utils.Option[abevm.EvmHeight]
 	// EarliestReceiptVersion is the lowest block whose receipts are queryable.
-	EarliestReceiptVersion() int64
+	EarliestReceiptVersion() abevm.EvmHeight
 	// ReceiptHead observes the highest block whose receipts are queryable.
 	ReceiptHead() utils.AtomicRecv[abevm.EvmHeight]
 	// FilterLogs returns the logs in [fromBlock, toBlock] that crit matches, charging budget per
 	// matched log; nil disables query caps.
-	FilterLogs(ctx context.Context, fromBlock uint64, toBlock uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
+	FilterLogs(ctx context.Context, fromBlock abevm.EvmHeight, toBlock abevm.EvmHeight, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
 }
 
 // Server serves the EVM-only JSON-RPC API over HTTP and over WebSocket.
@@ -318,7 +319,7 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig, opts ...Option) (*
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: utils.Clamp[int64](backend.EvmBlockNumber().Load())}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
 	blocks := &blockAPI{backend: backend}

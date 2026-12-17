@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
@@ -35,7 +37,7 @@ func writeLittIdxReceipts(t *testing.T, dir string, blocks uint64) {
 		record := receipttypes.ReceiptRecord{TxHash: txHash, Receipt: makeTestReceipt(txHash, block, 0, addr,
 			[]common.Hash{topic})}
 		//nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(block)),
+		require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(int64(block)),
 			[]receipttypes.ReceiptRecord{record}))
 		requireReceiptVersion(t, store, int64(block)) //nolint:gosec // small test heights
 	}

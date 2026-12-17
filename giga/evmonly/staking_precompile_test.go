@@ -50,7 +50,7 @@ func stakingGenesis(t *testing.T) *MemoryState {
 		}))
 	}
 	genesis := blockContext(big.NewInt(testChainID))
-	genesis.Number, genesis.UnixNano = 0, 0
+	genesis.Number, genesis.UnixNano = 1, 0
 	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}, withTestState(state)).
 		ExecuteBlock(t.Context(), BlockRequest{Context: genesis})
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func executeStakingBlock(t *testing.T, state *MemoryState, cfg Config, block *Bl
 	}
 	state.ApplyChangeSet(result.ChangeSet)
 	block.Number++
-	block.UnixNano += uint64(time.Second)
+	block.UnixNano += abevm.EvmTimestamp(time.Second)
 	return result
 }
 
@@ -99,6 +99,7 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	to := staking.Address
 	cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}
 	block := blockContext(chainID)
+	block.Number = 2
 
 	result := executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](0),
 		signLegacyTxWithGasPrice(t, key, chainID, 0, &to, seiWei(10), delegate, 2_000_000, big.NewInt(0)))
@@ -121,7 +122,7 @@ func TestStakingPrecompileThroughExecutor(t *testing.T) {
 	require.Equal(t, seiWei(56), state.GetBalance(staking.BondedEscrow), "both validators are bonded")
 	require.Equal(t, seiWei(4), state.GetBalance(staking.NotBondedEscrow), "the unbonding entry waits")
 
-	block.UnixNano += uint64(100 * time.Second)
+	block.UnixNano += abevm.EvmTimestamp(100 * time.Second)
 	executeStakingBlock(t, state, cfg, &block, utils.None[uint64]())
 	require.Equal(t, seiWei(94), state.GetBalance(sender), "the unbonding entry is paid")
 	require.Zero(t, state.GetBalance(staking.NotBondedEscrow).Sign())
@@ -164,6 +165,7 @@ func TestStakingPrecompileOCCMatchesSequential(t *testing.T) {
 			state.SetBalance(crypto.PubkeyToAddress(key.PublicKey), seiWei(100))
 		}
 		block := blockContext(chainID)
+		block.Number = 2
 		cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}
 		executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](0), delegations...)
 		executeStakingBlock(t, state, cfg, &block, utils.Some[uint64](1))

@@ -178,11 +178,11 @@ func (textContent) execute(precompiles.BlockContext, store, uint64) error { retu
 func (softwareUpgradeContent) contentType() uint8 { return contentSoftwareUpgrade }
 
 func (c softwareUpgradeContent) validate(block precompiles.BlockContext, s store) error {
-	return upgrade.Check(s.State, block.Number, c.Plan)
+	return upgrade.Check(s.State, uint64(block.Number), c.Plan)
 }
 
 func (c softwareUpgradeContent) execute(block precompiles.BlockContext, s store, _ uint64) error {
-	return upgrade.Schedule(s.State, block.Number, c.Plan)
+	return upgrade.Schedule(s.State, uint64(block.Number), c.Plan)
 }
 
 func (cancelSoftwareUpgradeContent) contentType() uint8 { return contentCancelSoftwareUpgrade }

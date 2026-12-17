@@ -1,9 +1,12 @@
 package rpc
 
 import (
+	"context"
 	"errors"
 	"math/big"
 	"testing"
+
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
 
 	"github.com/stretchr/testify/require"
 
@@ -19,7 +22,7 @@ import (
 func TestBlockBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockBaseFee(t, store, 1, 7)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(2), nil))
+	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(2), nil))
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 2 },
 		baseFee:     func() *big.Int { return big.NewInt(8) },
@@ -38,7 +41,7 @@ type failingBlockStatsStore struct {
 	receiptdb.GigaReceiptStore
 }
 
-func (failingBlockStatsStore) GetBlockStats(sdk.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
+func (failingBlockStatsStore) GetBlockStats(context.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	return receipttypes.BlockStats{}, errors.New("disk failed")
 }
 

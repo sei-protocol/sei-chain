@@ -10,6 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/holiman/uint256"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -75,10 +79,10 @@ func BlockContext(cfg Config, number uint64) evmonly.BlockContext {
 	}
 	return evmonly.BlockContext{
 		Number:      abevm.EvmHeight(number),
-		UnixNano:    blockTimestamp(number) * uint64(time.Second),
+		UnixNano:    abevm.EvmTimestamp(blockTimestamp(number) * uint64(time.Second)),
 		GasLimit:    gasLimit,
-		ChainID:     new(big.Int).Set(cfg.ChainID),
-		BaseFee:     big.NewInt(0),
+		ChainID:     utils.Some(utils.OrPanic1(abevm.ChainIDFromBig(new(big.Int).Set(cfg.ChainID)))),
+		BaseFee:     uint256.Int{},
 		BlobBaseFee: big.NewInt(0),
 		Coinbase:    cfg.Coinbase,
 		ParentHash:  hashFromSeed("sei-evmonly-loadtest-parent", number-1),

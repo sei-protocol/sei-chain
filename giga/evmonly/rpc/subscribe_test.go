@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	ethereum "github.com/ethereum/go-ethereum"
@@ -38,7 +40,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 		if waitForBlock != nil {
 			return waitForBlock(ctx, height)
 		}
-		return loadBackendBlock(ctx, backend, utils.Some(utils.Clamp[abevm.EvmHeight](height)), false)
+		return loadBackendBlock(ctx, backend, utils.Some(abevm.EvmHeight(height)))
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)
 	require.NoError(t, err)
@@ -57,7 +59,8 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
-	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, _, _, prepared := multiTxBlock(t, 7, time.Unix(1_700_000_000, 0))
+	block.TxRoot = common.Hash{1}
 	records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
 	require.NoError(t, err)
 	store := evmonly.NewMemoryReceiptStore()
@@ -69,10 +72,11 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		return block, nil
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
 	select {
 	case header := <-headers:
 		require.Equal(t, big.NewInt(7), header.Number)
+		require.Equal(t, block.TxRoot, header.TxHash)
 		require.Equal(t, uint64(43_500), header.GasUsed)
 		require.Equal(t, uint64(35_000_000), header.GasLimit)
 		require.Equal(t, uint64(1_700_000_000), header.Time)
@@ -82,8 +86,8 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 }
 
 func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
-	block7, _, _, prepared7 := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	block8, _, _, prepared8 := multiTxBlock(t, 8, common.HexToHash("0xabce"), time.Unix(1_700_000_001, 0))
+	block7, _, _, prepared7 := multiTxBlock(t, 7, time.Unix(1_700_000_000, 0))
+	block8, _, _, prepared8 := multiTxBlock(t, 8, time.Unix(1_700_000_001, 0))
 	records7, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared7), 7)
 	require.NoError(t, err)
 	records8, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared8), 8)
@@ -102,7 +106,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 		return nil, fmt.Errorf("unexpected height %d", *req.Height)
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(8), append(records7, records8...)))
+	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(8), append(records7, records8...)))
 	for _, want := range []struct {
 		height int64
 		gas    uint64
@@ -120,7 +124,7 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
-			block, _, _, prepared := multiTxBlock(t, 7, common.Hash{7}, time.Unix(1_700_000_000, 0))
+			block, _, _, prepared := multiTxBlock(t, 7, time.Unix(1_700_000_000, 0))
 			records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
 			require.NoError(t, err)
 			store := evmonly.NewMemoryReceiptStore()
@@ -140,7 +144,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 				}
 			}
 			headers, sub, _ := subscribeTestHeads(t, backend, store)
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+			require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
 			require.Equal(t, int64(7), <-waiting)
 			if cancelWhileWaiting {
 				sub.Unsubscribe()

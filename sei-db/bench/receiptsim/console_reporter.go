@@ -44,7 +44,7 @@ type reportSample struct {
 	// Receipts written.
 	receipts uint64
 
-	// How long each SetReceipts() call blocked.
+	// How long each SetBlock() call blocked.
 	writeLatencies latencySnapshot
 
 	// Each kind's query latencies, by kind.
@@ -122,7 +122,7 @@ func (r *consoleReporter) ReportSummary() RunSummary {
 
 	summary := RunSummary{
 		FirstBlock:    r.writer.FirstBlock(),
-		Head:          uint64(r.store.LatestVersion()), //nolint:gosec // G115 - non-negative
+		Head:          uint64(r.store.LatestVersion()),
 		BlocksWritten: now.blocks - r.start.blocks,
 		Queries:       make(map[string]QuerySummary),
 	}
@@ -178,9 +178,9 @@ func (r *consoleReporter) print(
 	lags [queryKindCount]uint64,
 ) {
 	seconds := to.time.Sub(from.time).Seconds()
-	fmt.Printf("%s head %s | %s blocks/s | %s receipts/s | SetReceipts() %s\n",
+	fmt.Printf("%s head %s | %s blocks/s | %s receipts/s | SetBlock() %s\n",
 		title,
-		utils.Int64Commas(r.store.LatestVersion()),
+		utils.Int64Commas(clampToInt64(uint64(r.store.LatestVersion()))),
 		perSecond(to.blocks-from.blocks, seconds),
 		perSecond(to.receipts-from.receipts, seconds),
 		formatLatencies(to.writeLatencies.Since(from.writeLatencies)))

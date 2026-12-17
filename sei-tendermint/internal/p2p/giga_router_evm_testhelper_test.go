@@ -34,7 +34,7 @@ type gigaEvmTestFixture struct {
 
 type evmStateApp struct{ abevm.Application }
 
-func (a evmStateApp) EvmChainID() uint64 { return 1 }
+func (a evmStateApp) EvmChainID() abevm.ChainID { return 1 }
 
 func (a evmStateApp) LastBlockHeight() int64                       { return 17 }
 func (a evmStateApp) EvmNonce(common.Address) uint64               { return 3 }
@@ -184,4 +184,4 @@ func newAutobahnEnvWithCommittee(t *testing.T, rng utils.Rng, validator bool, ap
 	return &gigaEvmTestFixture{Proxy: app, Router: giga.Common(), common: common}
 }
 
-func (broadcastEVMApp) EvmChainID() uint64 { return 1 }
+func (broadcastEVMApp) EvmChainID() abevm.ChainID { return 1 }

@@ -85,7 +85,7 @@ type Application interface {
 	// msg with that list.
 	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmChainID returns the EVM chain ID transactions are signed for.
-	EvmChainID() uint64
+	EvmChainID() ChainID
 	// EvmChainConfig returns the EVM chain configuration transactions execute
 	// against.
 	EvmChainConfig() *params.ChainConfig

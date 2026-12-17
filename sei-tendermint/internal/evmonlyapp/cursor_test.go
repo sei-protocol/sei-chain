@@ -3,8 +3,9 @@ package evmonlyapp
 import (
 	"encoding/binary"
 	"math"
-	"math/big"
 	"testing"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -23,7 +24,7 @@ func TestEVMOnlyCursorRoundTrip(t *testing.T) {
 	}
 	raw := cursor.encode()
 	require.Equal(t, evmOnlyCursorHeaderSize+3*32, len(raw))
-	require.Equal(t, uint64(cursor.height), binary.BigEndian.Uint64(raw[:8])) //nolint:gosec // G115: fixture height is non-negative.
+	require.Equal(t, uint64(cursor.height), binary.BigEndian.Uint64(raw[:8]))
 	require.Equal(t, cursor.appHash, common.BytesToHash(raw[8:40]))
 	require.Equal(t, cursor.blockHash, common.BytesToHash(raw[40:72]))
 	require.Equal(t, cursor.gasLimit, binary.BigEndian.Uint64(raw[72:80]))
@@ -91,9 +92,9 @@ func TestEVMOnlyCursorNextBaseFeesLagsGasUseByTwoBlocks(t *testing.T) {
 		cursor.baseFees[2],
 		rules.step.NextBaseFee(cursor.baseFees[2], gasUsed, gasLimit),
 	}, next)
-	require.Equal(t, cursor.baseFees[0].ToBig(), cursor.baseFee())
-	require.Equal(t, cursor.baseFees[1].ToBig(), cursor.nextBaseFee())
-	require.Equal(t, cursor.baseFees[2].ToBig(), cursor.highestScheduledBaseFee())
+	require.Equal(t, cursor.baseFees[0], cursor.baseFee())
+	require.Equal(t, cursor.baseFees[1], cursor.nextBaseFee())
+	require.Equal(t, cursor.baseFees[2], cursor.highestScheduledBaseFee())
 }
 
 // A block prepared ahead of its turn gets the base fee the cursor set for its height, and one past
@@ -103,8 +104,8 @@ func TestEVMOnlyCursorScheduledBaseFee(t *testing.T) {
 		height:   10,
 		baseFees: evmOnlyBaseFees{*uint256.NewInt(100), *uint256.NewInt(200), *uint256.NewInt(300)},
 	}
-	for height, want := range map[int64]int64{10: 100, 11: 200, 12: 300, 13: 300} {
-		require.Equal(t, big.NewInt(want), cursor.scheduledBaseFee(height), "height %d", height)
+	for height, want := range map[abevm.EvmHeight]uint64{10: 100, 11: 200, 12: 300, 13: 300} {
+		require.Equal(t, *uint256.NewInt(want), cursor.scheduledBaseFee(height), "height %d", height)
 	}
 }
 

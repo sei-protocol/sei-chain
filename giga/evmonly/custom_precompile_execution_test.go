@@ -73,7 +73,7 @@ type blockTimeRecorder struct{}
 func (blockTimeRecorder) RequiredGas([]byte) uint64 { return 1_000 }
 
 func (blockTimeRecorder) Run(ctx *precompiles.Context, _ []byte) ([]byte, error) {
-	ctx.State.SetState(ctx.Address, common.Hash{}, common.BigToHash(new(big.Int).SetUint64(ctx.Block.UnixNano)))
+	ctx.State.SetState(ctx.Address, common.Hash{}, common.BigToHash(new(big.Int).SetUint64(ctx.Block.UnixNano.UnixNano())))
 	return nil, nil
 }
 
@@ -103,7 +103,7 @@ func TestRegisteredCustomPrecompileSeesNanosecondBlockTime(t *testing.T) {
 }
 
 // blockTimeChecker fails unless the block time it sees, in Unix nanoseconds, is want.
-type blockTimeChecker struct{ want uint64 }
+type blockTimeChecker struct{ want abevm.EvmTimestamp }
 
 func (blockTimeChecker) RequiredGas([]byte) uint64 { return 1_000 }
 
@@ -146,7 +146,7 @@ func TestCallOverrideTimeReachesCustomPrecompile(t *testing.T) {
 	overridden := hexutil.Uint64(1_800_000_000)
 	overrides := abevm.CallOverrides{Block: utils.Some(export.BlockOverrides{Time: &overridden})}
 	registry := precompiles.NewStaticRegistry(map[common.Address]precompiles.Contract{
-		registeredPrecompileAddress: blockTimeChecker{want: uint64(overridden) * uint64(time.Second)},
+		registeredPrecompileAddress: blockTimeChecker{want: abevm.EvmTimestamp(overridden) * abevm.EvmTimestamp(time.Second)},
 	})
 	executor := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: registry},
 		withTestStores(store, NewMemoryReceiptStore()))

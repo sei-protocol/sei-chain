@@ -317,44 +317,6 @@ func (a *emptyExecutedBlocksApp) EvmBlockTxHashes(height abevm.EvmHeight) (utils
 	return utils.Some([]common.Hash{}), nil
 }
 
-func TestGigaRouterCommon_BlockByNumberWithoutReceiptHead(t *testing.T) {
-	rng := utils.TestRng()
-	committee, _ := atypes.GenCommittee(rng, 3)
-	state, _ := testDataState(t, committee)
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
-		App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(0))}),
-	}}
-
-	block, err := router.BlockByNumber(t.Context(), utils.None[abevm.EvmHeight](), true)
-	require.NoError(t, err)
-	require.False(t, block.IsPresent())
-
-	block, err = router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(0)), true)
-	require.True(t, errors.Is(err, abevm.ErrPruned))
-	require.False(t, block.IsPresent())
-}
-
-// The block RPC of a later road block names the previous road block as its parent, and that of the
-// first road block names none.
-func TestGigaRouterCommon_BlockByNumberLinksConsecutiveRoadBlocks(t *testing.T) {
-	rng := utils.TestRng()
-	committee, keys := atypes.GenCommittee(rng, 3)
-	state, registry := testDataState(t, committee)
-	ep := registry.MustEpoch(0)
-	first, firstBlocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
-	second, secondBlocks := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
-	require.NoError(t, state.PushPartialBlock(t.Context(), first, data.TestBlockMap(firstBlocks)))
-	require.NoError(t, state.PushPartialBlock(t.Context(), second, data.TestBlockMap(secondBlocks)))
-	router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{App: abevm.NewProxy(&emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(second.Height()))})}}
-
-	gotFirst, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(first.Height())), true)
-	require.NoError(t, err)
-	gotSecond, err := router.BlockByNumber(t.Context(), utils.Some(abevm.EvmHeight(second.Height())), true)
-	require.NoError(t, err)
-	require.Equal(t, common.Hash{}, gotFirst.OrPanic("first block").ParentHash)
-	require.Equal(t, gotFirst.OrPanic("first block").Hash, gotSecond.OrPanic("second block").ParentHash)
-}
-
 // A node's highest finalized block is the last road block it holds a CommitQC for, whether or not it
 // holds that block's lane blocks yet.
 func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
@@ -365,12 +327,12 @@ func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
 	first, _ := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
 	second, _ := data.TestCommitQCOnLane(ep, keys, utils.Some(first.QC()), ep.Committee().Lanes().At(1))
 	router := &GigaRouterCommon{data: state}
-	require.True(t, router.HighestFinalizedBlock() < int64(first.Height()))
+	require.True(t, router.HighestFinalizedBlock() < abevm.EvmHeight(first.Height()))
 
 	require.NoError(t, state.PushPartialBlock(t.Context(), first, nil))
 	require.NoError(t, state.PushPartialBlock(t.Context(), second, nil))
 
-	require.Equal(t, int64(second.Height()), router.HighestFinalizedBlock())
+	require.Equal(t, abevm.EvmHeight(second.Height()), router.HighestFinalizedBlock())
 }
 
 func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
@@ -383,9 +345,9 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 				ep := registry.MustEpoch(0)
 				partial, blocks := data.TestCommitQCOnLane(ep, keys, utils.None[*atypes.CommitQC](), ep.Committee().Lanes().At(0))
 				height := int64(partial.Height())
-				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(utils.Clamp[abevm.EvmHeight](height - 1))}
+				app := &emptyExecutedBlocksApp{head: utils.NewAtomicSend(abevm.EvmHeight(height - 1))}
 				if cancelWhileWaiting {
-					app.head.Store(utils.Clamp[abevm.EvmHeight](height))
+					app.head.Store(abevm.EvmHeight(height))
 				}
 				router := &GigaRouterCommon{data: state, cfg: &GigaRouterCommonConfig{
 					App: abevm.NewProxy(app),
@@ -394,20 +356,20 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 					waitCtx, cancel := context.WithCancel(ctx)
 					defer cancel()
 					var finished bool
-					call := s.Spawn1(func() (*abevm.EvmBlock, error) {
+					call := s.Spawn1(func() (*atypes.RoadBlock, error) {
 						defer func() { finished = true }()
-						err := router.WaitForEvmHeight(waitCtx, utils.Clamp[abevm.EvmHeight](height))
+						err := router.WaitForEvmHeight(waitCtx, abevm.EvmHeight(height))
 						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
 							return nil, nil
 						}
 						if err != nil {
 							return nil, err
 						}
-						block, err := router.BlockByNumber(waitCtx, utils.Some(utils.Clamp[abevm.EvmHeight](height)), true)
+						block, err := state.RoadBlock(waitCtx, partial.Height())
 						if cancelWhileWaiting && errors.Is(err, context.Canceled) {
 							return nil, nil
 						}
-						return block.Or(nil), err
+						return block, err
 					})
 					synctest.Wait()
 					if finished {
@@ -419,7 +381,7 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 						if err != nil {
 							return err
 						}
-						return utils.TestDiff((*abevm.EvmBlock)(nil), block)
+						return utils.TestDiff((*atypes.RoadBlock)(nil), block)
 					}
 					if err := state.PushPartialBlock(ctx, partial, data.TestBlockMap(blocks)); err != nil {
 						return err
@@ -428,12 +390,12 @@ func TestGigaRouterCommon_EvmWaitForBlock(t *testing.T) {
 					if finished {
 						return fmt.Errorf("block wait finished before receipt publication")
 					}
-					app.head.Store(utils.Clamp[abevm.EvmHeight](height))
+					app.head.Store(abevm.EvmHeight(height))
 					block, err := call.Join(ctx)
 					if err != nil {
 						return err
 					}
-					return utils.TestDiff(common.Hash(partial.Header().Hash()), block.Hash)
+					return utils.TestDiff(partial.Header().Hash(), block.Header().Hash())
 				}))
 				err := router.WaitForEvmHeight(t.Context(), 0)
 				require.ErrorIs(t, err, abevm.ErrPruned)
@@ -1248,7 +1210,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 	}))
 }
 
-func (fixedHeightApp) EvmChainID() uint64 { return 1 }
+func (fixedHeightApp) EvmChainID() abevm.ChainID { return 1 }
 
 func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 	for _, endpoint := range []string{

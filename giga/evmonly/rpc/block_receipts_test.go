@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -30,12 +32,12 @@ type floorReceiptStore struct {
 	floors []int64
 }
 
-func (s *floorReceiptStore) EarliestVersion() int64 {
+func (s *floorReceiptStore) EarliestVersion() abevm.EvmHeight {
 	floor := s.floors[0]
 	if len(s.floors) > 1 {
 		s.floors = s.floors[1:]
 	}
-	return floor
+	return abevm.EvmHeight(floor)
 }
 
 // receiptTxHashes returns the transactionHash of each encoded receipt, in order.
@@ -48,14 +50,13 @@ func receiptTxHashes(receipts []map[string]any) []common.Hash {
 }
 
 func TestGetBlockReceipts(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
+	blockHash := twoTxBlock.Hash()
 	emptyBlock := &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
 			Height:    4,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: blockHash,
 	}
 
 	unindexedBlock := &abevm.EvmBlock{
@@ -63,7 +64,6 @@ func TestGetBlockReceipts(t *testing.T) {
 			Height:    10,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: blockHash,
 	}
 
 	backendErr := errors.New("block store unavailable")
@@ -162,14 +162,13 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 			TxHashHex: hash.Hex(), BlockNumber: blockNumber, TransactionIndex: index, GasUsed: 21_000, CumulativeGasUsed: 21_000,
 		}}
 	}
-	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
 			Height:    9,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: blockHash,
-		Txs:  []abevm.RawTx{raw1, raw2},
+
+		Txs: []abevm.RawTx{raw1, raw2},
 	}
 
 	for _, tc := range []struct {
@@ -199,7 +198,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, memory.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), tc.records))
+			require.NoError(t, receiptfixture.SetReceipts(memory, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), tc.records))
 			backend := &testBackend{
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return block, nil
@@ -221,7 +220,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 }
 
 func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
-	block, _, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, _, _, memory := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil
@@ -259,8 +258,8 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 }
 
 func TestGetBlockReceiptsEndToEnd(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	block, tx1, tx2, store := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
+	blockHash := block.Hash()
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil

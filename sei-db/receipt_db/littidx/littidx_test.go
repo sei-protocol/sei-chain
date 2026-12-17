@@ -6,6 +6,10 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -39,10 +43,10 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc")
 	record := litReceipt(1, 0, addr, common.HexToHash("0xdead"))
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{record}))
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{record}))
 
-	require.Equal(t, int64(1), store.LatestVersion())
-	got, err := store.GetReceipt(ctx, record.TxHash)
+	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion())
+	got, err := store.GetReceipt(ctx.Context(), record.TxHash)
 	require.NoError(t, err)
 	require.Equal(t, record.Receipt.TxHashHex, got.TxHashHex)
 }
@@ -72,12 +76,12 @@ func TestLittIdxRefusesSkippedBlock(t *testing.T) {
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1),
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(1),
 		[]receipttypes.ReceiptRecord{litReceipt(1, 0, addr, topic)}))
 
-	err := store.SetReceipts(ctx.WithBlockHeight(3), []receipttypes.ReceiptRecord{litReceipt(3, 0, addr, topic)})
+	err := receiptfixture.SetReceipts(store, ctx.WithBlockHeight(3), []receipttypes.ReceiptRecord{litReceipt(3, 0, addr, topic)})
 	require.ErrorContains(t, err, "skips block 2")
-	require.Equal(t, int64(1), store.LatestVersion(), "a refused write must not move the head")
+	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion(), "a refused write must not move the head")
 }
 
 // A block's first write establishes where the store's history begins, so it may land at any height.
@@ -86,9 +90,9 @@ func TestLittIdxFirstWriteMayStartAboveGenesis(t *testing.T) {
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5000),
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(5000),
 		[]receipttypes.ReceiptRecord{litReceipt(5000, 0, addr, topic)}))
-	require.Equal(t, int64(5000), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(5000), store.LatestVersion())
 }
 
 // A block's receipts must arrive in one SetReceipts call. A second write of the block is refused, and the
@@ -98,11 +102,11 @@ func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 	first := litReceipt(1, 0, addr, topic)
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{first}))
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{first}))
 
-	err := store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)})
+	err := receiptfixture.SetReceipts(store, ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{litReceipt(1, 1, addr, topic)})
 	require.ErrorContains(t, err, "receipt block 1 was already written")
-	require.Equal(t, int64(1), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(1), store.LatestVersion())
 
 	hashes, err := store.GetBlockTxHashes(1)
 	require.NoError(t, err)
@@ -112,9 +116,9 @@ func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	records := found.OrPanic("stored block")
 	require.Len(t, records, 1)
 	require.Equal(t, first.Receipt, records[0].Receipt)
-	_, err = store.GetReceipt(ctx, litTxHash(1, 1))
+	_, err = store.GetReceipt(ctx.Context(), litTxHash(1, 1))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
-	stats, err := store.GetBlockStats(ctx, 1)
+	stats, err := store.GetBlockStats(ctx.Context(), 1)
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), stats.TxCount)
 }
@@ -139,10 +143,10 @@ func TestLittIdxWriteBufferBoundsLag(t *testing.T) {
 	for block := uint64(1); block <= blocks; block++ {
 		record := litReceipt(block, 0, addr, common.HexToHash("0xdead"))
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height), []receipttypes.ReceiptRecord{record}))
+		require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(height), []receipttypes.ReceiptRecord{record}))
 		// One queued block, the one being staged and the one whose index commit is in flight is as far
 		// as the store may trail.
-		require.GreaterOrEqual(t, store.LatestVersion(), int64(block)-3) //nolint:gosec // small test heights
+		require.GreaterOrEqual(t, store.LatestVersion(), abevm.EvmHeight(max(height-3, 0))) //nolint:gosec // small test heights
 	}
 
 	require.Eventually(t, func() bool { return store.LatestVersion() == blocks },
@@ -167,7 +171,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	const blocks = 40
 	for block := uint64(1); block <= blocks; block++ {
 		height := int64(block) //nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height),
+		require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(height),
 			[]receipttypes.ReceiptRecord{litReceipt(block, 0, addr, topic)}))
 	}
 	require.Eventually(t, func() bool { return store.LatestVersion() == blocks },
@@ -177,8 +181,8 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	reopened, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
-	require.Equal(t, int64(blocks), reopened.LatestVersion())
-	logs, err := reopened.FilterLogs(ctx, 1, blocks, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	require.Equal(t, abevm.EvmHeight(blocks), reopened.LatestVersion())
+	logs, err := reopened.FilterLogs(ctx.Context(), 1, blocks, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, blocks)
 }
@@ -239,7 +243,7 @@ func writeLitBlock(
 ) {
 	t.Helper()
 	height := int64(block) //nolint:gosec // small test heights
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height), records))
+	require.NoError(t, receiptfixture.SetReceipts(store, ctx.WithBlockHeight(height), records))
 	if len(records) == 0 {
 		return
 	}
@@ -248,7 +252,7 @@ func writeLitBlock(
 	last := records[len(records)-1].TxHash
 	require.Eventually(t, func() bool {
 		//nolint:gosec // small test heights
-		logs, err := store.FilterLogs(ctx, block, block, filters.FilterCriteria{}, nil)
+		logs, err := store.FilterLogs(ctx.Context(), abevm.EvmHeight(block), abevm.EvmHeight(block), filters.FilterCriteria{}, nil)
 		if err != nil {
 			return false
 		}
@@ -269,15 +273,15 @@ func TestLittIdxReadWrite(t *testing.T) {
 		block   uint64
 		txIndex uint32
 	}{{1, 0}, {1, 1}, {2, 0}} {
-		rcpt, err := store.GetReceipt(ctx, litTxHash(e.block, e.txIndex))
+		rcpt, err := store.GetReceipt(ctx.Context(), litTxHash(e.block, e.txIndex))
 		require.NoError(t, err)
 		require.Equal(t, e.block, rcpt.BlockNumber)
 		require.Equal(t, e.txIndex, rcpt.TransactionIndex)
 	}
 
-	_, err := store.GetReceipt(ctx, litTxHash(9, 9))
+	_, err := store.GetReceipt(ctx.Context(), litTxHash(9, 9))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
-	require.Equal(t, int64(2), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(2), store.LatestVersion())
 }
 
 // TestLittIdxWriteCache reads a block back through every read path while it is still in LittDB's write cache.
@@ -300,7 +304,7 @@ func TestLittIdxWriteCache(t *testing.T) {
 	writeLitBlock(t, store, ctx, 1, records...)
 
 	for _, record := range records {
-		got, err := store.GetReceipt(ctx, record.TxHash)
+		got, err := store.GetReceipt(ctx.Context(), record.TxHash)
 		require.NoError(t, err)
 		require.Equal(t, record.Receipt, got)
 	}
@@ -317,13 +321,13 @@ func TestLittIdxWriteCache(t *testing.T) {
 		require.Equal(t, record.Receipt, blockRecords[i].Receipt)
 	}
 
-	unfiltered, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{}, nil)
+	unfiltered, err := store.FilterLogs(ctx.Context(), 1, 1, filters.FilterCriteria{}, nil)
 	require.NoError(t, err)
 	require.Len(t, unfiltered, len(records))
 	for i, record := range records {
 		require.Equal(t, record.TxHash, unfiltered[i].TxHash)
 	}
-	filtered, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	filtered, err := store.FilterLogs(ctx.Context(), 1, 1, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Equal(t, unfiltered, filtered)
 }
@@ -345,12 +349,12 @@ func TestLittIdxFilterLogs(t *testing.T) {
 	writeLitBlock(t, store, ctx, 3, litReceipt(3, 0, addr1, approve, bob))
 
 	// Address OR: either address matches.
-	logs, err := store.FilterLogs(ctx, 1, 3, filters.FilterCriteria{Addresses: []common.Address{addr1, addr2}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 1, 3, filters.FilterCriteria{Addresses: []common.Address{addr1, addr2}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 4)
 
 	// AND across topic positions: transfer at 0 AND alice at 1.
-	logs, err = store.FilterLogs(ctx, 1, 3,
+	logs, err = store.FilterLogs(ctx.Context(), 1, 3,
 		filters.FilterCriteria{Topics: [][]common.Hash{{transfer}, {alice}}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
@@ -358,24 +362,24 @@ func TestLittIdxFilterLogs(t *testing.T) {
 	require.Equal(t, uint(0), logs[0].TxIndex)
 
 	// OR within a topic position: alice or bob at position 1.
-	logs, err = store.FilterLogs(ctx, 1, 3,
+	logs, err = store.FilterLogs(ctx.Context(), 1, 3,
 		filters.FilterCriteria{Topics: [][]common.Hash{{transfer}, {alice, bob}}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 2)
 
 	// Wildcard position 0 (empty), bob at position 1.
-	logs, err = store.FilterLogs(ctx, 1, 3, filters.FilterCriteria{Topics: [][]common.Hash{{}, {bob}}}, nil)
+	logs, err = store.FilterLogs(ctx.Context(), 1, 3, filters.FilterCriteria{Topics: [][]common.Hash{{}, {bob}}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 2)
 
 	// Range bound: only block 2.
-	logs, err = store.FilterLogs(ctx, 2, 2, filters.FilterCriteria{}, nil)
+	logs, err = store.FilterLogs(ctx.Context(), 2, 2, filters.FilterCriteria{}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 	require.Equal(t, uint64(2), logs[0].BlockNumber)
 
 	// No match.
-	logs, err = store.FilterLogs(ctx, 1, 3,
+	logs, err = store.FilterLogs(ctx.Context(), 1, 3,
 		filters.FilterCriteria{Addresses: []common.Address{common.HexToAddress("0x9")}}, nil)
 	require.NoError(t, err)
 	require.Empty(t, logs)
@@ -400,16 +404,16 @@ func TestLittIdxFilterLogsLimit(t *testing.T) {
 	crit := filters.FilterCriteria{Addresses: []common.Address{addr}}
 
 	// Exactly at the limit: no error, all logs returned.
-	logs, err := store.FilterLogs(ctx, 1, 3, crit, logfilter.NewLogBudget(6, 0))
+	logs, err := store.FilterLogs(ctx.Context(), 1, 3, crit, logfilter.NewLogBudget(6, 0))
 	require.NoError(t, err)
 	require.Len(t, logs, 6)
 
 	// Over the limit: ErrTooManyLogs.
-	_, err = store.FilterLogs(ctx, 1, 3, crit, logfilter.NewLogBudget(5, 0))
+	_, err = store.FilterLogs(ctx.Context(), 1, 3, crit, logfilter.NewLogBudget(5, 0))
 	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
 
 	// nil budget disables the cap.
-	logs, err = store.FilterLogs(ctx, 1, 3, crit, nil)
+	logs, err = store.FilterLogs(ctx.Context(), 1, 3, crit, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 6)
 }
@@ -435,7 +439,7 @@ func TestLittIdxMultiLogReceipt(t *testing.T) {
 	}
 	writeLitBlock(t, store, ctx, 7, rec)
 
-	logs, err := store.FilterLogs(ctx, 7, 7, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 7, 7, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 3)
 	for i, lg := range logs {
@@ -473,7 +477,7 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 	// tx0: 2 logs, tx1: 1 log, tx2: 3 logs -> contiguous block-wide indices 0..5.
 	writeLitBlock(t, store, ctx, 8, mk(0, 0, 2), mk(1, 2, 1), mk(2, 3, 3))
 
-	logs, err := store.FilterLogs(ctx, 8, 8, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 8, 8, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 6)
 	for i, lg := range logs {
@@ -484,7 +488,7 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 		logs[0].TxIndex, logs[1].TxIndex, logs[2].TxIndex, logs[3].TxIndex, logs[4].TxIndex, logs[5].TxIndex,
 	})
 
-	unfiltered, err := store.FilterLogs(ctx, 8, 8, filters.FilterCriteria{}, nil)
+	unfiltered, err := store.FilterLogs(ctx.Context(), 8, 8, filters.FilterCriteria{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, logs, unfiltered)
 }
@@ -502,13 +506,13 @@ func TestLittIdxReopen(t *testing.T) {
 
 	store, ctx = setupLittIdx(t, dir)
 	defer func() { _ = store.Close() }()
-	require.Equal(t, int64(5), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(5), store.LatestVersion())
 
-	rcpt, err := store.GetReceipt(ctx, litTxHash(3, 0))
+	rcpt, err := store.GetReceipt(ctx.Context(), litTxHash(3, 0))
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), rcpt.BlockNumber)
 
-	logs, err := store.FilterLogs(ctx, 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 5)
 }
@@ -526,13 +530,13 @@ func TestLittIdxFirstWriteSetsEarliestVersion(t *testing.T) {
 	for block := uint64(first); block < first+3; block++ {
 		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
 	}
-	require.Equal(t, int64(first), store.EarliestVersion())
+	require.Equal(t, abevm.EvmHeight(first), store.EarliestVersion())
 	require.NoError(t, store.Close())
 
 	store, _ = setupLittIdx(t, dir)
 	defer func() { _ = store.Close() }()
-	require.Equal(t, int64(first), store.EarliestVersion())
-	require.Equal(t, int64(first+2), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(first), store.EarliestVersion())
+	require.Equal(t, abevm.EvmHeight(first+2), store.LatestVersion())
 }
 
 func TestLittIdxPrune(t *testing.T) {
@@ -547,24 +551,24 @@ func TestLittIdxPrune(t *testing.T) {
 	}
 
 	require.NoError(t, littidx.PruneLittIdx(store, 6))
-	require.Equal(t, int64(6), store.EarliestVersion())
+	require.Equal(t, abevm.EvmHeight(6), store.EarliestVersion())
 
 	// Pruned blocks are invisible (tag entries deleted, read floor enforced).
 	for block := uint64(1); block <= 5; block++ {
-		_, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		_, err := store.GetReceipt(ctx.Context(), litTxHash(block, 0))
 		require.ErrorIs(t, err, receiptdb.ErrNotFound, "block %d should be pruned", block)
 	}
-	logs, err := store.FilterLogs(ctx, 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err := store.FilterLogs(ctx.Context(), 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Empty(t, logs)
 
 	// Retained blocks unaffected.
 	for block := uint64(6); block <= 10; block++ {
-		rcpt, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		rcpt, err := store.GetReceipt(ctx.Context(), litTxHash(block, 0))
 		require.NoError(t, err)
 		require.Equal(t, block, rcpt.BlockNumber)
 	}
-	logs, err = store.FilterLogs(ctx, 1, 10, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
+	logs, err = store.FilterLogs(ctx.Context(), 1, 10, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
 	require.Len(t, logs, 5)
 }
@@ -594,7 +598,7 @@ func TestLittIdxFilterLogsParallelOrder(t *testing.T) {
 			writeLitBlock(t, store, ctx, b, recs...)
 		}
 
-		logs, err := store.FilterLogs(ctx, 1, blocks,
+		logs, err := store.FilterLogs(ctx.Context(), 1, blocks,
 			filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 		require.NoError(t, err)
 		got := make([]string, len(logs))
@@ -614,7 +618,7 @@ func TestLittIdxRefusesABlockThatRepeatsATxHash(t *testing.T) {
 	repeat.TxHash = first.TxHash
 	repeat.Receipt.TxHashHex = first.TxHash.Hex()
 
-	err := store.SetReceipts(ctx, []receipttypes.ReceiptRecord{first, repeat})
+	err := receiptfixture.SetReceipts(store, ctx, []receipttypes.ReceiptRecord{first, repeat})
 	require.ErrorContains(t, err, "duplicate key")
-	require.Equal(t, int64(0), store.LatestVersion())
+	require.Equal(t, abevm.EvmHeight(0), store.LatestVersion())
 }

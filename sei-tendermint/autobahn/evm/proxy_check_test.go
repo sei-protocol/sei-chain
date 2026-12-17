@@ -20,7 +20,7 @@ type evmCheckApp struct {
 	check func(EvmTx) (CheckTxResp, error)
 }
 
-func (a *evmCheckApp) EvmChainID() uint64 { return 1 }
+func (a *evmCheckApp) EvmChainID() ChainID { return 1 }
 
 func (a *evmCheckApp) CheckTx(tx EvmTx) (CheckTxResp, error) { return a.check(tx) }
 

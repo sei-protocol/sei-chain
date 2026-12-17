@@ -205,7 +205,7 @@ func (api *subscribeAPI) streamHeads(
 
 // header renders the header of an indexed block.
 func (api *subscribeAPI) header(ctx context.Context, height abevm.EvmHeight) (map[string]any, error) {
-	block, err := api.backend.EvmWaitForBlock(ctx, height)
+	block, err := api.backend.EvmWaitForHeader(ctx, height)
 	if err != nil {
 		return nil, err
 	}

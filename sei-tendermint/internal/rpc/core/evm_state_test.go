@@ -1,7 +1,6 @@
 package core
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -15,7 +14,7 @@ import (
 
 type evmStateApp struct{ abevm.Application }
 
-func (a evmStateApp) EvmChainID() uint64 { return 1 }
+func (a evmStateApp) EvmChainID() abevm.ChainID { return 1 }
 
 func (a evmStateApp) LastBlockHeight() int64 { return 17 }
 func (a evmStateApp) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
@@ -34,6 +33,6 @@ func TestGigaEnvironmentReadsStateWithoutABCI(t *testing.T) {
 	require.Equal(t, *uint256.NewInt(99), app.EvmBalance(common.Address{1}))
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }

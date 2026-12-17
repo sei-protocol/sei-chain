@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -53,7 +55,7 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 					TxHashHex: tx2.Hash().Hex(), BlockNumber: tc.lastHeight, TransactionIndex: 1, GasUsed: 22_500, CumulativeGasUsed: 43_500,
 				}})
 			}
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+			require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
 			trailing := raw2
 			if tc.replayFirst {
 				trailing = raw1
@@ -64,8 +66,8 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 					Height:    9,
 					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 				},
-				Hash: blockHash,
-				Txs:  []abevm.RawTx{raw1, raw2, trailing},
+
+				Txs: []abevm.RawTx{raw1, raw2, trailing},
 			}
 
 			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -164,7 +166,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")
-			gas, _, err := blockTotals(t.Context(), backend, block)
+			gas, _, err := blockTotals(t.Context(), backend, block.Height)
 			require.NoError(t, err)
 			require.Zero(t, gas)
 		})

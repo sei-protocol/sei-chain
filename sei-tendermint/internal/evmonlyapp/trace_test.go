@@ -19,10 +19,10 @@ import (
 // the hash of the block before it.
 func traceTestHeader(height int64, parentHash common.Hash) abevm.EvmBlockHeader {
 	return abevm.EvmBlockHeader{
-		Height:     utils.Clamp[abevm.EvmHeight](height),
+		Height:     abevm.EvmHeight(height),
 		Timestamp:  abevm.EvmTimestamp(uint64(evmOnlyTestBlockTime(height).Unix()) * uint64(time.Second)),
 		ParentHash: parentHash,
-		BaseFee:    *uint256.MustFromBig(big.NewInt(evmOnlyGenesisMinFeePerGas)),
+		BaseFee:    *uint256.NewInt(evmOnlyGenesisMinFeePerGas),
 	}
 }
 

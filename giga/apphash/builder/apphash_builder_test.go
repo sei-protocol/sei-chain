@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -134,7 +136,7 @@ func reportInput(t *testing.T, b AppHashBuilder, input hashInput, blockHeight ui
 	case budHashInput:
 		err = b.ReportBUDHash(ctx, blockHeight, value)
 	case receiptHashInput:
-		err = b.ReportReceiptHash(ctx, blockHeight, value)
+		err = b.ReportReceiptHash(ctx, abevm.EvmHeight(blockHeight), value)
 	}
 	require.NoError(t, err)
 }

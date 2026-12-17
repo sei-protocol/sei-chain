@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
@@ -20,7 +19,7 @@ type transactionReceiptClient struct {
 	ctx context.Context
 
 	// The context each GetReceipt() call is made under.
-	queryCtx sdk.Context
+	queryCtx context.Context
 
 	// The store read from.
 	store receiptdb.GigaReceiptStore
@@ -50,7 +49,7 @@ func newTransactionReceiptClient(
 ) *transactionReceiptClient {
 	c := &transactionReceiptClient{
 		ctx:                  ctx,
-		queryCtx:             sdk.Context{}.WithContext(ctx),
+		queryCtx:             ctx,
 		store:                store,
 		rand:                 rand,
 		transactionsPerBlock: config.TransactionsPerBlock,
@@ -97,8 +96,8 @@ func (c *transactionReceiptClient) readRandomReceipt() error {
 // chooseTransaction returns a block chosen uniformly from the most recent lookbackBlocks retained blocks, and a
 // transaction index chosen uniformly within it.
 func (c *transactionReceiptClient) chooseTransaction() (uint64, int) {
-	head := uint64(c.store.LatestVersion())             //nolint:gosec // G115 - non-negative
-	lowest := max(uint64(c.store.EarliestVersion()), 1) //nolint:gosec // G115 - non-negative
+	head := uint64(c.store.LatestVersion())
+	lowest := max(uint64(c.store.EarliestVersion()), 1)
 	if head >= c.lookbackBlocks {
 		lowest = max(lowest, head-c.lookbackBlocks+1)
 	}

@@ -186,7 +186,7 @@ func (a *testApp) Cfg() *Config {
 	return &Config{}
 }
 
-func (a *testApp) EvmChainID() uint64 { return 1 }
+func (a *testApp) EvmChainID() abevm.ChainID { return 1 }
 
 func (a *testApp) EvmNonce(addr common.Address) uint64 {
 	for inner := range a.inner.Lock() {
@@ -1460,8 +1460,8 @@ func (a *testApp) Info() *abevm.ResponseInfo {
 	panic("unreachable")
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 func pendingTxCount(s *State) uint64 {

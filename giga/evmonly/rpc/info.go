@@ -17,7 +17,6 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // maxFeeHistoryBlockCount caps a single eth_feeHistory request, matching
@@ -34,7 +33,7 @@ const (
 type infoAPI struct {
 	backend Backend
 	// startingBlock is the indexed head when the server started.
-	startingBlock int64
+	startingBlock abevm.EvmHeight
 }
 
 // syncProgress is the eth_syncing result of a node that is not caught up.
@@ -46,28 +45,28 @@ type syncProgress struct {
 
 // BlockNumber returns the latest height available for EVM block queries.
 func (api *infoAPI) BlockNumber(ctx context.Context) hexutil.Uint64 {
-	return utils.Clamp[hexutil.Uint64](committedHead(ctx, api.backend))
+	return hexutil.Uint64(committedHead(ctx, api.backend))
 }
 
 // ChainId returns the EVM chain ID this Autobahn shard is configured for.
 //
 //nolint:revive // matches the go-ethereum RPC method name eth_chainId.
 func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
-	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
+	return (*hexutil.Big)(api.backend.EvmChainID().ToBig())
 }
 
 // Syncing returns false when the indexed head has reached the highest finalized block the node
 // holds, and the node's sync progress otherwise.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	current := committedHead(ctx, api.backend)
-	highest := utils.Clamp[abevm.EvmHeight](api.backend.HighestFinalizedBlock())
+	highest := api.backend.HighestFinalizedBlock()
 	if current >= highest {
 		return false, nil
 	}
 	return &syncProgress{
-		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
-		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
-		HighestBlock:  utils.Clamp[hexutil.Uint64](highest),
+		StartingBlock: hexutil.Uint64(api.startingBlock),
+		CurrentBlock:  hexutil.Uint64(current),
+		HighestBlock:  hexutil.Uint64(highest),
 	}, nil
 }
 
@@ -102,7 +101,7 @@ func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
 // congestionReward returns the latest block's median priority fee, once its gasUsedRatio exceeds
 // gasPriceCongestionThresholdPercent.
 func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
-	current := api.backend.LatestReceiptVersion()
+	current := api.backend.LatestReceiptVersion().Or(0)
 	if current <= 0 {
 		return nil, false
 	}
@@ -110,7 +109,7 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 	if gasLimit == 0 {
 		return nil, false
 	}
-	stats, err := api.backend.GetBlockStats(ctx, utils.Clamp[abevm.EvmHeight](current)) //nolint:gosec // G115: current is positive here.
+	stats, err := api.backend.GetBlockStats(ctx, current)
 	if err != nil {
 		return nil, false
 	}
@@ -126,7 +125,7 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 
 // MaxPriorityFeePerGas returns the suggested priority fee for the latest block.
 func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, error) {
-	current := api.backend.LatestReceiptVersion()
+	current := api.backend.LatestReceiptVersion().Or(0)
 	if current <= 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
@@ -134,7 +133,7 @@ func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, err
 	if gasLimit == 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
-	stats, err := api.blockStatsForHeight(ctx, utils.Clamp[abevm.EvmHeight](current), []float64{gasPriceCongestionPercentile})
+	stats, err := api.blockStatsForHeight(ctx, current, []float64{gasPriceCongestionPercentile})
 	if err != nil {
 		return nil, fmt.Errorf("read block stats for priority fee: %w", err)
 	}
@@ -193,7 +192,7 @@ func (api *infoAPI) FeeHistory(ctx context.Context, blockCount gmath.HexOrDecima
 
 // resolveEndHeight turns lastBlock's tag or explicit height into a concrete, committed height.
 func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.BlockNumber) (abevm.EvmHeight, error) {
-	current := utils.Clamp[abevm.EvmHeight](api.backend.LatestReceiptVersion())
+	current := api.backend.LatestReceiptVersion().Or(0)
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		current = min(current, head)
 	}

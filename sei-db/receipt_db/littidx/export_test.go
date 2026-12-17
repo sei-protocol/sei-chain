@@ -5,6 +5,8 @@ import (
 	"errors"
 	"path/filepath"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
@@ -16,7 +18,7 @@ import (
 // block below cutoff. Test-only hook so prune behavior can be asserted without
 // waiting on the background interval.
 func PruneLittIdx(store receiptdb.GigaReceiptStore, cutoff uint64) error {
-	return store.(*littReceiptStore).pruneBlocksBelow(cutoff)
+	return store.(*littReceiptStore).pruneBlocksBelow(abevm.EvmHeight(cutoff))
 }
 
 // LoseIndexAbove simulates a crash that lost the index commits above keep: it deletes every index entry

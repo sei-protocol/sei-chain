@@ -239,6 +239,7 @@ func requireBlock(t *testing.T, block archive.ExecutedBlock, got *archive.Block)
 	require.Equal(t, block.ParentHash, got.ParentHash)
 	require.Equal(t, block.UnixNano, got.UnixNano)
 	require.Equal(t, block.GasUsed, got.GasUsed)
+	require.Equal(t, block.GasLimit, got.GasLimit)
 	require.Zero(t, block.BaseFee.Cmp(got.BaseFee), "base fee %s", got.BaseFee)
 	require.Len(t, got.Txs, len(block.Txs))
 	for i, tx := range block.Txs {

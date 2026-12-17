@@ -118,7 +118,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 
 // blockHeightByHash returns the height of the stored block with hash.
 func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (abevm.EvmHeight, error) {
-	block, err := backend.BlockByHash(ctx, hash, false)
+	block, err := backend.HeaderByHash(ctx, hash)
 	if err != nil {
 		return 0, translateBlockError(err, utils.None[abevm.EvmHeight]())
 	}

@@ -47,13 +47,13 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 	s := newStore(state)
 	var failures []error
 	dropBudget := uint64(endBlockBudget)
-	drain(s, s.depositQueue(), block.UnixNano, &dropBudget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	drain(s, s.depositQueue(), block.UnixNano.UnixNano(), &dropBudget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
 		return dropProposal(s, id, end, budget)
 	})
 	budget := uint64(endBlockBudget)
 	p.holdElectorate(block, s, &budget, &failures)
-	releaseElectorates(s, block.UnixNano, &budget, &failures)
-	drain(s, s.votingQueue(), block.UnixNano, &budget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
+	releaseElectorates(s, block.UnixNano.UnixNano(), &budget, &failures)
+	drain(s, s.votingQueue(), block.UnixNano.UnixNano(), &budget, &failures, func(id, end uint64, budget *uint64) (bool, error) {
 		return p.endVoting(block, s, id, end, budget, &failures)
 	})
 	p.closeElectorate(block, s)
@@ -65,7 +65,7 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 // electorate still holds. It reports an electorate it cannot read, or one past
 // the most gov holds, and holds nothing.
 func (p Precompile) holdElectorate(block precompiles.BlockContext, s store, budget *uint64, failures *[]error) {
-	if _, _, due := s.votingQueue().due(block.UnixNano); !due {
+	if _, _, due := s.votingQueue().due(block.UnixNano.UnixNano()); !due {
 		return
 	}
 	first, last := s.heldElectorates()
@@ -92,7 +92,7 @@ func (p Precompile) closeElectorate(block precompiles.BlockContext, s store) {
 		return
 	}
 	if first, last := s.heldElectorates(); first <= last && s.electorateUntil(last) == 0 {
-		s.setElectorateUntil(last, block.UnixNano)
+		s.setElectorateUntil(last, block.UnixNano.UnixNano())
 	}
 }
 
@@ -338,7 +338,7 @@ func (p Precompile) endVoting(block precompiles.BlockContext, s store, id, end u
 		}
 	case prop.isExpedited:
 		prop.isExpedited = false
-		prop.votingEndTime = block.UnixNano + params.VotingPeriod - min(params.ExpeditedVotingPeriod, params.VotingPeriod)
+		prop.votingEndTime = block.UnixNano.UnixNano() + params.VotingPeriod - min(params.ExpeditedVotingPeriod, params.VotingPeriod)
 		s.votingQueue().add(id, prop.votingEndTime)
 	default:
 		prop.status = StatusRejected

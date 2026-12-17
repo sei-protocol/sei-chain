@@ -25,7 +25,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
@@ -50,7 +49,7 @@ type readOnlyReceiptStore struct {
 	*evmonly.MemoryReceiptStore
 }
 
-func (*readOnlyReceiptStore) SetReceipts(sdk.Context, []receipttypes.ReceiptRecord) error {
+func (*readOnlyReceiptStore) SetBlock(context.Context, abevm.EvmBlockHeader, uint64, []receipttypes.ReceiptRecord) error {
 	return nil
 }
 
@@ -92,7 +91,7 @@ func TestTransferWorkloadExecutesAgainstEVMOnlyExecutor(t *testing.T) {
 	}
 
 	var released atomic.Bool
-	require.NoError(t, discardResultSink{}.StoreBlockResult(t.Context(), uint64(request.Context.Number), result, func() {
+	require.NoError(t, discardResultSink{}.StoreBlockResult(t.Context(), request.Context.Number, result, func() {
 		released.Store(true)
 	}))
 	require.True(t, released.Load())

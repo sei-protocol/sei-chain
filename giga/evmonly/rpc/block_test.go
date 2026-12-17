@@ -10,6 +10,10 @@ import (
 	"testing"
 	"time"
 
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
+
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
@@ -66,7 +70,6 @@ func fixedGasLimitBackend(t *testing.T, gasLimit uint64, block func(context.Cont
 }
 
 func TestGetBlockByNumberCurrentStateTagsPassNilHeight(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
 	for _, tag := range []ethrpc.BlockNumber{
 		ethrpc.LatestBlockNumber, ethrpc.SafeBlockNumber, ethrpc.FinalizedBlockNumber, ethrpc.PendingBlockNumber,
@@ -78,7 +81,6 @@ func TestGetBlockByNumberCurrentStateTagsPassNilHeight(t *testing.T) {
 					Height:    9,
 					Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(blockTime)),
 				},
-				Hash: blockHash,
 			}, nil
 		})
 		got, err := (&blockAPI{backend: withStore(backend, evmonly.NewMemoryReceiptStore())}).GetBlockByNumber(t.Context(), tag, false)
@@ -89,7 +91,6 @@ func TestGetBlockByNumberCurrentStateTagsPassNilHeight(t *testing.T) {
 }
 
 func TestGetBlockByNumberAcceptsAnExplicitHistoricalHeight(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		require.NotNil(t, req.Height)
 		require.Equal(t, coretypes.Int64(3), *req.Height)
@@ -98,7 +99,6 @@ func TestGetBlockByNumberAcceptsAnExplicitHistoricalHeight(t *testing.T) {
 				Height:    3,
 				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 			},
-			Hash: blockHash,
 		}, nil
 	})
 
@@ -119,7 +119,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 		Txs: []abevm.RawTx{{}},
 	}
 	wantErr := "block height 9223372036854775808 exceeds int64 range"
-	header, err := executionHeader(t.Context(), api.backend, block)
+	header, err := executionHeader(t.Context(), api.backend, block.EvmBlockHeader)
 	require.Nil(t, header)
 	require.EqualError(t, err, wantErr)
 
@@ -127,21 +127,21 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, encoded)
 	require.EqualError(t, err, wantErr)
 
-	tx, err := api.rpcTransaction(t.Context(), block, 0, 1, nil, nil)
+	tx, err := api.rpcTransaction(t.Context(), block, block.Hash(), 0, 1, nil, nil)
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 
-	gasUsed, logsBloom, err := blockTotals(t.Context(), api.backend, block)
+	gasUsed, logsBloom, err := blockTotals(t.Context(), api.backend, block.Height)
 	require.Zero(t, gasUsed)
 	require.Zero(t, logsBloom)
 	require.EqualError(t, err, wantErr)
 
-	fields := headerFields(block.EvmBlockHeader, block.Hash)
+	fields := headerFields(block.EvmBlockHeader, block.Hash())
 	require.Equal(t, (*hexutil.Big)(new(big.Int).SetUint64(math.MaxInt64+1)), fields["number"])
 }
 
 func TestLoadBackendBlockRejectsZeroHeight(t *testing.T) {
-	block, err := loadBackendBlock(t.Context(), &testBackend{}, utils.Some[abevm.EvmHeight](0), false)
+	block, err := loadBackendBlock(t.Context(), &testBackend{}, utils.Some[abevm.EvmHeight](0))
 	require.Nil(t, block)
 	require.ErrorIs(t, err, errZeroOrNegativeHeight)
 	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
@@ -163,7 +163,7 @@ func TestGetBlockByNumberEarliestNamesTheEarliestRetainedBlock(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		number        ethrpc.BlockNumber
-		initialHeight int64
+		initialHeight abevm.EvmHeight
 		pruneTo       uint64
 		wantHeight    coretypes.Int64
 	}{
@@ -224,19 +224,89 @@ func TestGetBlockByHashReturnsNullForUnknownHash(t *testing.T) {
 	require.Nil(t, got)
 }
 
+type indexedTestBlockBackend struct {
+	Backend
+	summary utils.Option[receiptdb.EvmBlockHeaderWithTxHashes]
+}
+
+func (b indexedTestBlockBackend) IndexedBlockHeaderByNumber(context.Context, utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error) {
+	return b.summary.Map(func(block receiptdb.EvmBlockHeaderWithTxHashes) abevm.EvmBlockHeader { return block.EvmBlockHeader }), nil
+}
+
+func (b indexedTestBlockBackend) IndexedBlockHeaderByHash(context.Context, common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	return b.summary.Map(func(block receiptdb.EvmBlockHeaderWithTxHashes) abevm.EvmBlockHeader { return block.EvmBlockHeader }), nil
+}
+
+func (b indexedTestBlockBackend) BlockTxCount(context.Context, abevm.EvmBlockHeader) (utils.Option[uint32], error) {
+	return b.summary.Map(func(block receiptdb.EvmBlockHeaderWithTxHashes) uint32 { return uint32(len(block.TxHashes)) }), nil
+}
+
+func (b indexedTestBlockBackend) BlockHeaderWithTxHashes(context.Context, abevm.EvmBlockHeader) (utils.Option[receiptdb.EvmBlockHeaderWithTxHashes], error) {
+	return b.summary, nil
+}
+
+func TestBlockHashListAndCountUseTheIndex(t *testing.T) {
+	header := abevm.EvmBlockHeader{Height: 5, GasLimit: 35_000_000}
+	hashes := []common.Hash{{1}, {2}}
+	// Only header and index reads are implemented by this backend.
+	api := &blockAPI{backend: indexedTestBlockBackend{
+		summary: utils.Some(receiptdb.EvmBlockHeaderWithTxHashes{EvmBlockHeader: header, TxHashes: hashes, TxBytes: 321}),
+	}}
+	byNumber, err := api.GetBlockByNumber(t.Context(), 5, false)
+	require.NoError(t, err)
+	require.Equal(t, hashes, byNumber["transactions"])
+	require.Equal(t, hexutil.Uint64(321), byNumber["size"])
+	byHash, err := api.GetBlockByHash(t.Context(), header.Hash(), false)
+	require.NoError(t, err)
+	require.Equal(t, byNumber, byHash)
+
+	countByNumber, err := api.GetBlockTransactionCountByNumber(t.Context(), 5)
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Uint(2), *countByNumber)
+	countByHash, err := api.GetBlockTransactionCountByHash(t.Context(), header.Hash())
+	require.NoError(t, err)
+	require.Equal(t, countByNumber, countByHash)
+}
+
+func TestBlockHashListAndCountUseTheBodyWithoutALocalHeader(t *testing.T) {
+	block, first, second, _ := multiTxBlock(t, 5, time.Unix(1_700_000_000, 0))
+	block.GasLimit = 35_000_000
+	backend := &testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return block, nil
+		},
+		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+			return block, nil
+		},
+	}
+	api := &blockAPI{backend: indexedTestBlockBackend{Backend: backend}}
+	byNumber, err := api.GetBlockByNumber(t.Context(), 5, false)
+	require.NoError(t, err)
+	require.Equal(t, []any{first.Hash(), second.Hash()}, byNumber["transactions"])
+	require.Equal(t, hexutil.Uint64(len(block.Txs[0])+len(block.Txs[1])), byNumber["size"])
+	byHash, err := api.GetBlockByHash(t.Context(), block.Hash(), false)
+	require.NoError(t, err)
+	require.Equal(t, byNumber, byHash)
+
+	countByNumber, err := api.GetBlockTransactionCountByNumber(t.Context(), 5)
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Uint(2), *countByNumber)
+	countByHash, err := api.GetBlockTransactionCountByHash(t.Context(), block.Hash())
+	require.NoError(t, err)
+	require.Equal(t, countByNumber, countByHash)
+}
+
 func TestGetBlockByHashReturnsTheMatchingBlock(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
+	block := &abevm.EvmBlock{EvmBlockHeader: abevm.EvmBlockHeader{
+		Height:    5,
+		Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
+	}}
+	blockHash := block.Hash()
 	var gotHash []byte
 	backend := fixedGasLimitBackend(t, 35_000_000, nil)
 	backend.blockByHash = func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 		gotHash = req.Hash
-		return &abevm.EvmBlock{
-			EvmBlockHeader: abevm.EvmBlockHeader{
-				Height:    5,
-				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
-			},
-			Hash: blockHash,
-		}, nil
+		return block, nil
 	}
 
 	got, err := (&blockAPI{backend: withStore(backend, evmonly.NewMemoryReceiptStore())}).GetBlockByHash(t.Context(), blockHash, false)
@@ -249,14 +319,12 @@ func TestGetBlockByHashReturnsTheMatchingBlock(t *testing.T) {
 }
 
 func TestEncodeBlockEmptyBlockHasZeroGasUsedAndNoTransactions(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{
 			EvmBlockHeader: abevm.EvmBlockHeader{
 				Height:    4,
 				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 			},
-			Hash: blockHash,
 		}, nil
 	})
 
@@ -271,7 +339,7 @@ func TestEncodeBlockEmptyBlockHasZeroGasUsedAndNoTransactions(t *testing.T) {
 // multiTxBlock builds a two-transaction EvmBlock and the matching receipt
 // store entries, returning the block, its two decoded transactions in order,
 // and the store.
-func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime time.Time) (*abevm.EvmBlock, *ethtypes.Transaction, *ethtypes.Transaction, receiptdb.GigaReceiptStore) {
+func multiTxBlock(t *testing.T, height int64, blockTime time.Time) (*abevm.EvmBlock, *ethtypes.Transaction, *ethtypes.Transaction, receiptdb.GigaReceiptStore) {
 	t.Helper()
 	tx1, raw1 := testSignedTransaction(t)
 	sender1, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx1)
@@ -281,7 +349,7 @@ func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime t
 	require.NoError(t, err)
 
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
+	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
 		{
 			TxHash: tx1.Hash(),
 			Receipt: &evmtypes.Receipt{
@@ -308,20 +376,19 @@ func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime t
 
 	block := &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
-			Height:    utils.Clamp[abevm.EvmHeight](height),
+			Height:    abevm.EvmHeight(height),
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(blockTime)),
 		},
-		Hash: blockHash,
-		Txs:  []abevm.RawTx{raw1, raw2},
+
+		Txs: []abevm.RawTx{raw1, raw2},
 	}
 
 	return block, tx1, tx2, store
 }
 
 func TestEncodeBlockHashOnlyListMatchesGetTransactionByHash(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
-	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, blockTime)
+	block, tx1, tx2, store := multiTxBlock(t, 9, blockTime)
 	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		require.NotNil(t, req.Height)
 		require.Equal(t, coretypes.Int64(9), *req.Height)
@@ -346,9 +413,8 @@ func TestEncodeBlockHashOnlyListMatchesGetTransactionByHash(t *testing.T) {
 }
 
 func TestEncodeBlockFullTxIncludesDecodedTransactionsInOrder(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
-	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, blockTime)
+	block, tx1, tx2, store := multiTxBlock(t, 9, blockTime)
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
@@ -373,14 +439,12 @@ func TestEncodeBlockFullTxIncludesDecodedTransactionsInOrder(t *testing.T) {
 
 // TestEncodeBlockDocumentedHeaderGaps pins zero-valued header fields absent from EvmBlock.
 func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{
 			EvmBlockHeader: abevm.EvmBlockHeader{
 				Height:    4,
 				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 			},
-			Hash: blockHash,
 		}, nil
 	})
 
@@ -403,7 +467,6 @@ func TestEncodeBlockReturnsParentHash(t *testing.T) {
 						Height:     4,
 						Timestamp:  utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 					},
-					Hash: common.HexToHash("0xabcd"),
 				}, nil
 			})
 			got, err := (&blockAPI{backend: withStore(backend, evmonly.NewMemoryReceiptStore())}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
@@ -414,9 +477,9 @@ func TestEncodeBlockReturnsParentHash(t *testing.T) {
 }
 
 func TestGetBlockByNumberEndToEnd(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
-	block, tx1, _, store := multiTxBlock(t, 9, blockHash, blockTime)
+	block, tx1, _, store := multiTxBlock(t, 9, blockTime)
+	blockHash := block.Hash()
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
@@ -533,7 +596,7 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 	require.NoError(t, memory.SetLatestVersion(4))
 	store := stubReceiptStore{
 		GigaReceiptStore: memory,
-		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
+		get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
 			return nil, want
 		},
 	}
@@ -581,13 +644,12 @@ func TestEncodeBlockMissingReceiptLeavesGasUsedZero(t *testing.T) {
 }
 
 func TestGetBlockTransactionCountByNumber(t *testing.T) {
-	twoTxBlock, _, _, _ := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	twoTxBlock, _, _, _ := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
 	emptyBlock := &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
 			Height:    4,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: common.HexToHash("0xabcd"),
 	}
 
 	backendErr := errors.New("block store unavailable")
@@ -647,8 +709,8 @@ func TestGetBlockTransactionCountByNumber(t *testing.T) {
 }
 
 func TestGetBlockTransactionCountByHash(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	twoTxBlock, _, _, _ := multiTxBlock(t, 5, blockHash, time.Unix(1_700_000_000, 0))
+	twoTxBlock, _, _, _ := multiTxBlock(t, 5, time.Unix(1_700_000_000, 0))
+	blockHash := twoTxBlock.Hash()
 	backendErr := errors.New("hash index unavailable")
 	two := hexutil.Uint(2)
 
@@ -693,16 +755,16 @@ func TestGetBlockTransactionCountByHash(t *testing.T) {
 // covers every transaction in the block body, including one whose receipt is
 // not stored in this block.
 func TestGetBlockTransactionCountMatchesGetBlockTransactions(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	twoTxBlock, _, _, twoTxStore := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	twoTxBlock, _, _, twoTxStore := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
+	blockHash := twoTxBlock.Hash()
 	_, raw := testSignedTransaction(t)
 	noReceiptBlock := &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
 			Height:    4,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: blockHash,
-		Txs:  []abevm.RawTx{raw},
+
+		Txs: []abevm.RawTx{raw},
 	}
 
 	for _, tc := range []struct {
@@ -740,8 +802,8 @@ func TestGetBlockTransactionCountMatchesGetBlockTransactions(t *testing.T) {
 }
 
 func TestGetBlockTransactionCountEndToEnd(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	block, _, _, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	block, _, _, store := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
+	blockHash := block.Hash()
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil
@@ -776,14 +838,13 @@ func TestGetBlockTransactionCountEndToEnd(t *testing.T) {
 }
 
 func TestGetTransactionByBlockNumberAndIndex(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
+	blockHash := twoTxBlock.Hash()
 	emptyBlock := &abevm.EvmBlock{
 		EvmBlockHeader: abevm.EvmBlockHeader{
 			Height:    4,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: blockHash,
 	}
 
 	backendErr := errors.New("block store unavailable")
@@ -849,8 +910,8 @@ func TestGetTransactionByBlockNumberAndIndex(t *testing.T) {
 }
 
 func TestGetTransactionByBlockHashAndIndex(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 5, blockHash, time.Unix(1_700_000_000, 0))
+	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 5, time.Unix(1_700_000_000, 0))
+	blockHash := twoTxBlock.Hash()
 	backendErr := errors.New("hash index unavailable")
 
 	for _, tc := range []struct {
@@ -901,9 +962,9 @@ func TestGetTransactionByBlockHashAndIndex(t *testing.T) {
 // transactions lists at that index, including for a replayed transaction whose
 // stored receipt belongs to an earlier block and for one with no stored receipt.
 func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
 	blockTime := time.Unix(1_700_000_000, 0)
-	twoTxBlock, _, _, twoTxStore := multiTxBlock(t, 9, blockHash, blockTime)
+	twoTxBlock, _, _, twoTxStore := multiTxBlock(t, 9, blockTime)
+	blockHash := twoTxBlock.Hash()
 	tx, raw := testSignedTransaction(t)
 	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx)
 	require.NoError(t, err)
@@ -912,12 +973,12 @@ func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing
 			Height:    9,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(blockTime)),
 		},
-		Hash: blockHash,
-		Txs:  []abevm.RawTx{raw},
+
+		Txs: []abevm.RawTx{raw},
 	}
 
 	replayStore := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, replayStore.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
+	require.NoError(t, receiptfixture.SetReceipts(replayStore, sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash:  tx.Hash(),
 		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 3, TransactionIndex: 7, From: sender.Hex()},
 	}}))
@@ -969,8 +1030,8 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 				Height:    4,
 				Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(blockTime)),
 			},
-			Hash: common.HexToHash("0xabcd"),
-			Txs:  txs,
+
+			Txs: txs,
 		}
 
 	}
@@ -978,7 +1039,7 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	receiptErr := errors.New("receipt db closed")
 	failingReceipts := stubReceiptStore{
 		GigaReceiptStore: evmonly.NewMemoryReceiptStore(),
-		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
+		get: func(context.Context, common.Hash) (*evmtypes.Receipt, error) {
 			return nil, receiptErr
 		},
 	}
@@ -1017,8 +1078,8 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 }
 
 func TestGetTransactionByBlockAndIndexEndToEnd(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
-	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
+	block, tx1, tx2, store := multiTxBlock(t, 9, time.Unix(1_700_000_000, 0))
+	blockHash := block.Hash()
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
@@ -1081,10 +1142,10 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	blockContext := func(ref abevm.EvmBlockHeader) evmonly.BlockContext {
 		return evmonly.BlockContext{
 			Number:      ref.Height,
-			UnixNano:    ref.Timestamp.UnixNano(),
+			UnixNano:    ref.Timestamp,
 			GasLimit:    traceGasLimit,
-			ChainID:     big.NewInt(traceChainID),
-			BaseFee:     new(big.Int),
+			ChainID:     utils.Some[abevm.ChainID](traceChainID),
+			BaseFee:     uint256.Int{},
 			BlobBaseFee: new(big.Int),
 			ParentHash:  ref.ParentHash,
 			PrevRandao:  ref.PrevRandao(),
@@ -1109,7 +1170,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 		if _, err := receipts.Head().Wait(ctx, func(latest abevm.EvmHeight) bool { return latest >= abevm.EvmHeight(height) }); err != nil {
 			return nil, err
 		}
-		return loadBackendBlock(ctx, backend, utils.Some(utils.Clamp[abevm.EvmHeight](height)), false)
+		return loadBackendBlock(ctx, backend, utils.Some(abevm.EvmHeight(height)))
 	}
 	handler, err := newHandler(withStore(backend, receipts), noRPCLimits)
 	require.NoError(t, err)
@@ -1125,7 +1186,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	require.NoError(t, err)
 	defer sub.Unsubscribe()
 	<-subscribed
-	require.NoError(t, receipts.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(head), nil))
+	require.NoError(t, receiptfixture.SetReceipts(receipts, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(head), nil))
 
 	mixHashes := map[common.Hash]int64{}
 	for number := int64(1); number <= head; number++ {
@@ -1137,7 +1198,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 
 		// Verify: the block responses report the block's PREVRANDAO, which the call at the block read.
 		blockTime := traceBlockTime.Add(time.Duration(number) * time.Second)
-		require.Equal(t, evmonly.PrevRandao(blockTime), byNumber.MixHash, "block %d", number)
+		require.Equal(t, abevm.PrevRandao(blockTime), byNumber.MixHash, "block %d", number)
 		require.Equal(t, common.BytesToHash(called), byNumber.MixHash, "block %d", number)
 		require.Equal(t, byNumber.MixHash, byHash.MixHash, "block %d", number)
 		mixHashes[byNumber.MixHash] = number
@@ -1187,8 +1248,8 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 			Height:    9,
 			Timestamp: utils.OrPanic1(abevm.EvmTimestampFromTime(time.Unix(1_700_000_000, 0))),
 		},
-		Hash: blockHash,
-		Txs:  []abevm.RawTx{raw1, raw2},
+
+		Txs: []abevm.RawTx{raw1, raw2},
 	}
 	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
@@ -1201,7 +1262,7 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(8))
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+	require.NoError(t, receiptfixture.SetReceipts(store, sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
 	select {
 	case header := <-headers:
 		require.Equal(t, want, header.Bloom)
@@ -1242,7 +1303,7 @@ type statslessCountingStore struct {
 	blockReads int
 }
 
-func (*statslessCountingStore) GetBlockStats(sdk.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
+func (*statslessCountingStore) GetBlockStats(context.Context, abevm.EvmHeight) (receipttypes.BlockStats, error) {
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 

@@ -256,8 +256,8 @@ func (s *littReceiptStore) filterLogsByTags(
 		toBlock = uint64(latest) //nolint:gosec // latest is non-negative
 	}
 	earliest := s.earliestVersion.Load()
-	if earliest > 0 && fromBlock < uint64(earliest) { //nolint:gosec // earliest is non-negative
-		fromBlock = uint64(earliest) //nolint:gosec // earliest is non-negative
+	if earliest > 0 && fromBlock < earliest {
+		fromBlock = earliest //nolint:gosec // earliest is non-negative
 	}
 	if fromBlock > toBlock {
 		return nil, nil

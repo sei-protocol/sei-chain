@@ -83,7 +83,7 @@ func createValidatorArgsOf(ctx *precompiles.Context, args []interface{}) createV
 			rate:          args[2].(*big.Int),
 			maxRate:       args[3].(*big.Int),
 			maxChangeRate: args[4].(*big.Int),
-			updateTime:    ctx.Block.UnixNano,
+			updateTime:    ctx.Block.UnixNano.UnixNano(),
 		},
 		minSelf: args[5].(*big.Int),
 	}

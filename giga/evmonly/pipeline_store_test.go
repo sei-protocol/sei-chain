@@ -291,7 +291,7 @@ func TestLargeBlockWithAClosedPoolStoresItsReceipts(t *testing.T) {
 
 			require.Len(t, result.Receipts, occParallelReceiptThreshold)
 			for _, ethReceipt := range result.Receipts {
-				stored, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), ethReceipt.TxHash)
+				stored, err := receipts.GetReceipt(t.Context(), ethReceipt.TxHash)
 				require.NoError(t, err)
 				require.Equal(t, ethReceipt.TxHash.Hex(), stored.TxHashHex)
 			}

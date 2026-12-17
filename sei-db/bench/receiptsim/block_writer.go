@@ -6,14 +6,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	receiptfixture "github.com/sei-protocol/sei-chain/sei-db/receipt_db/testutil"
 )
 
 // setupProgressInterval is how often setup prints its progress.
@@ -52,7 +53,7 @@ type blockWriter struct {
 	// The number of receipts written.
 	receiptsWritten atomic.Uint64
 
-	// How long each SetReceipts() call blocked.
+	// How long each SetBlock() call blocked.
 	writeCalls latencyHistogram
 
 	// The benchmark's instruments.
@@ -71,7 +72,7 @@ func newBlockWriter(
 	rand *crand.CannedRandom,
 	metrics *ReceiptsimMetrics,
 ) (*blockWriter, error) {
-	nextBlock := uint64(store.LatestVersion()) + 1 //nolint:gosec // G115 - a version is non-negative
+	nextBlock := uint64(store.LatestVersion()) + 1
 	w := &blockWriter{
 		ctx:                  ctx,
 		store:                store,
@@ -108,7 +109,7 @@ func (w *blockWriter) ReceiptsWritten() uint64 {
 	return w.receiptsWritten.Load()
 }
 
-// WriteLatencies returns how long each SetReceipts() call blocked so far, setup included.
+// WriteLatencies returns how long each SetBlock() call blocked so far, setup included.
 func (w *blockWriter) WriteLatencies() latencySnapshot {
 	return w.writeCalls.Snapshot()
 }
@@ -161,24 +162,23 @@ func (w *blockWriter) run() error {
 	}
 }
 
-// writeBlock builds the next block's receipts and hands them to the store in one SetReceipts() call, as a node does
+// writeBlock builds the next block's receipts and hands them to the store in one SetBlock() call, as a node does
 // at commit.
 func (w *blockWriter) writeBlock() error {
 	records, err := buildBlockReceipts(w.rand, w.nextBlock, w.transactionsPerBlock, w.erc20Contracts)
 	if err != nil {
 		return fmt.Errorf("build block %d's receipts: %w", w.nextBlock, err)
 	}
-	//nolint:gosec // G115 - block heights fit within int64
-	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(w.nextBlock)}, false)
 	start := time.Now()
-	if err := w.store.SetReceipts(ctx, records); err != nil {
+	// Finish a started block when the run ends so its receipts are counted.
+	if err := receiptfixture.SetBlockForTesting(context.WithoutCancel(w.ctx), w.store, abevm.EvmHeight(w.nextBlock), records); err != nil {
 		return fmt.Errorf("write the receipts of block %d: %w", w.nextBlock, err)
 	}
 	callTime := time.Since(start)
 	w.writeCalls.Record(callTime)
 	w.blocksWritten.Add(1)
 	w.receiptsWritten.Add(uint64(len(records)))
-	w.metrics.ReportBlockWritten(len(records), callTime, w.store.LatestVersion())
+	w.metrics.ReportBlockWritten(len(records), callTime, clampToInt64(uint64(w.store.LatestVersion())))
 	w.nextBlock++
 	return nil
 }

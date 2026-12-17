@@ -63,13 +63,13 @@ func (p Precompile) EndBlock(block precompiles.BlockContext, state precompiles.S
 		p.updateBondedSetReporting(block, s, s.params(), &failures)
 	}
 	advanceEpoch(block, s)
-	drain(s.unbondingQueue(), block.UnixNano, "unbonding", &failures,
+	drain(s.unbondingQueue(), block.UnixNano.UnixNano(), "unbonding", &failures,
 		func(e common.Hash) uint64 {
 			delegator, op := unbondingQueueEntry(s, e)
 			return 1 + s.unbondingEntryCount(delegator, op)
 		},
 		func(e common.Hash) error { return completeUnbonding(block, s, e) }, nil)
-	drain(s.redelegationQueue(), block.UnixNano, "redelegation", &failures,
+	drain(s.redelegationQueue(), block.UnixNano.UnixNano(), "redelegation", &failures,
 		func(common.Hash) uint64 { return 1 },
 		func(e common.Hash) error { return completeRedelegation(s, e) }, nil)
 	// A hook that failed leaves its precompile out of step with staking whether
@@ -104,7 +104,7 @@ func (p Precompile) closeEpoch(block precompiles.BlockContext, s store, epoch ui
 	// Validators finish unbonding after the operations due and before the
 	// projection, so the operations a projection applies meet the same validators
 	// when they take effect at the next epoch's end.
-	drain(s.validatorQueue(), block.UnixNano, "validator", failures,
+	drain(s.validatorQueue(), block.UnixNano.UnixNano(), "validator", failures,
 		func(common.Hash) uint64 { return 1 },
 		func(e common.Hash) error { return p.completeValidatorUnbonding(block, s, e) }, nil)
 	// A param change takes effect here, not in the block governance makes it in,
@@ -341,7 +341,7 @@ func completeUnbonding(block precompiles.BlockContext, s store, e common.Hash) e
 	}
 	kept := make([]unbondingEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.completionTime > block.UnixNano {
+		if entry.completionTime > block.UnixNano.UnixNano() {
 			kept = append(kept, entry)
 			continue
 		}

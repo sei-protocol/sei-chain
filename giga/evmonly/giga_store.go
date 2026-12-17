@@ -4,17 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
@@ -38,8 +37,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if stateStore == nil {
 		return nil, errMissingStateStore
 	}
-	blockNumber, ok := utils.SafeCast[int64](req.Context.Number)
-	if !ok {
+	if req.Context.Number > math.MaxInt64 {
 		return nil, fmt.Errorf("giga store block number %d exceeds int64", req.Context.Number)
 	}
 
@@ -82,7 +80,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if err != nil {
 		return nil, err
 	}
-	ok = false
+	ok := false
 	defer func() {
 		if !ok {
 			result.Release()
@@ -93,13 +91,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		return nil, fmt.Errorf("finalize block %d: %w", req.Context.Number, err)
 	}
 
-	var header abevm.EvmBlockHeader
-	if e.hashEvmHeaders {
-		header, err = finalized.sealHeader()
-		if err != nil {
-			return nil, err
-		}
-	}
+	header := finalized.sealHeader()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -137,19 +129,13 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
-		receiptCtx := newReceiptContext(ctx, blockNumber)
-		if e.hashEvmHeaders {
-			receiptCtx = receiptdb.WithBlockHeader(receiptCtx, header)
-		} else {
-			receiptCtx = receiptdb.WithBlockBaseFee(receiptCtx, req.Context.BaseFee)
-		}
-		if err := receiptStore.SetReceipts(receiptCtx, records); err != nil {
+		if err := receiptStore.SetBlock(ctx, header, finalized.txBytes, records); err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
 	}
 	if receiptHasher := e.receiptHasher; receiptHasher != nil {
 		e.blockPhases.SetPhase(phaseSubmitReceiptHash)
-		if err := receiptHasher.Submit(ctx, uint64(req.Context.Number), finalized.receipts); err != nil {
+		if err := receiptHasher.Submit(ctx, req.Context.Number, finalized.receipts); err != nil {
 			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", req.Context.Number, err)
 		}
 	}
@@ -166,8 +152,8 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		return nil, fmt.Errorf("commit state changes for block %d: %w", req.Context.Number, err)
 	}
 	// A restart replays blocks the archive may already hold.
-	if store := e.archive; store != nil && uint64(req.Context.Number) > store.LatestBlock() {
-		if err := store.ArchiveBlock(ctx, archiveBlock(finalized)); err != nil {
+	if store := e.archive; store != nil && req.Context.Number > store.LatestBlock() {
+		if err := store.ArchiveBlock(ctx, archiveBlock(finalized, header)); err != nil {
 			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
 		}
 	}
@@ -279,7 +265,7 @@ func (e *Executor) startPipelineCommit(blockNumber abevm.EvmHeight, misc []gigat
 	e.pipelineDone = done
 	e.pipelineErr = nil
 	e.pipelineMu.Unlock()
-	e.recordExecutedChanges(uint64(blockNumber), index) //nolint:gosec // blockNumber is non-negative.
+	e.recordExecutedChanges(blockNumber, index)
 
 	go func() {
 		err := e.stateStore.CommitStateChanges(blockNumber, pending)

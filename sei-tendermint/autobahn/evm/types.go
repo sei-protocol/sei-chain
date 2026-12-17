@@ -36,8 +36,8 @@ var ErrPruned = types.ErrPruned
 
 // PrunedError identifies a pruned block height and its retention floor when known.
 type PrunedError struct {
-	Height int64
-	Base   utils.Option[int64]
+	Height EvmHeight
+	Base   utils.Option[EvmHeight]
 }
 
 // Error returns the pruning sentinel's message.
@@ -137,10 +137,7 @@ type EvmHeight uint64
 // EvmBlock contains a finalized block and its indexed transactions in execution order.
 type EvmBlock struct {
 	EvmBlockHeader
-	// Hash is the served block hash. Legacy blocks use their RoadBlock hash.
-	Hash     common.Hash
-	TxHashes []common.Hash
-	// Txs contains raw transaction bodies when requested.
+	// Txs contains the complete executed transaction body in execution order.
 	Txs []RawTx
 }
 

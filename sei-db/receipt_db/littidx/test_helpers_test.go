@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -18,7 +20,7 @@ import (
 // SetReceipts returns, and LatestVersion is how a reader learns that it landed.
 func requireReceiptVersion(t *testing.T, store receiptdb.GigaReceiptStore, height int64) {
 	t.Helper()
-	require.Eventually(t, func() bool { return store.LatestVersion() >= height },
+	require.Eventually(t, func() bool { return store.LatestVersion() >= abevm.EvmHeight(height) },
 		5*time.Second, time.Millisecond)
 }
 

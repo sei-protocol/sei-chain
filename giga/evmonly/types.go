@@ -4,7 +4,8 @@ import (
 	"context"
 	"math/big"
 	"sync"
-	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -39,7 +40,7 @@ type PreparedBlockExecutor interface {
 // result. If StoreBlockResult returns an error, the executor releases that sink
 // reference.
 type ResultSink interface {
-	StoreBlockResult(ctx context.Context, height uint64, result *BlockResult, release func()) error
+	StoreBlockResult(ctx context.Context, height abevm.EvmHeight, result *BlockResult, release func()) error
 }
 
 // BlockRequest contains raw transactions and their execution context.
@@ -67,10 +68,10 @@ type OrderedBlock struct {
 // BlockContext contains block-constant EVM execution data.
 type BlockContext struct {
 	Number      abevm.EvmHeight
-	UnixNano    uint64
+	UnixNano    abevm.EvmTimestamp
 	GasLimit    uint64
-	ChainID     *big.Int
-	BaseFee     *big.Int
+	ChainID     utils.Option[abevm.ChainID]
+	BaseFee     uint256.Int
 	BlobBaseFee *big.Int
 	Coinbase    common.Address
 	ParentHash  common.Hash
@@ -87,7 +88,7 @@ type BlockContext struct {
 
 // Unix returns the block time in whole Unix seconds, the resolution the EVM sees.
 func (c BlockContext) Unix() uint64 {
-	return c.UnixNano / uint64(time.Second)
+	return c.UnixNano.Unix()
 }
 
 // BlockResult contains execution attempts and the state changes produced by a block.

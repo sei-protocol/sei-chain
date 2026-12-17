@@ -70,7 +70,7 @@ func newEVMOnlyTestKey() *ecdsa.PrivateKey {
 
 // evmOnlyTestAlloc returns a genesis alloc at initialHeight that gives evmOnlyTestBalance to each
 // evmOnlyTestKeys account, the anvilKey0 account and each funded address.
-func evmOnlyTestAlloc(initialHeight int64, funded ...common.Address) GenesisAlloc {
+func evmOnlyTestAlloc(initialHeight abevm.EvmHeight, funded ...common.Address) GenesisAlloc {
 	keys := append(slices.Clone(evmOnlyTestKeys()), utils.OrPanic1(crypto.HexToECDSA(anvilKey0)))
 	for _, key := range keys {
 		funded = append(funded, crypto.PubkeyToAddress(key.PublicKey))
@@ -366,7 +366,7 @@ func newUndoLogEVMOnlyTestAppAt(t *testing.T, initialHeight int64) *evmOnlyAppli
 		openEVMOnlyTestEpochs(t, storage, nil, initialHeight),
 		gigaconfig.DefaultConfig.Execution,
 		utils.None[precompiles.Registry](),
-		evmOnlyTestAlloc(initialHeight),
+		evmOnlyTestAlloc(abevm.EvmHeight(initialHeight)), //nolint:gosec // Test genesis heights are positive.
 		utils.None[string](),
 	)
 	require.NoError(t, err)
@@ -548,7 +548,7 @@ func openEVMOnlyTestEpochsWithLength(
 // than once SetReceipts returns.
 func waitForReceiptVersion(t *testing.T, store receiptdb.GigaReceiptStore, height int64) {
 	t.Helper()
-	for store.LatestVersion() < height {
+	for store.LatestVersion() < abevm.EvmHeight(height) {
 		select {
 		case <-t.Context().Done():
 			t.Fatalf("receipt store still at version %d before %d: %v", store.LatestVersion(), height, t.Context().Err())
@@ -586,7 +586,7 @@ func TestEVMOnlyApplicationExecutesRawEthereumBlock(t *testing.T) {
 	receiptDB := app.(*evmOnlyApplication).storage.ReceiptDB()
 	waitForReceiptVersion(t, receiptDB, 1)
 	receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: 1}, false).WithContext(t.Context())
-	gotReceipt, err := receiptDB.GetReceipt(receiptCtx, tx.Hash())
+	gotReceipt, err := receiptDB.GetReceipt(receiptCtx.Context(), tx.Hash())
 	require.NoError(t, err)
 	require.Equal(t, tx.Hash().Hex(), gotReceipt.TxHashHex)
 	require.Equal(t, uint64(1), gotReceipt.BlockNumber)
@@ -803,7 +803,7 @@ func TestEVMOnlyApplicationExecutesCheckedTxLikeUncheckedTx(t *testing.T) {
 func TestEVMOnlyApplicationChecksATxByItsRememberedSender(t *testing.T) {
 	raw, sender := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
 	app := abevm.NewProxy(newInitializedEVMOnlyTestApp(t))
-	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
+	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig())}
 	signer := abevm.NewSigner(recoverer, 1024, 1)
 	signer.Remember(abevm.TestSignedEvmTx(decodeEVMOnlyTestTx(t, raw)))
 
@@ -817,7 +817,7 @@ func TestEVMOnlyApplicationChecksATxByItsRememberedSender(t *testing.T) {
 func TestEVMOnlyApplicationForgetsARememberedSender(t *testing.T) {
 	raw, sender := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
 	app := abevm.NewProxy(newInitializedEVMOnlyTestApp(t))
-	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
+	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig())}
 	signer := abevm.NewSigner(recoverer, 1024, 1)
 	remembered := abevm.TestSignedEvmTx(decodeEVMOnlyTestTx(t, raw))
 	signer.Remember(remembered)
@@ -867,7 +867,7 @@ func TestEVMOnlyApplicationRestoreBlockTimeSeedsBlockTime(t *testing.T) {
 	}
 	resumed.RestoreBlockTime(last.Time)
 	for state := range resumed.cursor.Lock() {
-		require.Equal(t, uint64(last.Time.UnixNano()), state.lastBlockUnixNano) //nolint:gosec // G115: test times are positive.
+		require.Equal(t, abevm.EvmTimestamp(last.Time.UnixNano()), state.lastBlockUnixNano) //nolint:gosec // G115: test times are positive.
 	}
 
 	// Verify: a call after the restart sees the PREVRANDAO the last block executed at.
@@ -875,7 +875,7 @@ func TestEVMOnlyApplicationRestoreBlockTimeSeedsBlockTime(t *testing.T) {
 	result, err := resumed.EvmCall(t.Context(), callMessage(common.Address{}, &contract), codeOverride(contract, prevRandaoCode))
 	require.NoError(t, err)
 	require.NoError(t, result.Err)
-	require.Equal(t, evmonly.PrevRandao(last.Time).Bytes(), result.Return())
+	require.Equal(t, abevm.PrevRandao(last.Time).Bytes(), result.Return())
 }
 
 // A restarted node must resume from the height and app hash its storage holds,
@@ -1120,7 +1120,7 @@ func TestEVMOnlyApplicationReceiptFollowsLateExecution(t *testing.T) {
 	secondTx := new(ethtypes.Transaction)
 	require.NoError(t, secondTx.UnmarshalBinary(second))
 	receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: 3}, false).WithContext(t.Context())
-	got, err := receiptDB.GetReceipt(receiptCtx, secondTx.Hash())
+	got, err := receiptDB.GetReceipt(receiptCtx.Context(), secondTx.Hash())
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), got.BlockNumber)
 	require.Equal(t, uint32(ethtypes.ReceiptStatusSuccessful), got.Status)
@@ -1257,13 +1257,13 @@ func TestEVMOnlyApplicationServesHistoryFromTheUndoLog(t *testing.T) {
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
 	for height, want := range history {
-		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		nonce, err := app.EvmNonceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderNonce, nonce, "sender nonce at %d", height)
-		senderBalance, err := app.EvmBalanceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		senderBalance, err := app.EvmBalanceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.senderBalance, senderBalance.ToBig(), "sender balance at %d", height)
-		recipientBalance, err := app.EvmBalanceAt(recipient, utils.Clamp[abevm.EvmHeight](height))
+		recipientBalance, err := app.EvmBalanceAt(recipient, abevm.EvmHeight(height))
 		require.NoError(t, err)
 		require.Equal(t, want.recipientBalance, recipientBalance.ToBig(), "recipient balance at %d", height)
 	}
@@ -1285,7 +1285,7 @@ func TestEVMOnlyApplicationCommitsEmptyBlocksOnTheUndoLog(t *testing.T) {
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
 	for height, want := range []uint64{0, 0, 0, 0, 1} {
-		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		nonce, err := app.EvmNonceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err, "height %d", height)
 		require.Equal(t, want, nonce, "sender nonce at %d", height)
 	}
@@ -1306,7 +1306,7 @@ func TestEVMOnlyApplicationServesHistoryFromASeededHeightOnTheUndoLog(t *testing
 	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
 	for height, want := range map[int64]uint64{4: 0, 5: 1, 6: 2, 7: 3} {
-		nonce, err := app.EvmNonceAt(sender, utils.Clamp[abevm.EvmHeight](height))
+		nonce, err := app.EvmNonceAt(sender, abevm.EvmHeight(height))
 		require.NoError(t, err, "height %d", height)
 		require.Equal(t, want, nonce, "sender nonce at %d", height)
 	}
@@ -1347,7 +1347,7 @@ func TestEVMOnlyApplicationServesStorageHistoryFromTheUndoLog(t *testing.T) {
 		{second, 1, common.Hash{}},
 		{second, 2, common.BigToHash(big.NewInt(0x2b))},
 	} {
-		got, err := app.EvmStorageAt(tc.contract, slot, utils.Clamp[abevm.EvmHeight](tc.height))
+		got, err := app.EvmStorageAt(tc.contract, slot, abevm.EvmHeight(tc.height))
 		require.NoError(t, err, "contract %s at %d", tc.contract, tc.height)
 		require.Equal(t, tc.want, got, "contract %s at %d", tc.contract, tc.height)
 	}
@@ -1455,7 +1455,7 @@ func installEVMExecutorEncoder(app *evmOnlyApplication, encode evmonly.BlockChan
 		if previous, ok := slot.Get(); ok {
 			previous.Close()
 		}
-		executor := app.newExecutor(utils.Some(int64(evmOnlyTestInitChain().InitialHeight))) //nolint:gosec // G115: a test height.
+		executor := app.newExecutor(utils.Some(abevm.EvmHeight(evmOnlyTestInitChain().InitialHeight)))
 		evmonly.WithStoreIndependentBlockChangeSetEncoder(encode)(executor)
 		*slot = utils.Some(executor)
 		app.settler.Store(utils.Some(executor))
@@ -2079,8 +2079,8 @@ func TestEVMOnlyApplicationChecksLifecycleRanges(t *testing.T) {
 	require.Equal(t, int64(1), app.LastBlockHeight())
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 // balanceAlloc returns genesis accounts that set a balance and nothing else.

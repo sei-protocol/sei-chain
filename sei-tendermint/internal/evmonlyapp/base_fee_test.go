@@ -191,7 +191,7 @@ func TestEVMOnlyApplicationPaysFeesToTheFeeCollector(t *testing.T) {
 func TestEVMOnlyApplicationRefusesABlockRunAtAnUnscheduledBaseFee(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t).(*evmOnlyApplication)
 	installEVMExecutorEncoder(app, func(block evmonly.BlockContext, state evmonly.StateReader, result *evmonly.BlockResult, after func() precompiles.State) ([]gigatypes.MiscChange, error) {
-		block.BaseFee = new(big.Int).Add(block.BaseFee, big.NewInt(1))
+		block.BaseFee.Add(&block.BaseFee, uint256.NewInt(1))
 		return app.encodeCursorChangeSet(block, state, result, after)
 	})
 

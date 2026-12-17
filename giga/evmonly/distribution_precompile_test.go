@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
@@ -55,7 +57,7 @@ func rewardsGenesis(t *testing.T) *MemoryState {
 		}))
 	}
 	genesis := blockContext(big.NewInt(testChainID))
-	genesis.Number, genesis.UnixNano = 0, 0
+	genesis.Number, genesis.UnixNano = 1, 0
 	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: rewardsRegistry()}, withTestState(state)).
 		ExecuteBlock(t.Context(), BlockRequest{Context: genesis})
 	require.NoError(t, err)
@@ -77,7 +79,7 @@ func executeRewardsBlock(t *testing.T, state *MemoryState, block *BlockContext, 
 	}
 	state.ApplyChangeSet(result.ChangeSet)
 	block.Number++
-	block.UnixNano += uint64(10 * time.Second)
+	block.UnixNano += abevm.EvmTimestamp(10 * time.Second)
 	return result
 }
 
@@ -90,8 +92,10 @@ func TestStakingRewardsThroughExecutor(t *testing.T) {
 	state.SetBalance(sender, seiWei(100))
 
 	block := blockContext(chainID)
+
+	block.Number = 2
 	block.Coinbase = precompiles.FeeCollector
-	block.BaseFee = big.NewInt(1_000_000_000)
+	block.BaseFee = *uint256.NewInt(1_000_000_000)
 	gasPrice := big.NewInt(3_000_000_000)
 	stakingTo, distributionTo, other := staking.Address, distribution.Address, common.HexToAddress("0x0123")
 	delegate, err := staking.ABI.Pack(staking.DelegateMethod, stakingVal2)
@@ -110,7 +114,7 @@ func TestStakingRewardsThroughExecutor(t *testing.T) {
 	escrowBefore := state.GetBalance(distribution.DistributionEscrow)
 	result := executeRewardsBlock(t, state, &block, utils.Some[uint64](2),
 		signLegacyTxWithGasPrice(t, key, chainID, 1, &other, big.NewInt(1), nil, 21_000, gasPrice))
-	baseFees := new(big.Int).Mul(new(big.Int).SetUint64(result.GasUsed), block.BaseFee)
+	baseFees := new(big.Int).Mul(new(big.Int).SetUint64(result.GasUsed), block.BaseFee.ToBig())
 	tips := new(big.Int).Mul(new(big.Int).SetUint64(result.GasUsed), big.NewInt(2_000_000_000))
 	require.Zero(t, state.GetBalance(precompiles.FeeCollector).Sign())
 	daoGot := new(big.Int).Sub(state.GetBalance(rewardsDAO), daoBefore)

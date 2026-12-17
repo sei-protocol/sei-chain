@@ -117,13 +117,13 @@ func (g govPrecompile) Run(ctx *precompiles.Context, input []byte) ([]byte, erro
 func (g govPrecompile) EndBlock(block precompiles.BlockContext, state precompiles.State) ([]error, error) {
 	if !gov.HasParams(state) {
 		for _, write := range g.genesisWriters() {
-			if err := write(state, block.Number); err != nil {
+			if err := write(state, uint64(block.Number)); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if !chainparams.HasAutobahn(state) {
-		if err := g.writeAutobahnGenesis(state, block.Number); err != nil {
+		if err := g.writeAutobahnGenesis(state, uint64(block.Number)); err != nil {
 			return nil, err
 		}
 	}

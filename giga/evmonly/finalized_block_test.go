@@ -35,8 +35,8 @@ func (a *finalizedArchive) ArchiveBlock(_ context.Context, block *archive.Execut
 	return nil
 }
 
-func (*finalizedArchive) LatestBlock() uint64 { return 0 }
-func (*finalizedArchive) Close() error        { return nil }
+func (*finalizedArchive) LatestBlock() abevm.EvmHeight { return 0 }
+func (*finalizedArchive) Close() error                 { return nil }
 
 func TestFinalizedBlockOmitsRejectedAttempts(t *testing.T) {
 	forEachExecutionPath(t, func(t *testing.T, cfg Config) {
@@ -85,12 +85,12 @@ func TestFinalizedBlockOmitsRejectedAttempts(t *testing.T) {
 		require.ErrorIs(t, result.Txs[5].Err, vm.ErrExecutionReverted)
 		kept := []abevm.RawTx{logTx, revertTx, transfer}
 		for i, raw := range kept {
-			receipt, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), raw.Hash())
+			receipt, err := receipts.GetReceipt(t.Context(), raw.Hash())
 			require.NoError(t, err)
 			require.Equal(t, uint32(i), receipt.TransactionIndex)
 		}
 		for _, i := range []int{0, 1, 2, 7} {
-			_, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), txs[i].Hash())
+			_, err := receipts.GetReceipt(t.Context(), txs[i].Hash())
 			require.ErrorIs(t, err, receiptdb.ErrNotFound)
 		}
 		require.Equal(t, []common.Hash{logTx.Hash(), revertTx.Hash(), transfer.Hash()}, history.hashes)

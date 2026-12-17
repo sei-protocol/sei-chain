@@ -31,7 +31,7 @@ func (s *littReceiptStore) GetBlockMetadata(ctx context.Context, height abevm.Ev
 	if err := ctx.Err(); err != nil {
 		return none, err
 	}
-	if !s.retainsBlock(uint64(height)) {
+	if !s.retainsBlock(height) {
 		return none, nil
 	}
 	raw, err := s.index.Get(blockMetadataKey(height))
