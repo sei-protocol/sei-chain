@@ -11,6 +11,8 @@ const MetricsSubsystem = "internal_autobahn_data"
 type metrics struct {
 	// latency of resource processing up from production to the given stage
 	latency prometheus.HistogramVec `metrics_labels:"resource,stage" metrics_buckets:"exp(0.001, 1.5, 30)"`
+	// latency of resource processing from the node holding the full block to its execution
+	receiveToExecuteLatency prometheus.HistogramVec `metrics_labels:"resource" metrics_buckets:"exp(0.001, 1.5, 30)"`
 	// Next block to process in the given stage.
 	nextBlock prometheus.GaugeIntVec `metrics_labels:"stage"`
 	// size of executed transactions in bytes
@@ -56,15 +58,21 @@ type Metrics struct {
 	NextBlock    nextBlockMetrics
 	BlockLatency stageMetrics[*prometheus.Histogram]
 	TxLatency    stageMetrics[*prometheus.Histogram]
+	// BlockReceiveToExecute and TxReceiveToExecute measure from the full block being
+	// available locally to its execution, using only this node's clock.
+	BlockReceiveToExecute *prometheus.Histogram
+	TxReceiveToExecute    *prometheus.Histogram
 	// TxSize has no finite buckets; it exports count and sum only.
 	TxSize *prometheus.Histogram
 }
 
 func Get() *Metrics {
 	return &Metrics{
-		NextBlock:    newNextBlockMetrics(),
-		BlockLatency: newStageMetrics(func(stage string) *prometheus.Histogram { return Global.latencyAt("blocks", stage) }),
-		TxLatency:    newStageMetrics(func(stage string) *prometheus.Histogram { return Global.latencyAt("txs", stage) }),
-		TxSize:       Global.txSizeAt(),
+		NextBlock:             newNextBlockMetrics(),
+		BlockLatency:          newStageMetrics(func(stage string) *prometheus.Histogram { return Global.latencyAt("blocks", stage) }),
+		TxLatency:             newStageMetrics(func(stage string) *prometheus.Histogram { return Global.latencyAt("txs", stage) }),
+		BlockReceiveToExecute: Global.receiveToExecuteLatencyAt("blocks"),
+		TxReceiveToExecute:    Global.receiveToExecuteLatencyAt("txs"),
+		TxSize:                Global.txSizeAt(),
 	}
 }

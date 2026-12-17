@@ -12,10 +12,12 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	tmprometheus "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/prometheus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
@@ -1925,4 +1927,50 @@ func TestLaneBufferCapShrinksAtEpochBoundary(t *testing.T) {
 		require.True(t, done)
 		require.Equal(t, nextQC.Height()+1, state.NextQC())
 	})
+}
+
+// sampleCount returns how many observations h holds.
+func sampleCount(t *testing.T, h *tmprometheus.Histogram) uint64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, h.Write(&m))
+	return m.GetHistogram().GetSampleCount()
+}
+
+func TestPushAppHashRecordsReceiveToExecuteLatency(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, newTestBlockStore(t, t.TempDir()))
+	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
+	var txs uint64
+	for _, b := range blocks {
+		txs += uint64(len(b.Payload().Txs()))
+	}
+	m := state.metrics
+	blocksBefore, txsBefore := sampleCount(t, m.BlockReceiveToExecute), sampleCount(t, m.TxReceiveToExecute)
+
+	require.NoError(t, state.PushPartialBlock(ctx, qc, TestBlockMap(blocks)))
+	require.NoError(t, pushAppHashesRunning(ctx, state, rng, qc.Height(), qc.Height()+1))
+
+	require.Equal(t, uint64(len(blocks)), sampleCount(t, m.BlockReceiveToExecute)-blocksBefore)
+	require.Equal(t, txs, sampleCount(t, m.TxReceiveToExecute)-txsBefore)
+}
+
+func TestPushAppHashSkipsReceiveToExecuteLatencyForReplayedBlocks(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	store := newTestBlockStore(t, t.TempDir())
+	qc, blocks := TestCommitQC(rng, registry.MustEpoch(0), keys, utils.None[*types.CommitQC]())
+	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, store)
+	m := state.metrics
+	before, executedBefore := sampleCount(t, m.BlockReceiveToExecute), sampleCount(t, m.BlockLatency.Execute)
+
+	require.NoError(t, pushAppHashesRunning(ctx, state, rng, qc.Height(), qc.Height()+1))
+
+	// The blocks did execute, so a missing observation means they were skipped.
+	require.Equal(t, uint64(len(blocks)), sampleCount(t, m.BlockLatency.Execute)-executedBefore)
+	require.Equal(t, before, sampleCount(t, m.BlockReceiveToExecute))
 }

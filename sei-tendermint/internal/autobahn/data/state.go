@@ -41,6 +41,9 @@ type blockEntry struct {
 	qc     *types.FullCommitQC
 	epoch  *types.Epoch
 	blocks map[uint64]*types.LaneBlock
+	// receivedAt is when this node first held every lane block of the entry. It is
+	// absent for entries replayed from the BlockStore, which were not received in this run.
+	receivedAt utils.Option[time.Time]
 }
 
 func (e *blockEntry) IsFull() bool {
@@ -165,6 +168,7 @@ func (i *inner) updateNextFullBlock(m *metrics.Metrics) {
 		if !e.IsFull() {
 			break
 		}
+		e.receivedAt = utils.Some(t)
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()
 			m.BlockLatency.Receive.Observe(latency)
@@ -637,10 +641,16 @@ func (s *State) PushAppHash(ctx context.Context, n types.RoadHeight, hash types.
 		e := inner.blocks[n]
 		proposal := types.NewAppProposal(s.chainID, e.qc.QC().View(), hash)
 		t := time.Now()
+		receivedAt, received := e.receivedAt.Get()
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()
 			s.metrics.BlockLatency.Execute.Observe(latency)
 			s.metrics.TxLatency.Execute.ObserveWithWeight(latency, uint64(len(b.Payload().Txs())))
+			if received {
+				local := t.Sub(receivedAt).Seconds()
+				s.metrics.BlockReceiveToExecute.Observe(local)
+				s.metrics.TxReceiveToExecute.ObserveWithWeight(local, uint64(len(b.Payload().Txs())))
+			}
 			if txCount := len(b.Payload().Txs()); txCount > 0 {
 				var totalTxSize int
 				for _, tx := range b.Payload().Txs() {
