@@ -690,6 +690,9 @@ func (s *littReceiptStore) writeBlock(
 	if err != nil {
 		return nil, fmt.Errorf("index the receipts of block %d: %w", blockNumber, err)
 	}
+	if err := requireRecordsMatchIndexedReceipts(records, indexed); err != nil {
+		return nil, fmt.Errorf("check the receipts of block %d: %w", blockNumber, err)
+	}
 	entries := make([]blockReceipt, len(indexed))
 	for i := range indexed {
 		entries[i] = blockReceipt{txHash: indexed[i].Receipt.TxHash(), record: encodeReceiptRecord(&indexed[i])}

@@ -42,8 +42,9 @@ func scanTestTopic(position, i int) common.Hash {
 	return topic
 }
 
-// scanTestRecord returns a receipt with a random number of logs, each with a random number of topics.
-func scanTestRecord(rng *rand.Rand, block uint64, txIndex uint32) receipttypes.ReceiptRecord {
+// scanTestRecord returns a receipt with a random number of logs, each with a random number of topics, numbered across
+// the block from firstLogIndex.
+func scanTestRecord(rng *rand.Rand, block uint64, txIndex uint32, firstLogIndex uint32) receipttypes.ReceiptRecord {
 	var txHash common.Hash
 	copy(txHash[:], fmt.Sprintf("scantx-%d-%d", block, txIndex))
 	logs := make([]*types.Log, rng.Intn(4))
@@ -55,7 +56,7 @@ func scanTestRecord(rng *rand.Rand, block uint64, txIndex uint32) receipttypes.R
 		logs[i] = &types.Log{
 			Address: scanTestAddress(rng.Intn(scanTestPresent)).Hex(),
 			Topics:  topics,
-			Index:   uint32(i), //nolint:gosec // small test indices
+			Index:   firstLogIndex + uint32(i), //nolint:gosec // small test indices
 		}
 	}
 	return receipttypes.ReceiptRecord{TxHash: txHash, Receipt: &types.Receipt{
@@ -83,8 +84,10 @@ func setupScanTestStore(t *testing.T, rng *rand.Rand) *littReceiptStore {
 
 	for block := uint64(1); block <= scanTestBlocks; block++ {
 		records := make([]receipttypes.ReceiptRecord, 1+rng.Intn(20))
+		var logCount uint32
 		for i := range records {
-			records[i] = scanTestRecord(rng, block, uint32(i)) //nolint:gosec // small test indices
+			records[i] = scanTestRecord(rng, block, uint32(i), logCount) //nolint:gosec // small test indices
+			logCount += uint32(len(records[i].Receipt.Logs))             //nolint:gosec // small test counts
 		}
 		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), records))
 	}

@@ -4,20 +4,23 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-// A receipt record is the stored form of one receipt, inside its block's value (see block_value.go):
+// A receipt record is the stored form of one receipt, inside its block's value (see block_value.go). Its integers are
+// big-endian:
 //
-//	[version:1][blockNumber:8 BE][transactionIndex:4 BE][cumulativeGasUsed:8 BE][firstLogIndex:4 BE][receipt...]
+//	[version:1][blockNumber:8][transactionIndex:4][cumulativeGasUsed:8][firstLogIndex:4][logsBloom:256][receipt...]
 //
-// receipt is the receipt as receipthash.SerializeReceipt() encodes it. The fields before it place the receipt in its
-// block, as receipthash.NewIndexedReceipts() derives them from the block's receipts.
+// receipt is the receipt as receipthash.SerializeReceipt() encodes it. The fields before it are the rest of a
+// receipthash.IndexedReceipt, as receipthash.NewIndexedReceipts() derives them from the block's receipts.
 //
 // decodeReceiptRecord() also reads the records earlier versions wrote, each holding a marshaled evmtypes.Receipt:
 //
-//   - version 1: [1][blockNumber:8 BE][txOffset:4 BE][txLength:4 BE][receipt proto]
+//   - version 1: [1][blockNumber:8][txOffset:4][txLength:4][receipt proto]
 //   - no prefix: a bare receipt proto, told apart by a leading byte of minProtobufTagByte or above
 const (
 	// receiptRecordV1 is the version of a record holding a receipt proto behind a transaction location.
@@ -43,6 +46,9 @@ const (
 	// firstLogIndexLen is the width of a version 2 record's first log index.
 	firstLogIndexLen = 4
 
+	// logsBloomLen is the width of a version 2 record's logs bloom.
+	logsBloomLen = ethtypes.BloomByteLength
+
 	// txLocationLen is the width of a version 1 record's transaction offset and length in the block store.
 	txLocationLen = 4 + 4
 
@@ -51,7 +57,7 @@ const (
 
 	// receiptRecordV2HeaderLen is the width of the fields a version 2 record holds ahead of its receipt.
 	receiptRecordV2HeaderLen = versionLen + blockNumLen + transactionIndexLen + cumulativeGasUsedLen +
-		firstLogIndexLen
+		firstLogIndexLen + logsBloomLen
 )
 
 // encodeReceiptRecord returns the version 2 record of receipt.
@@ -63,6 +69,7 @@ func encodeReceiptRecord(receipt *receipthash.IndexedReceipt) []byte {
 	record = binary.BigEndian.AppendUint32(record, receipt.TransactionIndex)
 	record = binary.BigEndian.AppendUint64(record, receipt.CumulativeGasUsed)
 	record = binary.BigEndian.AppendUint32(record, receipt.FirstLogIndex)
+	record = append(record, receipt.LogsBloom[:]...)
 	return append(record, serialized...)
 }
 
@@ -119,12 +126,15 @@ func decodeReceiptRecordV2(raw []byte) (receipthash.IndexedReceipt, error) {
 	cumulativeGasUsed := binary.BigEndian.Uint64(header)
 	header = header[cumulativeGasUsedLen:]
 	firstLogIndex := binary.BigEndian.Uint32(header)
+	header = header[firstLogIndexLen:]
+	logsBloom := ethtypes.BytesToBloom(header[:logsBloomLen])
 	return receipthash.IndexedReceipt{
 		Receipt:           receipt,
 		BlockNumber:       blockNumber,
 		TransactionIndex:  transactionIndex,
 		CumulativeGasUsed: cumulativeGasUsed,
 		FirstLogIndex:     firstLogIndex,
+		LogsBloom:         logsBloom,
 	}, nil
 }
 
@@ -150,5 +160,6 @@ func decodeReceiptProto(body []byte) (receipthash.IndexedReceipt, error) {
 		TransactionIndex:  stored.TransactionIndex,
 		CumulativeGasUsed: stored.CumulativeGasUsed,
 		FirstLogIndex:     firstLogIndex,
+		LogsBloom:         ethtypes.BytesToBloom(stored.LogsBloom),
 	}, nil
 }

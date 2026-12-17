@@ -95,6 +95,7 @@ func sizingTransferLog() *evmtypes.Log {
 		Address: addressHexWidth,
 		Topics:  []string{transferEventTopic, txHashHexWidth, txHashHexWidth},
 		Data:    sizingLogData,
+		Index:   math.MaxUint32,
 	}
 }
 
@@ -137,6 +138,9 @@ type receiptBuffer struct {
 
 	// The total size of the bodies recorded so far.
 	encodedBytes int64
+
+	// The number of logs recorded so far, which is the index of the next log in the block.
+	logCount uint32
 
 	storage []evmtypes.Receipt
 	bodies  []byte
@@ -229,7 +233,9 @@ func (b *receiptBuffer) transferLog(index int, txn *transaction, contract string
 		Address: contract,
 		Topics:  topics,
 		Data:    data,
+		Index:   b.logCount,
 	}
+	b.logCount++
 	b.logRefs[index] = &b.logs[index]
 	return b.logRefs[index : index+1]
 }

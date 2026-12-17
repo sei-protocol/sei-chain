@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
@@ -20,6 +21,15 @@ func newCodecTestLog(t *testing.T, address common.Address, topics []common.Hash)
 	log, err := receipthash.NewHashableLog(address, topics, []byte{0xbe, 0xef})
 	require.NoError(t, err)
 	return log
+}
+
+// codecTestBloom returns a bloom whose bytes all differ, so a byte stored out of place is caught.
+func codecTestBloom() ethtypes.Bloom {
+	var bloom ethtypes.Bloom
+	for i := range bloom {
+		bloom[i] = byte(i) //nolint:gosec // a bloom has 256 bytes
+	}
+	return bloom
 }
 
 // codecTestReceipt returns an indexed receipt with two logs and a price wider than 64 bits.
@@ -40,6 +50,7 @@ func codecTestReceipt(t *testing.T) receipthash.IndexedReceipt {
 		TransactionIndex:  0x0a0b0c0d,
 		CumulativeGasUsed: 0x1112131415161718,
 		FirstLogIndex:     0x21222324,
+		LogsBloom:         codecTestBloom(),
 	}
 }
 
@@ -54,6 +65,7 @@ func TestReceiptRecordRoundTrip(t *testing.T) {
 	require.Equal(t, uint32(0x0a0b0c0d), binary.BigEndian.Uint32(header[8:]))
 	require.Equal(t, uint64(0x1112131415161718), binary.BigEndian.Uint64(header[8+4:]))
 	require.Equal(t, uint32(0x21222324), binary.BigEndian.Uint32(header[8+4+8:]))
+	require.Equal(t, want.LogsBloom[:], header[8+4+8+4:8+4+8+4+256])
 	require.Equal(t, receipthash.SerializeReceipt(want.Receipt), record[receiptRecordV2HeaderLen:])
 
 	got, err := decodeReceiptRecord(record)
@@ -118,8 +130,10 @@ func marshalReceiptProto(t *testing.T, receipt *evmtypes.Receipt) []byte {
 }
 
 // legacyReceiptProto returns a receipt proto as the executor stored one before records held hashable receipts:
-// block 9, transaction 4, two logs numbered from 6 across the block.
+// block 9, transaction 4, two logs numbered from 6 across the block. Its bloom is not the one its logs produce, so a
+// read that recomputes the bloom instead of taking the stored one is caught.
 func legacyReceiptProto() *evmtypes.Receipt {
+	bloom := codecTestBloom()
 	return &evmtypes.Receipt{
 		TxType:            2,
 		CumulativeGasUsed: 90_000,
@@ -131,7 +145,7 @@ func legacyReceiptProto() *evmtypes.Receipt {
 		Status:            1,
 		From:              common.HexToAddress("0x44").Hex(),
 		To:                common.HexToAddress("0x55").Hex(),
-		LogsBloom:         make([]byte, 256),
+		LogsBloom:         bloom[:],
 		Logs: []*evmtypes.Log{
 			{Address: common.HexToAddress("0x11").Hex(), Topics: []string{common.HexToHash("0x22").Hex()},
 				Data: []byte{0xbe, 0xef}, Index: 6},
@@ -151,6 +165,7 @@ func requireLegacyReceipt(t *testing.T, got receipthash.IndexedReceipt) {
 		TransactionIndex:  4,
 		CumulativeGasUsed: 90_000,
 		FirstLogIndex:     6,
+		LogsBloom:         codecTestBloom(),
 	}, got)
 	require.Equal(t, new(big.Int).SetUint64(1<<64-1), got.Receipt.EffectiveGasPrice())
 }

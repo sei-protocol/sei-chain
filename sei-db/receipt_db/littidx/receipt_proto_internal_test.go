@@ -20,6 +20,14 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
+func TestConvertToHashableReceiptsRefusesAReceiptOfAnotherTx(t *testing.T) {
+	_, err := convertToHashableReceipts([]receipttypes.ReceiptRecord{{
+		TxHash:  common.HexToHash("0xa1"),
+		Receipt: &evmtypes.Receipt{TxHashHex: common.HexToHash("0xa2").Hex(), From: testSender.Hex()},
+	}})
+	require.ErrorContains(t, err, "holds the receipt of tx")
+}
+
 func TestConvertToReceiptProtoRefusesAPriceWiderThan64Bits(t *testing.T) {
 	price := new(big.Int).Lsh(big.NewInt(1), 64)
 	receipt, err := receipthash.NewHashableReceipt(true, common.HexToHash("0xaa"), 21_000, 2,
@@ -175,4 +183,37 @@ func TestLegacyRecordsReadBackUnchanged(t *testing.T) {
 
 	_, err = s.GetReceipt(ctx, common.HexToHash("0xa3"))
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+}
+
+// A block whose records hold the positions its receipts derive passes, and one whose records hold any other
+// transaction index, cumulative gas used or log index is refused.
+func TestRequireRecordsMatchIndexedReceipts(t *testing.T) {
+	require.NoError(t, checkBlockOfProtos(t, legacyBlockProtos()))
+
+	protos := legacyBlockProtos()
+	protos[1].TransactionIndex = 2
+	require.ErrorContains(t, checkBlockOfProtos(t, protos), "has transaction index 2")
+
+	protos = legacyBlockProtos()
+	protos[1].CumulativeGasUsed = 50_000
+	require.ErrorContains(t, checkBlockOfProtos(t, protos), "has cumulative gas used 50000")
+
+	protos = legacyBlockProtos()
+	protos[1].Logs[1].Index = 1
+	require.ErrorContains(t, checkBlockOfProtos(t, protos), "log 1 of tx")
+}
+
+// checkBlockOfProtos returns what requireRecordsMatchIndexedReceipts() reports for block 3 holding the given receipt
+// protos, in order.
+func checkBlockOfProtos(t *testing.T, protos []*evmtypes.Receipt) error {
+	t.Helper()
+	records := make([]receipttypes.ReceiptRecord, len(protos))
+	for i, proto := range protos {
+		records[i] = receipttypes.ReceiptRecord{TxHash: common.HexToHash(proto.TxHashHex), Receipt: proto}
+	}
+	hashable, err := convertToHashableReceipts(records)
+	require.NoError(t, err)
+	indexed, err := receipthash.NewIndexedReceipts(3, hashable)
+	require.NoError(t, err)
+	return requireRecordsMatchIndexedReceipts(records, indexed)
 }

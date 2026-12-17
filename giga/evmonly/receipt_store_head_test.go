@@ -43,7 +43,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height)
 				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
-					From: testReceiptSender,
+					CumulativeGasUsed: 21_000, From: testReceiptSender,
 				}}}))
 				published, err := head.Wait(t.Context(), func(latest int64) bool { return latest >= height })
 				require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 					hash := common.Hash{index + 1}
 					return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
 						TxHashHex: hash.Hex(), BlockNumber: 7, TransactionIndex: uint32(index), GasUsed: 21_000,
-						From: testReceiptSender,
+						CumulativeGasUsed: uint64(index+1) * 21_000, From: testReceiptSender,
 					}}
 				}
 				first, middle, last := record(0), record(1), record(2)
