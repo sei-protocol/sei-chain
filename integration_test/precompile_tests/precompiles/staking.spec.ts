@@ -61,7 +61,7 @@ describe('staking precompile (0x1005)', function () {
 
     describe('happy path & state parity', () => {
         it('delegate stakes msg.value and the staking module sees the delegation', async () => {
-            const tx = await (staking.connect(delegator.wallet) as ethers.Contract).delegate(
+            const tx = await (staking.connect(delegator.wallet) as ethers.Contract)['delegate(string)'](
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 1_000_000 },
             );
@@ -85,7 +85,7 @@ describe('staking precompile (0x1005)', function () {
         });
 
         it('delegate emits the Delegate event (amount in wei) plus a rewards-withdrawn log', async () => {
-            const tx = await (staking.connect(delegator.wallet) as ethers.Contract).delegate(
+            const tx = await (staking.connect(delegator.wallet) as ethers.Contract)['delegate(string)'](
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 1_000_000 },
             );
@@ -114,7 +114,7 @@ describe('staking precompile (0x1005)', function () {
 
         it('delegation query matches the staking module exactly', async () => {
             const [viaPrecompile, qc] = await Promise.all([
-                staking.delegation(delegator.address, validators[0]),
+                staking['delegation(address,string)'](delegator.address, validators[0]),
                 cosmosQuery(),
             ]);
             const viaCosmos = await qc.staking.delegation(delegator.seiAddress(), validators[0]);
@@ -132,7 +132,7 @@ describe('staking precompile (0x1005)', function () {
 
             // Legacy scar tissue: undelegate gas fluctuates block-to-block on CI
             // (staking queue writes) — give it a generous explicit limit up front.
-            const tx = await (staking.connect(delegator.wallet) as ethers.Contract).undelegate(
+            const tx = await (staking.connect(delegator.wallet) as ethers.Contract)['undelegate(string,uint256)'](
                 validators[0],
                 half,
                 { gasLimit: 2_000_000 },
@@ -150,7 +150,7 @@ describe('staking precompile (0x1005)', function () {
             // Array.prototype.entries on ethers' Result — use getValue().
             const entries = await waitUntil(
                 async () => {
-                    const ubd = await staking.unbondingDelegation(
+                    const ubd = await staking['unbondingDelegation(address,string)'](
                         delegator.address,
                         validators[0],
                     );
@@ -173,7 +173,7 @@ describe('staking precompile (0x1005)', function () {
 
         it('redelegate moves stake to a second validator', async () => {
             const moved = DELEGATE_USEI / 2n;
-            const tx = await (staking.connect(delegator.wallet) as ethers.Contract).redelegate(
+            const tx = await (staking.connect(delegator.wallet) as ethers.Contract)['redelegate(string,string,uint256)'](
                 validators[0],
                 validators[1],
                 moved,
@@ -238,7 +238,7 @@ describe('staking precompile (0x1005)', function () {
             // validator() packs the whole Description as one string field.
             const created = await waitUntil(
                 async () => {
-                    const v = await staking.validator(valoper);
+                    const v = await staking['validator(string)'](valoper);
                     return v.description.includes(moniker) ? v : null;
                 },
                 { timeoutMs: 30_000, label: 'new validator visible via the precompile' },
@@ -264,7 +264,7 @@ describe('staking precompile (0x1005)', function () {
 
             await waitUntil(
                 async () => {
-                    const v = await staking.validator(valoper);
+                    const v = await staking['validator(string)'](valoper);
                     return v.description.includes(`${moniker}-edited`) ? v : null;
                 },
                 { timeoutMs: 30_000, label: 'edited moniker visible' },
@@ -294,7 +294,7 @@ describe('staking precompile (0x1005)', function () {
             // associate) reaches the precompile with an unassociated caller.
             const [unassociated] = claimPool(runtime, provider, 1, 'staking:unassociated');
             await expectExecutionReverted(
-                (staking.connect(unassociated.wallet) as ethers.Contract).delegate.staticCall(
+                (staking.connect(unassociated.wallet) as ethers.Contract)['delegate(string)'].staticCall(
                     validators[0],
                     { value: DELEGATE_WEI },
                 ),
@@ -304,7 +304,7 @@ describe('staking precompile (0x1005)', function () {
 
         it('delegate rejects a zero value', async () => {
             await expectExecutionReverted(
-                (staking.connect(delegator.wallet) as ethers.Contract).delegate.staticCall(
+                (staking.connect(delegator.wallet) as ethers.Contract)['delegate(string)'].staticCall(
                     validators[0],
                     { value: 0n },
                 ),
@@ -314,7 +314,7 @@ describe('staking precompile (0x1005)', function () {
 
         it('delegate rejects a value with a non-zero wei remainder', async () => {
             await expectVmError(
-                (staking.connect(delegator.wallet) as ethers.Contract).delegate(validators[0], {
+                (staking.connect(delegator.wallet) as ethers.Contract)['delegate(string)'](validators[0], {
                     value: DELEGATE_WEI + 1n,
                     gasLimit: 1_000_000,
                 }),
@@ -326,7 +326,7 @@ describe('staking precompile (0x1005)', function () {
             const [bystander] = claimPool(runtime, provider, 1, 'staking:no-delegation');
             await associateViaTx(bystander);
             await expectVmError(
-                (staking.connect(bystander.wallet) as ethers.Contract).undelegate(
+                (staking.connect(bystander.wallet) as ethers.Contract)['undelegate(string,uint256)'](
                     validators[0],
                     1n,
                     { gasLimit: 2_000_000 },
@@ -337,7 +337,7 @@ describe('staking precompile (0x1005)', function () {
 
         it('redelegate to the same validator is rejected', async () => {
             await expectVmError(
-                (staking.connect(delegator.wallet) as ethers.Contract).redelegate(
+                (staking.connect(delegator.wallet) as ethers.Contract)['redelegate(string,string,uint256)'](
                     validators[1],
                     validators[1],
                     1n,
@@ -351,14 +351,14 @@ describe('staking precompile (0x1005)', function () {
             // A checksummed-but-never-seen operator address (random 20 bytes).
             const unknownValoper = toBech32('seivaloper', ethers.randomBytes(20));
             await expectExecutionReverted(
-                staking.delegation(delegator.address, unknownValoper),
+                staking['delegation(address,string)'](delegator.address, unknownValoper),
                 'staking.delegation with an unknown validator',
             );
         });
 
         it('delegation query for a malformed bech32 reverts', async () => {
             await expectExecutionReverted(
-                staking.delegation(delegator.address, 'seivaloper1not-a-real-address'),
+                staking['delegation(address,string)'](delegator.address, 'seivaloper1not-a-real-address'),
                 'staking.delegation with a malformed bech32',
             );
         });
@@ -368,7 +368,7 @@ describe('staking precompile (0x1005)', function () {
             // "execution reverted"), a starved delegate runs out inside the
             // cosmos store layer and surfaces as a location-tagged out-of-gas
             // error. The load-bearing property is the same: no Go panic leaks.
-            const tx = await (staking.connect(delegator.wallet) as ethers.Contract).delegate(
+            const tx = await (staking.connect(delegator.wallet) as ethers.Contract)['delegate(string)'](
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 60_000 },
             );
@@ -387,7 +387,7 @@ describe('staking precompile (0x1005)', function () {
 
     describe('dispatch semantics (via PrecompileCaller)', () => {
         it('query methods respond through a real CALL from contract bytecode', async () => {
-            const data = stakingIface.encodeFunctionData('delegation', [
+            const data = stakingIface.encodeFunctionData('delegation(address,string)', [
                 delegator.address,
                 validators[1],
             ]);
@@ -395,7 +395,7 @@ describe('staking precompile (0x1005)', function () {
                 PRECOMPILE_ADDRESSES.staking,
                 data,
             );
-            const [decoded] = stakingIface.decodeFunctionResult('delegation', ret);
+            const [decoded] = stakingIface.decodeFunctionResult('delegation(address,string)', ret);
             expect(decoded.delegation.validator_address).to.equal(validators[1]);
         });
 
@@ -410,7 +410,7 @@ describe('staking precompile (0x1005)', function () {
         });
 
         it('write methods are rejected under STATICCALL (readOnly guard)', async () => {
-            const data = stakingIface.encodeFunctionData('undelegate', [validators[0], 1n]);
+            const data = stakingIface.encodeFunctionData('undelegate(string,uint256)', [validators[0], 1n]);
             await expectVmError(
                 caller.getFunction('staticcallTarget').send(PRECOMPILE_ADDRESSES.staking, data, {
                     gasLimit: 1_000_000,
@@ -462,7 +462,7 @@ describe('staking precompile (0x1005)', function () {
         it('delegatorDelegations / delegatorValidators / delegatorValidator see a fresh delegation', async () => {
             const [account] = claimPool(runtime, provider, 1, 'staking:query-delegator');
             await associateViaTx(account);
-            const tx = await (staking.connect(account.wallet) as ethers.Contract).delegate(
+            const tx = await (staking.connect(account.wallet) as ethers.Contract)['delegate(string)'](
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 1_000_000 },
             );
@@ -490,10 +490,10 @@ describe('staking precompile (0x1005)', function () {
             );
             expect(ops).to.include(validators[0]);
 
-            const dv = await staking.delegatorValidator(account.address, validators[0]);
+            const dv = await staking['delegatorValidator(address,string)'](account.address, validators[0]);
             expect(dv.operatorAddress).to.equal(validators[0]);
 
-            const valDels = await staking.validatorDelegations(validators[0], emptyPageKey);
+            const valDels = await staking['validatorDelegations(string,bytes)'](validators[0], emptyPageKey);
             expect(
                 (valDels.delegations as ethers.Result).length,
                 'validatorDelegations is non-empty',
@@ -508,14 +508,14 @@ describe('staking precompile (0x1005)', function () {
         it('unbondingDelegation / delegatorUnbondingDelegations / validatorUnbondingDelegations after undelegate', async () => {
             const [account] = claimPool(runtime, provider, 1, 'staking:query-unbond');
             await associateViaTx(account);
-            const delegateTx = await (staking.connect(account.wallet) as ethers.Contract).delegate(
+            const delegateTx = await (staking.connect(account.wallet) as ethers.Contract)['delegate(string)'](
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 1_000_000 },
             );
             expect((await delegateTx.wait())!.status).to.equal(1);
 
             const amount = DELEGATE_USEI / 2n;
-            const undelegateTx = await (staking.connect(account.wallet) as ethers.Contract).undelegate(
+            const undelegateTx = await (staking.connect(account.wallet) as ethers.Contract)['undelegate(string,uint256)'](
                 validators[0],
                 amount,
                 { gasLimit: 2_000_000 },
@@ -524,7 +524,7 @@ describe('staking precompile (0x1005)', function () {
 
             const ubd = await waitUntil(
                 async () => {
-                    const u = await staking.unbondingDelegation(account.address, validators[0]);
+                    const u = await staking['unbondingDelegation(address,string)'](account.address, validators[0]);
                     const entries = u.getValue('entries') as ethers.Result;
                     return entries.length > 0 ? u : null;
                 },
@@ -563,14 +563,14 @@ describe('staking precompile (0x1005)', function () {
         it('redelegations sees a fresh redelegate', async () => {
             const [account] = claimPool(runtime, provider, 1, 'staking:query-redelegate');
             await associateViaTx(account);
-            const delegateTx = await (staking.connect(account.wallet) as ethers.Contract).delegate(
+            const delegateTx = await (staking.connect(account.wallet) as ethers.Contract)['delegate(string)'](
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 1_000_000 },
             );
             expect((await delegateTx.wait())!.status).to.equal(1);
 
             const moved = DELEGATE_USEI / 2n;
-            const redelegateTx = await (staking.connect(account.wallet) as ethers.Contract).redelegate(
+            const redelegateTx = await (staking.connect(account.wallet) as ethers.Contract)['redelegate(string,string,uint256)'](
                 validators[0],
                 validators[1],
                 moved,
@@ -632,6 +632,105 @@ describe('staking precompile (0x1005)', function () {
             );
             expect(ops.slice().sort(), 'historical valset matches the staking module').to.deep.equal(
                 hist.valset.map(v => v.operator_address).sort(),
+            );
+        });
+    });
+
+    describe('validators named by their operator EVM address', () => {
+        // A devnet validator's operator signed its gentx, which associated its
+        // account with the EVM address derived from its key.
+        const operatorOf = (valoper: string): Promise<string> =>
+            precompileContract('addr', admin.wallet).getEvmAddr(toBech32('sei', fromBech32(valoper).data));
+
+        it('delegate, redelegate and undelegate by address move stake like the bech32 overloads, in wei', async () => {
+            const [account] = claimPool(runtime, provider, 1, 'staking:by-address');
+            await associateViaTx(account);
+            const [src, dst] = await Promise.all([operatorOf(validators[0]), operatorOf(validators[1])]);
+            const asAccount = staking.connect(account.wallet) as ethers.Contract;
+            const qc = await cosmosQuery();
+            const awaitDelegation = (valoper: string, usei: bigint, label: string) =>
+                waitUntil(
+                    async () => {
+                        const d = await qc.staking.delegation(account.seiAddress(), valoper);
+                        return BigInt(d.delegationResponse!.balance!.amount) === usei;
+                    },
+                    { timeoutMs: 30_000, label },
+                );
+
+            const delegateTx = await asAccount['delegate(address)'](src, {
+                value: DELEGATE_WEI,
+                gasLimit: 1_000_000,
+            });
+            const delegateReceipt = await delegateTx.wait();
+            expect(delegateReceipt!.status, 'delegate(address) tx must succeed').to.equal(1);
+            const delegateEvent = delegateReceipt!.logs
+                .map((l: ethers.Log) => {
+                    try {
+                        return stakingIface.parseLog({ topics: [...l.topics], data: l.data });
+                    } catch {
+                        return null;
+                    }
+                })
+                .find((p: any) => p?.name === 'Delegate');
+            expect(delegateEvent!.args[1], 'Delegate names the validator by its bech32 address').to.equal(
+                validators[0],
+            );
+            await awaitDelegation(validators[0], DELEGATE_USEI, 'delegation after delegate(address)');
+            const record = await waitUntil(
+                async () => {
+                    const d = await staking['delegation(address,address)'](account.address, src);
+                    return d.balance === DELEGATE_WEI ? d : null;
+                },
+                { timeoutMs: 30_000, label: 'delegation(address,address) after delegate(address)' },
+            );
+            expect(record.delegator).to.equal(account.address);
+            expect(record.validator).to.equal(src);
+
+            const redelegateTx = await asAccount['redelegate(address,address,uint256)'](src, dst, DELEGATE_WEI / 2n, {
+                gasLimit: 2_000_000,
+            });
+            expect((await redelegateTx.wait())!.status, 'redelegate by address must succeed').to.equal(1);
+            await awaitDelegation(validators[1], DELEGATE_USEI / 2n, 'destination delegation after redelegate by address');
+
+            const undelegateTx = await asAccount['undelegate(address,uint256)'](src, DELEGATE_WEI / 4n, {
+                gasLimit: 2_000_000,
+            });
+            expect((await undelegateTx.wait())!.status, 'undelegate by address must succeed').to.equal(1);
+            await awaitDelegation(validators[0], DELEGATE_USEI / 4n, 'source delegation after undelegate by address');
+        });
+
+        it('validator by address reports the validator with its tokens in wei', async () => {
+            const operator = await operatorOf(validators[0]);
+            const qc = await cosmosQuery();
+            const [viaPrecompile, viaCosmos] = await Promise.all([
+                staking['validator(address)'](operator),
+                qc.staking.validator(validators[0]),
+            ]);
+            expect(viaPrecompile.operator).to.equal(operator);
+            expect(viaPrecompile.tokens, 'tokens are in wei').to.equal(
+                BigInt(viaCosmos.validator!.tokens) * WEI_PER_USEI,
+            );
+            expect(viaPrecompile.description.moniker).to.equal(viaCosmos.validator!.description!.moniker);
+        });
+
+        it('undelegate by address rejects an amount that is not whole usei', async () => {
+            await expectVmError(
+                (staking.connect(delegator.wallet) as ethers.Contract)['undelegate(address,uint256)'](
+                    await operatorOf(validators[0]),
+                    1n,
+                    { gasLimit: 2_000_000 },
+                ),
+                'amount must be a whole number of usei',
+            );
+        });
+
+        it('delegate by address rejects an address no account is associated with', async () => {
+            await expectVmError(
+                (staking.connect(delegator.wallet) as ethers.Contract)['delegate(address)'](
+                    ethers.Wallet.createRandom().address,
+                    { value: DELEGATE_WEI, gasLimit: 1_000_000 },
+                ),
+                'is not linked',
             );
         });
     });

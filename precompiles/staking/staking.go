@@ -18,6 +18,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/query"
 	distrtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/distribution/types"
 	stakingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
+	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/sei-protocol/seilog"
 )
@@ -25,19 +26,11 @@ import (
 var logger = seilog.NewLogger("precompiles", "staking")
 
 const (
-	DelegateMethod                      = "delegate"
-	RedelegateMethod                    = "redelegate"
-	UndelegateMethod                    = "undelegate"
-	DelegationMethod                    = "delegation"
 	CreateValidatorMethod               = "createValidator"
 	EditValidatorMethod                 = "editValidator"
 	ValidatorsMethod                    = "validators"
-	ValidatorMethod                     = "validator"
-	ValidatorDelegationsMethod          = "validatorDelegations"
 	ValidatorUnbondingDelegationsMethod = "validatorUnbondingDelegations"
-	UnbondingDelegationMethod           = "unbondingDelegation"
 	DelegatorDelegationsMethod          = "delegatorDelegations"
-	DelegatorValidatorMethod            = "delegatorValidator"
 	DelegatorUnbondingDelegationsMethod = "delegatorUnbondingDelegations"
 	RedelegationsMethod                 = "redelegations"
 	DelegatorValidatorsMethod           = "delegatorValidators"
@@ -55,6 +48,42 @@ const (
 //go:embed abi.json
 var f embed.FS
 
+// Overloaded methods, by the names the parsed abi.json gives them.
+var (
+	// Each is found by signature: the parser gives the bare name to the first
+	// overload abi.json lists and suffixes the others.
+	DelegateMethod                      = methodNamed("delegate(string)")
+	DelegateByAddressMethod             = methodNamed("delegate(address)")
+	RedelegateMethod                    = methodNamed("redelegate(string,string,uint256)")
+	RedelegateByAddressMethod           = methodNamed("redelegate(address,address,uint256)")
+	UndelegateMethod                    = methodNamed("undelegate(string,uint256)")
+	UndelegateByAddressMethod           = methodNamed("undelegate(address,uint256)")
+	DelegationMethod                    = methodNamed("delegation(address,string)")
+	DelegationByAddressMethod           = methodNamed("delegation(address,address)")
+	ValidatorMethod                     = methodNamed("validator(string)")
+	ValidatorByAddressMethod            = methodNamed("validator(address)")
+	ValidatorDelegationsMethod          = methodNamed("validatorDelegations(string,bytes)")
+	ValidatorDelegationsByAddressMethod = methodNamed("validatorDelegations(address,bytes)")
+	UnbondingDelegationMethod           = methodNamed("unbondingDelegation(address,string)")
+	UnbondingDelegationByAddressMethod  = methodNamed("unbondingDelegation(address,address)")
+	DelegatorValidatorMethod            = methodNamed("delegatorValidator(address,string)")
+	DelegatorValidatorByAddressMethod   = methodNamed("delegatorValidator(address,address)")
+)
+
+// abiMethods are the methods of the parsed abi.json, by name.
+var abiMethods = pcommon.MustGetABI(f, "abi.json").Methods
+
+// methodNamed returns the name the parsed abi.json gives the method with
+// signature sig.
+func methodNamed(sig string) string {
+	for name, m := range abiMethods {
+		if m.Sig == sig {
+			return name
+		}
+	}
+	panic("staking abi.json has no method " + sig)
+}
+
 type PrecompileExecutor struct {
 	stakingKeeper      utils.StakingKeeper
 	stakingQuerier     utils.StakingQuerier
@@ -64,18 +93,26 @@ type PrecompileExecutor struct {
 	address            common.Address
 
 	DelegateID                      []byte
+	DelegateByAddressID             []byte
 	RedelegateID                    []byte
+	RedelegateByAddressID           []byte
 	UndelegateID                    []byte
+	UndelegateByAddressID           []byte
 	DelegationID                    []byte
+	DelegationByAddressID           []byte
 	CreateValidatorID               []byte
 	EditValidatorID                 []byte
 	ValidatorsID                    []byte
 	ValidatorID                     []byte
+	ValidatorByAddressID            []byte
 	ValidatorDelegationsID          []byte
+	ValidatorDelegationsByAddressID []byte
 	ValidatorUnbondingDelegationsID []byte
 	UnbondingDelegationID           []byte
+	UnbondingDelegationByAddressID  []byte
 	DelegatorDelegationsID          []byte
 	DelegatorValidatorID            []byte
+	DelegatorValidatorByAddressID   []byte
 	DelegatorUnbondingDelegationsID []byte
 	RedelegationsID                 []byte
 	DelegatorValidatorsID           []byte
@@ -100,12 +137,20 @@ func NewPrecompile(keepers utils.Keepers) (*pcommon.DynamicGasPrecompile, error)
 		switch name {
 		case DelegateMethod:
 			p.DelegateID = m.ID
+		case DelegateByAddressMethod:
+			p.DelegateByAddressID = m.ID
 		case RedelegateMethod:
 			p.RedelegateID = m.ID
+		case RedelegateByAddressMethod:
+			p.RedelegateByAddressID = m.ID
 		case UndelegateMethod:
 			p.UndelegateID = m.ID
+		case UndelegateByAddressMethod:
+			p.UndelegateByAddressID = m.ID
 		case DelegationMethod:
 			p.DelegationID = m.ID
+		case DelegationByAddressMethod:
+			p.DelegationByAddressID = m.ID
 		case CreateValidatorMethod:
 			p.CreateValidatorID = m.ID
 		case EditValidatorMethod:
@@ -114,16 +159,24 @@ func NewPrecompile(keepers utils.Keepers) (*pcommon.DynamicGasPrecompile, error)
 			p.ValidatorsID = m.ID
 		case ValidatorMethod:
 			p.ValidatorID = m.ID
+		case ValidatorByAddressMethod:
+			p.ValidatorByAddressID = m.ID
 		case ValidatorDelegationsMethod:
 			p.ValidatorDelegationsID = m.ID
+		case ValidatorDelegationsByAddressMethod:
+			p.ValidatorDelegationsByAddressID = m.ID
 		case ValidatorUnbondingDelegationsMethod:
 			p.ValidatorUnbondingDelegationsID = m.ID
 		case UnbondingDelegationMethod:
 			p.UnbondingDelegationID = m.ID
+		case UnbondingDelegationByAddressMethod:
+			p.UnbondingDelegationByAddressID = m.ID
 		case DelegatorDelegationsMethod:
 			p.DelegatorDelegationsID = m.ID
 		case DelegatorValidatorMethod:
 			p.DelegatorValidatorID = m.ID
+		case DelegatorValidatorByAddressMethod:
+			p.DelegatorValidatorByAddressID = m.ID
 		case DelegatorUnbondingDelegationsMethod:
 			p.DelegatorUnbondingDelegationsID = m.ID
 		case RedelegationsMethod:
@@ -150,7 +203,8 @@ func (p PrecompileExecutor) EVMKeeper() utils.EVMKeeper {
 // staking methods are views.
 func (PrecompileExecutor) IsTransaction(method string) bool {
 	switch method {
-	case DelegateMethod, RedelegateMethod, UndelegateMethod, CreateValidatorMethod, EditValidatorMethod:
+	case DelegateMethod, DelegateByAddressMethod, RedelegateMethod, RedelegateByAddressMethod,
+		UndelegateMethod, UndelegateByAddressMethod, CreateValidatorMethod, EditValidatorMethod:
 		return true
 	default:
 		return false
@@ -161,7 +215,11 @@ func (p PrecompileExecutor) Execute(ctx sdk.Context, method *abi.Method, caller 
 	if ctx.EVMPrecompileCalledFromDelegateCall() {
 		return nil, 0, errors.New("cannot delegatecall staking")
 	}
-	if !p.IsTransaction(method.Name) {
+	if p.IsTransaction(method.Name) {
+		if readOnly {
+			return nil, 0, errors.New("cannot call staking precompile from staticcall")
+		}
+	} else {
 		// Queries must not mutate state even when the underlying querier has
 		// side effects (e.g. Pool creates a missing pool module account), so
 		// run every view on a branched context and discard the writes.
@@ -169,46 +227,47 @@ func (p PrecompileExecutor) Execute(ctx sdk.Context, method *abi.Method, caller 
 	}
 	switch method.Name {
 	case DelegateMethod:
-		if readOnly {
-			return nil, 0, errors.New("cannot call staking precompile from staticcall")
-		}
 		return p.delegate(ctx, method, caller, args, value, hooks, evm)
+	case DelegateByAddressMethod:
+		return p.delegateByAddress(ctx, method, caller, args, value, hooks, evm)
 	case RedelegateMethod:
-		if readOnly {
-			return nil, 0, errors.New("cannot call staking precompile from staticcall")
-		}
 		return p.redelegate(ctx, method, caller, args, value, evm)
+	case RedelegateByAddressMethod:
+		return p.redelegateByAddress(ctx, method, caller, args, value, evm)
 	case UndelegateMethod:
-		if readOnly {
-			return nil, 0, errors.New("cannot call staking precompile from staticcall")
-		}
 		return p.undelegate(ctx, method, caller, args, value, evm)
+	case UndelegateByAddressMethod:
+		return p.undelegateByAddress(ctx, method, caller, args, value, evm)
 	case CreateValidatorMethod:
-		if readOnly {
-			return nil, 0, errors.New("cannot call staking precompile from staticcall")
-		}
 		return p.createValidator(ctx, method, caller, args, value, hooks, evm)
 	case EditValidatorMethod:
-		if readOnly {
-			return nil, 0, errors.New("cannot call staking precompile from staticcall")
-		}
 		return p.editValidator(ctx, method, caller, args, value, hooks, evm)
 	case DelegationMethod:
 		return p.delegation(ctx, method, args, value)
+	case DelegationByAddressMethod:
+		return p.delegationByAddress(ctx, method, args, value)
 	case ValidatorsMethod:
 		return p.validators(ctx, method, args, value)
 	case ValidatorMethod:
 		return p.validator(ctx, method, args, value)
+	case ValidatorByAddressMethod:
+		return p.validatorByAddress(ctx, method, args, value)
 	case ValidatorDelegationsMethod:
 		return p.validatorDelegations(ctx, method, args, value)
+	case ValidatorDelegationsByAddressMethod:
+		return p.validatorDelegationsByAddress(ctx, method, args, value)
 	case ValidatorUnbondingDelegationsMethod:
 		return p.validatorUnbondingDelegations(ctx, method, args, value)
 	case UnbondingDelegationMethod:
 		return p.unbondingDelegation(ctx, method, args, value)
+	case UnbondingDelegationByAddressMethod:
+		return p.unbondingDelegationByAddress(ctx, method, args, value)
 	case DelegatorDelegationsMethod:
 		return p.delegatorDelegations(ctx, method, args, value)
 	case DelegatorValidatorMethod:
 		return p.delegatorValidator(ctx, method, args, value)
+	case DelegatorValidatorByAddressMethod:
+		return p.delegatorValidatorByAddress(ctx, method, args, value)
 	case DelegatorUnbondingDelegationsMethod:
 		return p.delegatorUnbondingDelegations(ctx, method, args, value)
 	case RedelegationsMethod:
@@ -229,13 +288,31 @@ func (p PrecompileExecutor) delegate(ctx sdk.Context, method *abi.Method, caller
 	if err := pcommon.ValidateArgsLength(args, 1); err != nil {
 		return nil, 0, err
 	}
+	return p.delegateTo(ctx, method, caller, args[0].(string), value, hooks, evm)
+}
+
+// delegateByAddress delegates the call's value to the validator named by the
+// EVM address of its operator.
+func (p PrecompileExecutor) delegateByAddress(ctx sdk.Context, method *abi.Method, caller common.Address, args []interface{}, value *big.Int, hooks *tracing.Hooks, evm *vm.EVM) ([]byte, uint64, error) {
+	if err := pcommon.ValidateArgsLength(args, 1); err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[0])
+	if err != nil {
+		return nil, 0, err
+	}
+	return p.delegateTo(ctx, method, caller, validator.String(), value, hooks, evm)
+}
+
+// delegateTo delegates value from caller to the validator whose operator
+// address is validatorBech32.
+func (p PrecompileExecutor) delegateTo(ctx sdk.Context, method *abi.Method, caller common.Address, validatorBech32 string, value *big.Int, hooks *tracing.Hooks, evm *vm.EVM) ([]byte, uint64, error) {
 	// The delegator must be explicitly associated because a later association
 	// cannot safely merge a delegation created under its cast address.
 	delegator, err := pcommon.GetSeiAddressByEvmAddress(ctx, caller, p.evmKeeper)
 	if err != nil {
 		return nil, 0, err
 	}
-	validatorBech32 := args[0].(string)
 	if value == nil || value.Sign() == 0 {
 		return nil, 0, errors.New("set `value` field to non-zero to send delegate fund")
 	}
@@ -291,13 +368,41 @@ func (p PrecompileExecutor) redelegate(ctx sdk.Context, method *abi.Method, call
 	if err := pcommon.ValidateArgsLength(args, 3); err != nil {
 		return nil, 0, err
 	}
+	return p.redelegateBetween(ctx, method, caller, args[0].(string), args[1].(string), args[2].(*big.Int), evm)
+}
+
+// redelegateByAddress moves stake between validators named by the EVM
+// addresses of their operators, taking the amount in wei.
+func (p PrecompileExecutor) redelegateByAddress(ctx sdk.Context, method *abi.Method, caller common.Address, args []interface{}, value *big.Int, evm *vm.EVM) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 3); err != nil {
+		return nil, 0, err
+	}
+	srcValidator, err := p.validatorFromArg(ctx, args[0])
+	if err != nil {
+		return nil, 0, err
+	}
+	dstValidator, err := p.validatorFromArg(ctx, args[1])
+	if err != nil {
+		return nil, 0, err
+	}
+	amount, err := useiFromWei(args[2].(*big.Int))
+	if err != nil {
+		return nil, 0, err
+	}
+	return p.redelegateBetween(ctx, method, caller, srcValidator.String(), dstValidator.String(), amount, evm)
+}
+
+// redelegateBetween moves amount, in usei, of caller's delegation from the
+// validator whose operator address is srcValidatorBech32 to the one whose
+// operator address is dstValidatorBech32.
+func (p PrecompileExecutor) redelegateBetween(ctx sdk.Context, method *abi.Method, caller common.Address, srcValidatorBech32 string, dstValidatorBech32 string, amount *big.Int, evm *vm.EVM) ([]byte, uint64, error) {
 	delegator, err := pcommon.GetSeiAddressByEvmAddress(ctx, caller, p.evmKeeper)
 	if err != nil {
 		return nil, 0, err
 	}
-	srcValidatorBech32 := args[0].(string)
-	dstValidatorBech32 := args[1].(string)
-	amount := args[2].(*big.Int)
 
 	// Pre-withdraw rewards from the destination validator if a delegation already exists.
 	// WithdrawDelegationRewards reinitializes the delegation's starting info, so the
@@ -357,12 +462,36 @@ func (p PrecompileExecutor) undelegate(ctx sdk.Context, method *abi.Method, call
 	if err := pcommon.ValidateArgsLength(args, 2); err != nil {
 		return nil, 0, err
 	}
+	return p.undelegateFrom(ctx, method, caller, args[0].(string), args[1].(*big.Int), evm)
+}
+
+// undelegateByAddress undelegates from the validator named by the EVM address
+// of its operator, taking the amount in wei.
+func (p PrecompileExecutor) undelegateByAddress(ctx sdk.Context, method *abi.Method, caller common.Address, args []interface{}, value *big.Int, evm *vm.EVM) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 2); err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[0])
+	if err != nil {
+		return nil, 0, err
+	}
+	amount, err := useiFromWei(args[1].(*big.Int))
+	if err != nil {
+		return nil, 0, err
+	}
+	return p.undelegateFrom(ctx, method, caller, validator.String(), amount, evm)
+}
+
+// undelegateFrom undelegates amount, in usei, of caller's delegation to the
+// validator whose operator address is validatorBech32.
+func (p PrecompileExecutor) undelegateFrom(ctx sdk.Context, method *abi.Method, caller common.Address, validatorBech32 string, amount *big.Int, evm *vm.EVM) ([]byte, uint64, error) {
 	delegator, err := pcommon.GetSeiAddressByEvmAddress(ctx, caller, p.evmKeeper)
 	if err != nil {
 		return nil, 0, err
 	}
-	validatorBech32 := args[0].(string)
-	amount := args[1].(*big.Int)
 
 	withdrawAddress := p.distributionKeeper.GetDelegatorWithdrawAddr(ctx, delegator)
 	withdrawAddressBalanceBefore := p.bankKeeper.GetBalance(ctx, withdrawAddress, sdk.MustGetBaseDenom())
@@ -392,6 +521,40 @@ func (p PrecompileExecutor) undelegate(ctx sdk.Context, method *abi.Method, call
 		return nil, 0, err
 	}
 	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
+}
+
+// validatorFromArg returns the operator address of the validator named by an
+// address argument, which is the EVM address associated with the validator's
+// operator account.
+func (p PrecompileExecutor) validatorFromArg(ctx sdk.Context, arg interface{}) (sdk.ValAddress, error) {
+	// No cast fallback: the EVM-only chain keys a validator by the address
+	// derived from its operator's key, which only an association records.
+	operator, err := pcommon.GetSeiAddressFromArg(ctx, arg, p.evmKeeper)
+	if err != nil {
+		return nil, err
+	}
+	return sdk.ValAddress(operator), nil
+}
+
+// validatorOf returns the validator whose operator address is validator.
+func (p PrecompileExecutor) validatorOf(ctx sdk.Context, validator sdk.ValAddress) (stakingtypes.Validator, error) {
+	response, err := p.stakingQuerier.Validator(sdk.WrapSDKContext(ctx), &stakingtypes.QueryValidatorRequest{
+		ValidatorAddr: validator.String(),
+	})
+	if err != nil {
+		return stakingtypes.Validator{}, err
+	}
+	return response.Validator, nil
+}
+
+// useiFromWei returns amount, given in wei, in usei. It fails when amount is
+// not a whole number of usei.
+func useiFromWei(amount *big.Int) (*big.Int, error) {
+	usei, wei := state.SplitUseiWeiAmount(amount)
+	if !wei.IsZero() {
+		return nil, fmt.Errorf("amount must be a whole number of usei, in wei: received %s", amount)
+	}
+	return usei.BigInt(), nil
 }
 
 type Delegation struct {
@@ -450,6 +613,40 @@ func (p PrecompileExecutor) delegation(ctx sdk.Context, method *abi.Method, args
 	}
 
 	bz, err := method.Outputs.Pack(delegation)
+	if err != nil {
+		return nil, 0, err
+	}
+	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
+}
+
+func (p PrecompileExecutor) delegationByAddress(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 2); err != nil {
+		return nil, 0, err
+	}
+	delegator, err := pcommon.GetSeiAddressFromArg(ctx, args[0], p.evmKeeper)
+	if err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[1])
+	if err != nil {
+		return nil, 0, err
+	}
+	response, err := p.stakingQuerier.Delegation(sdk.WrapSDKContext(ctx), &stakingtypes.QueryDelegationRequest{
+		DelegatorAddr: delegator.String(),
+		ValidatorAddr: validator.String(),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	val, err := p.validatorOf(ctx, validator)
+	if err != nil {
+		return nil, 0, err
+	}
+	shares := response.GetDelegationResponse().GetDelegation().Shares
+	bz, err := method.Outputs.Pack(delegationRecord(args[0].(common.Address), args[1].(common.Address), shares, val))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -749,6 +946,32 @@ func (p PrecompileExecutor) validator(ctx sdk.Context, method *abi.Method, args 
 	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
 }
 
+func (p PrecompileExecutor) validatorByAddress(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 1); err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[0])
+	if err != nil {
+		return nil, 0, err
+	}
+	val, err := p.validatorOf(ctx, validator)
+	if err != nil {
+		return nil, 0, err
+	}
+	record, err := validatorRecord(args[0].(common.Address), val)
+	if err != nil {
+		return nil, 0, err
+	}
+	bz, err := method.Outputs.Pack(record)
+	if err != nil {
+		return nil, 0, err
+	}
+	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
+}
+
 func (p PrecompileExecutor) validatorDelegations(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
 	if err := pcommon.ValidateNonPayable(value); err != nil {
 		return nil, 0, err
@@ -795,6 +1018,47 @@ func (p PrecompileExecutor) validatorDelegations(ctx sdk.Context, method *abi.Me
 	}
 
 	bz, err := method.Outputs.Pack(result)
+	if err != nil {
+		return nil, 0, err
+	}
+	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
+}
+
+// validatorDelegationsByAddress pages through the delegations to a validator.
+// A delegator with no associated EVM address is listed under its cast address.
+func (p PrecompileExecutor) validatorDelegationsByAddress(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 2); err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[0])
+	if err != nil {
+		return nil, 0, err
+	}
+	response, err := p.stakingQuerier.ValidatorDelegations(sdk.WrapSDKContext(ctx), &stakingtypes.QueryValidatorDelegationsRequest{
+		ValidatorAddr: validator.String(),
+		Pagination:    &query.PageRequest{Key: args[1].([]byte)},
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	delegations := make([]DelegationRecord, len(response.DelegationResponses))
+	if len(delegations) > 0 {
+		val, err := p.validatorOf(ctx, validator)
+		if err != nil {
+			return nil, 0, err
+		}
+		for i, dr := range response.DelegationResponses {
+			delegator, err := sdk.AccAddressFromBech32(dr.Delegation.DelegatorAddress)
+			if err != nil {
+				return nil, 0, err
+			}
+			delegations[i] = delegationRecord(p.evmKeeper.GetEVMAddressOrDefault(ctx, delegator), args[0].(common.Address), dr.Delegation.Shares, val)
+		}
+	}
+	bz, err := method.Outputs.Pack(delegations, response.GetPagination().GetNextKey())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -903,6 +1167,35 @@ func (p PrecompileExecutor) unbondingDelegation(ctx sdk.Context, method *abi.Met
 	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
 }
 
+func (p PrecompileExecutor) unbondingDelegationByAddress(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 2); err != nil {
+		return nil, 0, err
+	}
+	delegator, err := pcommon.GetSeiAddressFromArg(ctx, args[0], p.evmKeeper)
+	if err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[1])
+	if err != nil {
+		return nil, 0, err
+	}
+	response, err := p.stakingQuerier.UnbondingDelegation(sdk.WrapSDKContext(ctx), &stakingtypes.QueryUnbondingDelegationRequest{
+		DelegatorAddr: delegator.String(),
+		ValidatorAddr: validator.String(),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	bz, err := method.Outputs.Pack(unbondingDelegationRecord(args[0].(common.Address), args[1].(common.Address), response.Unbond))
+	if err != nil {
+		return nil, 0, err
+	}
+	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
+}
+
 func (p PrecompileExecutor) delegatorDelegations(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
 	if err := pcommon.ValidateNonPayable(value); err != nil {
 		return nil, 0, err
@@ -985,6 +1278,39 @@ func (p PrecompileExecutor) delegatorValidator(ctx sdk.Context, method *abi.Meth
 
 	validator := convertValidatorToPrecompileType(response.Validator)
 	bz, err := method.Outputs.Pack(validator)
+	if err != nil {
+		return nil, 0, err
+	}
+	return bz, pcommon.GetRemainingGas(ctx, p.evmKeeper), nil
+}
+
+func (p PrecompileExecutor) delegatorValidatorByAddress(ctx sdk.Context, method *abi.Method, args []interface{}, value *big.Int) ([]byte, uint64, error) {
+	if err := pcommon.ValidateNonPayable(value); err != nil {
+		return nil, 0, err
+	}
+	if err := pcommon.ValidateArgsLength(args, 2); err != nil {
+		return nil, 0, err
+	}
+	delegator, err := pcommon.GetSeiAddressFromArg(ctx, args[0], p.evmKeeper)
+	if err != nil {
+		return nil, 0, err
+	}
+	validator, err := p.validatorFromArg(ctx, args[1])
+	if err != nil {
+		return nil, 0, err
+	}
+	response, err := p.stakingQuerier.DelegatorValidator(sdk.WrapSDKContext(ctx), &stakingtypes.QueryDelegatorValidatorRequest{
+		DelegatorAddr: delegator.String(),
+		ValidatorAddr: validator.String(),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	record, err := validatorRecord(args[1].(common.Address), response.Validator)
+	if err != nil {
+		return nil, 0, err
+	}
+	bz, err := method.Outputs.Pack(record)
 	if err != nil {
 		return nil, 0, err
 	}

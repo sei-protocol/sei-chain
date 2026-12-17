@@ -221,7 +221,7 @@ describe("EVM Precompile Tester", function () {
 
         it("Staking delegate", async function () {
             const delegateAmount = ethers.parseEther('0.01');
-            const delegate = await staking.delegate(validatorAddr, {
+            const delegate = await staking["delegate(string)"](validatorAddr, {
                 value: delegateAmount,
             });
             const receipt = await delegate.wait();
@@ -230,7 +230,7 @@ describe("EVM Precompile Tester", function () {
             let delegation;
             for (let attempt = 0; attempt < 10; attempt++) {
                 try {
-                    delegation = await staking.delegation(accounts[0].evmAddress, validatorAddr);
+                    delegation = await staking["delegation(address,string)"](accounts[0].evmAddress, validatorAddr);
                     if (delegation && delegation[0] && delegation[0][0] > 0n) {
                         break;
                     }
@@ -253,7 +253,7 @@ describe("EVM Precompile Tester", function () {
 
             for (const gasLimit of undelegateGasLimits) {
                 try {
-                    const undelegate = await staking.undelegate(validatorAddr, delegatedAmount, {
+                    const undelegate = await staking["undelegate(string,uint256)"](validatorAddr, delegatedAmount, {
                         gasLimit,
                     });
                     undelegateReceipt = await undelegate.wait();
@@ -275,7 +275,7 @@ describe("EVM Precompile Tester", function () {
             let delegationRemoved = false;
             for (let attempt = 0; attempt < 10; attempt++) {
                 try {
-                    await staking.delegation(accounts[0].evmAddress, validatorAddr);
+                    await staking["delegation(address,string)"](accounts[0].evmAddress, validatorAddr);
                 } catch (error) {
                     expect(error).to.have.property('message').that.includes('execution reverted');
                     delegationRemoved = true;

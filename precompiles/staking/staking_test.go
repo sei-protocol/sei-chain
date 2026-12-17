@@ -2514,6 +2514,24 @@ func TestStakingPrecompileDelegateCallPrevention(t *testing.T) {
 			value:  nil,
 		},
 		{
+			name:   "delegate(address)",
+			method: staking.DelegateByAddressMethod,
+			args:   []interface{}{evmAddr},
+			value:  big.NewInt(100),
+		},
+		{
+			name:   "redelegate(address,address,uint256)",
+			method: staking.RedelegateByAddressMethod,
+			args:   []interface{}{evmAddr, evmAddr, big.NewInt(50)},
+			value:  nil,
+		},
+		{
+			name:   "undelegate(address,uint256)",
+			method: staking.UndelegateByAddressMethod,
+			args:   []interface{}{evmAddr, big.NewInt(30)},
+			value:  nil,
+		},
+		{
 			name:   "createValidator",
 			method: "createValidator",
 			args: []interface{}{
@@ -2590,6 +2608,24 @@ func TestStakingPrecompileStaticCallPrevention(t *testing.T) {
 			name:   "undelegate",
 			method: "undelegate",
 			args:   []interface{}{"seivaloper1test", big.NewInt(30)},
+			value:  nil,
+		},
+		{
+			name:   "delegate(address)",
+			method: staking.DelegateByAddressMethod,
+			args:   []interface{}{evmAddr},
+			value:  big.NewInt(100),
+		},
+		{
+			name:   "redelegate(address,address,uint256)",
+			method: staking.RedelegateByAddressMethod,
+			args:   []interface{}{evmAddr, evmAddr, big.NewInt(50)},
+			value:  nil,
+		},
+		{
+			name:   "undelegate(address,uint256)",
+			method: staking.UndelegateByAddressMethod,
+			args:   []interface{}{evmAddr, big.NewInt(30)},
 			value:  nil,
 		},
 		{
