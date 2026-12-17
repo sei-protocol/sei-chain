@@ -578,14 +578,14 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 }
 
 // evmStateAt opens the committed EVM state after height, as bootstrap.StateReader's ViewAt does.
-func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (bootstrap.EVMView, error) {
+func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
 	a.settle()
 	return a.storage.StateReader().ViewAt(ctx, height)
 }
 
 // blockStartView opens the committed EVM state block number executed against, as bootstrap.StateReader's
 // BlockStartView does.
-func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (bootstrap.EVMView, error) {
+func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
 	a.settle()
 	if number == a.alloc.InitialHeight {
 		// Replay applies the genesis allocation and protocol accounts to empty state.
@@ -821,7 +821,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.
 // pastExecutionContext returns the executor, the committed EVM state after block, which the
 // caller must close, and the context that block executed at, for a read-only execution. action names
 // the caller for its error messages.
-func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action string, block abevm.BlockRef) (*evmonly.Executor, bootstrap.EVMView, evmonly.BlockContext, error) {
+func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.EVMStateView, evmonly.BlockContext, error) {
 	executor, err := a.loadedExecutor(action)
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
@@ -839,7 +839,7 @@ func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action st
 
 // recoverPastExecution turns a panic of a read-only execution against view, such as a failed read of
 // the state, into *err. It must be deferred.
-func recoverPastExecution(view bootstrap.EVMView, action string, err *error) {
+func recoverPastExecution(view gigatypes.EVMStateView, action string, err *error) {
 	if r := recover(); r != nil {
 		*err = recoveredReadError(fmt.Sprintf("EVM-only %s against the state after block %d", action, view.GetBlockHeight()), r)
 	}

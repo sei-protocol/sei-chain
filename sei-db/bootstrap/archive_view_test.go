@@ -108,7 +108,7 @@ func TestArchiveViewRejectsLiveStateAheadOfTheArchiveTip(t *testing.T) {
 
 	// Block 3 created this account. Its live value cannot answer a read at block 1.
 	addr := common.Address{3}
-	for _, view := range []EVMView{call, replay} {
+	for _, view := range []gigatypes.EVMStateView{call, replay} {
 		require.ErrorIs(t, failedReadOf(func() { view.GetNonce(addr) }), abevm.ErrPruned)
 		require.ErrorIs(t, failedReadOf(func() { view.GetStorage(addr, common.Hash{1}) }), abevm.ErrPruned)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
@@ -30,8 +30,8 @@ func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.Stat
 // EvmStateAt returns the committed state after height, or the latest committed state for
 // rpc.LatestBlockNumber. The caller must close the returned handle.
 func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height int64) (*abevm.StateHandle, error) {
-	open := func() (bootstrap.EVMView, error) { return a.traceView(ctx, height) }
-	return a.openTraceState(open, func(executor *evmonly.Executor, view bootstrap.EVMView) (vm.SeiStateDB, error) {
+	open := func() (gigatypes.EVMStateView, error) { return a.traceView(ctx, height) }
+	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
 		return executor.ViewState(view), nil
 	})
 }
@@ -46,11 +46,11 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	if number == 0 {
 		return nil, errTraceGenesis
 	}
-	open := func() (bootstrap.EVMView, error) {
+	open := func() (gigatypes.EVMStateView, error) {
 		return a.blockStartView(ctx, int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
 	}
 	req := evmonly.BlockRequest{Context: a.traceBlockContext(number, block), Txs: txs, TxsOrdered: true}
-	return a.openTraceState(open, func(executor *evmonly.Executor, view bootstrap.EVMView) (vm.SeiStateDB, error) {
+	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
 		return executor.ReplayState(ctx, view, req)
 	})
 }
@@ -64,7 +64,10 @@ func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockR
 
 // openTraceState returns the state build makes of the committed EVM state that open opens. A read
 // of the state that fails, such as one at a height pruned mid-replay, is returned as an error.
-func (a *evmOnlyApplication) openTraceState(open func() (bootstrap.EVMView, error), build func(*evmonly.Executor, bootstrap.EVMView) (vm.SeiStateDB, error)) (_ *abevm.StateHandle, err error) {
+func (a *evmOnlyApplication) openTraceState(
+	open func() (gigatypes.EVMStateView, error),
+	build func(*evmonly.Executor, gigatypes.EVMStateView) (vm.SeiStateDB, error),
+) (_ *abevm.StateHandle, err error) {
 	executor, err := a.loadedExecutor("trace")
 	if err != nil {
 		return nil, err
@@ -90,7 +93,7 @@ func (a *evmOnlyApplication) openTraceState(open func() (bootstrap.EVMView, erro
 
 // traceView opens the committed EVM state after height, or the latest committed state when height is
 // rpc.LatestBlockNumber.
-func (a *evmOnlyApplication) traceView(ctx context.Context, height int64) (bootstrap.EVMView, error) {
+func (a *evmOnlyApplication) traceView(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
 	if height == rpc.LatestBlockNumber.Int64() {
 		return a.openSettledView(), nil
 	}

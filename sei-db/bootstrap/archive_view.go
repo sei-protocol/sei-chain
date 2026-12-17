@@ -16,16 +16,6 @@ import (
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// EVMView is a read-only view of the EVM state after a block. A read the view cannot answer panics with an error
-// that wraps the cause, such as abevm.ErrPruned for a state neither this node nor the archive holds.
-type EVMView interface {
-	gigatypes.EVMStateView
-	// GetBlockHeight returns the height of the block the view holds the state after.
-	GetBlockHeight() int64
-	// Close releases the view. It must not be read afterward.
-	Close()
-}
-
 // failedRead is the panic value of a read of an archiveView that failed with err.
 type failedRead struct{ err error }
 
@@ -66,6 +56,7 @@ func (c *viewCache[K, V]) get(key K, load func() (V, error)) (V, error) {
 }
 
 // archiveView is a concurrent, read-only view of archived EVM state after height.
+// Failed reads panic with an error wrapping the cause, including abevm.ErrPruned for unavailable state.
 type archiveView struct {
 	ctx      context.Context
 	reader   *StateReader
@@ -79,7 +70,7 @@ type archiveView struct {
 	unchanged gigatypes.StateView
 }
 
-var _ EVMView = (*archiveView)(nil)
+var _ gigatypes.EVMStateView = (*archiveView)(nil)
 
 func (v *archiveView) GetBlockHeight() int64 { return v.height }
 
