@@ -103,8 +103,8 @@ type Application interface {
 	// blocks' hashes from state, the state before block or any state within it. A nil state
 	// answers only the parent's hash.
 	EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error)
-	// EvmStateAt returns the committed EVM state after height, or the latest
-	// committed state when height is rpc.LatestBlockNumber, held until the returned handle is closed.
+	// EvmStateAt returns the committed EVM state after height, held until the returned handle is
+	// closed.
 	EvmStateAt(ctx context.Context, height int64) (*StateHandle, error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs)
 	// of block executed against, held until the returned handle is closed.
