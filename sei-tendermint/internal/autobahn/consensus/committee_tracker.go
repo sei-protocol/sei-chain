@@ -65,7 +65,7 @@ type committeeTracker struct {
 // * once back up, validators can immediately add themselves back to the schedule
 // This mechanism has the following advantages:
 // * it does not introduce extra hardcoded delay after commit, just for collecting lagging commit votes.
-// * byzantine lider cannot unilaterally censor collected commit votes, which determine who is online
+// * byzantine leader cannot unilaterally censor collected commit votes, which determine who is online
 func (s *committeeTracker) ShouldSkip(vs types.ViewSpec) bool {
 	for inner := range s.inner.Lock() {
 		// A stale view should not count as a skip.
