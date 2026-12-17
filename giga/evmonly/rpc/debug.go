@@ -239,7 +239,7 @@ func (api *debugAPI) beginTrace(ctx context.Context) (context.Context, func(), e
 }
 
 // prepareTraceConfig refuses a tracer this node does not run, and limits the default struct logger's
-// output: to the request's limit when it is below the configured cap, truncating the output there,
+// output: to the request's limit when it is at or below the configured cap, truncating the output there,
 // and otherwise to the cap, failing a trace whose output passes it.
 func (api *debugAPI) prepareTraceConfig(config *tracers.TraceConfig) error {
 	if err := validateTracer(config); err != nil {
