@@ -1,7 +1,10 @@
 package evmonlyapp
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"math/big"
 	"slices"
 	"testing"
@@ -173,6 +176,11 @@ func TestStakingStartUpgradeLeavesOutAValidatorWhoseOperatorCannotPayItsSelfDele
 
 	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(genesis), paying)
 	t.Cleanup(func() { node.close(t) })
+	var logs bytes.Buffer
+	previousLogger := logger
+	logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	defer func() { logger = previousLogger }()
+
 	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 8))
 	require.Equal(t, uint64(8), appliedAt(t, node.app, stakingStartUpgrade))
 	validator, err := stakingValidator(t, node.app, paying)
@@ -180,6 +188,15 @@ func TestStakingStartUpgradeLeavesOutAValidatorWhoseOperatorCannotPayItsSelfDele
 	require.Equal(t, testSei(10), validator.Tokens)
 	_, err = stakingValidator(t, node.app, unfunded)
 	require.Error(t, err, "and leaves out the one that cannot")
+	var entry struct {
+		Level    string         `json:"level"`
+		Height   uint64         `json:"height"`
+		Operator common.Address `json:"operator"`
+	}
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
+	require.Equal(t, "WARN", entry.Level)
+	require.Equal(t, uint64(8), entry.Height)
+	require.Equal(t, unfunded, entry.Operator)
 
 	finalizeEVMOnlyTestBlock(t, node.app, evmOnlyTestBlock(node.app, 9))
 	require.Equal(t, map[types.PublicKey]uint64{autobahnKey(stakingStartTestKey): 10}, committeeWeights(t, node.app, 4))
