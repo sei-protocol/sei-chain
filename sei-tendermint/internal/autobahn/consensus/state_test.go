@@ -15,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -215,25 +216,19 @@ func advancingSpec(keys []types.SecretKey, registry *epoch.TestRegistry) types.C
 	}
 }
 
-// enterEpoch1 advances myView to epoch 1. runOutputs must be running.
-func (e liveEnv) enterEpoch1(ctx context.Context) error {
-	ep0 := e.reg.MustEpoch(0)
-	proposal := types.GenProposalForEpoch(e.rng, ep0, types.View{Height: e.reg.LastRoad(0)})
+// enterEpoch advances the consensus spec to the next epoch.
+func (e liveEnv) enterEpoch(ctx context.Context, next *types.Epoch) error {
+	prev := e.inner().spec.Epoch
+	proposal := types.GenProposalForEpoch(e.rng, prev, types.View{Height: prev.RoadRange().Next - 1})
 	votes := make([]*types.Signed[*types.CommitVote], len(e.keys))
 	prepareQC := types.BuildPrepareQC(e.keys, proposal)
 	for i, k := range e.keys {
 		votes[i] = k.Sign(types.NewCommitVote(prepareQC))
 	}
-	if err := e.s.pushSpec(ctx, types.ConsensusSpec{
+	return e.s.pushSpec(ctx, types.ConsensusSpec{
 		CommitQC: utils.Some(types.NewCommitQC(votes)),
-		Epoch:    e.reg.MustEpoch(1),
-	}); err != nil {
-		return err
-	}
-	_, err := e.s.myView.Wait(ctx, func(vs types.ViewSpec) bool {
-		return vs.Epoch.EpochIndex() >= 1
+		Epoch:    next,
 	})
-	return err
 }
 
 // --- wait / verify / store (proposal, prepare QC, timeout QC) ---
@@ -470,7 +465,7 @@ type pushVoteCase struct {
 	name   string
 	quorum func(*types.Committee) uint64
 	push   func(liveEnv, types.SecretKey, *types.Proposal) error
-	badSig utils.Option[func(liveEnv, *types.Proposal) error]
+	badSig func(liveEnv, *types.Proposal) error
 	qcView func(*State) (types.View, bool)
 }
 
@@ -486,9 +481,9 @@ func pushVoteCases() []pushVoteCase {
 			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
 				return e.s.PushPrepareVote(e.t.Context(), k.Sign(types.NewPrepareVote(p)))
 			},
-			badSig: utils.Some(func(e liveEnv, p *types.Proposal) error {
+			badSig: func(e liveEnv, p *types.Proposal) error {
 				return e.s.PushPrepareVote(e.t.Context(), types.SignedForTesting(types.NewPrepareVote(p), fakeSig(e.keys[0].Public())))
-			}),
+			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.prepareQC().Load().Get()
 				if !ok {
@@ -503,9 +498,9 @@ func pushVoteCases() []pushVoteCase {
 			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
 				return e.s.PushCommitVote(e.t.Context(), k.Sign(types.NewCommitVote(types.BuildPrepareQC(e.keys, p))))
 			},
-			badSig: utils.Some(func(e liveEnv, p *types.Proposal) error {
+			badSig: func(e liveEnv, p *types.Proposal) error {
 				return e.s.PushCommitVote(e.t.Context(), types.SignedForTesting(types.NewCommitVote(types.BuildPrepareQC(e.keys, p)), fakeSig(e.keys[0].Public())))
-			}),
+			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.commitQC().Load().Get()
 				if !ok {
@@ -517,8 +512,15 @@ func pushVoteCases() []pushVoteCase {
 		{
 			name:   "timeout",
 			quorum: (*types.Committee).TimeoutQuorum,
-			push: func(e liveEnv, k types.SecretKey, _ *types.Proposal) error {
-				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(types.TestChainID, k, e.vs.View(), utils.None[*types.PrepareQC]()))
+			push: func(e liveEnv, k types.SecretKey, p *types.Proposal) error {
+				return e.s.PushTimeoutVote(e.t.Context(), types.NewFullTimeoutVote(types.TestChainID, k, p.View(), utils.None[*types.PrepareQC]()))
+			},
+			badSig: func(e liveEnv, p *types.Proposal) error {
+				vote := types.SignedForTesting(types.NewTimeoutVote(types.TestChainID, p.View(), utils.None[types.ViewNumber]()), fakeSig(e.keys[0].Public()))
+				fullVote := utils.OrPanic1(types.FullTimeoutVoteConv.Decode(&pb.FullTimeoutVote{
+					VoteV2: types.SignedTimeoutVoteConv.Encode(vote),
+				}))
+				return e.s.PushTimeoutVote(e.t.Context(), fullVote)
 			},
 			qcView: func(s *State) (types.View, bool) {
 				qc, ok := s.timeoutQC().Load().Get()
@@ -556,14 +558,40 @@ func TestPushVote(t *testing.T) {
 			require.False(t, ok)
 		})
 
-		if badSig, ok := tc.badSig.Get(); ok {
-			t.Run(tc.name+"/rejects bad sig", func(t *testing.T) {
-				e := newLiveEnv(t, utils.TestRng())
-				require.Error(t, badSig(e, e.proposal()))
-			})
-		}
+		t.Run(tc.name+"/rejects bad sig", func(t *testing.T) {
+			e := newLiveEnv(t, utils.TestRng())
+			key := e.keys[0]
+			parent := types.BuildCommitQC(e.vs.Epoch, e.keys, e.vs.CommitQC, nil)
+			view := e.vs.View()
+			view.Height = parent.Height() + 1
+			p := types.ProposalWithParent(e.vs.Epoch, view, utils.Some(parent))
+
+			require.Error(t, tc.badSig(e, p))
+			for inner := range e.s.committeeTracker.inner.Lock() {
+				require.Equal(t, utils.Some(e.vs.Epoch.RoadRange().First), utils.MapAt(inner.heights, key.Public()))
+			}
+			require.NoError(t, tc.push(e, key, p))
+		})
+
+		t.Run(tc.name+"/skips verification for an equal view", func(t *testing.T) {
+			e := newLiveEnv(t, utils.TestRng())
+			p := e.proposal()
+			require.NoError(t, tc.push(e, e.keys[0], p))
+			require.NoError(t, tc.badSig(e, p))
+		})
 	}
 
+}
+
+func TestPushVoteRejectsInvalidHeader(t *testing.T) {
+	e := newLiveEnv(t, utils.TestRng())
+	ep := e.vs.Epoch
+	proposal, _ := types.ProposalAtBlocks(ep, e.vs.View(), int(ep.Params().LaneRangeCap())+1)
+	key := e.keys[0]
+
+	require.Error(t, e.s.PushPrepareVote(t.Context(), key.Sign(types.NewPrepareVote(proposal))))
+	prepareQC := types.BuildPrepareQC(e.keys, proposal)
+	require.Error(t, e.s.PushCommitVote(t.Context(), key.Sign(types.NewCommitVote(prepareQC))))
 }
 
 type epochVoteCase struct {
@@ -572,15 +600,14 @@ type epochVoteCase struct {
 	push         func(context.Context, liveEnv, *types.Proposal, types.SecretKey) error
 	qcView       func(*State) (types.View, bool)
 	wait         func(context.Context, *State, types.View) error
-	phaseEpoch   func(*State) types.EpochIndex
 	storedEpochs func(*State) []types.EpochIndex
 }
 
-func phaseVoteEpochs[V any, B comparable, QC any](votes *utils.Mutex[*phaseVotes[V, B, QC]]) []types.EpochIndex {
-	for pv := range votes.Lock() {
-		got := make([]types.EpochIndex, 0, len(pv.votes.byKey))
-		for _, ent := range pv.votes.byKey {
-			got = append(got, ent.view.EpochIndex)
+func phaseVoteEpochs[V any, B comparable, QC any](votes *phaseVotes[V, B, QC]) []types.EpochIndex {
+	for pv := range votes.votes.Lock() {
+		got := make([]types.EpochIndex, 0, len(pv.byKey))
+		for _, vote := range pv.byKey {
+			got = append(got, vote.view.EpochIndex)
 		}
 		slices.Sort(got)
 		return got
@@ -610,13 +637,7 @@ func epochVoteCases() []epochVoteCase {
 				})
 				return err
 			},
-			phaseEpoch: func(s *State) types.EpochIndex {
-				for pv := range s.prepareVotes.Lock() {
-					return pv.epoch
-				}
-				panic("unreachable")
-			},
-			storedEpochs: func(s *State) []types.EpochIndex { return phaseVoteEpochs(&s.prepareVotes) },
+			storedEpochs: func(s *State) []types.EpochIndex { return phaseVoteEpochs(s.prepareVotes) },
 		},
 		{
 			name:   "commit",
@@ -638,13 +659,7 @@ func epochVoteCases() []epochVoteCase {
 				})
 				return err
 			},
-			phaseEpoch: func(s *State) types.EpochIndex {
-				for cv := range s.commitVotes.Lock() {
-					return cv.epoch
-				}
-				panic("unreachable")
-			},
-			storedEpochs: func(s *State) []types.EpochIndex { return phaseVoteEpochs(&s.commitVotes) },
+			storedEpochs: func(s *State) []types.EpochIndex { return phaseVoteEpochs(s.commitVotes) },
 		},
 		{
 			name:   "timeout",
@@ -666,13 +681,7 @@ func epochVoteCases() []epochVoteCase {
 				})
 				return err
 			},
-			phaseEpoch: func(s *State) types.EpochIndex {
-				for tv := range s.timeoutVotes.Lock() {
-					return tv.epoch
-				}
-				panic("unreachable")
-			},
-			storedEpochs: func(s *State) []types.EpochIndex { return phaseVoteEpochs(&s.timeoutVotes) },
+			storedEpochs: func(s *State) []types.EpochIndex { return phaseVoteEpochs(s.timeoutVotes) },
 		},
 	}
 }
@@ -717,68 +726,43 @@ func TestPushVoteEpoch(t *testing.T) {
 			ep1 := e.reg.MustEpoch(1)
 			stale := types.GenProposalForEpoch(e.rng, ep0, types.View{Height: ep0.RoadRange().First})
 			next := types.GenProposalForEpoch(e.rng, ep1, types.View{Height: ep1.RoadRange().First})
-			err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
-				sc.SpawnBg(func() error { return utils.IgnoreCancel(e.s.runOutputs(ctx)) })
-				if err := e.enterEpoch1(ctx); err != nil {
-					return err
-				}
-				if err := pushVoteQuorum(ctx, e, tc, stale); err != nil {
-					return err
-				}
-				if view, ok := tc.qcView(e.s); ok {
-					return fmt.Errorf("stale vote formed QC at %v", view)
-				}
-				if err := pushVoteQuorum(ctx, e, tc, next); err != nil {
-					return err
-				}
-				view, ok := tc.qcView(e.s)
-				if !ok {
-					return fmt.Errorf("current epoch vote did not form QC")
-				}
-				if view != next.View() {
-					return fmt.Errorf("QC view %v, want %v", view, next.View())
-				}
-				return nil
-			})
-			require.NoError(t, err)
-		})
+			require.NoError(t, e.enterEpoch(t.Context(), ep1))
+			require.NoError(t, pushVoteQuorum(t.Context(), e, tc, stale))
+			_, ok := tc.qcView(e.s)
+			require.False(t, ok)
 
-		t.Run(tc.name+"/counts epoch N while aggregator tag is 0", func(t *testing.T) {
-			e := newLiveEnv(t, utils.TestRng())
-			require.Equal(t, types.EpochIndex(0), tc.phaseEpoch(e.s))
-			ep1 := e.reg.MustEpoch(1)
-			e.s.myView.Store(types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: ep1}})
-			p := types.GenProposalForEpoch(e.rng, ep1, types.View{Height: ep1.RoadRange().First})
-			require.NoError(t, pushVoteQuorum(t.Context(), e, tc, p))
+			require.NoError(t, pushVoteQuorum(t.Context(), e, tc, next))
 			view, ok := tc.qcView(e.s)
 			require.True(t, ok)
-			require.Equal(t, p.View(), view)
-			require.Equal(t, ep1.EpochIndex(), tc.phaseEpoch(e.s))
+			require.Equal(t, next.View(), view)
 		})
 
 		t.Run(tc.name+"/future epoch is counted once reached", func(t *testing.T) {
 			e := newLiveEnv(t, utils.TestRng())
 			ep1 := e.reg.MustEpoch(1)
-			p := types.GenProposalForEpoch(e.rng, ep1, types.View{Height: ep1.RoadRange().First})
+			p := types.GenProposalForEpoch(e.rng, ep1, types.View{Height: ep1.RoadRange().First + 1, Number: 1})
 			c := ep1.Committee()
 			keys := types.TestKeysWithWeight(c, e.keys, tc.quorum(c))
 			err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
-				sc.SpawnBg(func() error { return utils.IgnoreCancel(e.s.runOutputs(ctx)) })
 				for _, k := range keys {
 					sc.Spawn(func() error { return tc.push(ctx, e, p, k) })
 				}
-				if err := e.enterEpoch1(ctx); err != nil {
+				if err := e.enterEpoch(ctx, ep1); err != nil {
 					return err
 				}
 				return tc.wait(ctx, e.s, p.View())
 			})
 			require.NoError(t, err)
+			for inner := range e.s.prepareVotes.phase.tracker.inner.Lock() {
+				for _, k := range keys {
+					require.Equal(t, p.View().Height, inner.heights[k.Public()])
+				}
+			}
 		})
 
-		// Epoch 0 records keys[0] and keys[1] at weight 1. Epoch 2 gives keys[0]
-		// weight 10, a quorum on its own. The epoch-0 vote from keys[1] is still
-		// in the map if adoptEpoch did not replace it before this insert.
-		t.Run(tc.name+"/heavier committee drops the previous bucket", func(t *testing.T) {
+		// Epoch 1 records keys[0] and keys[1] at weight 1. Epoch 2 gives keys[0]
+		// weight 10, a quorum on its own.
+		t.Run(tc.name+"/first vote in a new epoch replaces the previous bucket", func(t *testing.T) {
 			rng := utils.TestRng()
 			e := newLiveEnv(t, rng)
 			lightW := map[types.PublicKey]uint64{
@@ -791,16 +775,20 @@ func TestPushVoteEpoch(t *testing.T) {
 				e.keys[1].Public(): 1,
 				e.keys[2].Public(): 1,
 			}
-			light := weightedEpoch(0, lightW)
-			heavy := weightedEpoch(2, heavyW)
-			e.s.myView.Store(types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: light}})
-			stale := types.GenProposalForEpoch(rng, light, types.View{})
+			params := e.vs.Epoch.Params()
+			light := types.NewEpoch(1, e.vs.Epoch.RoadRange().Next, utils.OrPanic1(types.NewCommittee(types.TestChainID, lightW)), params)
+			heavy := types.NewEpoch(2, light.RoadRange().Next, utils.OrPanic1(types.NewCommittee(types.TestChainID, heavyW)), params)
+			require.NoError(t, e.enterEpoch(t.Context(), light))
+			stale := types.GenProposalForEpoch(rng, light, types.View{Height: light.RoadRange().First})
 			require.NoError(t, tc.push(t.Context(), e, stale, e.keys[0]))
 			require.NoError(t, tc.push(t.Context(), e, stale, e.keys[1]))
+			require.Equal(t, []types.EpochIndex{light.EpochIndex(), light.EpochIndex()}, tc.storedEpochs(e.s))
 			_, ok := tc.qcView(e.s)
 			require.False(t, ok)
 
-			e.s.myView.Store(types.ViewSpec{ConsensusSpec: types.ConsensusSpec{Epoch: heavy}})
+			require.NoError(t, e.enterEpoch(t.Context(), heavy))
+			require.NoError(t, tc.push(t.Context(), e, stale, e.keys[2]))
+			require.Equal(t, []types.EpochIndex{light.EpochIndex(), light.EpochIndex()}, tc.storedEpochs(e.s))
 			next := types.GenProposalForEpoch(rng, heavy, types.View{Height: heavy.RoadRange().First})
 			require.NoError(t, tc.push(t.Context(), e, next, e.keys[0]))
 			view, ok := tc.qcView(e.s)
@@ -809,15 +797,6 @@ func TestPushVoteEpoch(t *testing.T) {
 			require.Equal(t, []types.EpochIndex{heavy.EpochIndex()}, tc.storedEpochs(e.s))
 		})
 	}
-}
-
-func weightedEpoch(idx types.EpochIndex, weights map[types.PublicKey]uint64) *types.Epoch {
-	c := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
-	registry := utils.OrPanic1(epoch.TestGenesisRegistry(c, 0, types.DefaultEpochParams().EpochLength()))
-	roads := registry.MustEpoch(0).RoadRange()
-	length := roads.Next - roads.First
-	first := roads.First + types.RoadHeight(idx)*length
-	return types.NewEpoch(idx, first, c, types.DefaultEpochParams())
 }
 
 // --- propose ---
@@ -976,7 +955,7 @@ func TestRun(t *testing.T) {
 	})
 
 	t.Run("vote timeout after view timeout", func(t *testing.T) {
-		e := newLiveEnvWith(t, utils.TestRng(), utils.None[testKeyPick](), utils.Some(ViewTimeoutFunc(func(ctx context.Context, _ types.ConsensusSpec, _ types.View) error { return utils.Sleep(ctx, 0) })))
+		e := newLiveEnvWith(t, utils.TestRng(), utils.None[testKeyPick](), utils.Some(ViewTimeoutFunc(func(ctx context.Context, _ types.ViewSpec) error { return utils.Sleep(ctx, 0) })))
 		err := scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 			e.spawnRun(ctx, sc)
 			_, err := e.s.innerRecv.Wait(ctx, func(i inner) bool { return i.TimeoutVote.IsPresent() })
