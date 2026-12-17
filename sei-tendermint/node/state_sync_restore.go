@@ -18,9 +18,9 @@ import (
 // epoch of the restored road.
 var errRestoreNeedsNextEpoch = errors.New("the epoch registry of the FlatKV checkpoint holds no epoch after the epoch of the restored road, so a BlockDB cannot start at it")
 
-// ErrRestoredStateNotSigned is returned for a FlatKV checkpoint whose state hash is not the state
-// hash of the app hash record of its state sync proof file.
-var ErrRestoredStateNotSigned = errors.New("the FlatKV checkpoint does not have the state hash of the app hash record of the state sync proof file")
+// ErrRestoredStateMismatch is returned for a FlatKV checkpoint whose state hash differs from the
+// state hash of the app hash record of its state sync proof file.
+var ErrRestoredStateMismatch = errors.New("the FlatKV checkpoint state hash differs from the state hash of the proof's app hash record")
 
 // VerifyRestoreProof returns the app hash record of road height that the state sync proof file
 // proof carries. It returns an error unless the epoch registry of the FlatKV checkpoint in
@@ -60,7 +60,7 @@ func verifyRestoreProof(chainID atypes.ChainID, checkpointDir string, road atype
 	return verified, nil
 }
 
-// requireStateOfRecord returns ErrRestoredStateNotSigned unless the FlatKV checkpoint in
+// requireStateOfRecord returns ErrRestoredStateMismatch unless the FlatKV checkpoint in
 // checkpointDir has the state hash that record holds.
 func requireStateOfRecord(checkpointDir string, record *apphash.AppHashData) error {
 	stats, err := flatkv.SnapshotDirStats(checkpointDir, int64(record.BlockHeight())) //nolint:gosec // the record is of a road that fits in int64.
@@ -68,7 +68,7 @@ func requireStateOfRecord(checkpointDir string, record *apphash.AppHashData) err
 		return fmt.Errorf("read the state hash of the FlatKV checkpoint: %w", err)
 	}
 	if want := record.StateHash(); stats.StateHash != want {
-		return fmt.Errorf("%w: the checkpoint has %x, the record holds %x", ErrRestoredStateNotSigned, stats.StateHash, want)
+		return fmt.Errorf("%w: the checkpoint has %x, the record holds %x", ErrRestoredStateMismatch, stats.StateHash, want)
 	}
 	return nil
 }
@@ -90,10 +90,6 @@ func RequireRestoreHeight(genDoc *types.GenesisDoc, height int64) error {
 	return nil
 }
 
-// errRecordOfOtherEVMChain is returned for an app hash record of another EVM chain than the chain
-// of the node.
-var errRecordOfOtherEVMChain = errors.New("the app hash record is of another EVM chain")
-
 // WriteRestoredAppHash writes record, the app hash record of the restored height, as the first
 // record of the empty app-hash vault of layout. mode, storage, genDoc and evmChainID are the node
 // mode, the [giga.storage] settings, the genesis doc and the EVM chain ID that the node starts with.
@@ -114,9 +110,6 @@ func WriteRestoredAppHash(
 		return fmt.Errorf("build Autobahn storage config: %w", err)
 	}
 	cfg := *storageConfig.AppHashBuilderConfig
-	if record.ChainID() != cfg.ChainID {
-		return fmt.Errorf("%w: record EVM chain ID %d, node EVM chain ID %d", errRecordOfOtherEVMChain, record.ChainID(), cfg.ChainID)
-	}
 	cfg.HashVaultConfig.Path = layout.AppHashVaultDir
 	hashVault, err := vault.NewStandardHashVault(cfg.HashVaultConfig, cfg.ChainID, cfg.GigaActivationHeight)
 	if err != nil {

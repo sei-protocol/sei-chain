@@ -23,12 +23,17 @@ func EncodeForTesting(rng utils.Rng, height types.RoadHeight) ([]byte, error) {
 func EncodeWithKeysForTesting(rng utils.Rng, ep *types.Epoch, keys []types.SecretKey, record *apphash.AppHashData) ([]byte, error) {
 	qc, blocks := data.TestCommitQC(rng, ep, keys, utils.None[*types.CommitQC]())
 	appHash := record.AppHash()
-	proposal := types.NewAppProposal(types.TestChainID, qc.QC().View(), appHash[:])
+	proposal := types.NewAppProposal(ep.Committee().ChainID(), qc.QC().View(), appHash[:])
 	return Encode(types.NewRoadBlock(qc, blocks), data.TestAppQC(keys, proposal), record)
 }
 
 // genAppHashData returns an app hash record of road height on the test chain with random hashes.
 func genAppHashData(rng utils.Rng, height types.RoadHeight) *apphash.AppHashData {
+	return genAppHashDataOnChain(rng, types.TestChainID, height)
+}
+
+// genAppHashDataOnChain returns a random app hash record of road height on chainID.
+func genAppHashDataOnChain(rng utils.Rng, chainID types.ChainID, height types.RoadHeight) *apphash.AppHashData {
 	hash := func() [32]byte { return [32]byte(utils.GenBytes(rng, 32)) }
-	return apphash.NewAppHashData(uint64(types.TestChainID), uint64(height), hash(), hash(), hash(), hash(), hash())
+	return apphash.NewAppHashData(uint64(chainID), uint64(height), hash(), hash(), hash(), hash(), hash())
 }

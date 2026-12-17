@@ -255,7 +255,7 @@ func TestImportRejectsAProofOfAnotherState(t *testing.T) {
 	archive := archiveWithProof(t, p.stage(t, height), testChainID, height, proof)
 	err := runImport(t.Context(), tg, bytesSource(archive), io.Discard)
 
-	require.ErrorIs(t, err, node.ErrRestoredStateNotSigned)
+	require.ErrorIs(t, err, node.ErrRestoredStateMismatch)
 	requireUntouched(t, tg)
 }
 

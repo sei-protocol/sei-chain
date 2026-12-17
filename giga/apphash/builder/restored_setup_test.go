@@ -72,6 +72,20 @@ func TestMatchingReportOfTheRestoredBlockBeforeSetup(t *testing.T) {
 	requireSameAppHashes(t, expectedChainFrom(record.AppHash(), 11, 11), awaitAppHashes(t, b, 11, 11))
 }
 
+// A state hash alone for the restored block before setup, as a restored node's storage reports it at startup, passes
+// the check against the restored record, and the block after it chains onto the record.
+func TestStateHashAloneOfTheRestoredBlockBeforeSetup(t *testing.T) {
+	dir := t.TempDir()
+	record := storeRestoredRecord(t, dir, 10)
+
+	b := openTestBuilder(t, dir, testChainID, 1)
+	reportInput(t, b, stateHashInput, 10, 0)
+	require.NoError(t, b.SetupComplete(context.Background(), 10))
+	requireSameAppHashes(t, []*apphash.AppHashData{record}, awaitAppHashes(t, b, 10, 10))
+	reportBlocks(t, b, 11, 11)
+	requireSameAppHashes(t, expectedChainFrom(record.AppHash(), 11, 11), awaitAppHashes(t, b, 11, 11))
+}
+
 // A state hash for the restored block before setup that differs from the restored record is a changed hash, as when
 // the restored state does not match the record.
 func TestChangedStateHashOfTheRestoredBlockBeforeSetupPanics(t *testing.T) {

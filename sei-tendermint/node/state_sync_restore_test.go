@@ -109,7 +109,7 @@ func TestVerifyRestoreProofRejectsACheckpointOfAnotherState(t *testing.T) {
 
 	// The proof differs from one that VerifyRestoreProof accepts only in the state hash of its record.
 	_, err = VerifyRestoreProof(atypes.TestChainID, checkpoint, 5, proofOf(t, fixture, fixture.AppHashData(testEVMChainID, otherState)))
-	require.ErrorIs(t, err, ErrRestoredStateNotSigned)
+	require.ErrorIs(t, err, ErrRestoredStateMismatch)
 }
 
 func TestVerifyRestoreProofRejectsARoadOutsideTheRegistry(t *testing.T) {
@@ -162,18 +162,6 @@ func TestWriteRestoredAppHashRejectsAHeightBelowActivation(t *testing.T) {
 	err := WriteRestoredAppHash(
 		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID, testRecord(9))
 	require.ErrorIs(t, err, ErrBelowGigaActivation)
-	_, err = os.Stat(layout.AppHashVaultDir)
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestWriteRestoredAppHashRejectsARecordOfAnotherEVMChain(t *testing.T) {
-	psd := t.TempDir()
-	layout := AutobahnLayout{PersistentStateDir: psd, AppHashVaultDir: filepath.Join(psd, "app_hash_vault")}
-
-	genDoc := &types.GenesisDoc{InitialHeight: 3}
-	err := WriteRestoredAppHash(
-		layout, config.ModeFull, gigaconfig.StorageConfig{}, genDoc, testEVMChainID+1, testRecord(9))
-	require.ErrorIs(t, err, errRecordOfOtherEVMChain)
 	_, err = os.Stat(layout.AppHashVaultDir)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }

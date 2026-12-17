@@ -96,7 +96,8 @@ func ParseFileName(name string) (types.RoadHeight, error) {
 
 // Encode encodes block, appQC and the app hash record of the road as a state
 // sync proof file. It fails when appQC is not for the road and epoch of block,
-// or when record is not the record of that road whose app hash appQC signs.
+// or when record is not the record of the chain and road of appQC whose app
+// hash appQC signs.
 func Encode(block *types.RoadBlock, appQC *types.AppQC, record *apphash.AppHashData) ([]byte, error) {
 	if block.QC().Height() != appQC.Proposal().Height() {
 		return nil, fmt.Errorf("road block height %d does not match AppQC height %d",
@@ -120,9 +121,12 @@ func Encode(block *types.RoadBlock, appQC *types.AppQC, record *apphash.AppHashD
 	}), nil
 }
 
-// checkAppHashData checks that record is the app hash record of the road of
-// appQC and that its app hash is the one appQC signs.
+// checkAppHashData checks that record is the app hash record of the chain and
+// road of appQC and that its app hash is the one appQC signs.
 func checkAppHashData(record *apphash.AppHashData, appQC *types.AppQC) error {
+	if got, want := record.ChainID(), uint64(appQC.Proposal().ChainID()); got != want {
+		return fmt.Errorf("app hash data chain ID %d does not match AppQC chain ID %d", got, want)
+	}
 	if got, want := record.BlockHeight(), uint64(appQC.Proposal().Height()); got != want {
 		return fmt.Errorf("app hash data height %d does not match AppQC height %d", got, want)
 	}
@@ -143,8 +147,8 @@ func frame(msg *pb.StateSyncProof) []byte {
 
 // Decode decodes a state sync proof file for road wantHeight. It checks the
 // file layout, that the AppQC is for the road and epoch of the CommitQC, and
-// that the app hash record is for that road and hashes to the app hash the
-// AppQC signs. It does not check signatures: the caller must verify the
+// that the app hash record is for the chain and road of the AppQC and hashes
+// to the app hash the AppQC signs. It does not check signatures: the caller must verify the
 // RoadBlock and the AppQC against the epoch before it trusts the proof.
 func Decode(data []byte, wantHeight types.RoadHeight) (*Proof, error) {
 	if len(data) < headerLen {

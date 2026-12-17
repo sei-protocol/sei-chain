@@ -227,6 +227,7 @@ func (e *Exporter) exportProof(height types.RoadHeight) error {
 		return fmt.Errorf("read app hash data %d: %w", height, err)
 	}
 	if r.appHashData, ok = appHashData.Get(); !ok {
+		logger.Debug("waiting for the app hash record of checkpoint", "height", height)
 		return nil
 	}
 	encoded, err := r.encode(height)

@@ -294,15 +294,17 @@ type signedAppHashData struct {
 }
 
 // mismatchedAppHashData returns, by case name, an AppQC of the road of block and an app hash
-// record that is not the record of that road whose app hash the AppQC signs.
+// record that is not the record of the chain and road of the AppQC whose app hash the AppQC signs.
 func mismatchedAppHashData(t *testing.T, rng utils.Rng, block *types.RoadBlock) map[string]signedAppHashData {
 	t.Helper()
 	view := block.QC().QC().View()
 	keys := testKeys(t, rng)
 	anotherRoad := genAppHashData(rng, view.Height+1)
+	anotherChain := genAppHashDataOnChain(rng, types.OtherTestChainID, view.Height)
 	return map[string]signedAppHashData{
-		"record of another road": {testAppQC(keys, view, anotherRoad), anotherRoad},
-		"app hash not signed":    {testAppQC(keys, view, genAppHashData(rng, view.Height)), genAppHashData(rng, view.Height)},
+		"record of another road":  {testAppQC(keys, view, anotherRoad), anotherRoad},
+		"record of another chain": {testAppQC(keys, view, anotherChain), anotherChain},
+		"app hash not signed":     {testAppQC(keys, view, genAppHashData(rng, view.Height)), genAppHashData(rng, view.Height)},
 	}
 }
 
