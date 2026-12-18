@@ -15,6 +15,16 @@ const (
 	phaseWaitingForBlock = "waiting_for_block"
 	// phaseOpenView covers opening the block's state view.
 	phaseOpenView = "open_view"
+	// phaseOverlayWait covers acquiring the previous block's indexed state overlay.
+	phaseOverlayWait = "overlay_wait"
+	// phaseOrder covers ordering setup; CanonicalOrder reports its individual stages.
+	phaseOrder = "order"
+	// phaseOrderSenders covers collecting distinct senders for nonce prefetch.
+	phaseOrderSenders = "order_senders"
+	// phaseOrderNonceFetch covers fetching parent nonces before canonical ordering.
+	phaseOrderNonceFetch = "order_nonce_fetch"
+	// phaseBeginBlock covers begin blockers and their state overlay.
+	phaseBeginBlock = "begin_block"
 	// phaseExecute covers sequential execution, or OCC setup before speculation starts.
 	phaseExecute = "execute"
 	// phaseOCCSpeculate covers speculative execution across the OCC workers.
@@ -26,6 +36,12 @@ const (
 	phaseOCCValidate = "occ_validate"
 	// phaseOCCMerge covers merging OCC results into the block's result.
 	phaseOCCMerge = "occ_merge"
+	// phaseMergeBeginBlock covers folding begin-block writes into the result.
+	phaseMergeBeginBlock = "merge_begin_block"
+	// phaseEndBlock covers end blockers and merging their writes.
+	phaseEndBlock = "end_block"
+	// phaseFinalizeReceipts covers filtering rejected attempts and assigning final receipt indexes.
+	phaseFinalizeReceipts = "finalize_receipts"
 	// phaseAwaitCommit covers waiting for the previous block's state commit to land.
 	phaseAwaitCommit = "await_commit"
 	// phaseEncodeChangesets covers the block encoder producing the block's non-EVM writes.

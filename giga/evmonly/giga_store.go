@@ -68,17 +68,18 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	// The previous block's commit may still be running, and this view cannot see it: a view "never
 	// observes writes made after the view was opened". The overlay supplies exactly that block's
 	// changes, so execution reads the state its predecessor produced without waiting for the write.
+	e.blockPhases.SetPhase(phaseOverlayWait)
 	source := pending.overlay(gigaSnapshotStateReader{
 		snapshot:     snapshot,
 		missingState: e.missingState,
 	})
 
+	e.blockPhases.SetPhase(phaseOrder)
 	ordered, err := e.orderTxs(ctx, req, source)
 	if err != nil {
 		return nil, err
 	}
 
-	e.blockPhases.SetPhase(phaseExecute)
 	result, err := e.executeOrderedBlock(ctx, ordered, source)
 	if err != nil {
 		return nil, err
@@ -89,6 +90,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 			result.Release()
 		}
 	}()
+	e.blockPhases.SetPhase(phaseFinalizeReceipts)
 	finalized, err := finalizeBlock(ordered, result)
 	if err != nil {
 		return nil, fmt.Errorf("finalize block %d: %w", req.Context.Number, err)
