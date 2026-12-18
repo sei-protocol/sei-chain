@@ -69,6 +69,10 @@ type ArchivalReader interface {
 	StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error)
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
+	// BlockStart returns a partial snapshot before block number for keys the block touches.
+	// Missing entries require point lookups. The caller owns the returned maps.
+	// It returns ErrNotFound for a block outside the committed range.
+	BlockStart(ctx context.Context, number uint64) (*State, error)
 	// FirstBlock returns the archive's recorded start.
 	FirstBlock() uint64
 	// LatestBlock returns the newest block the archive has committed. FilterLogs reads no block above it.
@@ -79,6 +83,21 @@ type ArchivalReader interface {
 	FilterLogs(ctx context.Context, fromBlock, toBlock uint64, crit filters.FilterCriteria, yield func(*ethtypes.Log) error) error
 	// Close releases the reader.
 	Close() error
+}
+
+// Slot names a slot of an account's storage.
+type Slot struct {
+	Address common.Address
+	Key     common.Hash
+}
+
+// State is part of the EVM state after a block.
+type State struct {
+	Accounts map[common.Address]gigatypes.Account
+	// Slots holds the zero hash for a cleared slot.
+	Slots map[Slot]common.Hash
+	// Code holds the bytecode of the accounts in Accounts that have code, by code hash.
+	Code map[common.Hash][]byte
 }
 
 // Transaction is a transaction an archive has committed, with its position in the chain.

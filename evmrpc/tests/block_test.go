@@ -167,9 +167,6 @@ func TestGetBlockAfterBaseFeeChange(t *testing.T) {
 		res = sendRequestWithNamespace("eth", port, "getBlockByNumber", "0x4", true)
 		txs = res["result"].(map[string]interface{})["transactions"].([]interface{})
 		require.Len(t, txs, 1)
-
-		res = sendRequestWithNamespace("eth", port, "getVMError", tx.Hash().Hex())
-		require.Equal(t, "", res["result"].(string))
 	})
 }
 

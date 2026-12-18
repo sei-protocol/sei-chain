@@ -15,6 +15,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -62,6 +63,16 @@ type TestNodeOptions struct {
 	MaxConnected   utils.Option[int]
 	PexOnHandshake bool
 	SelfAddress    bool
+}
+
+// TestHandshakeChainID returns the chain ID that r sends and checks in the Giga handshake.
+func (r *GigaRouterCommon) TestHandshakeChainID() atypes.ChainID {
+	return r.gigaSpec.ChainID
+}
+
+// TestData returns the data state r runs on.
+func (r *GigaRouterCommon) TestData() *data.State {
+	return r.data
 }
 
 func TestAddress(r *Router) NodeAddress {

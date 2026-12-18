@@ -1,7 +1,6 @@
 package evmonlyapp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -14,6 +13,7 @@ import (
 	"math/big"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +34,7 @@ import (
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/stateview"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -591,11 +592,21 @@ func (a *evmOnlyApplication) stateReader() *bootstrap.StateReader {
 	return a.storage.StateReader().WithHeld(a.held.open)
 }
 
-// evmStateAt opens the committed EVM state after height. It fails with abevm.ErrPruned when this node no longer
-// holds height.
-func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
+// evmStateAt opens the committed EVM state after height, as bootstrap.StateReader's ViewAt does.
+func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
 	a.settle()
-	return a.stateReader().ViewAt(height)
+	return a.stateReader().ViewAt(ctx, height)
+}
+
+// blockStartView opens the committed EVM state block number executed against, as bootstrap.StateReader's
+// BlockStartView does.
+func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
+	a.settle()
+	if number == a.alloc.InitialHeight {
+		// Replay applies the genesis allocation and protocol accounts to empty state.
+		return stateview.Empty(number - 1), nil
+	}
+	return a.stateReader().BlockStartView(ctx, number)
 }
 
 // EvmNonceAt returns address's nonce in the committed EVM state after height.
@@ -800,7 +811,7 @@ func (a *evmOnlyApplication) EvmEstimateGas(ctx context.Context, msg *ethcore.Me
 
 // EvmCallAt executes msg against the committed state after block, with overrides applied.
 func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (_ *ethcore.ExecutionResult, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("call", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "call", block)
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +824,7 @@ func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message
 // committed EVM state after block, in the context that block executed at, with overrides
 // applied.
 func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("gas estimate", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "gas estimate", block)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -825,7 +836,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.
 // pastExecutionContext returns the executor, the committed EVM state after block, which the
 // caller must close, and the context that block executed at, for a read-only execution. action names
 // the caller for its error messages.
-func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.StateView, evmonly.BlockContext, error) {
+func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.EVMStateView, evmonly.BlockContext, error) {
 	executor, err := a.loadedExecutor(action)
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
@@ -834,19 +845,28 @@ func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.Blo
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
-	view, err := a.evmStateAt(int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
+	view, err := a.evmStateAt(ctx, int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
 	return executor, view, a.traceBlockContext(number, block), nil
 }
 
-// recoverPastExecution turns a panic of a read-only execution against view, such as a read of a height
-// pruned during it, into *err. It must be deferred.
-func recoverPastExecution(view gigatypes.StateView, action string, err *error) {
+// recoverPastExecution turns a panic of a read-only execution against view, such as a failed read of
+// the state, into *err. It must be deferred.
+func recoverPastExecution(view gigatypes.EVMStateView, action string, err *error) {
 	if r := recover(); r != nil {
-		*err = fmt.Errorf("EVM-only %s against the state after block %d: %v", action, view.GetBlockHeight(), r)
+		*err = recoveredReadError(fmt.Sprintf("EVM-only %s against the state after block %d", action, view.GetBlockHeight()), r)
 	}
+}
+
+// recoveredReadError returns the error for r, the value a read of the state panicked with during what
+// during describes. It wraps r when r is an error.
+func recoveredReadError(during string, r any) error {
+	if cause, ok := r.(error); ok {
+		return fmt.Errorf("%s: %w", during, cause)
+	}
+	return fmt.Errorf("%s: %v", during, r)
 }
 
 // EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg against the most recently
@@ -866,7 +886,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAfterCalls(ctx context.Context, calls
 
 // EvmEstimateGasAfterCallsAt estimates msg after applying overrides and calls to the state after block.
 func (a *evmOnlyApplication) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*ethcore.Message, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("gas estimate", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "gas estimate", block)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -889,7 +909,7 @@ func (a *evmOnlyApplication) EvmCreateAccessList(ctx context.Context, msg *ethco
 // state after block, in the context that block executed at, and the result of executing
 // msg with that list.
 func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *ethcore.Message, block abevm.BlockRef) (_ ethtypes.AccessList, _ *ethcore.ExecutionResult, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("access list", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "access list", block)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1046,73 +1066,122 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 func hashEVMOnlyResult(previous common.Hash, height uint64, blockHash common.Hash, baseFee *uint256.Int, result *evmonly.BlockResult) (common.Hash, error) {
 	h := sha256.New()
 	w := newEVMOnlyHashWriter(h)
+	defer w.release()
 	w.write(previous[:])
 	w.writeUint64(height)
 	w.write(blockHash[:])
 	baseFeeBytes := baseFee.Bytes32()
 	w.write(baseFeeBytes[:])
 	w.writeUint64(result.GasUsed)
-	changesets, err := evmonly.EncodeMemoryStoreChangeSet(result.ChangeSet)
-	if err != nil {
+	w.writeSizedString(evmonly.MemoryStoreChangeSetName)
+	if err := evmonly.StreamMemoryStoreChangeSet(result.ChangeSet, w.writePair); err != nil {
 		return common.Hash{}, err
 	}
-	for _, changeset := range changesets {
-		w.writeSizedString(changeset.Name)
-		for _, pair := range changeset.Changeset.Pairs {
-			w.writeSized(pair.Key)
-			if pair.Delete {
-				w.writeByte(1)
-			} else {
-				w.writeByte(0)
-			}
-			w.writeSized(pair.Value)
-		}
-	}
-	if err := w.flush(); err != nil {
-		return common.Hash{}, err
-	}
-	return common.BytesToHash(h.Sum(nil)), nil
+	w.flush()
+	var sum [sha256.Size]byte
+	return common.BytesToHash(h.Sum(sum[:0])), nil
 }
 
 // evmOnlyHashBufferSize is the buffer between the stream and the hash.
 const evmOnlyHashBufferSize = 32 << 10
 
+var evmOnlyHashBufPool = sync.Pool{
+	New: func() any {
+		return new([evmOnlyHashBufferSize]byte)
+	},
+}
+
 // evmOnlyHashWriter buffers the app-hash byte stream into a hash; flush before reading the digest.
 type evmOnlyHashWriter struct {
-	buf     *bufio.Writer
-	scratch [8]byte
+	h   hash.Hash
+	raw *[evmOnlyHashBufferSize]byte
+	buf []byte
 }
 
 func newEVMOnlyHashWriter(h hash.Hash) *evmOnlyHashWriter {
-	return &evmOnlyHashWriter{buf: bufio.NewWriterSize(h, evmOnlyHashBufferSize)}
+	raw := evmOnlyHashBufPool.Get().(*[evmOnlyHashBufferSize]byte)
+	return &evmOnlyHashWriter{h: h, raw: raw, buf: raw[:0]}
+}
+
+func (w *evmOnlyHashWriter) release() {
+	if w.raw != nil {
+		evmOnlyHashBufPool.Put(w.raw)
+		w.raw = nil
+		w.buf = nil
+	}
 }
 
 func (w *evmOnlyHashWriter) write(value []byte) {
-	_, _ = w.buf.Write(value)
-}
-
-func (w *evmOnlyHashWriter) writeByte(value byte) {
-	_ = w.buf.WriteByte(value)
+	if len(w.buf)+len(value) > cap(w.buf) {
+		w.flush()
+		if len(value) > cap(w.buf) {
+			_, _ = w.h.Write(value)
+			return
+		}
+	}
+	w.buf = append(w.buf, value...)
 }
 
 func (w *evmOnlyHashWriter) writeUint64(value uint64) {
-	binary.BigEndian.PutUint64(w.scratch[:], value)
-	_, _ = w.buf.Write(w.scratch[:])
-}
-
-// writeSized writes value behind its length.
-func (w *evmOnlyHashWriter) writeSized(value []byte) {
-	w.writeUint64(uint64(len(value)))
-	_, _ = w.buf.Write(value)
+	if len(w.buf)+8 > cap(w.buf) {
+		w.flush()
+	}
+	w.buf = binary.BigEndian.AppendUint64(w.buf, value)
 }
 
 func (w *evmOnlyHashWriter) writeSizedString(value string) {
 	w.writeUint64(uint64(len(value)))
-	_, _ = w.buf.WriteString(value)
+	if len(w.buf)+len(value) > cap(w.buf) {
+		w.flush()
+		if len(value) > cap(w.buf) {
+			_, _ = w.h.Write([]byte(value))
+			return
+		}
+	}
+	w.buf = append(w.buf, value...)
 }
 
-func (w *evmOnlyHashWriter) flush() error {
-	return w.buf.Flush()
+func (w *evmOnlyHashWriter) writeByte(value byte) {
+	if len(w.buf) == cap(w.buf) {
+		w.flush()
+	}
+	w.buf = append(w.buf, value)
+}
+
+func (w *evmOnlyHashWriter) writePair(key []byte, del bool, value []byte) {
+	const overhead = 8 + 1 + 8
+	if len(key) <= cap(w.buf)-overhead && len(value) <= cap(w.buf)-overhead-len(key) {
+		need := overhead + len(key) + len(value)
+		if len(w.buf)+need > cap(w.buf) {
+			w.flush()
+		}
+		w.buf = binary.BigEndian.AppendUint64(w.buf, uint64(len(key)))
+		w.buf = append(w.buf, key...)
+		if del {
+			w.buf = append(w.buf, 1)
+		} else {
+			w.buf = append(w.buf, 0)
+		}
+		w.buf = binary.BigEndian.AppendUint64(w.buf, uint64(len(value)))
+		w.buf = append(w.buf, value...)
+		return
+	}
+	w.writeUint64(uint64(len(key)))
+	w.write(key)
+	if del {
+		w.writeByte(1)
+	} else {
+		w.writeByte(0)
+	}
+	w.writeUint64(uint64(len(value)))
+	w.write(value)
+}
+
+func (w *evmOnlyHashWriter) flush() {
+	if len(w.buf) > 0 {
+		_, _ = w.h.Write(w.buf)
+		w.buf = w.buf[:0]
+	}
 }
 
 // GenesisAlloc is each listed account's balance, nonce, code and storage at the chain's initial

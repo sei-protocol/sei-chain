@@ -16,6 +16,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/node"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -31,7 +32,14 @@ func commandHome(t *testing.T) (*server.Context, node.AutobahnLayout) {
 	cfg.Mode = tmcfg.ModeFull
 	cfg.AutobahnConfigFile = writeAutobahnConfig(t, home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfg.GenesisFile()), 0o750))
-	genDoc := &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1, GenesisTime: time.Unix(1, 0).UTC()}
+	genDoc := &tmtypes.GenesisDoc{
+		ChainID:       testChainID,
+		InitialHeight: 1,
+		GenesisTime:   time.Unix(1, 0).UTC(),
+		Autobahn: utils.Some(tmtypes.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+		}),
+	}
 	require.NoError(t, genDoc.SaveAs(cfg.GenesisFile()))
 
 	v := viper.New()
@@ -56,10 +64,8 @@ func writeAutobahnConfig(t *testing.T, home string) string {
 	require.NoError(t, json.Unmarshal(validatorJSON, &validator))
 	data, err := json.Marshal(&tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMChainID:         713700,
 	})
 	require.NoError(t, err)
 	path := filepath.Join(home, "config", "autobahn.json")

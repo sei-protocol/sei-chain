@@ -16,7 +16,7 @@ func genTestCommittee(rng utils.Rng, size int) (*types.Committee, []types.Secret
 	for _, key := range keys {
 		weights[key.Public()] = 1
 	}
-	return utils.OrPanic1(types.NewCommittee(weights)), keys
+	return utils.OrPanic1(types.NewCommittee(types.TestChainID, weights)), keys
 }
 
 // liveCommitQCs drops QCs the prune anchor has moved past, mirroring the filter loadPersistedState

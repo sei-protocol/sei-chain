@@ -17,6 +17,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -71,14 +72,17 @@ type producer struct {
 	// rowsAt holds the rows of each committed height, by module and key.
 	rowsAt map[int64]map[string][]byte
 	rows   map[string][]byte
+	// stateHashAt holds the state hash of the checkpoint of each committed height.
+	stateHashAt map[int64][32]byte
 }
 
 func newProducer(t *testing.T) *producer {
 	t.Helper()
 	p := &producer{
-		root:   filepath.Join(t.TempDir(), "flatkv"),
-		rowsAt: map[int64]map[string][]byte{},
-		rows:   map[string][]byte{},
+		root:        filepath.Join(t.TempDir(), "flatkv"),
+		rowsAt:      map[int64]map[string][]byte{},
+		rows:        map[string][]byte{},
+		stateHashAt: map[int64][32]byte{},
 	}
 	p.store = openStore(t, p.root)
 	t.Cleanup(func() { _ = p.store.Close() })
@@ -151,6 +155,9 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 		rows[k] = v
 	}
 	p.rowsAt[v] = rows
+	stats, err := flatkv.SnapshotDirStats(filepath.Join(p.root, flatkv.SnapshotDirName(v)), v)
+	require.NoError(t, err)
+	p.stateHashAt[v] = stats.StateHash
 	return v
 }
 
@@ -162,18 +169,33 @@ func (p *producer) stage(t *testing.T, height int64) string {
 	return staged
 }
 
-// archive returns the archive of the checkpoint at height of chain chainID, with a state sync
+// archive returns the archive of the checkpoint at height of chain chainID, with the state sync
 // proof file of height.
 func (p *producer) archive(t *testing.T, chainID string, height int64) []byte {
 	t.Helper()
-	return archiveOf(t, p.stage(t, height), chainID, height)
+	return p.archiveOf(t, p.stage(t, height), chainID, height)
 }
 
-// archiveOf returns the archive of the checkpoint in dir at height of chain chainID, with a state
-// sync proof file of height.
-func archiveOf(t *testing.T, dir string, chainID string, height int64) []byte {
+// archiveOf returns the archive of the checkpoint in dir at height of chain chainID, with the
+// state sync proof file of height.
+func (p *producer) archiveOf(t *testing.T, dir string, chainID string, height int64) []byte {
 	t.Helper()
-	return archiveWithProof(t, dir, chainID, height, proofAt(t, height))
+	return archiveWithProof(t, dir, chainID, height, p.proof(t, height))
+}
+
+// record returns the app hash record of height, which holds the state hash of the checkpoint at
+// height.
+func (p *producer) record(t *testing.T, height int64) *apphash.AppHashData {
+	t.Helper()
+	stateHash, ok := p.stateHashAt[height]
+	require.True(t, ok, "height %d", height)
+	return fixtureAt(t, height).AppHashData(testEVMChainID, stateHash)
+}
+
+// proof returns the state sync proof file of height, which carries the app hash record of height.
+func (p *producer) proof(t *testing.T, height int64) []byte {
+	t.Helper()
+	return proofOf(t, fixtureAt(t, height), p.record(t, height))
 }
 
 // archiveWithProof returns the archive of the checkpoint in dir at height of chain chainID, with
@@ -188,7 +210,7 @@ func archiveWithProof(t *testing.T, dir string, chainID string, height int64, pr
 }
 
 // fixtureAt returns the restore fixture of height: the epoch registry row that the producer
-// commits at height, and a state sync proof file of height that verifies against it.
+// commits at height, and the parts of a state sync proof file of height that verifies against it.
 func fixtureAt(t *testing.T, height int64) node.StateSyncProofFixture {
 	t.Helper()
 	fixture, err := node.GenStateSyncProofFixture(utils.TestRngFromSeed(height), height)
@@ -196,10 +218,12 @@ func fixtureAt(t *testing.T, height int64) node.StateSyncProofFixture {
 	return fixture
 }
 
-// proofAt returns the state sync proof file of the restore fixture of height.
-func proofAt(t *testing.T, height int64) []byte {
+// proofOf returns the state sync proof file of fixture that carries record.
+func proofOf(t *testing.T, fixture node.StateSyncProofFixture, record *apphash.AppHashData) []byte {
 	t.Helper()
-	return fixtureAt(t, height).Proof
+	proof, err := fixture.Proof(record)
+	require.NoError(t, err)
+	return proof
 }
 
 func bytesSource(data []byte) source {
@@ -210,7 +234,7 @@ func bytesSource(data []byte) source {
 }
 
 // requireRestored asserts that the home of tg holds the rows of p at height in FlatKV, the restore
-// marker of height, the state sync proof file of height, the restore anchor of height, and no
+// marker of height, the state sync proof file of height, the app hash record of height, and no
 // staging dir.
 func requireRestored(t *testing.T, tg target, p *producer, height int64) {
 	t.Helper()
@@ -219,13 +243,10 @@ func requireRestored(t *testing.T, tg target, p *producer, height int64) {
 	require.Equal(t, fmt.Sprintf("%d\n", height), string(marker))
 	proof, err := os.ReadFile(tg.layout.RestoreProofFile)
 	require.NoError(t, err)
-	require.Equal(t, proofAt(t, height), proof)
-	anchor, err := node.ReadNewestAppHashForTesting(tg.layout, tg.genDoc, tg.evmChainID)
+	require.Equal(t, p.proof(t, height), proof)
+	record, err := node.ReadNewestAppHashForTesting(tg.layout, tg.genDoc, tg.evmChainID)
 	require.NoError(t, err)
-	require.True(t, anchor.IsRestoreAnchor())
-	require.Equal(t, uint64(testEVMChainID), anchor.ChainID())
-	require.Equal(t, uint64(height), anchor.BlockHeight()) //nolint:gosec // test heights are positive.
-	require.Equal(t, fixtureAt(t, height).AppHash, anchor.AppHash())
+	require.Equal(t, p.record(t, height), record)
 	require.NoDirExists(t, tg.layout.ImportStagingDir)
 
 	s := openStore(t, tg.layout.FlatKVDir)

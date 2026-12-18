@@ -263,7 +263,7 @@ func buildValidatorGigaConfig(
 		},
 		ValidatorKey: validatorKey,
 		EVMRPC:       *endpoint.URL,
-		ViewTimeout: func(ctx context.Context, spec atypes.ConsensusSpec, _ atypes.View) error {
+		ViewTimeout: func(ctx context.Context, spec atypes.ViewSpec) error {
 			return utils.Sleep(ctx, spec.Epoch.Params().ViewTimeout())
 		},
 		Producer: &producer.Config{
@@ -421,7 +421,11 @@ func openAutobahnStorageManager(
 	if err := removeStoppedImport(autobahnLayout(directory)); err != nil {
 		return nil, err
 	}
-	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, fc.EVMChainID)
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
+	if err != nil {
+		return nil, fmt.Errorf("genesis autobahn config: %w", err)
+	}
+	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, evmChainID)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}

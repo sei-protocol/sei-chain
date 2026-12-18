@@ -89,7 +89,6 @@ func TestGenAutobahnConfigWithEVMGovernance(t *testing.T) {
 func TestGenAutobahnConfigWithoutEVMGovernance(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"))
 	require.NoError(t, err)
-	require.Equal(t, uint64(713700), cfg.EVMChainID)
 	require.False(t, cfg.EVMGovernance.IsPresent())
 	require.False(t, cfg.Validators[0].EVMVoter.IsPresent(), "evm_voter.txt is ignored without governance")
 }

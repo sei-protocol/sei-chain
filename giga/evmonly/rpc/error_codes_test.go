@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/txpool"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -160,6 +161,41 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 		{name: "pending nonce without a mempool", method: "eth_getTransactionCount", params: []any{address, "pending"}, wantCode: rpcerr.CodeResourceUnavailable},
 		{name: "too many calls to estimate after", method: "eth_estimateGasAfterCalls", params: []any{map[string]any{}, []any{map[string]any{}, map[string]any{}}}, wantCode: rpcerr.CodeLimitExceeded},
 	})
+}
+
+func TestUnavailableTraceStateErrorCodesOnTheWire(t *testing.T) {
+	// Block 4 is indexed, but local state has advanced to 5 and the archive only holds through 3.
+	backend := pastBlocksBackend(5)
+	unavailable := fmt.Errorf("state after block 4: %w", abevm.ErrPruned)
+	backend.stateAt = func(context.Context, int64) (vm.SeiStateDB, func(), error) {
+		return nil, nil, unavailable
+	}
+	backend.stateBeforeTx = func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+		return nil, nil, unavailable
+	}
+	store := evmonly.NewMemoryReceiptStore()
+	for _, height := range []int64{4, 5} {
+		require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height), nil))
+	}
+	client := dialStore(t, backend, store, noRPCLimits)
+	addr := common.Address{1}
+	call := map[string]any{"to": addr}
+	for _, tc := range []struct {
+		method string
+		params []any
+	}{
+		{"debug_traceCall", []any{call, "0x4"}},
+		{"debug_traceBlockByNumber", []any{"0x5"}},
+		{"debug_traceBlockByHash", []any{traceBlockHash(5)}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			var result any
+			err := client.CallContext(t.Context(), &result, tc.method, tc.params...)
+			requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+			require.EqualError(t, err, unavailable.Error())
+			require.Nil(t, result)
+		})
+	}
 }
 
 func TestSendErrorCodesOnTheWire(t *testing.T) {

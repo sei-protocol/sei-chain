@@ -190,7 +190,7 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 		MaxGasWanted:  50_000_000,
 		MaxTxs:        atypes.MaxTxsPerLaneBlock,
 	}.Build())
-	epochs, err := OpenEpochRegistry(storage, 1, evmOnlyTestGenesisValidators(nil), params)
+	epochs, err := OpenEpochRegistry(storage, atypes.TestChainID, 1, evmOnlyTestGenesisValidators(nil), params)
 	require.NoError(t, err)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
@@ -538,7 +538,7 @@ func openEVMOnlyTestEpochsWithLength(
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = length
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	epochs, err := OpenEpochRegistry(storage, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
+	epochs, err := OpenEpochRegistry(storage, atypes.TestChainID, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
 	require.NoError(t, err)
 	return epochs
 }

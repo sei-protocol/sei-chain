@@ -1,7 +1,6 @@
 package giga
 
 import (
-	"fmt"
 	"net/url"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -9,19 +8,10 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// NewValidatorAddrs returns an empty ValidatorAddrs that reads its Anchor from state. allowLocal admits
-// loopback and link-local hosts.
+// NewValidatorAddrs returns an empty ValidatorAddrs that takes its Anchor from state and admits loopback
+// and link-local hosts when allowLocal is set.
 func NewValidatorAddrs(state *data.State, allowLocal bool) *ValidatorAddrs {
 	return newValidatorAddrs(state.Anchor(), allowLocal)
-}
-
-// verifyValidatorAddr checks that ann's signature verifies. An announcement that does not verify is a
-// protocol violation.
-func verifyValidatorAddr(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
-	if err := ann.VerifySig(); err != nil {
-		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
-	}
-	return nil
 }
 
 // routableAddr reports whether ann's host may be dialed. A loopback or link-local host is not routable
