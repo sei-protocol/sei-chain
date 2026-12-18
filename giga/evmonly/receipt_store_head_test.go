@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -44,6 +45,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
 					CumulativeGasUsed: 21_000, From: testReceiptSender,
+					LogsBloom: make([]byte, ethtypes.BloomByteLength),
 				}}}))
 				published, err := head.Wait(t.Context(), func(latest int64) bool { return latest >= height })
 				require.NoError(t, err)
@@ -90,6 +92,7 @@ func TestReceiptBlockPresence(t *testing.T) {
 				hash := common.Hash{1}
 				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5000), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
 					TxHashHex: hash.Hex(), BlockNumber: 5000, From: testReceiptSender,
+					LogsBloom: make([]byte, ethtypes.BloomByteLength),
 				}}}))
 				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5001), nil))
 				require.NoError(t, store.Flush())
@@ -141,6 +144,7 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 					return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
 						TxHashHex: hash.Hex(), BlockNumber: 7, TransactionIndex: uint32(index), GasUsed: 21_000,
 						CumulativeGasUsed: uint64(index+1) * 21_000, From: testReceiptSender,
+						LogsBloom: make([]byte, ethtypes.BloomByteLength),
 					}}
 				}
 				first, middle, last := record(0), record(1), record(2)

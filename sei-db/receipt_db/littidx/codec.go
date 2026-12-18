@@ -145,6 +145,10 @@ func decodeReceiptProto(body []byte) (receipthash.IndexedReceipt, error) {
 	if err := stored.Unmarshal(body); err != nil {
 		return receipthash.IndexedReceipt{}, fmt.Errorf("unmarshal the receipt proto: %w", err)
 	}
+	if len(stored.LogsBloom) != ethtypes.BloomByteLength {
+		return receipthash.IndexedReceipt{}, fmt.Errorf("receipt proto logs bloom is %d bytes, want %d",
+			len(stored.LogsBloom), ethtypes.BloomByteLength)
+	}
 	receipt, err := receipthash.ConvertToHashableReceipt(&stored)
 	if err != nil {
 		return receipthash.IndexedReceipt{}, fmt.Errorf("convert the receipt proto: %w", err)

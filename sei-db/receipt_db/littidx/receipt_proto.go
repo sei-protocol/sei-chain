@@ -27,7 +27,7 @@ func convertToHashableReceipts(records []receipttypes.ReceiptRecord) ([]receipth
 }
 
 // requireRecordsMatchIndexedReceipts returns an error if a record's receipt holds a transaction index, cumulative gas
-// used or log index other than the one its indexed receipt derives.
+// used, logs bloom or log index other than the one its indexed receipt derives.
 func requireRecordsMatchIndexedReceipts(
 	// A block's records, in block order.
 	records []receipttypes.ReceiptRecord,
@@ -43,6 +43,10 @@ func requireRecordsMatchIndexedReceipts(
 		if receipt.CumulativeGasUsed != indexed[i].CumulativeGasUsed {
 			return fmt.Errorf("receipt of tx %s has cumulative gas used %d, but the block's gas sums to %d",
 				records[i].TxHash, receipt.CumulativeGasUsed, indexed[i].CumulativeGasUsed)
+		}
+		if !bytes.Equal(receipt.LogsBloom, indexed[i].LogsBloom[:]) {
+			return fmt.Errorf("receipt of tx %s has a logs bloom other than the one its logs produce",
+				records[i].TxHash)
 		}
 		logIndex := indexed[i].FirstLogIndex
 		for j, log := range receipt.Logs {

@@ -431,12 +431,14 @@ var localKinds = []localKind{
 func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
 	var records []receipttypes.ReceiptRecord
 	for j, tx := range block.Txs {
+		bloom := ethtypes.CreateBloom(tx.Receipt)
 		stored := &evmtypes.Receipt{
 			TxHashHex:        tx.Tx.Hash().Hex(),
 			BlockNumber:      block.Number,
 			TransactionIndex: uint32(j), //nolint:gosec // a small test index
 			Status:           1,
 			From:             tx.Sender.Hex(),
+			LogsBloom:        bloom[:],
 		}
 		for _, lg := range tx.Receipt.Logs {
 			topics := make([]string, len(lg.Topics))

@@ -46,19 +46,21 @@ func makeTestReceipt(
 		topicHex = append(topicHex, topic.Hex())
 	}
 
+	logs := []*types.Log{
+		{
+			Address: addr.Hex(),
+			Topics:  topicHex,
+			Data:    []byte{0x1},
+			Index:   0,
+		},
+	}
 	return &types.Receipt{
 		TxHashHex:        txHash.Hex(),
 		BlockNumber:      blockNumber,
 		TransactionIndex: txIndex,
 		From:             testSender.Hex(),
-		Logs: []*types.Log{
-			{
-				Address: addr.Hex(),
-				Topics:  topicHex,
-				Data:    []byte{0x1},
-				Index:   0,
-			},
-		},
+		LogsBloom:        testReceiptBloom(logs),
+		Logs:             logs,
 	}
 }
 

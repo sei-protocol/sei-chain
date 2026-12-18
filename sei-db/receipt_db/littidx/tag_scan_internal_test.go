@@ -64,6 +64,7 @@ func scanTestRecord(rng *rand.Rand, block uint64, txIndex uint32, firstLogIndex 
 		BlockNumber:      block,
 		TransactionIndex: txIndex,
 		From:             testSender.Hex(),
+		LogsBloom:        testReceiptBloom(logs),
 		Logs:             logs,
 	}}
 }

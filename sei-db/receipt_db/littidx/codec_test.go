@@ -88,6 +88,10 @@ func TestDecodeReceiptRecordRejectsMalformedInput(t *testing.T) {
 	receipt := codecTestReceipt(t)
 	valid := encodeReceiptRecord(&receipt)
 	v1Header := append([]byte{receiptRecordV1}, make([]byte, receiptRecordV1HeaderLen-1)...)
+	badTxHash := legacyReceiptProto()
+	badTxHash.TxHashHex = "0xabc"
+	longBloom := legacyReceiptProto()
+	longBloom.LogsBloom = make([]byte, ethtypes.BloomByteLength+1)
 	testCases := map[string][]byte{
 		"empty":                    nil,
 		"v2 header cut short":      valid[:receiptRecordV2HeaderLen-1],
@@ -97,7 +101,8 @@ func TestDecodeReceiptRecordRejectsMalformedInput(t *testing.T) {
 		"v1 header cut short":      v1Header[:3],
 		"v1 body not a receipt":    append(bytes.Clone(v1Header), 0xff, 0xff),
 		"bare body not a receipt":  {0xff, 0xff, 0xff},
-		"bare body bad tx hash":    marshalReceiptProto(t, &evmtypes.Receipt{TxHashHex: "0xabc"}),
+		"bare body bad tx hash":    marshalReceiptProto(t, badTxHash),
+		"bare body bloom too long": marshalReceiptProto(t, longBloom),
 	}
 	for name, raw := range testCases {
 		t.Run(name, func(t *testing.T) {

@@ -185,8 +185,8 @@ func TestLegacyRecordsReadBackUnchanged(t *testing.T) {
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 }
 
-// A block whose records hold the positions its receipts derive passes, and one whose records hold any other
-// transaction index, cumulative gas used or log index is refused.
+// A block whose records hold the fields its receipts derive passes, and one whose records hold any other
+// transaction index, cumulative gas used, logs bloom or log index is refused.
 func TestRequireRecordsMatchIndexedReceipts(t *testing.T) {
 	require.NoError(t, checkBlockOfProtos(t, legacyBlockProtos()))
 
@@ -197,6 +197,10 @@ func TestRequireRecordsMatchIndexedReceipts(t *testing.T) {
 	protos = legacyBlockProtos()
 	protos[1].CumulativeGasUsed = 50_000
 	require.ErrorContains(t, checkBlockOfProtos(t, protos), "has cumulative gas used 50000")
+
+	protos = legacyBlockProtos()
+	protos[1].LogsBloom = testReceiptBloom(protos[0].Logs)
+	require.ErrorContains(t, checkBlockOfProtos(t, protos), "has a logs bloom other than")
 
 	protos = legacyBlockProtos()
 	protos[1].Logs[1].Index = 1
