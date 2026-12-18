@@ -13,6 +13,7 @@ var (
 	errUnknownKey      = errors.New("unknown param key")
 	errNoChanges       = errors.New("at least one parameter change must be specified")
 	errRepeatedKey     = errors.New("param changed more than once")
+	errNotWritten      = errors.New("param subspace's params are not written")
 )
 
 // Change sets one param. Key is its flat key and Value is its new value as
@@ -90,7 +91,8 @@ func resolve(changes []Change) ([]update, error) {
 }
 
 // plan resolves changes and checks each changed subspace, with the changes
-// applied to its current params, as a whole.
+// applied to its current params, as a whole. A subspace whose params genesis
+// must write first refuses changes until it has.
 func plan(state precompiles.State, changes []Change) ([]update, error) {
 	updates, err := resolve(changes)
 	if err != nil {
@@ -101,6 +103,9 @@ func plan(state precompiles.State, changes []Change) ([]update, error) {
 	var touched []*subspace
 	for _, u := range updates {
 		if _, ok := working[u.ss]; !ok {
+			if !u.ss.written(s) {
+				return nil, fmt.Errorf("%w: %s", errNotWritten, u.ss.name)
+			}
 			working[u.ss] = u.ss.read(s)
 			touched = append(touched, u.ss)
 		}

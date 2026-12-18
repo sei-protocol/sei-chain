@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
@@ -63,6 +64,29 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, []common.Address{gov.Address, staking.Address}, r.EndBlockers(), "staking ends each block after gov")
 	require.Equal(t, []common.Address{upgrade.Address, staking.Address}, r.BeginBlockers(), "staking begins each block after upgrade")
+	_, ok = r.Get(distribution.Address)
+	require.False(t, ok, "no evm_distribution, no distribution")
+
+	fc.EVMDistribution = utils.Some(config.EVMDistribution{DAOAddress: common.HexToAddress("0xda0")})
+	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	require.NoError(t, err)
+	r, ok = registry.Get()
+	require.True(t, ok)
+	_, ok = r.Get(distribution.Address)
+	require.True(t, ok)
+	require.Equal(t, []common.Address{gov.Address, distribution.Address, staking.Address}, r.EndBlockers(), "distribution settles each block before staking ends it")
+	require.Equal(t, []common.Address{upgrade.Address, distribution.Address, staking.Address}, r.BeginBlockers(), "distribution writes its genesis before staking writes its own")
+
+	fc.EVMDistribution = utils.Some(config.EVMDistribution{})
+	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	require.ErrorContains(t, err, "daoaddress must not be the zero address")
+
+	stakingConfig := fc.EVMStaking
+	fc.EVMStaking = utils.None[config.EVMStaking]()
+	fc.EVMDistribution = utils.Some(config.EVMDistribution{DAOAddress: common.HexToAddress("0xda0")})
+	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	require.ErrorContains(t, err, "evm_distribution needs evm_staking")
+	fc.EVMStaking, fc.EVMDistribution = stakingConfig, utils.None[config.EVMDistribution]()
 
 	fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]()
 	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
@@ -193,6 +217,56 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 			fc := staked()
 			tc.edit(fc)
 			_, err := evmOnlyStakingGenesis(fc)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestEVMOnlyDistributionGenesis(t *testing.T) {
+	dao := common.HexToAddress("0xda0")
+	year := func(y int) time.Time { return time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC) }
+	distributed := func(schedule ...config.EVMReleasePeriod) *config.AutobahnFileConfig {
+		return &config.AutobahnFileConfig{
+			EVMStaking:      utils.Some(config.EVMStaking{}),
+			EVMDistribution: utils.Some(config.EVMDistribution{DAOAddress: dao, TokenReleaseSchedule: schedule}),
+		}
+	}
+
+	none, err := evmOnlyDistributionGenesis(&config.AutobahnFileConfig{EVMStaking: utils.Some(config.EVMStaking{})})
+	require.NoError(t, err)
+	require.False(t, none.IsPresent(), "no evm_distribution, no distribution genesis")
+
+	genesis, err := evmOnlyDistributionGenesis(distributed(
+		config.EVMReleasePeriod{StartTime: year(2025), EndTime: year(2026), Amount: seiAmount(100)},
+		config.EVMReleasePeriod{StartTime: year(2026), EndTime: year(2027), Amount: seiAmount(50)},
+	))
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(distribution.Genesis{
+		Params: chainparams.Distribution{WithdrawAddrEnabled: true, DAOAddress: dao},
+		ReleaseSchedule: []distribution.ReleasePeriod{
+			{StartTime: uint64(year(2025).UnixNano()), EndTime: uint64(year(2026).UnixNano()), Amount: sei(100)},
+			{StartTime: uint64(year(2026).UnixNano()), EndTime: uint64(year(2027).UnixNano()), Amount: sei(50)},
+		},
+	}), genesis, "each period in Unix nanoseconds and wei, in config order")
+
+	for name, tc := range map[string]struct {
+		fc   *config.AutobahnFileConfig
+		want string
+	}{
+		"without staking": {&config.AutobahnFileConfig{EVMDistribution: utils.Some(config.EVMDistribution{DAOAddress: dao})}, "evm_distribution needs evm_staking"},
+		"period ending as it starts": {distributed(
+			config.EVMReleasePeriod{StartTime: year(2025), EndTime: year(2025), Amount: seiAmount(1)},
+		), "period 0 ends at or before it starts"},
+		"overlapping periods": {distributed(
+			config.EVMReleasePeriod{StartTime: year(2025), EndTime: year(2027), Amount: seiAmount(1)},
+			config.EVMReleasePeriod{StartTime: year(2026), EndTime: year(2028), Amount: seiAmount(1)},
+		), "period 1 starts before period 0 ends"},
+		"period before 1970": {distributed(
+			config.EVMReleasePeriod{StartTime: year(1969), EndTime: year(2025), Amount: seiAmount(1)},
+		), "token_release_schedule[0]: start_time"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := evmOnlyDistributionGenesis(tc.fc)
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
