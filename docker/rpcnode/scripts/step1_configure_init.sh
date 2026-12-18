@@ -145,8 +145,7 @@ if [ "$AUTOBAHN" = "true" ]; then
   if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
     GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
   fi
-  # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
-  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --evm-chain-id 713700 --output "$AUTOBAHN_CONFIG" ||
+  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --output "$AUTOBAHN_CONFIG" ||
     { echo "ERROR: gen-autobahn-config failed" >&2; exit 1; }
   sed -i '/^\[giga\.storage\]/,/^\[/ s/^block_db_retention = .*/block_db_retention = "30s"/' ~/.sei/config/app.toml
   # Inject autobahn-config-file as a top-level key in config.toml. It must

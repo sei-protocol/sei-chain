@@ -58,23 +58,10 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
-		MaxTxsPerBlock: 1,
-		DialInterval:   jsonutil.Duration(time.Second),
-		EVMChainID:     713700,
-
+		Validators:         []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
+		DialInterval:       jsonutil.Duration(time.Second),
 		PersistentStateDir: "autobahn",
 	}
-}
-
-func TestAutobahnFileConfig_EVMChainID(t *testing.T) {
-	fc := validAutobahnFileConfig()
-	require.NoError(t, json.Unmarshal([]byte(`{"evm_chain_id":713701}`), &fc))
-	require.Equal(t, uint64(713701), fc.EVMChainID)
-	require.NoError(t, fc.Validate())
-
-	fc.EVMChainID = 0
-	require.Error(t, fc.Validate())
 }
 
 func TestAutobahnFileConfig_ValidateMaxConcurrentCheckTx(t *testing.T) {

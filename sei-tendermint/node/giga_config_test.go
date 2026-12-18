@@ -36,7 +36,8 @@ func genesisAt(initialHeight int64) *types.GenesisDoc {
 	return &types.GenesisDoc{
 		InitialHeight: initialHeight,
 		Autobahn: utils.Some(types.AutobahnParams{
-			EVMAlloc: map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
 		}),
 	}
 }
@@ -99,15 +100,26 @@ func TestMakeEVMApplicationEVMOnlyUsesExecutionConfig(t *testing.T) {
 func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
 	validator := makeValidator([]byte("chain-id-validator"), []byte("chain-id-node"), "localhost:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{validator})
-	fc.EVMChainID = 713701
+	genDoc := &types.GenesisDoc{
+		InitialHeight: 1,
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(713701)),
+			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+		}),
+	}
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),
-	}, gigaconfig.DefaultConfig, genesisAt(1))
+	}, gigaconfig.DefaultConfig, genDoc)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
 	require.Equal(t, uint64(713701), app.EvmChainID())
+
+	_, _, _, err = makeEVMApplication(storageContext(t), &config.Config{
+		AutobahnConfigFile: writeAutobahnConfig(t, fc),
+	}, gigaconfig.DefaultConfig, &types.GenesisDoc{InitialHeight: 1})
+	require.Error(t, err)
 }
 
 func TestMakeEVMApplicationRequiresGenesisEVMAlloc(t *testing.T) {
@@ -116,7 +128,12 @@ func TestMakeEVMApplicationRequiresGenesisEVMAlloc(t *testing.T) {
 
 	_, _, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: autobahnConfigFile,
-	}, gigaconfig.DefaultConfig, &types.GenesisDoc{InitialHeight: 1})
+	}, gigaconfig.DefaultConfig, &types.GenesisDoc{
+		InitialHeight: 1,
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+		}),
+	})
 	require.ErrorContains(t, err, "sets no evm_alloc")
 }
 

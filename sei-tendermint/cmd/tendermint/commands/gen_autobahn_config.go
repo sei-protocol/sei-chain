@@ -52,10 +52,6 @@ Output is written to the file specified by --output.`,
 			if output == "" {
 				return fmt.Errorf("--output flag is required")
 			}
-			evmChainID, _ := cmd.Flags().GetUint64("evm-chain-id")
-			if evmChainID == 0 {
-				return fmt.Errorf("--evm-chain-id flag is required")
-			}
 			persistentStateDir, _ := cmd.Flags().GetString("persistent-state-dir")
 			if persistentStateDir == "" {
 				return fmt.Errorf("persistent-state-dir is required")
@@ -124,7 +120,6 @@ Output is written to the file specified by --output.`,
 				// node/setup.go rootifies a relative path against cfg.RootDir at load time.
 				PersistentStateDir: persistentStateDir,
 				DialInterval:       jsonutil.Duration(10 * time.Second),
-				EVMChainID:         evmChainID,
 			}
 			if rawURL, _ := cmd.Flags().GetString("evmrpc"); rawURL != "" {
 				var endpoint config.URL
@@ -154,7 +149,6 @@ Output is written to the file specified by --output.`,
 	}
 	cmd.Flags().StringP("output", "o", "", "output file path for the autobahn config")
 	cmd.Flags().String("evmrpc", "", "local validator WebSocket EVM RPC URL; omit for fullnodes")
-	cmd.Flags().Uint64("evm-chain-id", 0, "EIP-155 chain ID of the EVM-only chain (required)")
 	cmd.Flags().String("persistent-state-dir", "data/autobahn", "directory to persist autobahn consensus state and BlockDB across restarts; relative paths are resolved against the node's --home dir")
 	cmd.Flags().Duration("evm-governance-voting-period", 0, "enable EVM governance with x/gov's default params, this voting and deposit period (at least 2s) and half of it for expedited voting, reading each node's evm_voter.txt; 0 disables it")
 	cmd.Flags().Uint64("evm-governance-starting-proposal-id", 0, "id of the first EVM governance proposal; 0 means 1")
