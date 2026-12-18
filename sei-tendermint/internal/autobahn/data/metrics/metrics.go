@@ -13,6 +13,8 @@ type metrics struct {
 	latency prometheus.HistogramVec `metrics_labels:"resource,stage" metrics_buckets:"exp(0.001, 1.5, 30)"`
 	// Next block to process in the given stage.
 	nextBlock prometheus.GaugeIntVec `metrics_labels:"stage"`
+	// Epoch index of the road of the highest persisted AppQC.
+	appQCEpoch prometheus.GaugeIntVec `metrics_name:"app_qc_epoch"`
 	// size of executed transactions in bytes
 	txSize prometheus.HistogramVec `metrics_buckets:"none"`
 }
@@ -54,6 +56,7 @@ func newStageMetrics[T any](gen func(stage string) T) stageMetrics[T] {
 
 type Metrics struct {
 	NextBlock    nextBlockMetrics
+	AppQCEpoch   *prometheus.GaugeInt
 	BlockLatency stageMetrics[*prometheus.Histogram]
 	TxLatency    stageMetrics[*prometheus.Histogram]
 	// TxSize has no finite buckets; it exports count and sum only.
@@ -63,6 +66,7 @@ type Metrics struct {
 func Get() *Metrics {
 	return &Metrics{
 		NextBlock:    newNextBlockMetrics(),
+		AppQCEpoch:   Global.appQCEpochAt(),
 		BlockLatency: newStageMetrics(func(stage string) *prometheus.Histogram { return Global.latencyAt("blocks", stage) }),
 		TxLatency:    newStageMetrics(func(stage string) *prometheus.Histogram { return Global.latencyAt("txs", stage) }),
 		TxSize:       Global.txSizeAt(),
