@@ -322,10 +322,6 @@ type AutobahnFileConfig struct {
 	// Set it only in a new chain's genesis and identically on every node; a
 	// node refuses to resume a chain that started with any other alloc.
 	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
-	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and
-	// serves. Required, and identical on every node; a node refuses to resume
-	// a chain that ran on any other ID.
-	EVMChainID uint64 `json:"evm_chain_id"`
 }
 
 // EVMGenesisAlloc returns the accounts EVMAlloc sets.
@@ -399,9 +395,6 @@ func (fc *AutobahnFileConfig) Validate() error {
 	}
 	if fc.PersistentStateDir == "" {
 		return errors.New("persistent_state_dir must not be empty")
-	}
-	if fc.EVMChainID == 0 {
-		return errors.New("evm_chain_id must be set")
 	}
 	if err := fc.validateEVMGovernance(); err != nil {
 		return fmt.Errorf("evm_governance: %w", err)

@@ -421,7 +421,11 @@ func openAutobahnStorageManager(
 	if err := removeStoppedImport(autobahnLayout(directory)); err != nil {
 		return nil, err
 	}
-	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, fc.EVMChainID)
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
+	if err != nil {
+		return nil, fmt.Errorf("genesis autobahn config: %w", err)
+	}
+	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, evmChainID)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}

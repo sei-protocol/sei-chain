@@ -81,7 +81,11 @@ func readStateSyncStart(
 	if conf.Mode == config.ModeValidator {
 		return stateSyncStart{}, fmt.Errorf("%w; start it once as a fullnode, which finishes the restore and removes %s", errRestoreNeedsFullnode, marker)
 	}
-	storageConfig, err := buildGigaStorageConfig(psd, conf.Mode, giga.Storage, genDoc, fc.EVMChainID)
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
+	if err != nil {
+		return stateSyncStart{}, fmt.Errorf("genesis autobahn config: %w", err)
+	}
+	storageConfig, err := buildGigaStorageConfig(psd, conf.Mode, giga.Storage, genDoc, evmChainID)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
@@ -89,7 +93,7 @@ func readStateSyncStart(
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
-	seed, err := readRestoreSeed(atypes.ChainID(fc.EVMChainID), p2p.RestoreProofFile(psd), checkpoint, road)
+	seed, err := readRestoreSeed(atypes.ChainID(evmChainID), p2p.RestoreProofFile(psd), checkpoint, road)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
 	}
