@@ -170,6 +170,10 @@ func makeEVMApplication(
 	giga gigaconfig.Config,
 	genDoc *tmtypes.GenesisDoc,
 ) (_ abevm.Application, _ *bootstrap.GigaStorageManager, _ stateSyncStart, err error) {
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
+	if err != nil {
+		return nil, nil, stateSyncStart{}, fmt.Errorf("genesis autobahn config: %w", err)
+	}
 	committee, _, err := loadAutobahnCommittee(conf.AutobahnConfigFile)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("load Autobahn committee: %w", err)
@@ -200,7 +204,7 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, atypes.ChainID(committee.EVMChainID), firstRoad, validators, epochParams)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, atypes.ChainID(evmChainID), firstRoad, validators, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
 	}
@@ -214,7 +218,7 @@ func makeEVMApplication(
 	}
 	logger.Info("Autobahn EVM-only execution enabled with disk-backed Giga storage")
 	app, err := evmonlyapp.NewEVMOnlyApplication(
-		committee.EVMChainID,
+		evmChainID,
 		storage,
 		epochs,
 		giga.Execution,

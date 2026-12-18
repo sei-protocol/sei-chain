@@ -121,6 +121,7 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 	}
 
 	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
+		EVMChainID:  utils.Some(jsonutil.Uint64(testEVMChainID)),
 		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
 	})}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
@@ -133,7 +134,7 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 	})
 	require.NoError(t, app.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000}))
 	c.app, c.storage = app, manager
-	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(fc.EVMChainID))
+	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))
 	c.signer = abevm.NewSigner(c.ethSigner, 1024, 0)
 	return c
 }
