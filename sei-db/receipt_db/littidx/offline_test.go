@@ -170,6 +170,43 @@ func TestOfflinePruneAfterRemovesBlockStats(t *testing.T) {
 	}
 }
 
+func TestOfflinePruneAfterRemovesBlockHeaders(t *testing.T) {
+	dir := t.TempDir()
+	store, ctx := setupLittIdx(t, dir)
+	first := receiptdb.BlockHeader{Number: 1, Hash: common.Hash{1}, GasLimit: 30_000_000}
+	second := receiptdb.BlockHeader{Number: 2, Hash: common.Hash{2}, ParentHash: first.Hash, GasLimit: first.GasLimit}
+	for _, header := range []receiptdb.BlockHeader{first, second} {
+		writeCtx := receiptdb.WithBlockHeader(ctx.WithBlockHeight(int64(header.Number)), header) //nolint:gosec // Small test heights.
+		require.NoError(t, store.SetReceipts(writeCtx, nil))
+	}
+	require.NoError(t, store.Close())
+
+	store, _ = setupLittIdx(t, dir)
+	read, err := store.GetBlockHeaderByHash(t.Context(), second.Hash)
+	require.NoError(t, err)
+	require.Equal(t, second, read.OrPanic("missing reopened header"))
+	require.NoError(t, store.Close())
+
+	require.NoError(t, littidx.PruneAfter(offlineCfg(dir), first.Number))
+	store, ctx = setupLittIdx(t, dir)
+	defer func() { require.NoError(t, store.Close()) }()
+
+	replacement := second
+	replacement.Hash = common.Hash{3}
+	require.NoError(t, store.SetReceipts(receiptdb.WithBlockHeader(ctx.WithBlockHeight(2), replacement), nil))
+	require.NoError(t, store.Flush())
+
+	read, err = store.GetBlockHeaderByHash(t.Context(), second.Hash)
+	require.NoError(t, err)
+	require.False(t, read.IsPresent())
+	read, err = store.GetBlockHeader(t.Context(), first.Number)
+	require.NoError(t, err)
+	require.Equal(t, first, read.OrPanic("missing retained header"))
+	read, err = store.GetBlockHeaderByHash(t.Context(), replacement.Hash)
+	require.NoError(t, err)
+	require.Equal(t, replacement, read.OrPanic("missing replacement header"))
+}
+
 // TestOfflinePruneAfterNoOp verifies that pruning to a height at or above the current head leaves the
 // store unchanged.
 func TestOfflinePruneAfterNoOp(t *testing.T) {

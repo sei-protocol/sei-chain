@@ -52,7 +52,7 @@ func classifyFilterBound(bound *big.Int) (blockNumberKind, error) {
 
 // firstBlockHeight returns the height of the chain's first block.
 func firstBlockHeight(backend Backend) int64 {
-	return max(backend.GenesisInitialHeight(), genesistypes.DefaultGenesisInitialHeight)
+	return max(utils.Clamp[int64](backend.GenesisInitialHeight()), genesistypes.DefaultGenesisInitialHeight)
 }
 
 // earliestHeight returns the lowest block whose receipts and logs are held, never below the chain's

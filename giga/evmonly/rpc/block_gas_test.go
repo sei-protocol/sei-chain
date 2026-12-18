@@ -59,17 +59,17 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 				trailing = raw1
 			}
 			blockHash := common.HexToHash("0x9")
-			block := &abevm.EvmBlock{
+			block := &testBlock{
 				Hash:   blockHash,
 				Height: 9,
 				Time:   time.Unix(1_700_000_000, 0),
 				Txs:    []abevm.RawTx{raw1, raw2, trailing},
 			}
 
-			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 				return block, nil
 			})
-			backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+			backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*testBlock, error) {
 				return block, nil
 			}
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
@@ -106,13 +106,13 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 			return utils.None[[]receipttypes.ReceiptRecord](), readErr
 		},
 	}
-	block := &abevm.EvmBlock{
+	block := &testBlock{
 		Height: 9,
 		Time:   time.Unix(1_700_000_000, 0),
 		Txs:    []abevm.RawTx{raw, trailing},
 	}
 
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
@@ -138,7 +138,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.NoError(t, memory.SetEarliestVersion(tc.earliest))
 			store := &countingReceiptStore{GigaReceiptStore: memory}
 			_, raw := testSignedTransaction(t)
-			block := &abevm.EvmBlock{
+			block := &testBlock{
 				Height: 9,
 				Time:   time.Unix(1_700_000_000, 0),
 				Txs:    make([]abevm.RawTx, 100),
@@ -147,7 +147,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			for i := range block.Txs {
 				block.Txs[i] = raw
 			}
-			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 				return block, nil
 			})
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
@@ -158,7 +158,7 @@ func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 			require.Zero(t, store.reads)
 			// Gas lookup also skips decoding transactions for unavailable heights.
 			block.Txs[99] = abevm.RawTx("invalid transaction")
-			gas, _, err := blockTotals(t.Context(), backend, block)
+			gas, _, err := blockTotals(t.Context(), backend, abevm.EvmHeight(block.Height))
 			require.NoError(t, err)
 			require.Zero(t, gas)
 		})

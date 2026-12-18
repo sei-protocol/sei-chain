@@ -5,6 +5,9 @@ import (
 	"slices"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/trie"
+	"github.com/holiman/uint256"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
@@ -54,4 +57,27 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 		finalized.receipts = append(finalized.receipts, &receipt)
 	}
 	return finalized, nil
+}
+
+// receiptHeader returns the metadata for the finalized transaction body.
+func (b finalizedBlock) receiptHeader() (receiptdb.BlockHeader, error) {
+	header := receiptdb.BlockHeader{
+		Number: b.context.Number, Hash: b.context.BlockHash, ParentHash: b.context.ParentHash,
+		UnixNano: b.context.UnixNano, GasLimit: b.context.GasLimit, GasUsed: b.gasUsed,
+		LogsBloom: ethtypes.MergeBloom(b.receipts), TxCount: uint64(len(b.txs)),
+	}
+	if b.context.BaseFee != nil {
+		fee, overflow := uint256.FromBig(b.context.BaseFee)
+		if overflow || b.context.BaseFee.Sign() < 0 {
+			return receiptdb.BlockHeader{}, fmt.Errorf("block base fee %s is not a 256-bit unsigned value", b.context.BaseFee)
+		}
+		header.BaseFee = *fee
+	}
+	txs := make(ethtypes.Transactions, len(b.txs))
+	for i, tx := range b.txs {
+		txs[i] = tx.Transaction()
+		header.TxBytes += txs[i].Size()
+	}
+	header.TxRoot = ethtypes.DeriveSha(txs, trie.NewStackTrie(nil))
+	return header, nil
 }

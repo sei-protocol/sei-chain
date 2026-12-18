@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
@@ -69,7 +68,7 @@ func (api *estimateAPI) estimateAfterCalls(
 		return 0, err
 	}
 	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
-	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
+	chainID := api.backend.EvmChainID().ToBig()
 	gasCap := callGasCap(api.backend.EvmChainConfig())
 	callMsgs := make([]*core.Message, len(calls))
 	for i := range calls {

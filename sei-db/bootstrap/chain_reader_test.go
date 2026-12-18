@@ -14,6 +14,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -63,6 +64,24 @@ func (a *testArchive) BlockByHash(_ context.Context, hash common.Hash) (*archive
 
 func (a *testArchive) BlockHeader(_ context.Context, number uint64) (*archive.Block, error) {
 	return a.find(func(b *archive.Block) bool { return b.Number == number })
+}
+
+func (a *testArchive) BlockHeaderByHash(ctx context.Context, hash common.Hash) (*archive.Block, error) {
+	return a.BlockByHash(ctx, hash)
+}
+
+func (a *testArchive) BlockTxHashes(ctx context.Context, number uint64) ([]common.Hash, uint64, error) {
+	block, err := a.BlockByNumber(ctx, number)
+	if err != nil {
+		return nil, 0, err
+	}
+	var size uint64
+	hashes := make([]common.Hash, len(block.Txs))
+	for i, tx := range block.Txs {
+		hashes[i] = abevm.RawTx(tx).Hash()
+		size += uint64(len(tx)) //nolint:gosec // Slice lengths are non-negative.
+	}
+	return hashes, size, nil
 }
 
 func (a *testArchive) BlockStatsRange(_ context.Context, from, to uint64, percentiles []float64) (map[uint64]receipttypes.BlockStats, error) {
@@ -220,13 +239,13 @@ func writeBlock(t *testing.T, blocks *blockstore.Store, height atypes.RoadHeight
 }
 
 // evmBlockOf returns block, holding txs, as the reader serves it.
-func evmBlockOf(block *atypes.RoadBlock, txs ...[]byte) *abevm.EvmBlock {
+func evmBlockOf(block *atypes.RoadBlock, txs ...[]byte) *bootstrap.Block {
 	header := block.Header()
 	served := make([]abevm.RawTx, len(txs))
 	for i, tx := range txs {
 		served[i] = tx
 	}
-	return &abevm.EvmBlock{
+	return &bootstrap.Block{
 		Hash:       common.Hash(header.Hash()),
 		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
 		Height:     header.Height(),
@@ -257,6 +276,39 @@ func writeLinkedBlocks(t *testing.T, blocks *blockstore.Store, n int) {
 		require.NoError(t, blocks.WriteBlock(t.Context(), atypes.NewRoadBlock(full, []*atypes.LaneBlock{laneBlock})))
 		prev = utils.Some(qc)
 	}
+}
+
+func TestChainReaderBlockMetadataAcrossPruning(t *testing.T) {
+	receipts := evmonly.NewMemoryReceiptStore()
+	blocks := blockstore.NewTestStore(t)
+	tx := abevm.RawTx{0xc0}
+	header := receiptdb.BlockHeader{
+		Number: 1, Hash: common.Hash{1}, GasLimit: 30_000_000, UnixNano: 1_700_000_000_123_456_789,
+		TxCount: 1, TxBytes: uint64(len(tx)), TxRoot: common.Hash{2},
+	}
+	ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1)
+	record := receipttypes.ReceiptRecord{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{BlockNumber: 1}}
+	require.NoError(t, receipts.SetReceipts(receiptdb.WithBlockHeader(ctx, header), []receipttypes.ReceiptRecord{record}))
+	history := &testArchive{first: 1, head: 1, blocks: []*archive.Block{{
+		Number: 1, Hash: header.Hash, GasLimit: header.GasLimit, UnixNano: header.UnixNano,
+		TxCount: 1, TxRoot: header.TxRoot, Txs: [][]byte{tx},
+	}}}
+	reader := bootstrap.NewChainReader(blocks, receipts, history)
+	want := bootstrap.BlockMetadata{BlockHeader: header, TxHashes: []common.Hash{tx.Hash()}}
+
+	found, err := reader.BlockMetadataByHash(t.Context(), header.Hash, true)
+	require.NoError(t, err)
+	require.Equal(t, want, found.OrPanic("missing receipt-indexed metadata"))
+	require.Zero(t, history.reads)
+
+	require.NoError(t, receipts.SetReceipts(ctx.WithBlockHeight(2), nil))
+	require.NoError(t, receipts.PruneHistory(2))
+	found, err = reader.BlockMetadataByNumber(t.Context(), utils.Some[int64](1), true)
+	require.NoError(t, err)
+	require.Equal(t, want, found.OrPanic("missing archive metadata"))
+	found, err = reader.BlockMetadataByHash(t.Context(), header.Hash, true)
+	require.NoError(t, err)
+	require.Equal(t, want, found.OrPanic("missing archive metadata by hash"))
 }
 
 func TestChainReaderServesABlockWithTheTransactionsItExecuted(t *testing.T) {
@@ -420,13 +472,16 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 
 	// The node no longer holds block 1.
 	require.NoError(t, receipts.PruneHistory(2))
-	want := &abevm.EvmBlock{
+	want := &bootstrap.Block{
 		ParentHash: archived.ParentHash,
 		Hash:       hash,
 		Height:     1,
 		Time:       time.Unix(0, 1_700_000_000_123_456_789),
-		Execution:  utils.Some(abevm.BlockExecution{BaseFee: big.NewInt(7), GasUsed: 21_000}),
-		Txs:        []abevm.RawTx{raw},
+		Header: utils.Some(receiptdb.BlockHeader{
+			Number: archived.Number, Hash: hash, ParentHash: archived.ParentHash, UnixNano: archived.UnixNano,
+			BaseFee: *uint256.NewInt(7), GasUsed: 21_000,
+		}),
+		Txs: []abevm.RawTx{raw},
 	}
 	byNumber, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.NoError(t, err)
@@ -476,7 +531,7 @@ func TestChainReaderWaitsForABlockToBeExecuted(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded, "block 2 is not executed")
 
 	type result struct {
-		block *abevm.EvmBlock
+		block *bootstrap.Block
 		err   error
 	}
 	done := make(chan result, 1)

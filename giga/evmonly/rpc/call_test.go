@@ -209,7 +209,7 @@ func TestCallRunsAtTheFirstBlockOfALaterChain(t *testing.T) {
 			backend := pastBlocksBackend(5)
 			backend.initialHeight = 3
 			stored := backend.block
-			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 				if req.Height != nil && *req.Height < 3 {
 					return nil, abevm.ErrPruned
 				}
@@ -239,7 +239,7 @@ func TestCallRunsAtTheOldestRetainedBlock(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	backend := pastBlocksBackend(5)
 	stored := backend.block
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 		if req.Height != nil && *req.Height < 3 {
 			return nil, &abevm.PrunedError{Height: int64(*req.Height), Base: utils.Some(int64(3))}
 		}
@@ -273,7 +273,7 @@ func TestCallRefusesAnUnresolvableBlock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
 			stored := backend.block
-			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 				if req.Height != nil && *req.Height == 1 {
 					return nil, pruned
 				}

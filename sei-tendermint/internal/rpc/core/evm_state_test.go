@@ -29,7 +29,7 @@ func (a evmStateApp) EvmBalance(common.Address) uint256.Int        { return *uin
 func TestGigaEnvironmentReadsStateWithoutABCI(t *testing.T) {
 	app := abevm.NewProxy(evmStateApp{})
 	env := newAutobahnEnvWithApp(t, false, app)
-	require.Equal(t, int64(17), env.EvmBlockNumber().Load())
+	require.Equal(t, abevm.EvmHeight(17), env.EvmBlockNumber().Load())
 	require.Equal(t, uint64(3), env.EvmTransactionCount(common.Address{1}))
 	require.Equal(t, *uint256.NewInt(99), app.EvmBalance(common.Address{1}))
 }

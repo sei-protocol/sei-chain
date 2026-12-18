@@ -151,10 +151,10 @@ func TestGetTransactionReceipt(t *testing.T) {
 	}}))
 
 	backend := &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(7), *req.Height)
-			return &abevm.EvmBlock{Hash: blockHash}, nil
+			return &testBlock{Hash: blockHash}, nil
 		},
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)
@@ -223,7 +223,7 @@ func TestGetTransactionReceiptReturnsNullBeforeBlockCommit(t *testing.T) {
 		},
 	}}))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 			return nil, nil
 		},
 	}
@@ -278,10 +278,10 @@ func TestGetTransactionByHash(t *testing.T) {
 
 	chainConfig := testChainConfig(chainID)
 	backend := &testBackend{
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(9), *req.Height)
-			return &abevm.EvmBlock{
+			return &testBlock{
 				Hash: blockHash,
 				Time: blockTime,
 				Txs:  []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
@@ -345,8 +345,8 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 	}}))
 	chainConfig := testChainConfig(big.NewInt(713700))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+			return &testBlock{
 				Hash: common.HexToHash("0xabcd"),
 				Time: time.Unix(1_700_000_000, 0),
 				Txs:  []abevm.RawTx{raw},
@@ -365,7 +365,7 @@ func TestGetTransactionByHashPatchesFromWhenSenderDoesNotRecover(t *testing.T) {
 
 func TestGetTransactionByHashReturnsNullForUnknownHash(t *testing.T) {
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 			t.Fatal("block lookup reached for an unknown hash")
 			return nil, nil
 		},
@@ -386,7 +386,7 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 		},
 	}}))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 			return nil, nil
 		},
 	}
@@ -414,8 +414,8 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	}}))
 	chainConfig := testChainConfig(big.NewInt(713700))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+			return &testBlock{
 				Hash: blockHash,
 				Time: time.Unix(1_700_000_000, 0),
 				Txs:  []abevm.RawTx{raw},
@@ -525,7 +525,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 		want := errors.New("block store unavailable")
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 					return nil, want
 				},
 				store: store,
@@ -544,7 +544,7 @@ func TestLookupFinalizedTxSurfacesStoreAndBlockErrors(t *testing.T) {
 	t.Run("nil block", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 					return nil, nil
 				},
 				store: store,
@@ -576,8 +576,8 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	t.Run("index exceeds block txs", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+					return &testBlock{Txs: []abevm.RawTx{raw}}, nil
 				},
 				store: store,
 			},
@@ -594,8 +594,8 @@ func TestGetTransactionByHashRejectsMismatchedIndexAndUndecodableTx(t *testing.T
 	t.Run("undecodable tx bytes", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+					return &testBlock{
 						Height: 4,
 						Txs:    []abevm.RawTx{abevm.RawTx("not-an-rlp-tx"), abevm.RawTx("x"), abevm.RawTx("y"), abevm.RawTx("z")},
 					}, nil
@@ -628,8 +628,8 @@ func TestGetTransactionByHashSurfacesBackendErrors(t *testing.T) {
 	t.Run("negative block time", func(t *testing.T) {
 		api := &txAPI{
 			backend: &testBackend{
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-					return &abevm.EvmBlock{Time: time.Unix(-1, 0), Txs: []abevm.RawTx{raw}}, nil
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+					return &testBlock{Time: time.Unix(-1, 0), Txs: []abevm.RawTx{raw}}, nil
 				},
 				chainConfig: func() *params.ChainConfig { return testChainConfig(big.NewInt(713700)) },
 				store:       store,
@@ -663,8 +663,8 @@ func TestGetTransactionReceiptIncludesContractAddressAndSkipsNilLogs(t *testing.
 	}}))
 	api := &txAPI{
 		backend: &testBackend{
-			block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-				return &abevm.EvmBlock{Hash: blockHash}, nil
+			block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+				return &testBlock{Hash: blockHash}, nil
 			},
 			store: store,
 		},
@@ -690,11 +690,11 @@ func TestGetRawTransactionByHash(t *testing.T) {
 	txs := []abevm.RawTx{abevm.RawTx("some other transaction"), raw}
 	api := &txAPI{
 		backend: &testBackend{
-			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 				if *req.Height == 7 {
 					return nil, nil
 				}
-				return &abevm.EvmBlock{Height: 4, Txs: txs}, nil
+				return &testBlock{Height: 4, Txs: txs}, nil
 			},
 			store: store,
 		},
@@ -727,8 +727,8 @@ func TestHandlerEncodesRawTransactions(t *testing.T) {
 		{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 4}},
 	}))
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-			return &abevm.EvmBlock{Height: 4, Txs: []abevm.RawTx{raw}}, nil
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+			return &testBlock{Height: 4, Txs: []abevm.RawTx{raw}}, nil
 		},
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)

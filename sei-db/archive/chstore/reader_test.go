@@ -236,6 +236,8 @@ func TestBlockReceipts(t *testing.T) {
 	b := testBatch(t, 1, 3)
 	empty := testBlock(4)
 	empty.Txs, empty.GasUsed = nil, 0
+	empty.TxRoot = ethtypes.EmptyTxsHash
+	empty.LogsBloom = ethtypes.Bloom{7}
 	require.NoError(t, b.add(&empty))
 	require.NoError(t, w.write(t.Context(), b, time.Now()))
 	r := testReader(t, cfg, 3)
@@ -268,6 +270,9 @@ func requireBlock(t *testing.T, block archive.ExecutedBlock, got *archive.Block)
 	require.Equal(t, block.ParentHash, got.ParentHash)
 	require.Equal(t, block.UnixNano, got.UnixNano)
 	require.Equal(t, block.GasUsed, got.GasUsed)
+	require.Equal(t, block.GasLimit, got.GasLimit)
+	require.Equal(t, block.LogsBloom, got.LogsBloom)
+	require.Equal(t, block.TxRoot, got.TxRoot)
 	require.Zero(t, block.BaseFee.Cmp(got.BaseFee), "base fee %s", got.BaseFee)
 	require.Len(t, got.Txs, len(block.Txs))
 	for i, tx := range block.Txs {
@@ -300,6 +305,19 @@ func TestBlockByNumberAndHash(t *testing.T) {
 		header := block
 		header.Txs = nil
 		requireBlock(t, header, got)
+		got, err = r.BlockHeaderByHash(t.Context(), block.Hash)
+		require.NoError(t, err)
+		requireBlock(t, header, got)
+		require.Equal(t, uint32(len(block.Txs)), got.TxCount) //nolint:gosec // Small test blocks.
+		hashes, size, err := r.BlockTxHashes(t.Context(), block.Number)
+		require.NoError(t, err)
+		require.Len(t, hashes, len(block.Txs))
+		var wantSize uint64
+		for i, tx := range block.Txs {
+			require.Equal(t, tx.Tx.Hash(), hashes[i])
+			wantSize += tx.Tx.Size()
+		}
+		require.Equal(t, wantSize, size)
 	}
 	_, err := r.BlockByNumber(t.Context(), 5)
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block the archive does not hold")

@@ -50,95 +50,103 @@ var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 type Backend interface {
 	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
 	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
-	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
+	BlockByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[*abevm.EvmBlock], error)
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	// HeaderByNumber returns a finalized header, using the latest servable height when omitted.
+	HeaderByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeader], error)
+	HeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error)
+	BlockTxCountByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[uint], error)
+	BlockTxCountByHash(ctx context.Context, hash common.Hash) (utils.Option[uint], error)
+	BlockHeaderWithTxHashesByNumber(ctx context.Context, height utils.Option[abevm.EvmHeight]) (utils.Option[abevm.EvmBlockHeaderWithTxHashes], error)
+	BlockHeaderWithTxHashesByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeaderWithTxHashes], error)
+
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalance(address common.Address) uint256.Int
-	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
+	EvmBalanceAt(address common.Address, height abevm.EvmHeight) (uint256.Int, error)
 	EvmBaseFee() *big.Int
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before the block or any state within it. A nil state
 	// answers only the parent's hash.
-	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
+	EvmBlockContext(block abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[int64]
+	EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight]
 	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
 	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
-	HighestFinalizedBlock() int64
-	// EvmWaitForBlock waits for a queryable block at height, returning pruning or cancellation errors.
-	EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error)
+	HighestFinalizedBlock() abevm.EvmHeight
+	// EvmWaitForHeader waits for a queryable header at height, returning pruning or cancellation errors.
+	EvmWaitForHeader(ctx context.Context, height abevm.EvmHeight) (abevm.EvmBlockHeader, error)
 	// GenesisInitialHeight returns the height of the chain's first block, or 0 when unknown.
-	GenesisInitialHeight() int64
+	GenesisInitialHeight() abevm.EvmHeight
 	// PeerCount returns the number of remote nodes this node exchanges blocks with.
 	PeerCount() int
 	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM state after block, in
 	// the context that block executed at, with overrides applied.
-	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
+	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	EvmChainConfig() *params.ChainConfig
-	EvmChainID() uint64
+	EvmChainID() abevm.ChainID
 	EvmCode(address common.Address) ([]byte, error)
-	EvmCodeAt(address common.Address, height int64) ([]byte, error)
+	EvmCodeAt(address common.Address, height abevm.EvmHeight) ([]byte, error)
 	// EvmEstimateGas returns the lowest gas limit that lets msg succeed with overrides applied,
 	// and any revert data if it still fails at gasCap.
 	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAt returns the lowest gas limit that lets msg succeed against the committed
 	// EVM state after block with overrides applied, and any revert data if it still fails at
 	// gasCap.
-	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg with overrides and then
 	// calls applied to the committed state first, in order.
 	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCallsAt returns what EvmEstimateGasAt returns for msg with overrides and
 	// then calls applied to the committed state after block first, in order.
-	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.EvmBlockHeader, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmCreateAccessList returns the access list msg touches against the committed state, and
 	// the result of executing msg with that list.
 	EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmCreateAccessListAt returns the access list msg touches against the committed state after
 	// block, in the context that block executed at, and the result of executing msg with that list.
-	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
+	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.EvmBlockHeader) (ethtypes.AccessList, *core.ExecutionResult, error)
 	EvmGasLimit() uint64
 	// EvmMinGasPrice returns the minimum effective gas price this application admits a
 	// transaction at.
 	EvmMinGasPrice() *big.Int
 	EvmStorage(address common.Address, key common.Hash) (common.Hash, error)
-	EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error)
+	EvmStorageAt(address common.Address, key common.Hash, height abevm.EvmHeight) (common.Hash, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest committed state when
-	// height is ethrpc.LatestBlockNumber, and the function that releases it.
-	EvmStateAt(ctx context.Context, height int64) (vm.SeiStateDB, func(), error)
+	// height is omitted, and the function that releases it.
+	EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs) of block executed
 	// against, and the function that releases it.
-	EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	EvmStateBeforeTx(ctx context.Context, block abevm.EvmBlockHeader, txs []abevm.RawTx) (vm.SeiStateDB, func(), error)
 	EvmTransactionCount(address common.Address) uint64
-	EvmNonceAt(address common.Address, height int64) (uint64, error)
+	EvmNonceAt(address common.Address, height abevm.EvmHeight) (uint64, error)
 	// EvmPendingNonce returns the next nonce of the address, counting the txs that
 	// the node's mempool or the sender's lane admitted.
 	EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error)
 
 	// GetBlockReceipts returns a block's receipts in execution order. A block that executed no
 	// transactions returns Some(empty); a block whose receipts are not held returns None.
-	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	GetBlockReceipts(ctx context.Context, blockNumber abevm.EvmHeight) (utils.Option[[]receipttypes.ReceiptRecord], error)
 	// BlockBloom returns the union of the block's log blooms.
-	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
+	BlockBloom(ctx context.Context, number abevm.EvmHeight) (ethtypes.Bloom, error)
 	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when
 	// they are not held.
-	GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error)
+	GetBlockStats(ctx context.Context, blockNumber abevm.EvmHeight) (receipttypes.BlockStats, error)
 	// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
 	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
-	LatestReceiptVersion() int64
+	LatestReceiptVersion() utils.Option[abevm.EvmHeight]
 	// ReceiptHead observes the highest block whose receipts are queryable.
-	ReceiptHead() utils.AtomicRecv[int64]
+	ReceiptHead() utils.AtomicRecv[abevm.EvmHeight]
 	// EarliestBlock returns the lowest block whose receipts and logs are held, or 0 when none has
 	// been pruned.
-	EarliestBlock(ctx context.Context) uint64
+	EarliestBlock(ctx context.Context) abevm.EvmHeight
 	// FilterLogs returns the logs in [fromBlock, toBlock] that crit matches, charging budget per
 	// matched log; nil disables query caps. A block whose logs are not held fails it with
 	// receiptdb.ErrLogRangePruned or receiptdb.ErrLogRangeNotIndexed.
-	FilterLogs(ctx context.Context, fromBlock uint64, toBlock uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
+	FilterLogs(ctx context.Context, fromBlock abevm.EvmHeight, toBlock abevm.EvmHeight, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error)
 	// TransactionByHash returns the transaction with hash and its place in the chain, or None when
 	// no finalized block holds it.
 	TransactionByHash(ctx context.Context, hash common.Hash) (utils.Option[*receipttypes.Transaction], error)
@@ -211,7 +219,7 @@ type headPinKey struct{}
 // still read live state.
 func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
+		head := sync.OnceValue(func() int64 { return utils.Clamp[int64](backend.EvmBlockNumber().Load()) })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
 	})
 }
@@ -278,7 +286,7 @@ func committedHead(ctx context.Context, backend Backend) int64 {
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		return head
 	}
-	return backend.EvmBlockNumber().Load()
+	return utils.Clamp[int64](backend.EvmBlockNumber().Load())
 }
 
 // websocketHandler upgrades incoming connections to WebSocket and serves the
@@ -308,7 +316,7 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig) (*ethrpc.Server, e
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: utils.Clamp[int64](backend.EvmBlockNumber().Load())}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
 	blocks := &blockAPI{backend: backend}

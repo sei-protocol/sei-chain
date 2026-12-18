@@ -142,21 +142,21 @@ type EvmTxRaw struct {
 func (tx EvmTxRaw) EvmTx() EvmTx { return tx.evmTx }
 func (tx EvmTxRaw) Raw() RawTx   { return tx.raw }
 
-// EvmBlock contains finalized block data used by EVM RPCs.
+// EvmHeight is an EVM block number. Each RoadBlock has one EVM block at the same height.
+type EvmHeight uint64
+
+// EvmBlock contains a finalized header and the executed transactions in order.
 type EvmBlock struct {
-	// ParentHash is zero for the first road block.
-	ParentHash common.Hash
-	Hash       common.Hash
-	Height     types.RoadHeight
-	Time       time.Time
-	Txs        []RawTx
-	Execution  utils.Option[BlockExecution]
+	EvmBlockHeader
+	Txs []RawTx
 }
 
-// BlockExecution holds the execution results available with a finalized block.
-type BlockExecution struct {
-	BaseFee *big.Int
-	GasUsed uint64
+// EvmBlockHeaderWithTxHashes contains a finalized header, its ordered transaction hashes,
+// and the total size of the encoded transactions.
+type EvmBlockHeaderWithTxHashes struct {
+	EvmBlockHeader
+	TxHashes []common.Hash
+	TxBytes  uint64
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

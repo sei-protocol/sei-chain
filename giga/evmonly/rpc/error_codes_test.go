@@ -127,7 +127,7 @@ func (cappedReceiptStore) FilterLogs(sdk.Context, uint64, uint64, filters.Filter
 func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 	backend := pastBlocksBackend(5)
 	block := backend.block
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 		if req.Height != nil && *req.Height == 1 {
 			return nil, &abevm.PrunedError{Height: 1, Base: utils.Some(int64(2))}
 		}

@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -143,7 +145,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block call", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 5}
+		block := abevm.EvmBlockHeader{Height: 5}
 
 		// Test: EvmCallAt.
 		got, err := env.EvmCallAt(t.Context(), msg, block, testOverrides)
@@ -153,11 +155,11 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, testExecutionResult, got)
 		require.Equal(t, msg, app.gotMsg)
 		require.Equal(t, testOverrides, app.gotOverrides)
-		require.Equal(t, block, app.gotHeader)
+		require.Equal(t, block.BlockRef(), app.gotHeader)
 	})
 
 	t.Run("past block gas estimate", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 6}
+		block := abevm.EvmBlockHeader{Height: 6}
 
 		// Test: EvmEstimateGasAt with a gas cap.
 		got, revert, err := env.EvmEstimateGasAt(t.Context(), msg, 9_000_000, block, testOverrides)
@@ -169,7 +171,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, msg, app.gotMsg)
 		require.Equal(t, abevm.CallOverrides(testOverrides), app.gotOverrides)
 		require.Equal(t, uint64(9_000_000), app.gotGasCap)
-		require.Equal(t, block, app.gotHeader)
+		require.Equal(t, block.BlockRef(), app.gotHeader)
 	})
 
 	t.Run("estimate gas after calls", func(t *testing.T) {
@@ -188,7 +190,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block estimate gas after calls", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 7}
+		block := abevm.EvmBlockHeader{Height: 7}
 		calls := []*ethcore.Message{{GasLimit: 30_000}}
 
 		// Test: EvmEstimateGasAfterCallsAt with one prior call and a gas cap.
@@ -202,7 +204,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, msg, app.gotMsg)
 		require.Equal(t, abevm.CallOverrides(testOverrides), app.gotOverrides)
 		require.Equal(t, uint64(10_000_000), app.gotGasCap)
-		require.Equal(t, block, app.gotHeader)
+		require.Equal(t, block.BlockRef(), app.gotHeader)
 	})
 
 	t.Run("create access list", func(t *testing.T) {
@@ -217,7 +219,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("past block create access list", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 8}
+		block := abevm.EvmBlockHeader{Height: 8}
 
 		// Test: EvmCreateAccessListAt.
 		accessList, result, err := env.EvmCreateAccessListAt(t.Context(), msg, block)
@@ -227,7 +229,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, testAccessList, accessList)
 		require.Equal(t, testExecutionResult, result)
 		require.Equal(t, msg, app.gotMsg)
-		require.Equal(t, block, app.gotHeader)
+		require.Equal(t, block.BlockRef(), app.gotHeader)
 	})
 
 	t.Run("execution parameters", func(t *testing.T) {
@@ -239,7 +241,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		minGasPrice := env.EvmMinGasPrice()
 
 		// Verify: each returns the app's value.
-		require.Equal(t, uint64(713700), chainID)
+		require.Equal(t, abevm.ChainID(713700), chainID)
 		require.Equal(t, testChainConfig, chainConfig)
 		require.Equal(t, testBaseFee, baseFee)
 		require.Equal(t, uint64(35_000_000), gasLimit)
@@ -247,12 +249,12 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 
 	t.Run("trace reads", func(t *testing.T) {
-		block := abevm.BlockRef{Height: 5}
+		block := abevm.EvmBlockHeader{Height: 5}
 		txs := []abevm.RawTx{{1}, {2}}
 
 		// Test: the block context, the state after a block, and the state before a transaction.
 		blockCtx, blockCtxErr := env.EvmBlockContext(block, nil)
-		_, releaseAt, stateAtErr := env.EvmStateAt(t.Context(), 4)
+		_, releaseAt, stateAtErr := env.EvmStateAt(t.Context(), utils.Some[abevm.EvmHeight](4))
 		gotHeight := app.gotHeight
 		_, releaseBefore, stateBeforeErr := env.EvmStateBeforeTx(t.Context(), block, txs)
 
@@ -264,7 +266,7 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 		require.Equal(t, int64(4), gotHeight)
 		require.NoError(t, stateBeforeErr)
 		require.True(t, releaseBefore != nil)
-		require.Equal(t, block, app.gotHeader)
+		require.Equal(t, block.BlockRef(), app.gotHeader)
 		require.Equal(t, txs, app.gotTxs)
 	})
 }

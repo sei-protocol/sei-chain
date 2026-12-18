@@ -33,7 +33,9 @@ func TestArchiveBlock(t *testing.T) {
 
 	finalized, err := finalizeBlock(block, result)
 	require.NoError(t, err)
-	got := archiveBlock(finalized)
+	header, err := finalized.receiptHeader()
+	require.NoError(t, err)
+	got := archiveBlock(finalized, header)
 	require.Equal(t, uint64(7), got.Number)
 	require.Equal(t, common.Hash{0xb7}, got.Hash)
 	require.Equal(t, common.Hash{0xb6}, got.ParentHash)

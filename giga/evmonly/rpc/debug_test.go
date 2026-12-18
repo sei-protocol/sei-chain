@@ -55,7 +55,7 @@ var (
 // which stored no receipt, and one with a new hash, which stored a receipt that used no gas.
 type traceChain struct {
 	sender   common.Address
-	blocks   map[int64]*abevm.EvmBlock
+	blocks   map[int64]*testBlock
 	executed []*ethtypes.Transaction // block 2's transactions that executed, in order
 	rejected *ethtypes.Transaction   // block 2's rejected transaction that stored a receipt
 	backend  *testBackend
@@ -74,7 +74,7 @@ func newTraceChain(t *testing.T) *traceChain {
 	require.NoError(t, err)
 	chain := &traceChain{
 		sender: sender,
-		blocks: map[int64]*abevm.EvmBlock{
+		blocks: map[int64]*testBlock{
 			1: traceResultBlock(1, nil),
 			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawDuplicate, rawStale, rawSecond}),
 		},
@@ -122,7 +122,7 @@ func newTraceChain(t *testing.T) *traceChain {
 	}
 	chain.backend = &testBackend{
 		store: chain.store,
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 			height := int64(2)
 			if req.Height != nil {
 				height = int64(*req.Height)
@@ -136,7 +136,7 @@ func newTraceChain(t *testing.T) *traceChain {
 			}
 			return block, nil
 		},
-		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*testBlock, error) {
 			for _, block := range chain.blocks {
 				if block.Hash == common.BytesToHash(req.Hash) {
 					return block, nil
@@ -181,7 +181,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	require.NoError(t, err)
 	chain := &traceChain{
 		sender:   sender,
-		blocks:   map[int64]*abevm.EvmBlock{1: traceResultBlock(1, []abevm.RawTx{raw})},
+		blocks:   map[int64]*testBlock{1: traceResultBlock(1, []abevm.RawTx{raw})},
 		executed: []*ethtypes.Transaction{tx},
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
@@ -212,7 +212,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 	}
 	chain.backend = &testBackend{
 		store: chain.store,
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 			height := int64(1)
 			if req.Height != nil {
 				height = int64(*req.Height)
@@ -226,7 +226,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 			}
 			return block, nil
 		},
-		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*testBlock, error) {
 			return chain.blocks[1], nil
 		},
 		blockNumber: func() uint64 { return 1 },
@@ -274,8 +274,8 @@ func dynamicFeeTransfer(t *testing.T, nonce uint64) (*ethtypes.Transaction, abev
 }
 
 // traceResultBlock returns the stored block at height, whose hash is its height.
-func traceResultBlock(height int64, txs []abevm.RawTx) *abevm.EvmBlock {
-	return &abevm.EvmBlock{
+func traceResultBlock(height int64, txs []abevm.RawTx) *testBlock {
+	return &testBlock{
 		Hash:       traceBlockHash(height),
 		ParentHash: traceBlockHash(height - 1),
 		Height:     atypes.RoadHeight(height), //nolint:gosec // fixture heights are positive.
@@ -793,7 +793,7 @@ func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
 		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
 	}))
-	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 		return nil, errBlockDown
 	}}
 	api := newDebugAPI(withStore(backend, store), gigaconfig.RPCConfig{})

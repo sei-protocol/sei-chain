@@ -131,6 +131,7 @@ type receiptWrite struct {
 	height int64
 	// baseFee is the base fee block height ran at, or nil.
 	baseFee  *big.Int
+	header   tmutils.Option[receiptdb.BlockHeader]
 	receipts []receipttypes.ReceiptRecord
 }
 
@@ -483,6 +484,10 @@ func (s *littReceiptStore) GetBlockStats(_ sdk.Context, blockNumber uint64) (rec
 // applies them inline when AsyncWriteBuffer is off. Once a queued write has failed it takes no
 // further block and returns that failure.
 func (s *littReceiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.ReceiptRecord) error {
+	header, err := receiptdb.ReceiptBlockHeader(ctx)
+	if err != nil {
+		return err
+	}
 	baseFee := receiptdb.BlockBaseFee(ctx)
 	if err := checkBlockBaseFee(baseFee); err != nil {
 		return err
@@ -492,12 +497,12 @@ func (s *littReceiptStore) SetReceipts(ctx sdk.Context, receipts []receipttypes.
 		baseFee = new(big.Int).Set(baseFee)
 	}
 	if s.writes == nil {
-		return s.applyReceipts(ctx.BlockHeight(), baseFee, receipts)
+		return s.applyReceipts(ctx.BlockHeight(), baseFee, receipts, header)
 	}
 	if err := s.writeFailure(); err != nil {
 		return err
 	}
-	return s.queueWrite(receiptWrite{height: ctx.BlockHeight(), baseFee: baseFee, receipts: receipts})
+	return s.queueWrite(receiptWrite{height: ctx.BlockHeight(), baseFee: baseFee, receipts: receipts, header: header})
 }
 
 func (s *littReceiptStore) Flush() error {
@@ -534,8 +539,8 @@ func (s *littReceiptStore) queueWrite(message any) error {
 // applyReceipts writes a block's receipt bodies, log index and version marker, and reports what it
 // committed. The write itself is writeReceipts; this wrapper is where the count is taken, so a
 // failed write is not counted as one.
-func (s *littReceiptStore) applyReceipts(height int64, baseFee *big.Int, receipts []receipttypes.ReceiptRecord) error {
-	written, err := s.writeReceipts(height, baseFee, receipts)
+func (s *littReceiptStore) applyReceipts(height int64, baseFee *big.Int, receipts []receipttypes.ReceiptRecord, header tmutils.Option[receiptdb.BlockHeader]) error {
+	written, err := s.writeReceipts(height, baseFee, receipts, header)
 	if err != nil {
 		return err
 	}
@@ -551,6 +556,7 @@ func (s *littReceiptStore) writeReceipts(
 	height int64,
 	baseFee *big.Int,
 	receipts []receipttypes.ReceiptRecord,
+	header tmutils.Option[receiptdb.BlockHeader],
 ) ([]receipttypes.ReceiptRecord, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -564,6 +570,10 @@ func (s *littReceiptStore) writeReceipts(
 		// find it.
 		blockNumbers = []uint64{uint64(height)} //nolint:gosec // height is non-negative
 	}
+	if h, ok := header.Get(); ok && (len(blockNumbers) != 1 || blockNumbers[0] != h.Number || uint64(len(receiptsByBlock[h.Number])) != h.TxCount) {
+		return nil, fmt.Errorf("receipt write does not match the header of block %d", h.Number)
+	}
+
 	if err := s.requireNoSkippedBlock(blockNumbers); err != nil {
 		return nil, err
 	}
@@ -593,6 +603,12 @@ func (s *littReceiptStore) writeReceipts(
 			return nil, err
 		}
 		written = append(written, blockWritten...)
+	}
+
+	if h, ok := header.Get(); ok {
+		if err := stageBlockHeader(batch, h); err != nil {
+			return nil, err
+		}
 	}
 
 	historyStart, err := s.stageHistoryStart(batch, blockNumbers[0])
@@ -864,7 +880,7 @@ func (s *littReceiptStore) applyWrite(message any) {
 		if s.writeFailure() != nil {
 			return
 		}
-		if err := s.applyReceipts(m.height, m.baseFee, m.receipts); err != nil {
+		if err := s.applyReceipts(m.height, m.baseFee, m.receipts, m.header); err != nil {
 			logger.Error("failed to write receipts", "height", m.height, "err", err)
 			s.writeErr.CompareAndSwap(nil, &err)
 		}
@@ -1000,6 +1016,10 @@ func (s *littReceiptStore) pruneBlocksBelow(cutoff uint64) error {
 	if err := s.deleteIndexRange(blockStatsKey(floor), blockStatsKey(cutoff)); err != nil {
 		return err
 	}
+	if err := deleteBlockHeaders(s.index, blockHeaderKey(floor), blockHeaderKey(cutoff)); err != nil {
+		return err
+	}
+
 	err := s.index.Set(receiptEarliestVersionKey, encodeBlockNumber(cutoff), dbtypes.WriteOptions{})
 	if err != nil {
 		return err

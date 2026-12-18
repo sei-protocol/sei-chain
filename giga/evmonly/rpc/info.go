@@ -49,14 +49,14 @@ func (api *infoAPI) BlockNumber(ctx context.Context) hexutil.Uint64 {
 //
 //nolint:revive // matches the go-ethereum RPC method name eth_chainId.
 func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
-	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
+	return (*hexutil.Big)(api.backend.EvmChainID().ToBig())
 }
 
 // Syncing returns false when the indexed head has reached the highest finalized block the node
 // holds, and the node's sync progress otherwise.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	current := committedHead(ctx, api.backend)
-	highest := api.backend.HighestFinalizedBlock()
+	highest := utils.Clamp[int64](api.backend.HighestFinalizedBlock())
 	if current >= highest {
 		return false, nil
 	}
@@ -98,15 +98,15 @@ func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
 // congestionReward returns the latest block's median priority fee, once its gasUsedRatio exceeds
 // gasPriceCongestionThresholdPercent.
 func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
-	current := api.backend.LatestReceiptVersion()
-	if current <= 0 {
+	current, ok := api.backend.LatestReceiptVersion().Get()
+	if !ok || current == 0 {
 		return nil, false
 	}
 	gasLimit := api.backend.EvmGasLimit()
 	if gasLimit == 0 {
 		return nil, false
 	}
-	stats, err := api.backend.GetBlockStats(ctx, uint64(current)) //nolint:gosec // G115: current is positive here.
+	stats, err := api.backend.GetBlockStats(ctx, current)
 	if err != nil {
 		return nil, false
 	}
@@ -122,8 +122,8 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 
 // MaxPriorityFeePerGas returns the suggested priority fee for the latest block.
 func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, error) {
-	current := api.backend.LatestReceiptVersion()
-	if current <= 0 {
+	current, ok := api.backend.LatestReceiptVersion().Get()
+	if !ok || current == 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
 	gasLimit := api.backend.EvmGasLimit()
@@ -194,7 +194,7 @@ func (api *infoAPI) FeeHistory(ctx context.Context, blockCount gmath.HexOrDecima
 
 // resolveEndHeight turns lastBlock's tag or explicit height into a concrete, committed height.
 func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.BlockNumber) (int64, error) {
-	current := api.backend.LatestReceiptVersion()
+	current := utils.Clamp[int64](api.backend.LatestReceiptVersion().Or(0))
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		current = min(current, head)
 	}
@@ -228,7 +228,7 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	start := max(end-blockCount+1, earliestHeight(ctx, api.backend))
 	// A historical request also needs the next committed block's base fee.
 	last := end
-	if end < api.backend.LatestReceiptVersion() {
+	if end < utils.Clamp[int64](api.backend.LatestReceiptVersion().Or(0)) {
 		last++
 	}
 	rows, err := api.backend.BlockStatsRange(ctx, utils.Clamp[uint64](start), utils.Clamp[uint64](last), rewardPercentiles, api.backend.EvmBaseFee())

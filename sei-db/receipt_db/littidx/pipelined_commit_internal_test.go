@@ -4,6 +4,9 @@ import (
 	"testing"
 	"time"
 
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
@@ -55,12 +58,12 @@ func TestPipelinedWriteRefusesTheBlockInFlight(t *testing.T) {
 	s.index = index
 
 	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	_, err := s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	_, err := s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}, tmutils.None[receiptdb.BlockHeader]())
 	require.NoError(t, err)
 	<-index.entered
 
 	txHash, rcpt = littCtxTestReceipt(2, 1, addr, topic, 1)
-	_, err = s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	_, err = s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}, tmutils.None[receiptdb.BlockHeader]())
 	require.ErrorContains(t, err, "receipt block 2 was already written")
 
 	close(index.release)

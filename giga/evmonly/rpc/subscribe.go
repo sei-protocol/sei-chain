@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -88,7 +91,7 @@ func (api *subscribeAPI) streamLogs(
 	defer cancel()
 	head := api.backend.ReceiptHead()
 	for {
-		if _, err := head.Wait(ctx, func(latest int64) bool { return latest >= 0 && uint64(latest) >= cursor }); err != nil {
+		if _, err := head.Wait(ctx, func(latest abevm.EvmHeight) bool { return uint64(latest) >= cursor }); err != nil {
 			return
 		}
 		logs, next, err := api.logs.pollLogs(ctx, crit, cursor)
@@ -161,7 +164,7 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	}()
 	// The cursor is taken before the stream goroutine starts so a block committed
 	// in between is not skipped.
-	last := max(api.backend.ReceiptHead().Load(), firstBlockHeight(api.backend)-1)
+	last := max(utils.Clamp[int64](api.backend.ReceiptHead().Load()), firstBlockHeight(api.backend)-1)
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
 	go func() {
@@ -203,13 +206,13 @@ func (api *subscribeAPI) streamHeads(
 
 // header renders the header of an indexed block.
 func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]any, error) {
-	block, err := api.backend.EvmWaitForBlock(ctx, height)
+	block, err := api.backend.EvmWaitForHeader(ctx, utils.Clamp[abevm.EvmHeight](height))
 	if err != nil {
 		return nil, err
 	}
-	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
+	header, err := blockResponseHeader(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, block, gasUsed, logsBloom)
+	return headerFields(header, block.Hash()), nil
 }

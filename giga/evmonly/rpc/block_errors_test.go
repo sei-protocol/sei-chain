@@ -37,10 +37,10 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 			pruned := &abevm.PrunedError{Height: 4, Base: tc.base}
 			backend := &testBackend{
 				blockNumber: func() uint64 { return 10 },
-				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 					return nil, pruned
 				},
-				blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+				blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*testBlock, error) {
 					return nil, pruned
 				},
 			}
@@ -91,7 +91,7 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 
 func TestLoadBackendBlockTranslatesPrunedHeight(t *testing.T) {
 	backend := &testBackend{
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 			return nil, abevm.ErrPruned
 		},
 	}
@@ -110,7 +110,7 @@ func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
 			headReads++
 			return 4
 		},
-		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 			return nil, nil
 		},
 	}
@@ -118,7 +118,7 @@ func TestLoadBackendBlockResolvesPrunedLatestLazily(t *testing.T) {
 	require.ErrorIs(t, err, errBlockAboveHead)
 	require.Zero(t, headReads)
 
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 		return nil, abevm.ErrPruned
 	}
 	_, err = loadBackendBlock(t.Context(), backend, utils.None[int64]())
