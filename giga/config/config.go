@@ -105,7 +105,7 @@ type RPCConfig struct {
 	// accepted only when MethodTimeouts gives every method in traceMethods a positive deadline.
 	TraceTimeout time.Duration `mapstructure:"trace_timeout"`
 	// MaxTraceStructLogBytes caps the default struct logger's output, in bytes, for each traced
-	// transaction.
+	// transaction. A trace whose output passes it fails, unless the request sets a limit at or below it.
 	MaxTraceStructLogBytes int `mapstructure:"max_trace_struct_log_bytes"`
 	// MaxStateOverrideAccounts caps the accounts one call's state override may name.
 	MaxStateOverrideAccounts int `mapstructure:"max_state_override_accounts"`
@@ -637,7 +637,7 @@ max_concurrent_trace_calls = {{ .Giga.RPC.MaxConcurrentTraceCalls }}
 trace_timeout = "{{ .Giga.RPC.TraceTimeout }}"
 
 # max_trace_struct_log_bytes caps the default struct logger's output, in bytes, for each traced
-# transaction.
+# transaction. A trace whose output passes it fails, unless the request sets a limit at or below it.
 max_trace_struct_log_bytes = {{ .Giga.RPC.MaxTraceStructLogBytes }}
 
 # max_state_override_accounts caps the accounts one call's state override may name.

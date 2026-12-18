@@ -210,6 +210,9 @@ func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run
 	if failed := states.failure(); failed != nil {
 		return nil, failed
 	}
+	if errors.Is(err, tracerlogger.ErrTraceLimitExceeded) {
+		return nil, rpcerr.LimitExceeded(fmt.Errorf("%w of %d bytes", err, api.maxStructLogBytes))
+	}
 	return result, err
 }
 
@@ -235,8 +238,9 @@ func (api *debugAPI) beginTrace(ctx context.Context) (context.Context, func(), e
 	}, nil
 }
 
-// prepareTraceConfig refuses a tracer this node does not run, and caps the default struct logger's
-// output at the configured size.
+// prepareTraceConfig refuses a tracer this node does not run, and limits the default struct logger's
+// output: to the request's limit when it is at or below the configured cap, truncating the output there,
+// and otherwise to the cap, failing a trace whose output passes it.
 func (api *debugAPI) prepareTraceConfig(config *tracers.TraceConfig) error {
 	if err := validateTracer(config); err != nil {
 		return rpcerr.InvalidParams(err)
@@ -249,6 +253,7 @@ func (api *debugAPI) prepareTraceConfig(config *tracers.TraceConfig) error {
 	}
 	if config.Limit <= 0 || config.Limit > api.maxStructLogBytes {
 		config.Limit = api.maxStructLogBytes
+		config.FailOnLimit = true
 	}
 	return nil
 }
