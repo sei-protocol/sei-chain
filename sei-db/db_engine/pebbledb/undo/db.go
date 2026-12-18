@@ -135,7 +135,7 @@ func OpenDB(dataDir string, cfg config.StateStoreConfig) (*Database, error) {
 	}
 	cache := pebble.NewCache(cacheSize)
 	defer cache.Unref()
-	storage, err := pebble.Open(dataDir, newPebbleOptions(cache))
+	storage, err := pebble.Open(dataDir, newPebbleOptions(dataDir, cache))
 	if err != nil {
 		return nil, fmt.Errorf("undo: open pebble: %w", err)
 	}
@@ -146,10 +146,12 @@ func OpenDB(dataDir string, cfg config.StateStoreConfig) (*Database, error) {
 	return db, nil
 }
 
-func newPebbleOptions(cache *pebble.Cache) *pebble.Options {
+// newPebbleOptions returns the Pebble options of the undo-log database in dataDir.
+func newPebbleOptions(dataDir string, cache *pebble.Cache) *pebble.Options {
 	opts := &pebble.Options{
 		Cache:    cache,
 		Comparer: Comparer,
+		Logger:   pebbledbmetrics.NewLogger(logger.With("dir", dataDir)),
 		// Excise needs virtual SSTables. Pinned, as in the MVCC store, so a Pebble upgrade cannot
 		// silently move the on-disk format. The fixed-position Split also requires this format:
 		// synthetic prefixes, introduced in FormatSyntheticPrefixSuffix, are not supported.
@@ -816,7 +818,7 @@ func GetLatestBlock(dataDir string) (present bool, head uint64, err error) {
 	}
 	cache := pebble.NewCache(cacheSize)
 	defer cache.Unref()
-	opts := newPebbleOptions(cache)
+	opts := newPebbleOptions(dataDir, cache)
 	opts.ReadOnly = true
 	storage, err := pebble.Open(dataDir, opts)
 	if err != nil {

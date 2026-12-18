@@ -11,12 +11,15 @@ import (
 	"github.com/cockroachdb/pebble/v2/bloom"
 	"github.com/cockroachdb/pebble/v2/sstable"
 
+	"github.com/sei-protocol/seilog"
 	dbm "github.com/tendermint/tm-db"
 
 	errorutils "github.com/sei-protocol/sei-chain/sei-db/common/errors"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 )
+
+var logger = seilog.NewLogger("db", "db-engine", "pebbledb")
 
 // FormatMajorVersion is the Pebble on-disk format of every database that Open opens.
 const FormatMajorVersion = pebble.FormatVirtualSSTables
@@ -71,6 +74,7 @@ func Open(
 		// sublevels faster than one compaction drains them, and every point lookup then pays to search
 		// all of them. See MaxConcurrentCompactions.
 		CompactionConcurrencyRange: func() (lower int, upper int) { return 1, maxCompactions },
+		Logger:                     NewLogger(logger.With("dir", config.DataDir)),
 	}
 
 	// Configure L0 with explicit settings

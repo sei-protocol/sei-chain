@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/sei-protocol/sei-chain/sei-db/config"
+	pebbledbmetrics "github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 	sssnapshot "github.com/sei-protocol/sei-chain/sei-db/state_db/ss/snapshot"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/sstest"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/types"
@@ -103,4 +104,10 @@ func TestScheduledCheckpointCanBeCanceledAtBarrier(t *testing.T) {
 
 	require.ErrorIs(t, <-done, sssnapshot.ErrCheckpointCanceled)
 	require.NoDirExists(t, dest)
+}
+
+func TestPebbleOptionsWriteToTheSeiDBLogger(t *testing.T) {
+	opts := newPebbleOptions(t.TempDir(), config.DefaultStateStoreConfig(), nil)
+
+	require.IsType(t, pebbledbmetrics.Logger{}, opts.Logger)
 }

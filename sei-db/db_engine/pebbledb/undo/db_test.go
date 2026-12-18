@@ -19,6 +19,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
+	pebbledbmetrics "github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 )
 
@@ -164,7 +165,7 @@ func openTestDB(t testing.TB, dir string, bucketSize uint64) *Database {
 	t.Helper()
 	cache := pebble.NewCache(cacheSize)
 	defer cache.Unref()
-	storage, err := pebble.Open(dir, newPebbleOptions(cache))
+	storage, err := pebble.Open(dir, newPebbleOptions(dir, cache))
 	require.NoError(t, err)
 	stored, err := readMarker(storage, bucketSizeKey)
 	require.NoError(t, err)
@@ -1296,4 +1297,10 @@ func TestOldComparerIsRefused(t *testing.T) {
 		require.NoError(t, db.Close())
 	}
 	require.ErrorContains(t, err, "comparer")
+}
+
+func TestPebbleOptionsWriteToTheSeiDBLogger(t *testing.T) {
+	opts := newPebbleOptions(t.TempDir(), nil)
+
+	require.IsType(t, pebbledbmetrics.Logger{}, opts.Logger)
 }
