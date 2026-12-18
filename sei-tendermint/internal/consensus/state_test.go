@@ -2513,6 +2513,87 @@ func TestProposalBlockIsNotRecreatedAfterCommitMismatch(t *testing.T) {
 	require.NotEqual(t, originalPartSetHeader, rs.ProposalBlockParts.Header(), "should not revert back to mismatching proposal block parts")
 }
 
+// nonLocalValidatorStubs returns the stubs of vss that do not sign for cs.
+func (cs *testState) nonLocalValidatorStubs(ctx context.Context, t *testing.T, vss []*validatorStub) []*validatorStub {
+	t.Helper()
+	localAddr := cs.address(ctx)
+	var others []*validatorStub
+	for _, vs := range vss {
+		pubKey, err := vs.GetPubKey(ctx)
+		require.NoError(t, err)
+		if !bytes.Equal(pubKey.Address(), localAddr) {
+			others = append(others, vs)
+		}
+	}
+	return others
+}
+
+func TestIgnoredProposalInCommitStepDoesNotCompleteStoredProposal(t *testing.T) {
+	ctx := t.Context()
+	config := configSetup(t)
+	chainID := tmconfig.TestLoadGenesis(config).ChainID
+
+	cs, vss := makeState(ctx, t, makeStateArgs{config: config, nonLeaderLocal: true})
+	cs.config.GossipTransactionKeyOnly = true
+	height, round := cs.roundState.Height(), cs.roundState.Round()
+	tx := types.Tx("ignored-proposal-tx")
+	_, err := cs.txMempool.CheckTx(ctx, tx)
+	require.NoError(t, err)
+	leader := cs.leaderValidatorStubAtRound(ctx, t, vss, height, round)
+	proposal, _ := cs.decideProposal(ctx, t, leader, height, round)
+	cs.txMempool.Flush()
+	cs.startTestRound(ctx, height, round)
+	peerID, err := types.NewNodeID("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	require.NoError(t, err)
+
+	// The node stores the proposal but cannot rebuild its block without the tx.
+	cs.handleMsg(ctx, msgInfo{&ProposalMessage{proposal}, peerID, tmtime.Now()}, false)
+	// The other validators precommit the block, so the node enters the commit step.
+	for _, precommit := range signVotes(ctx, t, tmproto.PrecommitType, chainID, proposal.BlockID, cs.nonLocalValidatorStubs(ctx, t, vss)...) {
+		cs.handleMsg(ctx, msgInfo{&VoteMessage{precommit}, peerID, tmtime.Now()}, false)
+	}
+	// The missing tx arrives after the node entered the commit step.
+	_, err = cs.txMempool.CheckTx(ctx, tx)
+	require.NoError(t, err)
+
+	ignored := *proposal
+	ignored.Height = height + 1
+	cs.handleMsg(ctx, msgInfo{&ProposalMessage{&ignored}, peerID, tmtime.Now()}, false)
+
+	rs := cs.GetRoundState()
+	// The ignored proposal completes nothing, so the node still waits in the commit step at its height.
+	require.Equal(t, height, rs.Height)
+	require.Equal(t, cstypes.RoundStepCommit, rs.Step)
+	// The ignored proposal starts no rebuild of the stored proposal block.
+	require.Nil(t, rs.ProposalBlock)
+}
+
+func TestInstalledProposalInCommitStepFinalizesBlock(t *testing.T) {
+	ctx := t.Context()
+	config := configSetup(t)
+	chainID := tmconfig.TestLoadGenesis(config).ChainID
+
+	cs, vss := makeState(ctx, t, makeStateArgs{config: config, nonLeaderLocal: true})
+	cs.config.GossipTransactionKeyOnly = true
+	height, round := cs.roundState.Height(), cs.roundState.Round()
+	_, err := cs.txMempool.CheckTx(ctx, types.Tx("installed-proposal-tx"))
+	require.NoError(t, err)
+	leader := cs.leaderValidatorStubAtRound(ctx, t, vss, height, round)
+	proposal, _ := cs.decideProposal(ctx, t, leader, height, round)
+	cs.startTestRound(ctx, height, round)
+	peerID, err := types.NewNodeID("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	require.NoError(t, err)
+
+	// The other validators precommit the block before the node has the proposal, so the node enters the commit step.
+	for _, precommit := range signVotes(ctx, t, tmproto.PrecommitType, chainID, proposal.BlockID, cs.nonLocalValidatorStubs(ctx, t, vss)...) {
+		cs.handleMsg(ctx, msgInfo{&VoteMessage{precommit}, peerID, tmtime.Now()}, false)
+	}
+	// Rejects a guard that never reports an install, which no ignored-proposal test can detect.
+	cs.handleMsg(ctx, msgInfo{&ProposalMessage{proposal}, peerID, tmtime.Now()}, false)
+
+	require.Equal(t, height+1, cs.GetRoundState().Height)
+}
+
 func TestSetProposal_InvalidProposer(t *testing.T) {
 	ctx := t.Context()
 	config := configSetup(t)
@@ -2547,7 +2628,9 @@ func TestSetProposal_InvalidProposer(t *testing.T) {
 	p := proposal.ToProto()
 	require.NoError(t, proposer.SignProposal(ctx, chainID, p))
 	proposal.Signature = utils.OrPanic1(crypto.SigFromBytes(p.Signature))
-	require.ErrorIs(t, cs.setProposal(proposal, tmtime.Now()), ErrInvalidProposer)
+	installed, err := cs.setProposal(proposal, tmtime.Now())
+	require.ErrorIs(t, err, ErrInvalidProposer)
+	require.False(t, installed)
 	require.Nil(t, cs.roundState.Proposal())
 }
 
@@ -2578,7 +2661,9 @@ func TestSetProposal_InvalidHeaderProposer(t *testing.T) {
 	p := proposal.ToProto()
 	require.NoError(t, proposer.SignProposal(ctx, chainID, p))
 	proposal.Signature = utils.OrPanic1(crypto.SigFromBytes(p.Signature))
-	require.ErrorIs(t, cs.setProposal(proposal, tmtime.Now()), ErrInvalidHeaderProposer)
+	installed, err := cs.setProposal(proposal, tmtime.Now())
+	require.ErrorIs(t, err, ErrInvalidHeaderProposer)
+	require.False(t, installed)
 	require.Nil(t, cs.roundState.Proposal())
 }
 

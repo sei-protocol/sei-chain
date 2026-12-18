@@ -142,7 +142,7 @@ type State struct {
 
 	// some functions can be overwritten for testing
 	doPrevote   func(ctx context.Context, height int64, round int32)
-	setProposal func(proposal *types.Proposal, t time.Time) error
+	setProposal func(proposal *types.Proposal, t time.Time) (bool, error)
 
 	// synchronous pubsub between consensus state and reactor.
 	// eventValidBlock is emitting a copy of round state, in which the
@@ -827,8 +827,9 @@ func (cs *State) handleMsg(ctx context.Context, mi msgInfo, fsyncUponCompletion 
 
 		// will not cause transition.
 		// once proposal is set, we can receive block parts
-		err = cs.setProposal(msg.Proposal, mi.ReceiveTime)
-		if err != nil {
+		var installed bool
+		installed, err = cs.setProposal(msg.Proposal, mi.ReceiveTime)
+		if err != nil || !installed {
 			break
 		}
 		if cs.tryCreateProposalBlock(spanCtx) {
@@ -2108,19 +2109,21 @@ func (cs *State) RecordMetrics(height int64, block *types.Block) {
 
 //-----------------------------------------------------------------------------
 
-func (cs *State) defaultSetProposal(proposal *types.Proposal, recvTime time.Time) error {
+// defaultSetProposal stores proposal as the proposal of the current height and round, unless the
+// round state already holds a proposal or proposal fails a check. It reports whether it stored proposal.
+func (cs *State) defaultSetProposal(proposal *types.Proposal, recvTime time.Time) (installed bool, err error) {
 	// Already have one
 	// TODO: possibly catch double proposals
 	if cs.roundState.Proposal() != nil || proposal == nil {
-		return nil
+		return false, nil
 	}
 	// Preemptively re-verify the proposal.
 	if err := proposal.ValidateBasic(); err != nil {
-		return err
+		return false, err
 	}
 	// Does not apply
 	if proposal.Height != cs.roundState.Height() || proposal.Round != cs.roundState.Round() {
-		return nil
+		return false, nil
 	}
 
 	// If we already know the commit block for this height, ignore proposals that don't match it.
@@ -2135,21 +2138,21 @@ func (cs *State) defaultSetProposal(proposal *types.Proposal, recvTime time.Time
 				"commit_hash", blockID.Hash,
 				"proposer", proposal.ProposerAddress.String(),
 			)
-			return nil
+			return false, nil
 		}
 	}
 
 	leader := cs.roundState.Leader()
 	if want, got := leader.Address(), proposal.ProposerAddress; !bytes.Equal(want, got) {
-		return fmt.Errorf("%w: got %v, want %v", ErrInvalidProposer, got, want)
+		return false, fmt.Errorf("%w: got %v, want %v", ErrInvalidProposer, got, want)
 	}
 	if !cs.roundState.Validators().HasAddress(proposal.Header.ProposerAddress) {
-		return fmt.Errorf("%w: %s is not a validator", ErrInvalidHeaderProposer, proposal.Header.ProposerAddress)
+		return false, fmt.Errorf("%w: %s is not a validator", ErrInvalidHeaderProposer, proposal.Header.ProposerAddress)
 	}
 	p := proposal.ToProto()
 	// Verify signature
 	if err := leader.Verify(types.ProposalSignBytes(cs.state.ChainID, p), proposal.Signature); err != nil {
-		return ErrInvalidProposalSignature
+		return false, ErrInvalidProposalSignature
 	}
 	cs.roundState.SetProposal(proposal)
 	cs.roundState.SetProposalReceiveTime(recvTime)
@@ -2161,7 +2164,7 @@ func (cs *State) defaultSetProposal(proposal *types.Proposal, recvTime time.Time
 		// apply the same check as in SetHasProposal
 		if proposal.BlockID.PartSetHeader.Total > types.MaxBlockPartsCount {
 			logger.Debug("rejecting proposal with too many parts", "total", proposal.BlockID.PartSetHeader.Total, "max", types.MaxBlockPartsCount)
-			return ErrInvalidProposalPartSetHeader
+			return true, ErrInvalidProposalPartSetHeader
 		}
 		for m := range cs.metrics.Lock() {
 			m.MarkBlockGossipStarted()
@@ -2171,7 +2174,7 @@ func (cs *State) defaultSetProposal(proposal *types.Proposal, recvTime time.Time
 	}
 
 	logger.Debug("received proposal", "height", proposal.Height, "round", proposal.Round, "proposal_hash", proposal.BlockID.Hash)
-	return nil
+	return true, nil
 }
 
 // NOTE: block is not necessarily valid.
