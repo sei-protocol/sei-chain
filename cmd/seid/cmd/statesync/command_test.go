@@ -56,7 +56,6 @@ func writeAutobahnConfig(t *testing.T, home string) string {
 	require.NoError(t, json.Unmarshal(validatorJSON, &validator))
 	data, err := json.Marshal(&tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         713700,

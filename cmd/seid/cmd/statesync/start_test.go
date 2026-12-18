@@ -56,7 +56,6 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	require.NoError(t, validator.NodeKey.UnmarshalText([]byte("node:"+nodeKey.String())))
 	fc := &tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
