@@ -829,6 +829,8 @@ func (cs *State) handleMsg(ctx context.Context, mi msgInfo, fsyncUponCompletion 
 		// once proposal is set, we can receive block parts
 		var installed bool
 		installed, err = cs.setProposal(msg.Proposal, mi.ReceiveTime)
+		// Any peer can send proposals that setProposal ignores. Only a stored proposal
+		// may start the rebuild and the completion of the proposal block.
 		if err != nil || !installed {
 			break
 		}
@@ -2109,8 +2111,9 @@ func (cs *State) RecordMetrics(height int64, block *types.Block) {
 
 //-----------------------------------------------------------------------------
 
-// defaultSetProposal stores proposal as the proposal of the current height and round, unless the
-// round state already holds a proposal or proposal fails a check. It reports whether it stored proposal.
+// defaultSetProposal stores proposal for the current height and round, and reports whether it
+// stored it. A proposal that fails a check is not stored, except a proposal with too many block
+// parts, which is stored and still returns an error.
 func (cs *State) defaultSetProposal(proposal *types.Proposal, recvTime time.Time) (installed bool, err error) {
 	// Already have one
 	// TODO: possibly catch double proposals
@@ -2385,6 +2388,8 @@ func (cs *State) buildProposalBlock(proposal *types.Proposal) *types.Block {
 }
 
 func (cs *State) handleCompleteProposal(ctx context.Context, handleBlockPartSpan otrace.Span) {
+	// Completion acts on the stored proposal, so its height comes from the round state and
+	// never from a field of an inbound message.
 	height := cs.roundState.Height()
 	// Update Valid* if we can.
 	prevotes := cs.roundState.Votes().Prevotes(cs.roundState.Round())

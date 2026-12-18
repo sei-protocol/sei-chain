@@ -2568,6 +2568,8 @@ func TestIgnoredProposalInCommitStepDoesNotCompleteStoredProposal(t *testing.T) 
 	require.Nil(t, rs.ProposalBlock)
 }
 
+// TestInstalledProposalInCommitStepFinalizesBlock fails when handleMsg skips the rebuild of a
+// proposal that setProposal stored, a fault that no test of an ignored proposal detects.
 func TestInstalledProposalInCommitStepFinalizesBlock(t *testing.T) {
 	ctx := t.Context()
 	config := configSetup(t)
@@ -2588,7 +2590,7 @@ func TestInstalledProposalInCommitStepFinalizesBlock(t *testing.T) {
 	for _, precommit := range signVotes(ctx, t, tmproto.PrecommitType, chainID, proposal.BlockID, cs.nonLocalValidatorStubs(ctx, t, vss)...) {
 		cs.handleMsg(ctx, msgInfo{&VoteMessage{precommit}, peerID, tmtime.Now()}, false)
 	}
-	// Rejects a guard that never reports an install, which no ignored-proposal test can detect.
+	// The node stores the proposal, rebuilds its block from the mempool, and finalizes the block.
 	cs.handleMsg(ctx, msgInfo{&ProposalMessage{proposal}, peerID, tmtime.Now()}, false)
 
 	require.Equal(t, height+1, cs.GetRoundState().Height)
