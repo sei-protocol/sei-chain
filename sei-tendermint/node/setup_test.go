@@ -70,7 +70,6 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 	return &config.AutobahnFileConfig{
 		Validators:         validators,
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMAlloc:           map[common.Address]config.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
@@ -99,28 +98,22 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 	return app, genDoc
 }
 
-func TestLoadAutobahnFileConfig_AcceptsDeprecatedEnableEvmProxy(t *testing.T) {
+func TestLoadAutobahnFileConfig_IgnoresRemovedKeys(t *testing.T) {
 	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
 	want, err := loadAutobahnFileConfig(writeAutobahnConfig(t, fc))
 	require.NoError(t, err)
 
-	for _, enabled := range []bool{true, false} {
-		t.Run(fmt.Sprintf("enable_evm_proxy=%v", enabled), func(t *testing.T) {
-			var fields map[string]any
-			require.NoError(t, json.Unmarshal(utils.OrPanic1(json.Marshal(fc)), &fields))
-			fields["enable_evm_proxy"] = enabled
-			path := filepath.Join(t.TempDir(), "autobahn.json")
-			require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0644))
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(utils.OrPanic1(json.Marshal(fc)), &fields))
+	fields["enable_evm_proxy"] = true
+	fields["max_txs_per_block"] = 5_000
+	path := filepath.Join(t.TempDir(), "autobahn.json")
+	require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0644))
 
-			got, err := loadAutobahnFileConfig(path)
-			require.NoError(t, err)
-			require.Equal(t, utils.Some(enabled), got.EnableEvmProxy)
-			// The key changes no other field of the loaded config.
-			got.EnableEvmProxy = utils.None[bool]()
-			require.Equal(t, want, got)
-		})
-	}
+	got, err := loadAutobahnFileConfig(path)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
 
 func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
@@ -153,7 +146,6 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	fc := &config.AutobahnFileConfig{
 		Validators:         []config.AutobahnValidator{v1, v2, v3},
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: "/tmp/autobahn-state",
 		DialInterval:       jsonutil.Duration(5 * time.Second),
 	}
