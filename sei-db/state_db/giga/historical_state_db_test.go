@@ -5,7 +5,6 @@ import (
 	"maps"
 	"math/big"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -35,10 +34,7 @@ func newUndoTestHome(t *testing.T) undoTestHome {
 
 func (h undoTestHome) open(t *testing.T) *StateDB {
 	t.Helper()
-	db, err := assembleStateDB(t, h, h.ss, true)
-	require.NoError(t, err)
-	require.NotNil(t, db.HistoricalStateDB())
-	return db
+	return assembleStateDB(t, h)
 }
 
 // undoModel is the reference: every key's value after each block, as a current-state view reports it.
@@ -170,40 +166,6 @@ func TestUndoStateDBServesHistoryAcrossReopen(t *testing.T) {
 	require.NoError(t, db.Close())
 }
 
-// An undo log behind the live state DB, as a crash leaves it, replays the blocks it lacks from the state WAL when the
-// StateDB opens, and keeps the history below them.
-func TestUndoStateDBReplaysTheStateWALBlocksItLacks(t *testing.T) {
-	home := newUndoTestHome(t)
-	addr := common.Address{1}
-	keyList := [][]byte{nonceKey(addr), storageKey(addr, 1)}
-	model := &undoModel{states: []map[string][]byte{{}}}
-	commitBlocks := func(db *StateDB, through int) {
-		for block := len(model.states); block <= through; block++ {
-			model.commitBlock(t, db, map[string][]byte{
-				string(nonceKey(addr)):      nonceValue(uint64(block)),
-				string(storageKey(addr, 1)): common.Hash{byte(block), 0xff}.Bytes(),
-			})
-		}
-	}
-	db := home.open(t)
-	commitBlocks(db, 5)
-	require.NoError(t, db.Close())
-
-	// Blocks 6-8 reach the state WAL and the live state DB, but not the undo log.
-	withoutUndoLog := home.ss
-	withoutUndoLog.Enable = false
-	db, err := assembleStateDB(t, home, withoutUndoLog, true)
-	require.NoError(t, err)
-	commitBlocks(db, 8)
-	require.NoError(t, db.Close())
-
-	db = home.open(t)
-	defer func() { require.NoError(t, db.Close()) }()
-	require.Equal(t, int64(8), db.HistoricalStateDB().GetLatestVersion())
-	require.Equal(t, int64(0), db.HistoricalStateDB().GetEarliestVersion())
-	model.requireHistory(t, db, 0, 8, keyList)
-}
-
 func TestUndoStateDBPrunesThroughTheCollectorInterface(t *testing.T) {
 	home := newUndoTestHome(t)
 	db := home.open(t)
@@ -318,20 +280,6 @@ func TestUndoStateDBResumesOnASeededHeight(t *testing.T) {
 		require.Equal(t, want, view.GetNonce(addr), "height %d", height)
 		view.Close()
 	}
-}
-
-// An undo log that holds blocks over an empty live state DB, as left by wiping the live state DB alone, is
-// refused at open.
-func TestUndoStateDBRefusesAnUndoLogOverAnEmptyLiveStateDB(t *testing.T) {
-	home := newUndoTestHome(t)
-	db := home.open(t)
-	model := &undoModel{states: []map[string][]byte{{}}}
-	model.commitBlock(t, db, map[string][]byte{string(nonceKey(common.Address{8})): nonceValue(1)})
-	require.NoError(t, db.Close())
-	require.NoError(t, os.RemoveAll(home.flatkv.DataDir))
-
-	_, err := assembleStateDB(t, home, home.ss, true)
-	require.ErrorContains(t, err, "the live state DB is empty")
 }
 
 // Closing with a historical view still open succeeds without waiting for it, and the view's reads

@@ -206,6 +206,9 @@ func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
 	m.NextBlock.Execute.Set(utils.Clamp[int64](inner.nextAppProposal))
 	m.NextBlock.Certify.Set(utils.Clamp[int64](inner.nextAppQC))
 	m.NextBlock.Evict.Set(utils.Clamp[int64](inner.first))
+	if anchor := inner.anchor.Load(); anchor.First.IsPresent() {
+		m.SetAppQCEpoch(anchor.Epochs[0].EpochIndex())
+	}
 	return &State{
 		cfg:        cfg,
 		chainID:    chainID,
@@ -850,6 +853,9 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 			// set yet and status persists an AppQC.
 			if inner.first < status.First || (!inner.anchor.Load().First.IsPresent() && status.First < status.NextAppQC) {
 				inner.setAnchor(epochs)
+				if anchor := inner.anchor.Load(); anchor.First.IsPresent() {
+					s.metrics.SetAppQCEpoch(anchor.Epochs[0].EpochIndex())
+				}
 			}
 			t := time.Now()
 			for inner.first < inner.persisted.First {

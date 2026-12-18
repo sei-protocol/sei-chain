@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
@@ -13,7 +14,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // stateSyncStartTest is a fullnode home and its giga config, with the switch on.
@@ -21,6 +24,7 @@ type stateSyncStartTest struct {
 	conf   *config.Config
 	giga   gigaconfig.Config
 	layout AutobahnLayout
+	genDoc *types.GenesisDoc
 }
 
 func newStateSyncStartTest(t *testing.T) *stateSyncStartTest {
@@ -30,7 +34,7 @@ func newStateSyncStartTest(t *testing.T) *stateSyncStartTest {
 	giga.StateSync.Enabled = true
 	layout, err := ResolveAutobahnLayout(conf)
 	require.NoError(t, err)
-	return &stateSyncStartTest{conf: conf, giga: giga, layout: layout}
+	return &stateSyncStartTest{conf: conf, giga: giga, layout: layout, genDoc: genesisAt(1)}
 }
 
 // readStart runs readStateSyncStart on the home, as makeEVMApplication does.
@@ -38,23 +42,27 @@ func (s *stateSyncStartTest) readStart(t *testing.T) (stateSyncStart, error) {
 	t.Helper()
 	fc, _, err := loadAutobahnCommittee(s.conf.AutobahnConfigFile)
 	require.NoError(t, err)
-	return readStateSyncStart(s.conf, fc, s.giga, genesisAt(1))
+	return readStateSyncStart(s.conf, fc, s.giga, s.genDoc)
 }
 
-// mark writes the state sync restore marker for height and the restore anchor of height.
-func (s *stateSyncStartTest) mark(t *testing.T, height int64) {
+// mark writes the state sync restore marker for the height of record, and record as the first
+// record of the app-hash vault.
+func (s *stateSyncStartTest) mark(t *testing.T, record *apphash.AppHashData) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatInt(height, 10)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(s.layout.RestoreMarkerFile, []byte(strconv.FormatUint(record.BlockHeight(), 10)+"\n"), 0o600))
 	require.NoError(t, WriteRestoredAppHash(
-		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, height, [32]byte{1}))
+		s.layout, s.conf.Mode, s.giga.Storage, genesisAt(1), testEVMChainID, record))
 }
 
 // restore leaves the home as an import of road 1 leaves it, except for the state sync proof file:
-// FlatKV at 1 with the epoch registry row of fixture, the restore marker and the restore anchor.
-func (s *stateSyncStartTest) restore(t *testing.T, fixture StateSyncProofFixture) {
+// FlatKV at 1 with the epoch registry row of fixture, the restore marker and the app hash record
+// of road 1. It returns that record, which holds the state hash of FlatKV.
+func (s *stateSyncStartTest) restore(t *testing.T, fixture StateSyncProofFixture) *apphash.AppHashData {
 	t.Helper()
-	commitRow(t, s.layout.FlatKVDir, fixture.Module, fixture.Key, fixture.Value)
-	s.mark(t, 1)
+	checkpoint := commitRow(t, s.layout.FlatKVDir, 1, fixture.Module, fixture.Key, fixture.Value)
+	record := recordOfCheckpoint(t, fixture, checkpoint, 1)
+	s.mark(t, record)
+	return record
 }
 
 // writeProof installs proof as the state sync proof file of the home.
@@ -97,14 +105,14 @@ func TestReadStateSyncStartRefusesAPendingRestoreItCannotFinish(t *testing.T) {
 			name: "the switch is off",
 			setup: func(t *testing.T, s *stateSyncStartTest) {
 				s.giga.StateSync.Enabled = false
-				s.mark(t, 10)
+				s.mark(t, testRecord(10))
 			},
 			wantErr: errRestoreNeedsStateSync,
 		},
 		{
 			name: "the node runs as a validator",
 			setup: func(t *testing.T, s *stateSyncStartTest) {
-				s.mark(t, 10)
+				s.mark(t, testRecord(10))
 				s.conf.Mode = config.ModeValidator
 			},
 			wantErr: errRestoreNeedsFullnode,
@@ -124,7 +132,7 @@ func TestReadStateSyncStartRefusesARestoreWithoutFlatKV(t *testing.T) {
 	// The switch is on, the node is a fullnode and the app-hash vault is at 10, so the restore
 	// lacks only FlatKV.
 	s := newStateSyncStartTest(t)
-	s.mark(t, 10)
+	s.mark(t, testRecord(10))
 	_, err := s.readStart(t)
 	require.Error(t, err)
 	require.FileExists(t, s.layout.RestoreMarkerFile)
@@ -141,15 +149,16 @@ func TestReadStateSyncStartRefusesAMarkerThatHoldsNoHeight(t *testing.T) {
 func TestReadStateSyncStartReadsTheSeedOfAPendingRestore(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
 	s := newStateSyncStartTest(t)
-	s.restore(t, fixture)
-	s.writeProof(t, fixture.Proof)
+	record := s.restore(t, fixture)
+	s.writeProof(t, proofOf(t, fixture, record))
 
 	start, err := s.readStart(t)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
 	seed := start.seed.OrPanic("the seed of the pending restore")
 	require.Equal(t, atypes.RoadHeight(1), seed.Block.QC().Height())
-	require.Equal(t, atypes.AppHash(fixture.AppHash[:]), seed.AppQC.Proposal().AppHash())
+	appHash := record.AppHash()
+	require.Equal(t, atypes.AppHash(appHash[:]), seed.AppQC.Proposal().AppHash())
 }
 
 func TestReadStateSyncStartWithoutAProofFileReadsNoSeed(t *testing.T) {
@@ -168,8 +177,9 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(rng, 1))
 	other := utils.OrPanic1(GenStateSyncProofFixture(rng, 1))
 	s := newStateSyncStartTest(t)
-	s.restore(t, fixture)
-	s.writeProof(t, other.Proof)
+	record := s.restore(t, fixture)
+	// The proof differs from one that the start accepts only in the committee that signs it.
+	s.writeProof(t, proofOf(t, other, other.AppHashData(testEVMChainID, record.StateHash())))
 
 	_, err := s.readStart(t)
 	require.Error(t, err)
@@ -179,15 +189,14 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
 	s := newStateSyncStartTest(t)
-	s.restore(t, fixture)
-	s.writeProof(t, fixture.Proof)
+	record := s.restore(t, fixture)
+	s.writeProof(t, proofOf(t, fixture, record))
 	// The evm_chain_id of the home names another chain than the chain of the proof.
-	fc, _, err := loadAutobahnCommittee(s.conf.AutobahnConfigFile)
-	require.NoError(t, err)
-	fc.EVMChainID = uint64(atypes.OtherTestChainID)
-	s.conf.AutobahnConfigFile = writeAutobahnConfig(t, fc)
+	params := s.genDoc.GetAutobahn()
+	params.EVMChainID = utils.Some(jsonutil.Uint64(atypes.OtherTestChainID))
+	s.genDoc.Autobahn = utils.Some(params)
 
-	_, err = s.readStart(t)
+	_, err := s.readStart(t)
 	require.ErrorIs(t, err, atypes.ErrWrongChainID{Got: atypes.TestChainID, Want: atypes.OtherTestChainID})
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
@@ -195,8 +204,8 @@ func TestReadStateSyncStartRefusesAProofOfAnotherChain(t *testing.T) {
 func TestReadStateSyncStartRefusesACheckpointWithoutTheNextEpoch(t *testing.T) {
 	fixture := utils.OrPanic1(GenStateSyncProofFixture(utils.TestRng(), 1))
 	s := newStateSyncStartTest(t)
-	s.restore(t, withoutNextEpoch(t, fixture))
-	s.writeProof(t, fixture.Proof)
+	record := s.restore(t, withoutNextEpoch(t, fixture))
+	s.writeProof(t, proofOf(t, fixture, record))
 
 	_, err := s.readStart(t)
 	require.ErrorIs(t, err, errRestoreNeedsNextEpoch)
@@ -229,7 +238,7 @@ func TestReadRestoreMarker(t *testing.T) {
 func TestMakeEVMApplicationRefusesAPendingRestoreItCannotFinish(t *testing.T) {
 	s := newStateSyncStartTest(t)
 	s.giga.StateSync.Enabled = false
-	s.mark(t, 10)
+	s.mark(t, testRecord(10))
 	_, _, _, err := makeEVMApplication(storageContext(t), s.conf, s.giga, genesisAt(1))
 	require.ErrorIs(t, err, errRestoreNeedsStateSync)
 }

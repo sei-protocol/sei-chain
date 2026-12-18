@@ -161,7 +161,7 @@ func (*EpochParams) MaxSize() int {
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 4112707688
+	return 4112707947
 }
 
 func (*EpochMember) MaxSize() int {
@@ -504,6 +504,7 @@ func init() {
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*FullCommitQC]())},
 		4: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppQC]())},
+		5: {MaxCount: 1, MaxSize: 256},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.EpochRegistry.

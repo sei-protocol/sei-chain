@@ -17,9 +17,11 @@ func TestLittGetBlockStatsWriteRead(t *testing.T) {
 
 	txHash1, r1 := littCtxTestReceipt(1, 0, [20]byte{}, [32]byte{}, 0)
 	r1.GasUsed = 10
+	r1.CumulativeGasUsed = 10
 	r1.EffectiveGasPrice = 200
 	txHash2, r2 := littCtxTestReceipt(1, 1, [20]byte{}, [32]byte{}, 0)
 	r2.GasUsed = 20
+	r2.CumulativeGasUsed = 30
 
 	ctx := newTestCtxAtHeight(1)
 	require.NoError(t, s.SetReceipts(ctx, []receipttypes.ReceiptRecord{

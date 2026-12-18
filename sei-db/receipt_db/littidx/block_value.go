@@ -12,7 +12,7 @@ import (
 //
 //	[version:1][count:4 BE][count × txHash:32][count × recordLen:4 BE][records...]
 //
-// Each record is a receiptData encoding (see codec.go). The prefix [version][count][txHashes] is
+// Each record is a receipt record (see codec.go). The prefix [version][count][txHashes] is
 // readable on its own, so the hashes can be fetched without the records.
 const (
 	// blockValueV1 is the current block value encoding version.

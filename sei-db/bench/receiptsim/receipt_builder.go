@@ -1,7 +1,6 @@
 package receiptsim
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -38,8 +37,8 @@ const (
 	receiptTransferSpan int64 = 10_000_000_000
 )
 
-// receiptBloom is the logs bloom every receipt carries.
-var receiptBloom = bytes.Repeat([]byte{0xa5}, ethtypes.BloomByteLength)
+// transferEventTopicBytes is transferEventTopic as the bytes a logs bloom is built from.
+var transferEventTopicBytes = common.HexToHash(transferEventTopic)
 
 // buildBlockReceipts returns the receipts of block blockNumber, one ERC20 transfer per transaction. It draws from
 // rand.
@@ -55,9 +54,17 @@ func buildBlockReceipts(
 	for index := range records {
 		hash := syntheticTxHash(rand, blockNumber, index)
 		contractID := rand.Int64Range(0, int64(erc20Contracts))
-		contract := prefixedHex(rand.SeededBytes(common.AddressLength, contractID))
+		contractAddress := rand.SeededBytes(common.AddressLength, contractID)
+		contract := prefixedHex(contractAddress)
 		sender := rand.Bytes(common.AddressLength)
 		recipient := rand.Bytes(common.AddressLength)
+		senderTopic := indexedAddressTopic(sender)
+		recipientTopic := indexedAddressTopic(recipient)
+		var bloom ethtypes.Bloom
+		bloom.Add(contractAddress)
+		bloom.Add(transferEventTopicBytes[:])
+		bloom.Add(senderTopic[:])
+		bloom.Add(recipientTopic[:])
 		amount := make([]byte, hashLen)
 		transferred := uint64(rand.Int64Range(0, receiptTransferSpan)) //nolint:gosec // G115 - non-negative
 		binary.BigEndian.PutUint64(amount[hashLen-8:], transferred)
@@ -75,13 +82,13 @@ func buildBlockReceipts(
 			From:              prefixedHex(sender),
 			To:                contract,
 			ContractAddress:   contract,
-			LogsBloom:         receiptBloom,
+			LogsBloom:         bloom.Bytes(),
 			Logs: []*evmtypes.Log{{
 				Address: contract,
 				Topics: []string{
 					transferEventTopic,
-					indexedAddressTopic(sender),
-					indexedAddressTopic(recipient),
+					prefixedHex(senderTopic[:]),
+					prefixedHex(recipientTopic[:]),
 				},
 				Data:  amount,
 				Index: uint32(index),
@@ -110,11 +117,11 @@ func syntheticTxHash(rand *crand.CannedRandom, blockNumber uint64, txIndex int) 
 	return hash
 }
 
-// indexedAddressTopic renders address as the log topic of an indexed address: right-aligned in 32 bytes.
-func indexedAddressTopic(address []byte) string {
+// indexedAddressTopic returns address as the log topic of an indexed address: right-aligned in 32 bytes.
+func indexedAddressTopic(address []byte) [hashLen]byte {
 	var topic [hashLen]byte
 	copy(topic[hashLen-len(address):], address)
-	return prefixedHex(topic[:])
+	return topic
 }
 
 // prefixedHex renders a hash, topic or address as the 0x-prefixed hex a receipt stores.

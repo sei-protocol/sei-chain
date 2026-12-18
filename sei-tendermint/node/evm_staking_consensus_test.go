@@ -107,6 +107,7 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		InitialHeight:   1,
 		ConsensusParams: params,
 		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID:   utils.Some(jsonutil.Uint64(testEVMChainID)),
 			ViewTimeout:  utils.Some(jsonutil.Duration(500 * time.Millisecond)),
 			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
 			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
@@ -117,7 +118,6 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 	for i, v := range net.validators {
 		fc := defaultFileConfig(t, entries)
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
-		fc.EnableEvmProxy = utils.Some(false)
 		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
 		fc.EVMAlloc = alloc

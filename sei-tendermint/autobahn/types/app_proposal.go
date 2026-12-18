@@ -31,6 +31,9 @@ func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
 	}
 }
 
+// ChainID returns the chain ID of the chain the proposal belongs to.
+func (m *AppProposal) ChainID() ChainID { return m.chainID }
+
 // Height returns the road height of the proposal.
 func (m *AppProposal) Height() RoadHeight { return m.height }
 

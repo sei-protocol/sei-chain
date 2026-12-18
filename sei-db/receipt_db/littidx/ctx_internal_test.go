@@ -66,12 +66,16 @@ func littCtxTestReceipt(
 	logs := make([]*types.Log, nLogs)
 	for i := range logs {
 		logIndex := uint32(i) //nolint:gosec // small test indices
-		logs[i] = &types.Log{Address: addr.Hex(), Topics: []string{topic.Hex()}, Index: logIndex}
+		logs[i] = &types.Log{
+			Address: addr.Hex(), Topics: []string{topic.Hex()}, Data: []byte{0x01}, Index: logIndex,
+		}
 	}
 	return txHash, &types.Receipt{
 		TxHashHex:        txHash.Hex(),
 		BlockNumber:      block,
 		TransactionIndex: txIndex,
+		From:             testSender.Hex(),
+		LogsBloom:        testReceiptBloom(logs),
 		Logs:             logs,
 	}
 }

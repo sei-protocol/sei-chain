@@ -91,6 +91,13 @@ type stakingTestChain struct {
 // as a node does, and initializes the chain at height 1.
 func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *stakingTestChain {
 	t.Helper()
+	return newStakingTestChainWith(t, func(*config.AutobahnFileConfig) {}, edits...)
+}
+
+// newStakingTestChainWith is newStakingTestChain with editConfig applied to the
+// autobahn config before the application starts from it.
+func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileConfig), edits ...func(*chainparams.Staking)) *stakingTestChain {
+	t.Helper()
 	c := &stakingTestChain{
 		t:         t,
 		nonces:    map[common.Address]uint64{},
@@ -119,8 +126,10 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 		c.opB.address:       stakingTestAccount(sei(21)),
 		c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
 	}
+	editConfig(fc)
 
 	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
+		EVMChainID:  utils.Some(jsonutil.Uint64(testEVMChainID)),
 		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
 	})}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
@@ -133,7 +142,7 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 	})
 	require.NoError(t, app.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000}))
 	c.app, c.storage = app, manager
-	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(fc.EVMChainID))
+	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))
 	c.signer = abevm.NewSigner(c.ethSigner, 1024, 0)
 	return c
 }
@@ -237,11 +246,16 @@ func (c *stakingTestChain) query(method string, args ...any) ([]any, error) {
 // stakingQuery runs a read-only call of staking's method against app's current
 // state.
 func stakingQuery(ctx context.Context, app abevm.Application, method string, args ...any) ([]any, error) {
-	input, err := staking.ABI.Pack(method, args...)
+	return precompileQuery(ctx, app, staking.Address, staking.ABI, method, args...)
+}
+
+// precompileQuery runs a read-only call of method, from contract, at to against
+// app's current state.
+func precompileQuery(ctx context.Context, app abevm.Application, to common.Address, contract abi.ABI, method string, args ...any) ([]any, error) {
+	input, err := contract.Pack(method, args...)
 	if err != nil {
 		return nil, err
 	}
-	to := staking.Address
 	result, err := app.EvmCall(ctx, &ethcore.Message{
 		To:        &to,
 		GasLimit:  1_000_000,
@@ -257,7 +271,7 @@ func stakingQuery(ctx context.Context, app abevm.Application, method string, arg
 	if result.Err != nil {
 		return nil, result.Err
 	}
-	return staking.ABI.Methods[method].Outputs.Unpack(result.ReturnData)
+	return contract.Methods[method].Outputs.Unpack(result.ReturnData)
 }
 
 // delegation returns delegator's delegation to validator, or false when it has none.

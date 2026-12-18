@@ -66,12 +66,12 @@ func TestBuiltRecordKeysOnItsOwnReceiptHash(t *testing.T) {
 		require.Equal(t, uint64(50_000), decoded.GasUsed)
 		require.Equal(t, uint64(50_000*(index+1)), decoded.CumulativeGasUsed)
 		require.Equal(t, record.TxHash, common.HexToHash(decoded.TxHashHex))
-		require.Equal(t, receiptBloom, decoded.LogsBloom)
+		require.Equal(t, record.Receipt.LogsBloom, decoded.LogsBloom)
 	}
 }
 
-// TestReceiptRecordsItsDrawnFields pins a receipt to the type, gas price, and amount drawn for it, and
-// to the parties of the transfer. Every receipt carries the same bloom.
+// TestReceiptRecordsItsDrawnFields pins a receipt to the type, gas price, and amount drawn for it, to
+// the parties of the transfer, and to the logs bloom of its logs.
 func TestReceiptRecordsItsDrawnFields(t *testing.T) {
 	t.Parallel()
 
@@ -92,7 +92,8 @@ func TestReceiptRecordsItsDrawnFields(t *testing.T) {
 	require.Equal(t, addressHex(addressFromKey(native.dstAccount)), gotNative.To)
 	require.Empty(t, gotNative.ContractAddress)
 	require.Empty(t, gotNative.Logs)
-	require.Len(t, gotNative.LogsBloom, ethtypes.BloomByteLength)
+	require.Equal(t, make([]byte, ethtypes.BloomByteLength), gotNative.LogsBloom,
+		"a receipt without logs carries the empty bloom")
 
 	got := buffer.records[1].Receipt
 	require.Equal(t, erc20.drawn.txType, got.TxType)
@@ -101,7 +102,12 @@ func TestReceiptRecordsItsDrawnFields(t *testing.T) {
 	contract := addressHex(addressFromKey(erc20.erc20Contract))
 	require.Equal(t, contract, got.To)
 	require.Equal(t, contract, got.ContractAddress)
-	require.Equal(t, gotNative.LogsBloom, got.LogsBloom)
+	require.Len(t, got.LogsBloom, ethtypes.BloomByteLength)
+	bloom := ethtypes.BytesToBloom(got.LogsBloom)
+	require.True(t, bloom.Test(addressFromKey(erc20.erc20Contract)), "the bloom must hold the emitting contract")
+	for _, topic := range got.Logs[0].Topics {
+		require.True(t, bloom.Test(common.HexToHash(topic).Bytes()), "the bloom must hold topic %s", topic)
+	}
 
 	var amount [hashLen]byte
 	binary.BigEndian.PutUint64(amount[hashLen-8:], erc20.drawn.amount)
@@ -109,7 +115,7 @@ func TestReceiptRecordsItsDrawnFields(t *testing.T) {
 
 	var decoded evmtypes.Receipt
 	require.NoError(t, decoded.Unmarshal(buffer.records[1].ReceiptBytes))
-	require.Equal(t, receiptBloom, decoded.LogsBloom)
+	require.Equal(t, got.LogsBloom, decoded.LogsBloom)
 	require.Equal(t, got.From, decoded.From)
 	require.Equal(t, got.To, decoded.To)
 	require.Equal(t, got.ContractAddress, decoded.ContractAddress)

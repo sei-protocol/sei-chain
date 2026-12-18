@@ -18,6 +18,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const (
@@ -188,7 +189,7 @@ func (*debugAPI) GetRawTransaction(context.Context, common.Hash) (hexutil.Bytes,
 // trace runs one trace under config, once the config is accepted and a trace slot is free, bounded
 // by the trace timeout. A nil config is the default struct logger's. A trace whose state failed a
 // read is refused.
-func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run func(context.Context, *tracers.TraceConfig) (any, error)) (any, error) {
+func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run func(context.Context, *tracers.TraceConfig) (any, error)) (result any, err error) {
 	if config == nil {
 		config = &tracers.TraceConfig{}
 	}
@@ -201,16 +202,34 @@ func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run
 	}
 	defer done()
 	ctx, states := withTracedStates(ctx)
-	result, err := run(ctx, config)
-	// An interrupted trace can come back as a partial result, which must not be served.
-	if expired := ctx.Err(); expired != nil {
-		return nil, expired
+	defer func() {
+		// Geth reads the sender before installing its panic handler. Later read
+		// failures can come back as the trace of a failed transaction.
+		failed := states.failure()
+		if p := recover(); p != nil {
+			if cause, ok := p.(error); !ok || !errors.Is(failed, cause) {
+				panic(p)
+			}
+		}
+		if expired := ctx.Err(); expired != nil {
+			result, err = nil, expired
+			return
+		}
+		if failed != nil {
+			result, err = nil, failed
+		}
+		err = translateStateError(err)
+	}()
+	return run(ctx, config)
+}
+
+// translateStateError returns err as the RPC reports it: unavailable state with the code of a pruned
+// block, and any other error, including one that already carries a code, unchanged.
+func translateStateError(err error) error {
+	if _, coded := err.(ethrpc.Error); coded {
+		return err
 	}
-	// go-ethereum serves a read that failed mid-trace as the trace of a failed transaction.
-	if failed := states.failure(); failed != nil {
-		return nil, failed
-	}
-	return result, err
+	return TranslateBlockError(err, utils.None[int64]())
 }
 
 // beginTrace takes a trace slot and bounds the trace by the trace timeout, returning the function
