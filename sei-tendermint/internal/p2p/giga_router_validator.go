@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 
-	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
@@ -60,7 +60,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, 
 			poolIn:          giga.NewPool[atypes.NodePublicKey, rpc.Server[giga.API]](),
 			poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 			poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-			proxies:         utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+			proxies:         utils.NewRWMutex(map[atypes.PublicKey]*laneClient{}),
 			signer:          signer,
 			mempool:         utils.Some(producerState),
 			validatorKey:    utils.Some(validatorKey),
@@ -201,7 +201,7 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.Signed[a
 func (r *gigaValidatorRouter) runCommitteePeer(ctx context.Context, validatorKey atypes.PublicKey, addr atypes.ValidatorAddr) error {
 	getBlock := addr.NodeKey != r.key.Public()
 	for {
-		err := r.dialAndRunConn(ctx, validatorKey, addr.NodeKey, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake) error {
+		err := r.dialAndRunConn(ctx, validatorKey, addr.NodeKey, addr.HostPort, func(ctx context.Context, client rpc.Client[giga.API], _ validatorHandshake, _ netip.Addr) error {
 			return r.service.RunClient(ctx, client, validatorKey, getBlock)
 		})
 		logger.Info("giga connection failed", "addr", addr, "err", err)
