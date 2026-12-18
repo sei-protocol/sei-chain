@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/stretchr/testify/require"
 
@@ -45,10 +46,20 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 	}
 	stored := func(txIndex uint32, logs ...*evmtypes.Log) receipttypes.ReceiptRecord {
 		hash := filterTxHash(height, txIndex)
+		ethLogs := make([]*ethtypes.Log, len(logs))
+		for i, lg := range logs {
+			ethLogs[i] = &ethtypes.Log{Address: common.HexToAddress(lg.Address)}
+			for _, topic := range lg.Topics {
+				ethLogs[i].Topics = append(ethLogs[i].Topics, common.HexToHash(topic))
+			}
+		}
+		bloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: ethLogs})
 		return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
 			TxHashHex:        hash.Hex(),
 			BlockNumber:      height,
 			TransactionIndex: txIndex,
+			From:             common.HexToAddress("0x5e5de4").Hex(),
+			LogsBloom:        bloom[:],
 			Logs:             logs,
 		}}
 	}

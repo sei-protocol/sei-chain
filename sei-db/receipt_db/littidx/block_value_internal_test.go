@@ -128,6 +128,8 @@ func TestBlockReadsOpenNoLittIterator(t *testing.T) {
 	addr, topic := common.HexToAddress("0x1"), common.Hash{2}
 	firstHash, first := littCtxTestReceipt(7, 0, addr, topic, 1)
 	lastHash, last := littCtxTestReceipt(7, 1, addr, topic, 2)
+	// last's logs follow first's one log in the block's numbering.
+	last.Logs[0].Index, last.Logs[1].Index = 1, 2
 	// Handed over out of order: both reads follow the receipts' transaction indexes.
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(7), []receipttypes.ReceiptRecord{
 		{TxHash: lastHash, Receipt: last},

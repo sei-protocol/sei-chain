@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -212,9 +213,12 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 		records := []receipttypes.ReceiptRecord{{
 			TxHash: txHash,
 			Receipt: &evmtypes.Receipt{
-				TxHashHex:   txHash.Hex(),
-				BlockNumber: block,
-				GasUsed:     21000,
+				TxHashHex:         txHash.Hex(),
+				BlockNumber:       block,
+				GasUsed:           21000,
+				CumulativeGasUsed: 21000,
+				From:              common.HexToAddress("0x5e5de4").Hex(),
+				LogsBloom:         make([]byte, ethtypes.BloomByteLength),
 			},
 		}}
 		//nolint:gosec // small test heights
