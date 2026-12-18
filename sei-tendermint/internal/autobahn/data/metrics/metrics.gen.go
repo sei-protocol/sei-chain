@@ -13,6 +13,7 @@ func init() {
 	prometheus.MustRegister(
 		Global.latency,
 		Global.nextBlock,
+		Global.appQCEpoch,
 		Global.txSize,
 	)
 }
@@ -32,6 +33,12 @@ func newMetrics() *metrics {
 			Name:      "next_block",
 			Help:      "Next block to process in the given stage.",
 		}, []string{"stage"}),
+		appQCEpoch: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "app_qc_epoch",
+			Help:      "Epoch index of the road of the highest persisted AppQC.",
+		}, nil),
 		txSize: tmprometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
@@ -47,6 +54,10 @@ func (m *metrics) latencyAt(resource string, stage string) *tmprometheus.Histogr
 
 func (m *metrics) nextBlockAt(stage string) *tmprometheus.GaugeInt {
 	return m.nextBlock.WithLabelValues(stage)
+}
+
+func (m *metrics) appQCEpochAt() *tmprometheus.GaugeInt {
+	return m.appQCEpoch.WithLabelValues()
 }
 
 func (m *metrics) txSizeAt() *tmprometheus.Histogram {
