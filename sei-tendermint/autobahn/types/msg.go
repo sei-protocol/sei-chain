@@ -196,7 +196,8 @@ func (m *Signed[T]) Hash() Hash[T] { return m.hashed.hash }
 // Key returns the key whish signed the message.
 func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
-// VerifySig verifies the cryptographic signature.
+// VerifySig verifies the cryptographic signature only. It checks no field of the message, the chain
+// ID included.
 func (m *Signed[T]) VerifySig() error {
 	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
 }

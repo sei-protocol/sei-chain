@@ -78,9 +78,9 @@ Hard-won facts encoded in these specs (read before writing a new one):
 - **Exact Go error strings never reach `eth_call`** — precompile errors are
   rewritten to a bare `execution reverted` (the oracle, authz, p256, json and
   pointerview CW lookup retirement errors are the exceptions, carrying real
-  `Error(string)` data). To assert an exact
-  string, mine a failing tx with an explicit `gasLimit` and read it back via
-  the `eth_getVMError` RPC (`expectVmError` in `utils/precompileUtils.ts`).
+  `Error(string)` data), and no RPC serves them for mined txs either. To assert
+  that a call fails, mine it with an explicit `gasLimit` and check its status
+  (`expectMinedFailure` in `utils/precompileUtils.ts`).
 - **Mining a tx auto-associates its sender**, so "unassociated caller" errors
   can only be exercised via `eth_call`/`staticCall`, never a real tx.
 - **Guard tables differ per precompile** — e.g. pointerview accepts

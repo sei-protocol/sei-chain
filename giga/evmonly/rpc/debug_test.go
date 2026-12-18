@@ -538,7 +538,9 @@ func TestDebugTraceRefusesAStateThatFailedARead(t *testing.T) {
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			var got json.RawMessage
-			require.Error(t, client.CallContext(t.Context(), &got, tc.method, tc.params...))
+			err := client.CallContext(t.Context(), &got, tc.method, tc.params...)
+			requireErrorCode(t, err, rpcerr.CodeServerError)
+			require.Empty(t, got)
 		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -41,6 +42,9 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		ChainID:       testChainID,
 		InitialHeight: 1,
 		GenesisTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Autobahn: utils.Some(tmtypes.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+		}),
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
 	require.NoError(t, genDoc.SaveAs(conf.GenesisFile()))
@@ -48,17 +52,15 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	address, err := tcp.ParseHostPort("localhost:26660")
 	require.NoError(t, err)
 	validator := tmcfg.AutobahnValidator{
-		ValidatorKey: atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte("validator"))).Public(),
+		ValidatorKey: atypes.TestSecretKey(atypes.NodeID("validator")).Public(),
 		Address:      address,
 	}
 	nodeKey := ed25519.TestSecretKey([]byte("validator node")).Public()
 	require.NoError(t, validator.NodeKey.UnmarshalText([]byte("node:"+nodeKey.String())))
 	fc := &tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMChainID:         testEVMChainID,
 		EVMAlloc:           testEVMAlloc,
 	}
 	data, err := json.Marshal(fc)
@@ -125,7 +127,7 @@ func TestARestoredHomeDoesNotStartWithTheSwitchOff(t *testing.T) {
 	require.FileExists(t, home.target.layout.RestoreMarkerFile)
 }
 
-// TestAnInterruptedImportDoesNotStart stops an import after it stores the restore anchor and
+// TestAnInterruptedImportDoesNotStart stops an import after it stores the app hash record and
 // before it installs FlatKV. The start refuses the home and keeps the restore marker. A second
 // import finishes the restore, and the start then seeds road block H.
 func TestAnInterruptedImportDoesNotStart(t *testing.T) {
@@ -134,7 +136,7 @@ func TestAnInterruptedImportDoesNotStart(t *testing.T) {
 	archive := p.archive(t, testChainID, h)
 	home := newFullnodeHome(t)
 	stopAt := func(s string) error {
-		if s == importStepAnchorStored {
+		if s == importStepRecordStored {
 			return errStopped
 		}
 		return nil
@@ -178,33 +180,35 @@ func TestAStartWithoutASeedImportsAgain(t *testing.T) {
 	require.NoFileExists(t, home.target.layout.RestoreMarkerFile)
 }
 
-// writeAnchor replaces the app-hash vault of home with one that holds only the restore anchor of
-// height with appHash.
-func writeAnchor(t *testing.T, home fullnodeHome, height int64, appHash [32]byte) {
+// writeRecord replaces the app-hash vault of home with one that holds only record.
+func writeRecord(t *testing.T, home fullnodeHome, record *apphash.AppHashData) {
 	t.Helper()
 	tg := home.target
 	require.NoError(t, os.RemoveAll(tg.layout.AppHashVaultDir))
 	require.NoError(t, node.WriteRestoredAppHash(
-		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, height, appHash))
+		tg.layout, tg.mode, tg.storage, tg.genDoc, tg.evmChainID, record))
 }
 
-// TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign starts a restored home whose restore
-// anchor is not the app hash that the AppQC of the state sync proof file signs. The start seeds
-// the BlockDB, refuses the home and keeps the restore files. With the right anchor in place, the
-// next start finds the seeded BlockDB and finishes the restore.
-func TestAStartRefusesARestoreAnchorThatTheAppQCDoesNotSign(t *testing.T) {
+// TestAStartRefusesAnAppHashRecordThatTheAppQCDoesNotSign starts a restored home whose app hash
+// record does not hash to the app hash that the AppQC of the state sync proof file signs. The
+// start seeds the BlockDB, refuses the home and keeps the restore files. With the right record in
+// place, the next start finds the seeded BlockDB and finishes the restore.
+func TestAStartRefusesAnAppHashRecordThatTheAppQCDoesNotSign(t *testing.T) {
 	p := newProducer(t)
 	h := p.commit(t, 1)
 	home := newFullnodeHome(t)
 	require.NoError(t, runImport(t.Context(), home.target, bytesSource(p.archive(t, testChainID, h)), io.Discard))
-	writeAnchor(t, home, h, [32]byte{9})
+	other, err := node.GenStateSyncProofFixture(utils.TestRngFromSeed(h+1000), h)
+	require.NoError(t, err)
+	// The record differs from the one of the proof in every input but the state hash.
+	writeRecord(t, home, other.AppHashData(testEVMChainID, p.stateHashAt[h]))
 
-	_, _, err := startFullnode(home, t)
-	require.ErrorIs(t, err, node.ErrRestoreAnchorNotSigned)
+	_, _, err = startFullnode(home, t)
+	require.ErrorIs(t, err, node.ErrRestoredAppHashNotSigned)
 	require.FileExists(t, home.target.layout.RestoreMarkerFile)
 	require.FileExists(t, home.target.layout.RestoreProofFile)
 
-	writeAnchor(t, home, h, fixtureAt(t, h).AppHash)
+	writeRecord(t, home, p.record(t, h))
 	status, appHeight := startRestoredFullnode(home, t)
 	require.Equal(t, h, appHeight)
 	require.Equal(t, seeded(h), status)
@@ -235,7 +239,7 @@ func TestAStartThatStoppedBeforeItRemovedTheRestoreFilesFinishes(t *testing.T) {
 
 			require.NoError(t, os.WriteFile(home.target.layout.RestoreMarkerFile, marker, 0o600))
 			if tc.keepProof {
-				require.NoError(t, os.WriteFile(home.target.layout.RestoreProofFile, proofAt(t, h), 0o600))
+				require.NoError(t, os.WriteFile(home.target.layout.RestoreProofFile, p.proof(t, h), 0o600))
 			}
 			status, appHeight := startRestoredFullnode(home, t)
 			require.Equal(t, h, appHeight)

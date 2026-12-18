@@ -30,6 +30,11 @@ override_genesis '.consensus_params["block"]["max_gas"]="35000000"'
 override_genesis '.consensus_params["block"]["max_gas_wanted"]="70000000"'
 override_genesis '.app_state["staking"]["params"]["unbonding_time"]="10s"'
 
+if [ "$AUTOBAHN" = "true" ]; then
+  # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
+  override_genesis '.autobahn.evm_chain_id="713700"'
+fi
+
 # Set a token release schedule for the genesis file
 start_date="$(date +"%Y-%m-%d")"
 end_date="$(date -d "+3 days" +"%Y-%m-%d")"

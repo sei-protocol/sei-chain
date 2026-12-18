@@ -2,6 +2,7 @@ package evmonlyapp
 
 import (
 	"math/big"
+	"strconv"
 	"testing"
 	"time"
 
@@ -152,17 +153,23 @@ func TestEVMOnlyApplicationRefusesStateItDoesNotHold(t *testing.T) {
 	})
 }
 
-// Block 1 traces against the state the chain started from.
+// Replay starts with the genesis allocation even when the chain starts above block one.
 func TestEVMOnlyApplicationReplaysTheFirstBlock(t *testing.T) {
-	app := newUndoLogEVMOnlyTestApp(t)
-	key := newEVMOnlyTestKey()
-	sender := crypto.PubkeyToAddress(key.PublicKey)
-	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)))
-	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
+	for _, height := range []int64{1, 5} {
+		t.Run(strconv.FormatInt(height, 10), func(t *testing.T) {
+			app := newUndoLogEVMOnlyTestAppAt(t, height)
+			key := newEVMOnlyTestKey()
+			sender := crypto.PubkeyToAddress(key.PublicKey)
+			tx := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
+			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height, tx))
+			app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
-	state, err := app.EvmStateBeforeTx(t.Context(), traceTestHeader(1, common.Hash{}), nil)
-
-	require.NoError(t, err)
-	defer state.Close()
-	require.Zero(t, state.GetNonce(sender))
+			state, err := app.EvmStateBeforeTx(t.Context(), traceTestHeader(height, common.Hash{}), nil)
+			require.NoError(t, err)
+			defer state.Close()
+			require.Zero(t, state.GetNonce(sender))
+			require.Equal(t, 0, evmOnlyTestBalance.Cmp(state.GetBalance(sender).ToBig()))
+			require.NoError(t, state.Error())
+		})
+	}
 }

@@ -85,15 +85,6 @@ func TestFlatKVConfig(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestResolveAutobahnEVMChainID(t *testing.T) {
-	evmChainID, err := ResolveAutobahnEVMChainID(layoutConfig(t, t.TempDir()))
-	require.NoError(t, err)
-	require.Equal(t, uint64(testEVMChainID), evmChainID)
-
-	_, err = ResolveAutobahnEVMChainID(&config.Config{BaseConfig: config.BaseConfig{RootDir: t.TempDir()}})
-	require.Error(t, err)
-}
-
 func TestResolveAutobahnLayoutRequiresAutobahnConfig(t *testing.T) {
 	_, err := ResolveAutobahnLayout(&config.Config{BaseConfig: config.BaseConfig{RootDir: t.TempDir()}})
 	require.Error(t, err)

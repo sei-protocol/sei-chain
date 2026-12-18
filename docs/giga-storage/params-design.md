@@ -201,6 +201,10 @@ naming `param`.
   the DAO.
 - Its check is a nonzero DAO address.
 - `HasDistribution` reads `daoaddress`, which the check keeps nonzero.
+- A param change to `distribution` is refused until genesis has written its
+  params (the subspace's `writtenBy`). Distribution starts when its params are
+  written, and only genesis can start it, so that it writes reward records for
+  the validators staking starts with.
 
 ## Tests
 

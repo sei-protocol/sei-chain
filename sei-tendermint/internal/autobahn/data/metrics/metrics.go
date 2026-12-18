@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/prometheus"
 )
 
@@ -13,6 +15,8 @@ type metrics struct {
 	latency prometheus.HistogramVec `metrics_labels:"resource,stage" metrics_buckets:"exp(0.001, 1.5, 30)"`
 	// Next block to process in the given stage.
 	nextBlock prometheus.GaugeIntVec `metrics_labels:"stage"`
+	// Epoch index of the road of the highest persisted AppQC.
+	appQCEpoch prometheus.GaugeIntVec `metrics_name:"app_qc_epoch"`
 	// size of executed transactions in bytes
 	txSize prometheus.HistogramVec `metrics_buckets:"none"`
 }
@@ -58,6 +62,12 @@ type Metrics struct {
 	TxLatency    stageMetrics[*prometheus.Histogram]
 	// TxSize has no finite buckets; it exports count and sum only.
 	TxSize *prometheus.Histogram
+}
+
+// SetAppQCEpoch sets app_qc_epoch to the epoch index of the road of the highest persisted AppQC.
+// The series does not exist until the first call.
+func (*Metrics) SetAppQCEpoch(epoch types.EpochIndex) {
+	Global.appQCEpochAt().Set(utils.Clamp[int64](epoch))
 }
 
 func Get() *Metrics {

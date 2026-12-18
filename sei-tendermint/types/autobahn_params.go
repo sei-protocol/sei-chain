@@ -1,14 +1,22 @@
 package types
 
 import (
+	"errors"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
 
-// AutobahnParams contains optional overrides for Autobahn's genesis parameters.
+// AutobahnParams contains Autobahn's genesis parameters.
 type AutobahnParams struct {
+	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and serves.
+	// TODO(PLT-2097): Separate JSON encoding from AutobahnParams so required genesis
+	// fields are non-Option and there is no implicit default AutobahnParams struct.
+	// TODO(PLT-2098): Evaluate moving evm_chain_id out of per-epoch AutobahnParams
+	// to outer GenesisDoc and unifying with App (x/evm) as the single source of truth.
+	EVMChainID utils.Option[jsonutil.Uint64] `json:"evm_chain_id,omitzero"`
 	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
 	// RoadInterval is the target interval between road blocks and non-full lane blocks.
@@ -46,8 +54,23 @@ func (p AutobahnParams) GetEpochParams() (*atypes.EpochParams, error) {
 	}.Build()
 }
 
+// GetEVMChainID returns the configured EIP-155 chain ID, failing if unset or zero.
+func (p AutobahnParams) GetEVMChainID() (uint64, error) {
+	id, ok := p.EVMChainID.Get()
+	if !ok {
+		return 0, errors.New("evm_chain_id must be set")
+	}
+	if id == 0 {
+		return 0, errors.New("evm_chain_id must be positive")
+	}
+	return uint64(id), nil
+}
+
 // Validate checks the effective Autobahn parameters and their timing constraints.
 func (p AutobahnParams) Validate() error {
+	if id, ok := p.EVMChainID.Get(); ok && id == 0 {
+		return errors.New("evm_chain_id must be positive")
+	}
 	_, err := p.GetEpochParams()
 	return err
 }

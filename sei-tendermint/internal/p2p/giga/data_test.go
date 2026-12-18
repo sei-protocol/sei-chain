@@ -78,9 +78,9 @@ func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
 			return n.consensus.Avail().TestWaitForLaneQCs(ctx, spec)
 		},
 		Key: key,
-		ViewTimeout: func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
-			if _, ok := e.nodes[spec.Epoch.Committee().Leader(view)]; ok {
-				return consensus.TestViewTimeout(ctx, spec, view)
+		ViewTimeout: func(ctx context.Context, spec types.ViewSpec) error {
+			if _, ok := e.nodes[spec.Epoch.Committee().Leader(spec.View())]; ok {
+				return consensus.TestViewTimeout(ctx, spec)
 			}
 			return nil
 		},
@@ -652,7 +652,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 				if err := state.PushAppHash(ctx, qc.Height(), hash); err != nil {
 					return err
 				}
-				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), hash))); err != nil {
+				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.QC().View(), hash))); err != nil {
 					return err
 				}
 			}
