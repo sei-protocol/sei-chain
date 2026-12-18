@@ -290,7 +290,9 @@ func checkHome(layout node.AutobahnLayout, lock *flatkv.RootLock) (resume bool, 
 		return false, err
 	}
 	if len(foreign) > 0 {
-		return false, fmt.Errorf("import needs a persistent state dir without other data; remove %s", strings.Join(foreign, ", "))
+		return false, fmt.Errorf("import needs a persistent state dir without other data, and %s holds files that import did not write, such as %s; "+
+			"if a node has run on this home, remove %s and run import again",
+			layout.PersistentStateDir, strings.Join(foreign, ", "), layout.PersistentStateDir)
 	}
 	empty, err := lock.Empty()
 	if err != nil {

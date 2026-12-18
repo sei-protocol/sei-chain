@@ -348,6 +348,15 @@ func TestS3StoreClaimUploadLosesAWriteConflict(t *testing.T) {
 	require.False(t, got)
 }
 
+func TestS3StoreDoesNotLogSkippedChecksums(t *testing.T) {
+	for _, allowUnsigned := range []bool{false, true} {
+		isolateAWSConfig(t)
+		store, _ := startFakeS3(t, allowUnsigned)
+
+		require.True(t, store.client.Options().DisableLogOutputChecksumValidationSkipped)
+	}
+}
+
 func TestNewS3StoreNeedsARegion(t *testing.T) {
 	isolateAWSConfig(t)
 

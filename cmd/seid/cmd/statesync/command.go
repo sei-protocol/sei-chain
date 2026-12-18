@@ -41,8 +41,22 @@ func Cmd() *cobra.Command {
 		Use:   "statesync",
 		Short: "Import giga state sync archives and check the archive bucket",
 	}
-	cmd.AddCommand(importCmd(), checkCmd())
+	for _, sub := range []*cobra.Command{importCmd(), checkCmd()} {
+		cmd.AddCommand(silenceUsageOnRunErrors(sub))
+	}
 	return cmd
+}
+
+// silenceUsageOnRunErrors makes sub print its usage on a flag or argument error, and not on an
+// error that its RunE returns.
+func silenceUsageOnRunErrors(sub *cobra.Command) *cobra.Command {
+	run := sub.RunE
+	sub.RunE = func(cmd *cobra.Command, args []string) error {
+		// Cobra checks flags and arguments before RunE, so usage is still printed for those.
+		cmd.SilenceUsage = true
+		return run(cmd, args)
+	}
+	return sub
 }
 
 func importCmd() *cobra.Command {

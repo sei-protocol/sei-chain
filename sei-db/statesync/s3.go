@@ -82,11 +82,19 @@ func newS3Store(ctx context.Context, bucket, region string, allowUnsigned bool, 
 			return nil, err
 		}
 	}
-	client := s3.NewFromConfig(cfg, clientOpts...)
+	client := s3.NewFromConfig(cfg, append([]func(*s3.Options){quietSkippedChecksums}, clientOpts...)...)
 	uploader := transfermanager.New(client, func(o *transfermanager.Options) {
 		o.FailTimeout = abortTimeout
 	})
 	return &S3Store{bucket: bucket, client: client, uploader: uploader, unsigned: unsigned}, nil
+}
+
+// quietSkippedChecksums stops the S3 client from logging a warning for each download whose
+// checksum it does not validate.
+func quietSkippedChecksums(o *s3.Options) {
+	// The SDK cannot validate the composite checksum of an object uploaded in parts, which every
+	// archive is. Import verifies an archive against its manifest and its state sync proof.
+	o.DisableLogOutputChecksumValidationSkipped = true
 }
 
 // unsignIfNoCredentials makes cfg send unsigned requests when its credentials provider gives no

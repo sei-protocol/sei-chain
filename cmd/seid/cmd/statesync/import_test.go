@@ -2,6 +2,7 @@ package statesync
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -326,7 +327,9 @@ func TestImportRejectsAHomeWithOtherData(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o750))
 		require.NoError(t, os.WriteFile(other, []byte("x"), 0o600))
 
-		require.ErrorContains(t, runImport(t.Context(), tg, bytesSource(archive), io.Discard), other)
+		err := runImport(t.Context(), tg, bytesSource(archive), io.Discard)
+		require.ErrorContains(t, err, other)
+		require.ErrorContains(t, err, fmt.Sprintf("if a node has run on this home, remove %s", tg.layout.PersistentStateDir))
 	})
 	t.Run("FlatKV data without the marker", func(t *testing.T) {
 		tg := freshHome(t)
