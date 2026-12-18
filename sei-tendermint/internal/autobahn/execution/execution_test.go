@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	dto "github.com/prometheus/client_model/go"
@@ -39,7 +41,7 @@ func logEvent(events *eventLog, format string, args ...any) {
 
 // recordingApp is an application that records each call execution makes.
 type recordingApp struct {
-	abevm.Application
+	abapp.Application
 	events *eventLog
 	state  utils.Watch[*recordingAppState]
 }
@@ -48,7 +50,7 @@ type recordingAppState struct {
 	last       int64
 	inited     bool
 	lastHeader utils.Option[time.Time]
-	finalized  []abevm.FinalizeBlockReq
+	finalized  []abapp.FinalizeBlockReq
 	// entered counts the FinalizeBlock calls that have started.
 	entered int
 	// failFinalizeAt makes FinalizeBlock fail for the block of this height.
@@ -70,8 +72,8 @@ func newRecordingApp(events *eventLog, last int64) *recordingApp {
 
 func (a *recordingApp) EvmChainID() uint64 { return 1 }
 
-func (a *recordingApp) Info() *abevm.ResponseInfo {
-	return &abevm.ResponseInfo{LastBlockHeight: a.LastBlockHeight()}
+func (a *recordingApp) Info() *abapp.ResponseInfo {
+	return &abapp.ResponseInfo{LastBlockHeight: a.LastBlockHeight()}
 }
 
 func (a *recordingApp) LastBlockHeight() int64 {
@@ -81,7 +83,7 @@ func (a *recordingApp) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-func (a *recordingApp) InitChain(req abevm.InitConfig) error {
+func (a *recordingApp) InitChain(req abapp.InitConfig) error {
 	for state := range a.state.Lock() {
 		state.inited = true
 		state.last = utils.Clamp[int64](req.InitialHeight) - 1
@@ -96,36 +98,36 @@ func (a *recordingApp) RestoreBlockTime(blockTime time.Time) {
 }
 
 // FinalizeBlock waits until the previous block has finalized, as execution may call it ahead.
-func (a *recordingApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (a *recordingApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	height := utils.Clamp[int64](req.Height)
 	for state, ctrl := range a.state.Lock() {
 		state.entered++
 		ctrl.Updated()
 		if hold, ok := state.holdFinalizeAt.Get(); ok && hold == height {
 			if err := ctrl.WaitUntil(ctx, func() bool { return state.entered >= 2 }); err != nil {
-				return abevm.FinalizeBlockResp{}, err
+				return abapp.FinalizeBlockResp{}, err
 			}
 		}
 		if err := ctrl.WaitUntil(ctx, func() bool { return height <= state.last+1 }); err != nil {
-			return abevm.FinalizeBlockResp{}, err
+			return abapp.FinalizeBlockResp{}, err
 		}
 		logEvent(a.events, "finalize %d", height)
 		state.finalized = append(state.finalized, req)
 		if fail, ok := state.failFinalizeAt.Get(); ok && fail == height {
-			return abevm.FinalizeBlockResp{}, errFinalizeFailed
+			return abapp.FinalizeBlockResp{}, errFinalizeFailed
 		}
 		state.last = height
 		ctrl.Updated()
 		if hold, ok := state.holdReturnAt.Get(); ok && hold == height {
 			if err := ctrl.WaitUntil(ctx, func() bool { return state.last > height }); err != nil {
-				return abevm.FinalizeBlockResp{}, err
+				return abapp.FinalizeBlockResp{}, err
 			}
 		}
 	}
-	return abevm.FinalizeBlockResp{GasUsed: testGasPerBlock}, nil
+	return abapp.FinalizeBlockResp{GasUsed: testGasPerBlock}, nil
 }
 
-func (a *recordingApp) finalized() []abevm.FinalizeBlockReq {
+func (a *recordingApp) finalized() []abapp.FinalizeBlockReq {
 	for state := range a.state.Lock() {
 		return state.finalized
 	}
@@ -197,14 +199,14 @@ func (env *testEnv) write(ctx context.Context, from, to int, flush bool) error {
 	return nil
 }
 
-func (env *testEnv) executor(app abevm.Application) *Executor {
-	return env.executorWithSigner(app, newTestSigner(app.EvmChainID(), 0))
+func (env *testEnv) executor(app abapp.Application) *Executor {
+	return env.executorWithSigner(app, newTestSigner(abevm.ChainID(app.EvmChainID()), 0))
 }
 
-func (env *testEnv) executorWithSigner(app abevm.Application, signer *abevm.Signer) *Executor {
+func (env *testEnv) executorWithSigner(app abapp.Application, signer *abevm.Signer) *Executor {
 	return New(&Config{
 		GenDoc:            env.genDoc,
-		App:               abevm.NewProxy(app),
+		App:               abapp.NewProxy(app),
 		AppHashBuilder:    recordingBuilder{events: env.events},
 		BlockStore:        env.store,
 		Signer:            signer,
@@ -371,8 +373,8 @@ type cancelingApp struct {
 
 func (a *cancelingApp) FinalizeBlock(
 	ctx context.Context,
-	req abevm.FinalizeBlockReq,
-) (abevm.FinalizeBlockResp, error) {
+	req abapp.FinalizeBlockReq,
+) (abapp.FinalizeBlockResp, error) {
 	a.cancel()
 	return a.recordingApp.FinalizeBlock(ctx, req)
 }
@@ -425,8 +427,8 @@ func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 func TestExecutionReusesAndEvictsInjectedSignerCache(t *testing.T) {

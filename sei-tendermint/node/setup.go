@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
@@ -230,7 +232,7 @@ func buildValidatorGigaConfig(
 	autobahnConfigFile string,
 	nodeKey types.NodeKey,
 	validatorKey atypes.SecretKey,
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	genDoc *types.GenesisDoc,
 ) (*p2p.GigaValidatorConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
@@ -287,7 +289,7 @@ func buildGigaRouter(
 	cfg *config.Config,
 	nodeKey types.NodeKey,
 	validatorKey utils.Option[atypes.SecretKey],
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	signer *abevm.Signer,
 	genDoc *types.GenesisDoc,
 	blockStore *ablockstore.Store,
@@ -368,7 +370,7 @@ func buildGigaRouter(
 
 // buildExecutor returns the Autobahn executor that runs the blocks in manager's
 // BlockStore on app, with up to maxBlocksInFlight blocks in flight at once.
-func buildExecutor(app *abevm.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int) *execution.Executor {
+func buildExecutor(app *abapp.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int) *execution.Executor {
 	return execution.New(&execution.Config{
 		GenDoc:            genDoc,
 		App:               app,
@@ -517,7 +519,7 @@ func resolveMaxInboundFullnodePeers(o utils.Option[uint64]) int {
 // than producing them and forward every EVM tx to the lane of its sender.
 func buildFullnodeGigaConfig(
 	autobahnConfigFile string,
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	genDoc *types.GenesisDoc,
 ) (*p2p.GigaRouterCommonConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
@@ -602,7 +604,7 @@ func createRouter(
 	nodeKey types.NodeKey,
 	validatorKey utils.Option[atypes.SecretKey],
 	cfg *config.Config,
-	app utils.Option[*abevm.Proxy],
+	app utils.Option[*abapp.Proxy],
 	signer utils.Option[*abevm.Signer],
 	genDoc *types.GenesisDoc,
 	dbProvider config.DBProvider,

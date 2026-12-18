@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -14,7 +16,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/solstorage"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -76,9 +77,9 @@ var stakingTestOperators = []common.Address{common.HexToAddress("0xa1"), common.
 func openStakingTestChain(
 	t *testing.T,
 	home string,
-	configured abevm.CommitteeWeights,
+	configured abapp.CommitteeWeights,
 	contract utils.Option[precompiles.Contract],
-) (abevm.Application, *bootstrap.GigaStorageManager) {
+) (abapp.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
 	storage := openEVMOnlyTestStorageAt(t, home)
 	registry := utils.None[precompiles.Registry]()
@@ -100,7 +101,7 @@ func openStakingTestChain(
 
 // newStakingEVMOnlyTestApp returns an initialized application configured with
 // configured, running contract as staking, with epochs of stakingTestEpochLength.
-func newStakingEVMOnlyTestApp(t *testing.T, configured abevm.CommitteeWeights, contract utils.Option[precompiles.Contract]) abevm.Application {
+func newStakingEVMOnlyTestApp(t *testing.T, configured abapp.CommitteeWeights, contract utils.Option[precompiles.Contract]) abapp.Application {
 	t.Helper()
 	app, storage := openStakingTestChain(t, t.TempDir(), configured, contract)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
@@ -109,7 +110,7 @@ func newStakingEVMOnlyTestApp(t *testing.T, configured abevm.CommitteeWeights, c
 }
 
 // runEVMOnlyTestBlocks finalizes an empty block at each height from first through last.
-func runEVMOnlyTestBlocks(t *testing.T, app abevm.Application, first, last int64) {
+func runEVMOnlyTestBlocks(t *testing.T, app abapp.Application, first, last int64) {
 	t.Helper()
 	for height := first; height <= last; height++ {
 		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height))
@@ -117,7 +118,7 @@ func runEVMOnlyTestBlocks(t *testing.T, app abevm.Application, first, last int64
 }
 
 // committeeWeights returns the voting weight of each member of epoch's committee in app's registry.
-func committeeWeights(t *testing.T, app abevm.Application, epoch types.EpochIndex) map[types.PublicKey]uint64 {
+func committeeWeights(t *testing.T, app abapp.Application, epoch types.EpochIndex) map[types.PublicKey]uint64 {
 	t.Helper()
 	registry, err := app.EpochRegistry()
 	require.NoError(t, err)
@@ -157,7 +158,7 @@ func TestEVMOnlyApplicationCommitsEachDerivedEpochToStakingsSnapshot(t *testing.
 	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
 	key1 := ed25519.TestSecretKey([]byte("validator-1")).Public()
 	key2 := ed25519.TestSecretKey([]byte("validator-2")).Public()
-	app := newStakingEVMOnlyTestApp(t, abevm.CommitteeWeights{configuredKey: 1}, utils.Some[precompiles.Contract](stakingGenesis{validators: []staking.GenesisValidator{
+	app := newStakingEVMOnlyTestApp(t, abapp.CommitteeWeights{configuredKey: 1}, utils.Some[precompiles.Contract](stakingGenesis{validators: []staking.GenesisValidator{
 		testGenesisValidator(common.HexToAddress("0xa2"), key2, 20),
 		testGenesisValidator(common.HexToAddress("0xa1"), key1, 30),
 	}}))
@@ -182,7 +183,7 @@ func TestEVMOnlyApplicationCommitsToTheConfiguredValidatorsUntilStakingSnapshots
 		"before staking has params": utils.Some[precompiles.Contract](staking.Precompile{}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			app := newStakingEVMOnlyTestApp(t, abevm.CommitteeWeights{configuredKey: 1}, contract)
+			app := newStakingEVMOnlyTestApp(t, abapp.CommitteeWeights{configuredKey: 1}, contract)
 			runEVMOnlyTestBlocks(t, app, 1, 3)
 			require.Equal(t, configured, committeeWeights(t, app, 2))
 		})
@@ -229,7 +230,7 @@ func TestEVMOnlyApplicationKeepsAClosedEpochsCommitteeThroughAStakeChangeAndRest
 	configuredKey := autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public())
 	key1 := ed25519.TestSecretKey([]byte("validator-1")).Public()
 	key2 := ed25519.TestSecretKey([]byte("validator-2")).Public()
-	configured := abevm.CommitteeWeights{configuredKey: 1}
+	configured := abapp.CommitteeWeights{configuredKey: 1}
 	operator := common.HexToAddress("0xa1")
 	contract := utils.Some[precompiles.Contract](stakingGenesis{validators: []staking.GenesisValidator{
 		testGenesisValidator(common.HexToAddress("0xa2"), key2, 20),

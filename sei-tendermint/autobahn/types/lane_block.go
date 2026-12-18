@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
@@ -92,7 +94,7 @@ func ParseLaneBlockHeaderHash(bytes []byte) (LaneBlockHeaderHash, error) {
 // LaneBlockHeader identifies a lane block and its parent and payload hashes.
 type LaneBlockHeader struct {
 	utils.ReadOnly
-	chainID     ChainID
+	chainID     abevm.ChainID
 	lane        LaneID
 	height      LaneHeight
 	parentHash  LaneBlockHeaderHash
@@ -116,7 +118,7 @@ func (h *LaneBlockHeader) Next() LaneHeight { return h.height + 1 }
 
 // Verify verifies the LaneBlockHeader against the committee.
 func (h *LaneBlockHeader) Verify(c *Committee) error {
-	if err := h.chainID.Verify(c.ChainID()); err != nil {
+	if err := VerifyChainID(h.chainID, c.ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	if !c.HasLane(h.lane) {
@@ -160,7 +162,7 @@ type LaneBlock struct {
 
 // NewLaneBlock creates a new LaneBlock of chainID.
 func NewLaneBlock(
-	chainID ChainID,
+	chainID abevm.ChainID,
 	lane LaneID,
 	height LaneHeight,
 	parentHash LaneBlockHeaderHash,
@@ -286,7 +288,7 @@ var LaneBlockHeaderConv = protoutils.Conv[*LaneBlockHeader, *pb.LaneBlockHeader]
 			return nil, fmt.Errorf("chain_id: missing")
 		}
 		return &LaneBlockHeader{
-			chainID:     ChainID(*h.ChainId),
+			chainID:     abevm.ChainID(*h.ChainId),
 			lane:        lane,
 			height:      LaneHeight(*h.Height),
 			parentHash:  LaneBlockHeaderHash(parentHash),

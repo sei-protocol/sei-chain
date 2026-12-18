@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"net"
 	"net/http"
 	_ "net/http/pprof" // nolint: gosec // securely exposed on separate, optional port
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	_ "github.com/grafana/pyroscope-go/godeltaprof/http/pprof"
@@ -156,8 +157,7 @@ type nodeImpl struct {
 	evmOnlyRPCLimits  gigaconfig.RPCConfig
 	shutdownOps       closer
 	rpcEnv            *rpccore.Environment
-	gigaRPCEnv        utils.Option[*rpccore.GigaEnvironment]
-	evmApp            utils.Option[*abevm.Proxy]
+	evmApp            utils.Option[*abapp.Proxy]
 	prometheusSrv     utils.Option[*http.Server]
 }
 
@@ -186,7 +186,7 @@ func makeNode(
 
 	var (
 		proxyApp           utils.Option[*proxy.Proxy]
-		evmApp             utils.Option[*abevm.Proxy]
+		evmApp             utils.Option[*abapp.Proxy]
 		evmSigner          utils.Option[*abevm.Signer]
 		gigaStorageManager utils.Option[*bootstrap.GigaStorageManager]
 		gigaStart          stateSyncStart
@@ -198,10 +198,10 @@ func makeNode(
 			return nil, err
 		}
 		gigaStart = start
-		evmApp = utils.Some(abevm.NewProxy(evm))
+		evmApp = utils.Some(abapp.NewProxy(evm))
 		// The cap bounds each generation of senders retained for admitted transactions.
 		const senderCacheCapacity = 1 << 22
-		signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evm.EvmChainID()))
+		signer := ethtypes.LatestSignerForChainID(abevm.ChainID(evm.EvmChainID()).ToBig())
 		evmSigner = utils.Some(abevm.NewSigner(signer, senderCacheCapacity, opts.giga.Execution.ParseWorkers))
 		gigaStorageManager = utils.Some(storage)
 	} else {
@@ -369,11 +369,6 @@ func makeNode(
 			return nil, errors.New("autobahn requires a router")
 		}
 		node.executor = utils.Some(buildExecutor(evmApp.OrPanic("Autobahn router requires an EVM application"), evmSigner.OrPanic("Autobahn requires a transaction signer"), genDoc, manager, opts.giga.Execution.MaxBlocksInFlight))
-		node.gigaRPCEnv = utils.Some(&rpccore.GigaEnvironment{
-			Proxy:  evmApp.OrPanic("Autobahn RPC requires an EVM application"),
-			Router: node.giga.OrPanic("Autobahn RPC requires a router").Common(),
-			GenDoc: genDoc,
-		})
 	}
 
 	evReactor, evPool, edbCloser, err := createEvidenceReactor(cfg, dbProvider,
@@ -773,9 +768,13 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 			return errors.New("autobahn rpc requires giga storage")
 		}
 		if chain := storage.ChainReader(); chain != nil {
-			evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
-			evmEnv.ChainReader = chain
-			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits)
+			backend := &rpccore.GigaRPCBackend{
+				Proxy:       n.evmApp.OrPanic("Autobahn RPC requires an EVM application"),
+				ChainReader: chain,
+				Router:      n.giga.OrPanic("Autobahn RPC requires a router").Common(),
+				GenDoc:      n.genesisDoc,
+			}
+			n.evmOnlyRPC, err = evmonlyrpc.Start(backend, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits)
 			if err != nil {
 				return err
 			}

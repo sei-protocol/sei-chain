@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
@@ -18,7 +20,7 @@ import (
 // Committee represents the consensus committee.
 // Lanes carry membership (validator + joined); weights are voting stake.
 type Committee struct {
-	chainID     ChainID
+	chainID     abevm.ChainID
 	validators  im.Slice[PublicKey] // ordered list
 	laneIDs     im.Slice[LaneID]    // same order as validators
 	lanes       map[PublicKey]LaneID
@@ -29,7 +31,7 @@ type Committee struct {
 const MaxValidators = 100
 
 // ChainID returns the chain ID of the chain the committee validates.
-func (c *Committee) ChainID() ChainID { return c.chainID }
+func (c *Committee) ChainID() abevm.ChainID { return c.chainID }
 
 func (c *Committee) HasReplica(k PublicKey) bool {
 	_, ok := c.weights[k]
@@ -116,7 +118,7 @@ func (c *Committee) LaneQuorum() uint64 {
 }
 
 // NewCommittee is genesis: Joined = 0 for every member.
-func NewCommittee(chainID ChainID, weights map[PublicKey]uint64) (*Committee, error) {
+func NewCommittee(chainID abevm.ChainID, weights map[PublicKey]uint64) (*Committee, error) {
 	return newCommittee(chainID, nil, weights, 0)
 }
 
@@ -166,7 +168,7 @@ var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 			weights[validator] = *member.Weight
 			lanes[validator] = lane
 		}
-		return newCommittee(ChainID(*record.ChainId), lanes, weights, 0)
+		return newCommittee(abevm.ChainID(*record.ChainId), lanes, weights, 0)
 	},
 }
 
@@ -184,7 +186,7 @@ func (c *Committee) DeriveNext(weights map[PublicKey]uint64, e EpochIndex) (*Com
 //
 // Weight handling: drop zero-weights, sum stake (error on overflow or empty total),
 // reject more than MaxValidators members.
-func newCommittee(chainID ChainID, prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e EpochIndex) (*Committee, error) {
+func newCommittee(chainID abevm.ChainID, prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e EpochIndex) (*Committee, error) {
 	weights = maps.Clone(weights)
 	totalWeight := uint64(0)
 	for k, w := range weights {

@@ -1,9 +1,11 @@
-package evm
+package app
 
 import (
 	"context"
 	"math/big"
 	"time"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
@@ -30,7 +32,7 @@ type Application interface {
 
 	// Transaction admission and block execution.
 	// CheckTx returns admission metadata or an error rejecting the transaction.
-	CheckTx(EvmTx) (CheckTxResp, error)
+	CheckTx(abevm.EvmTx) (CheckTxResp, error)
 	EvmBalance(common.Address) uint256.Int
 	EvmNonce(common.Address) uint64
 	// EvmCommittedNonce returns addr's nonce in the last committed EVM state without waiting for a
@@ -57,31 +59,31 @@ type Application interface {
 
 	// EvmCall executes msg as a read-only call against the current EVM state,
 	// with overrides applied.
-	EvmCall(ctx context.Context, msg *core.Message, overrides CallOverrides) (*core.ExecutionResult, error)
+	EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmEstimateGas returns the lowest gas limit at or below gasCap that lets
 	// msg succeed with overrides applied, and any revert data.
-	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides CallOverrides) (uint64, []byte, error)
+	EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmCallAt executes msg as a read-only call against the committed EVM
 	// state after block, in the context that block executed at, with
 	// overrides applied.
-	EvmCallAt(ctx context.Context, msg *core.Message, block BlockRef, overrides CallOverrides) (*core.ExecutionResult, error)
+	EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error)
 	// EvmEstimateGasAt returns the lowest gas limit at or below gasCap that
 	// lets msg succeed against the committed EVM state after block,
 	// with overrides applied, and any revert data.
-	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg with overrides and
 	// then calls applied to the current EVM state first, in order.
-	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmEstimateGasAfterCallsAt returns what EvmEstimateGasAt returns for msg with overrides and
 	// then calls applied to the committed EVM state after block first, in order.
-	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block BlockRef, overrides CallOverrides) (uint64, []byte, error)
+	EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error)
 	// EvmCreateAccessList returns the access list msg touches against the current EVM state, and
 	// the result of executing msg with that list.
 	EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmCreateAccessListAt returns the access list msg touches against the committed EVM state
 	// after block, in the context that block executed at, and the result of executing
 	// msg with that list.
-	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
+	EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
 	// EvmChainID returns the EVM chain ID transactions are signed for.
 	EvmChainID() uint64
 	// EvmChainConfig returns the EVM chain configuration transactions execute
@@ -99,11 +101,11 @@ type Application interface {
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before block or any state within it. A nil state
 	// answers only the parent's hash.
-	EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error)
+	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
 	// EvmStateAt returns the committed EVM state after height, or the latest
 	// committed state when height is rpc.LatestBlockNumber, held until the returned handle is closed.
-	EvmStateAt(ctx context.Context, height int64) (*StateHandle, error)
+	EvmStateAt(ctx context.Context, height int64) (*abevm.StateHandle, error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs)
 	// of block executed against, held until the returned handle is closed.
-	EvmStateBeforeTx(ctx context.Context, block BlockRef, txs []RawTx) (*StateHandle, error)
+	EvmStateBeforeTx(ctx context.Context, block abevm.BlockRef, txs []abevm.RawTx) (*abevm.StateHandle, error)
 }

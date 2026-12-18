@@ -17,7 +17,7 @@ func archiveBlock(block finalizedBlock, header receiptdb.BlockHeader) *archive.E
 	}
 	return &archive.ExecutedBlock{
 		Number:     block.context.Number,
-		Hash:       block.context.BlockHash,
+		Hash:       header.Hash,
 		ParentHash: block.context.ParentHash,
 		UnixNano:   block.context.UnixNano,
 		GasLimit:   block.context.GasLimit,

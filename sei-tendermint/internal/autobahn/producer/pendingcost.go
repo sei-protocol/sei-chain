@@ -3,6 +3,8 @@ package producer
 import (
 	"fmt"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/holiman/uint256"
 
@@ -16,7 +18,7 @@ type candidateTx struct {
 	tx abevm.EvmTxRaw
 	// pending is its sender's pending range from before the application read the sender's state.
 	pending utils.Option[pendingRange]
-	resp    abevm.CheckTxResp
+	resp    abapp.CheckTxResp
 }
 
 // pendingCostIncrease returns how much c adds to its sender's pending cost: its cost, or, when it

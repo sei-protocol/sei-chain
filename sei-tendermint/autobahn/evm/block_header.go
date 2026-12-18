@@ -9,9 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -67,7 +65,6 @@ func PrevRandao(blockTime time.Time) common.Hash {
 
 // EvmBlockHeader contains an EVM block's header and execution context.
 type EvmBlockHeader struct {
-	// Field order and types define the RLP encoding used for the block hash.
 	Height     EvmHeight
 	Timestamp  EvmTimestamp
 	ParentHash common.Hash
@@ -76,29 +73,20 @@ type EvmBlockHeader struct {
 	GasUsed    uint64
 	LogsBloom  ethtypes.Bloom
 	TxRoot     common.Hash
-	// FinalizedHash is the block hash recorded at execution, when supplied.
-	FinalizedHash utils.Option[common.Hash] `rlp:"-"`
 }
 
 // PrevRandao returns the PREVRANDAO derived from the header timestamp.
 func (b EvmBlockHeader) PrevRandao() common.Hash { return b.Timestamp.PrevRandao() }
 
-// Hash returns the finalized block hash, or the Keccak-256 hash of the RLP-encoded header.
+// Hash returns the Keccak-256 hash of the height encoded as a big-endian uint64.
 func (b EvmBlockHeader) Hash() common.Hash {
-	if hash, ok := b.FinalizedHash.Get(); ok {
-		return hash
-	}
-	return crypto.Keccak256Hash(utils.OrPanic1(rlp.EncodeToBytes(b)))
+	return crypto.Keccak256Hash(binary.BigEndian.AppendUint64(nil, uint64(b.Height)))
 }
 
 // BlockRef returns the header's execution context for the application.
 func (b EvmBlockHeader) BlockRef() BlockRef {
-	randao := b.PrevRandao()
-	if b.Height == 0 {
-		randao = common.Hash{}
-	}
 	return BlockRef{
-		Height: types.RoadHeight(b.Height), UnixNano: b.Timestamp.UnixNano(),
-		ParentHash: b.ParentHash, BaseFee: b.BaseFee.ToBig(), PrevRandao: randao,
+		Height: b.Height, UnixNano: b.Timestamp.UnixNano(),
+		ParentHash: b.ParentHash, BaseFee: b.BaseFee.ToBig(), PrevRandao: b.PrevRandao(),
 	}
 }

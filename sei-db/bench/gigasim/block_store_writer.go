@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -199,7 +201,7 @@ func (w *blockStoreWriter) buildBlock(payload [][]byte) (*autobahn.LaneBlock, er
 	if status, ok := w.store.Status().Get(); ok {
 		height += autobahn.LaneHeight(status.NextBlock-1) * autobahn.LaneHeight(w.config.LaneBlocksPerSuperblock) //nolint:gosec // config validation keeps the lane block count positive
 	}
-	return autobahn.NewLaneBlock(autobahn.ChainID(gigasimChainID), w.lane, height, w.parentHash, built), nil
+	return autobahn.NewLaneBlock(abevm.ChainID(gigasimChainID), w.lane, height, w.parentHash, built), nil
 }
 
 // Flush pushes the block ledger's buffered writes to disk.

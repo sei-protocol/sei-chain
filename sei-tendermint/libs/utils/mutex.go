@@ -103,38 +103,7 @@ func (w *AtomicSend[T]) Store(value T) {
 }
 
 // AtomicRecv is a read-only reference to AtomicWatch.
-type AtomicRecv[T any] struct{ atomicReceiver[T] }
-
-type atomicReceiver[T any] interface {
-	AtomicUpdate
-	Load() T
-	Wait(context.Context, func(T) bool) (T, error)
-	Iter(context.Context, func(context.Context, T) error) error
-}
-
-// MapAtomicRecv observes the source with a converted value and the same update notifications.
-func MapAtomicRecv[T, U any](source AtomicRecv[T], convert func(T) U) AtomicRecv[U] {
-	return AtomicRecv[U]{mappedAtomicRecv[T, U]{source, convert}}
-}
-
-type mappedAtomicRecv[T, U any] struct {
-	AtomicRecv[T]
-	convert func(T) U
-}
-
-func (w mappedAtomicRecv[T, U]) Load() U { return w.convert(w.AtomicRecv.Load()) }
-
-func (w mappedAtomicRecv[T, U]) Wait(ctx context.Context, pred func(U) bool) (U, error) {
-	value, err := w.AtomicRecv.Wait(ctx, func(value T) bool { return pred(w.convert(value)) })
-	if err != nil {
-		return Zero[U](), err
-	}
-	return w.convert(value), nil
-}
-
-func (w mappedAtomicRecv[T, U]) Iter(ctx context.Context, f func(context.Context, U) error) error {
-	return w.AtomicRecv.Iter(ctx, func(ctx context.Context, value T) error { return f(ctx, w.convert(value)) })
-}
+type AtomicRecv[T any] struct{ *atomicWatch[T] }
 
 // Load returns the current value of the atomic watch.
 // Does not do any locking.

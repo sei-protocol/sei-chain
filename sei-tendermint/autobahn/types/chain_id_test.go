@@ -3,6 +3,8 @@ package types
 import (
 	"testing"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -10,14 +12,14 @@ import (
 )
 
 func TestChainIDVerify(t *testing.T) {
-	require.NoError(t, TestChainID.Verify(TestChainID))
-	require.ErrorIs(t, OtherTestChainID.Verify(TestChainID), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
-	require.ErrorIs(t, ChainID(0).Verify(TestChainID), ErrWrongChainID{Got: 0, Want: TestChainID})
+	require.NoError(t, VerifyChainID(TestChainID, TestChainID))
+	require.ErrorIs(t, VerifyChainID(OtherTestChainID, TestChainID), ErrWrongChainID{Got: OtherTestChainID, Want: TestChainID})
+	require.ErrorIs(t, VerifyChainID(abevm.ChainID(0), TestChainID), ErrWrongChainID{Got: 0, Want: TestChainID})
 }
 
 // msgsOnChain builds each of the 9 signed message types of chainID. Two calls with rngs of the
 // same seed build messages that differ only in their chain ID.
-func msgsOnChain(rng utils.Rng, chainID ChainID) map[string]Msg {
+func msgsOnChain(rng utils.Rng, chainID abevm.ChainID) map[string]Msg {
 	ep, keys := makeEpoch(rng)
 	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}
 	lane := ep.Committee().Lanes().At(0)

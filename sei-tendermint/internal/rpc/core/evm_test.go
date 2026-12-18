@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -18,10 +20,10 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-// testEVMApp answers every abevm.Application method with a fixed value and
+// testEVMApp answers every abapp.Application method with a fixed value and
 // records the arguments it was called with.
 type testEVMApp struct {
-	abevm.Application
+	abapp.Application
 	gotMsg       *ethcore.Message
 	gotCalls     []*ethcore.Message
 	gotGasCap    uint64
@@ -31,7 +33,7 @@ type testEVMApp struct {
 	gotOverrides abevm.CallOverrides
 }
 
-var _ abevm.Application = (*testEVMApp)(nil)
+var _ abapp.Application = (*testEVMApp)(nil)
 
 var (
 	testExecutionResult = &ethcore.ExecutionResult{ReturnData: []byte{0x2a}}
@@ -113,11 +115,11 @@ func (app *testEVMApp) EvmStateBeforeTx(_ context.Context, block abevm.BlockRef,
 	return abevm.NewStateHandle(&testStateDB{}, func() {}), nil
 }
 
-func TestGigaEnvironmentServesTheApplication(t *testing.T) {
-	// Setup: an GigaEnvironment around a proxied EVMApplication, as node startup builds it.
+func TestGigaRPCBackendServesTheApplication(t *testing.T) {
+	// Setup: a GigaRPCBackend around a proxied EVMApplication, as node startup builds it.
 	app := &testEVMApp{}
-	evm := abevm.NewProxy(app)
-	env := &GigaEnvironment{Proxy: evm}
+	evm := abapp.NewProxy(app)
+	env := &GigaRPCBackend{Proxy: evm}
 	msg := &ethcore.Message{GasLimit: 21_000}
 
 	t.Run("call", func(t *testing.T) {
@@ -271,6 +273,4 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 }
 
-// A GigaEnvironment with no Receipts answers every receipt and log read with
-// receiptdb.ErrNotConfigured, or the equivalent not-yet-indexed value, rather than panicking.
 type testStateDB struct{ vm.SeiStateDB }

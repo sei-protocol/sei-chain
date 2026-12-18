@@ -8,6 +8,8 @@ import (
 	"math/big"
 	"runtime/debug"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/seilog"
@@ -170,7 +172,7 @@ func makeEVMApplication(
 	conf *config.Config,
 	giga gigaconfig.Config,
 	genDoc *tmtypes.GenesisDoc,
-) (_ abevm.Application, _ *bootstrap.GigaStorageManager, _ stateSyncStart, err error) {
+) (_ abapp.Application, _ *bootstrap.GigaStorageManager, _ stateSyncStart, err error) {
 	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("genesis autobahn config: %w", err)
@@ -205,7 +207,7 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("epoch parameters: %w", err)
 	}
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, atypes.ChainID(evmChainID), firstRoad, validators, epochParams)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, abevm.ChainID(evmChainID), firstRoad, validators, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("open epoch registry: %w", err)
 	}
@@ -257,8 +259,8 @@ func evmOnlyGenesisAlloc(fc *config.AutobahnFileConfig, genDoc *tmtypes.GenesisD
 	return evmonlyapp.GenesisAlloc{InitialHeight: genDoc.InitialHeight, Accounts: fc.EVMGenesisAlloc()}, nil
 }
 
-func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeights, error) {
-	weights := make(abevm.CommitteeWeights, len(fc.Validators))
+func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abapp.CommitteeWeights, error) {
+	weights := make(abapp.CommitteeWeights, len(fc.Validators))
 	for _, validator := range fc.Validators {
 		if _, duplicate := weights[validator.ValidatorKey]; duplicate {
 			return nil, fmt.Errorf("duplicate public key %s", validator.ValidatorKey)
@@ -275,7 +277,7 @@ func evmOnlyCommitteeWeights(fc *config.AutobahnFileConfig) (abevm.CommitteeWeig
 // by staking's bonded set once staking bonds one. Until then, and without
 // evm_staking, each validator's evm_voter votes at that validator's power.
 // With evm_distribution as well, it runs distribution from that genesis.
-func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, skipUpgradeHeights []uint64, epochParams *atypes.EpochParams) (utils.Option[precompiles.Registry], error) {
+func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abapp.CommitteeWeights, skipUpgradeHeights []uint64, epochParams *atypes.EpochParams) (utils.Option[precompiles.Registry], error) {
 	governance, ok := fc.EVMGovernance.Get()
 	if !ok {
 		return utils.None[precompiles.Registry](), nil
@@ -389,7 +391,7 @@ func checkEVMAllocPaysSelfDelegations(fc *config.AutobahnFileConfig, validators 
 	return nil
 }
 
-func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abevm.CommitteeWeights) (gov.GenesisElectorate, error) {
+func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abapp.CommitteeWeights) (gov.GenesisElectorate, error) {
 	electorate := make(gov.GenesisElectorate, len(fc.Validators))
 	for i, validator := range fc.Validators {
 		voter, ok := validator.EVMVoter.Get()

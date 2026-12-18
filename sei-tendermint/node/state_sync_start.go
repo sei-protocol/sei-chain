@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
@@ -93,7 +95,7 @@ func readStateSyncStart(
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
-	seed, err := readRestoreSeed(atypes.ChainID(evmChainID), p2p.RestoreProofFile(psd), checkpoint, road)
+	seed, err := readRestoreSeed(abevm.ChainID(evmChainID), p2p.RestoreProofFile(psd), checkpoint, road)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
 	}
@@ -146,7 +148,7 @@ func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atyp
 // readRestoreSeed returns the road block and the AppQC of road from the state sync proof file at
 // proofPath, or None when that file does not exist. It returns the error of verifyRestoreProof for
 // a proof that the FlatKV checkpoint in checkpointDir and chainID do not accept.
-func readRestoreSeed(chainID atypes.ChainID, proofPath, checkpointDir string, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
+func readRestoreSeed(chainID abevm.ChainID, proofPath, checkpointDir string, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
 	none := utils.None[ablockstore.Seed]()
 	proofFile, err := os.ReadFile(proofPath) //nolint:gosec // proofPath is the proof file under the node's own state dir.
 	// A start removes the proof file before the marker, so a start that stopped between the two

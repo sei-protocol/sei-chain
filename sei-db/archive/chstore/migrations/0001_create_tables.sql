@@ -66,6 +66,17 @@ PARTITION BY intDiv(block_number, 10000000)
 ORDER BY block_number
 SETTINGS index_granularity = 1024, auto_statistics_types = '', non_replicated_deduplication_window = 1000;
 
+CREATE TABLE IF NOT EXISTS block_headers
+(
+    block_number      UInt64 CODEC(Delta, ZSTD(1)),
+    logs_bloom        FixedString(256) CODEC(ZSTD(1)),
+    transactions_root FixedString(32) CODEC(NONE)
+)
+ENGINE = MergeTree
+PARTITION BY intDiv(block_number, 10000000)
+ORDER BY block_number
+SETTINGS auto_statistics_types = '', non_replicated_deduplication_window = 1000;
+
 CREATE TABLE IF NOT EXISTS transactions_receipts
 (
     block_number            UInt64 CODEC(Delta, ZSTD(1)),

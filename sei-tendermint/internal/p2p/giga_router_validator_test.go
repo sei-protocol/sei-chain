@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -22,7 +24,6 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
@@ -79,7 +80,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			nodeInfo.Network = genDoc.ChainID
 			e := Endpoint{AddrPort: cfg.addr}
 			app := newTestApp(genDoc.AppState)
-			proxyApp := abevm.NewProxy(app)
+			proxyApp := abapp.NewProxy(app)
 			// In giga mode the CometBFT handshaker is skipped; the executor
 			// calls InitChain itself on fresh start.
 			dir := t.TempDir()
@@ -104,7 +105,7 @@ func TestGigaRouter_FinalizeBlocks(t *testing.T) {
 			}
 			signer := newTestSigner(proxyApp.EvmChainID(), 0)
 			executor := newTestExecutor(&commonCfg, genDoc, blockStore, signer)
-			dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochAppOnChain(registry, chainID), genDoc.GenesisTime)
+			dataState, err := BuildDataState(&commonCfg, blockStore, abapp.TestEpochAppOnChain(registry, chainID), genDoc.GenesisTime)
 			if err != nil {
 				return fmt.Errorf("BuildDataState[%v]: %w", i, err)
 			}
@@ -242,11 +243,11 @@ func TestGigaRouter_EvmProxy(t *testing.T) {
 		DialInterval:       time.Second,
 		ValidatorAddrs:     addrs,
 		PersistentStateDir: dir,
-		App:                abevm.NewProxy(app),
+		App:                abapp.NewProxy(app),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
 	registry := testGenesisEpochs(t, genDoc, addrs)
-	dataState, err := BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := BuildDataState(&commonCfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 
 	router, err := NewGigaValidatorRouter(&GigaValidatorConfig{

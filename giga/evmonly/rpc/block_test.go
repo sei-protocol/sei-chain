@@ -119,7 +119,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Zero(t, logsBloom)
 	require.EqualError(t, err, wantErr)
 
-	fields := headerFields(block.EvmBlockHeader, block.Hash())
+	fields := headerFields(block.EvmBlockHeader)
 	require.Equal(t, (*hexutil.Big)(new(big.Int).SetUint64(math.MaxInt64+1)), fields["number"])
 }
 
@@ -211,7 +211,7 @@ func TestGetBlockByHashReturnsNullForUnknownHash(t *testing.T) {
 }
 
 func TestGetBlockByHashReturnsTheMatchingBlock(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 5}).Hash()
 	var gotHash []byte
 	backend := fixedGasLimitBackend(t, 35_000_000, nil)
 	backend.blockByHash = func(_ context.Context, req *coretypes.RequestBlockByHash) (*testBlock, error) {
@@ -371,7 +371,11 @@ func TestEncodeBlockReturnsParentHash(t *testing.T) {
 			})
 			got, err := (&blockAPI{backend: withStore(backend, evmonly.NewMemoryReceiptStore())}).GetBlockByNumber(t.Context(), ethrpc.LatestBlockNumber, false)
 			require.NoError(t, err)
-			require.Equal(t, parentHash, got["parentHash"])
+			want := common.Hash{}
+			if parentHash != (common.Hash{}) {
+				want = (abevm.EvmBlockHeader{Height: 3}).Hash()
+			}
+			require.Equal(t, want, got["parentHash"])
 		})
 	}
 }
@@ -748,7 +752,7 @@ func TestGetBlockTransactionCountEndToEnd(t *testing.T) {
 }
 
 func TestGetTransactionByBlockNumberAndIndex(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 9}).Hash()
 	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
 	emptyBlock := &testBlock{Hash: blockHash, Height: 4, Time: time.Unix(1_700_000_000, 0)}
 
@@ -815,7 +819,7 @@ func TestGetTransactionByBlockNumberAndIndex(t *testing.T) {
 }
 
 func TestGetTransactionByBlockHashAndIndex(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 5}).Hash()
 	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 5, blockHash, time.Unix(1_700_000_000, 0))
 	backendErr := errors.New("hash index unavailable")
 
@@ -976,7 +980,7 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 }
 
 func TestGetTransactionByBlockAndIndexEndToEnd(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 9}).Hash()
 	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 		return block, nil

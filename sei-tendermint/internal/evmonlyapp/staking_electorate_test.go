@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -88,7 +90,7 @@ func stakedGovBalances() map[common.Address]*big.Int {
 // with epochs of stakingTestEpochLength.
 type stakedGovTestChain struct {
 	t      *testing.T
-	app    abevm.Application
+	app    abapp.Application
 	signer ethtypes.Signer
 	height int64
 	nonces map[common.Address]uint64

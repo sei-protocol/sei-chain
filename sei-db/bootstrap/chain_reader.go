@@ -320,6 +320,14 @@ func (r *ChainReader) BlockByNumber(ctx context.Context, height tmutils.Option[i
 
 // BlockByHash returns the executed block with hash, or None when neither this node nor the archive holds it.
 func (r *ChainReader) BlockByHash(ctx context.Context, hash common.Hash) (tmutils.Option[*Block], error) {
+	indexed, err := r.receipts.GetBlockHeaderByHash(ctx, hash)
+	if err != nil {
+		return tmutils.None[*Block](), err
+	}
+	if header, ok := indexed.Get(); ok {
+		return r.BlockByNumber(ctx, tmutils.Some(tmutils.Clamp[int64](header.Number)))
+	}
+
 	found, err := r.storedBlockByHash(ctx, hash)
 	// This node answers an unknown or pruned block with None, and a block whose receipts it pruned with ErrPruned.
 	if r.archive == nil || found.IsPresent() || (err != nil && !errors.Is(err, abevm.ErrPruned)) {
@@ -423,8 +431,13 @@ func (r *ChainReader) evmBlock(ctx context.Context, block *types.RoadBlock) (tmu
 		return tmutils.None[*Block](), err
 	}
 
+	hash := common.Hash(header.Hash())
+	if h, ok := indexed.Get(); ok {
+		hash = h.Hash
+	}
+
 	return tmutils.Some(&Block{
-		Hash:       common.Hash(header.Hash()),
+		Hash:       hash,
 		ParentHash: common.Hash(header.ParentHash().Or(types.RoadBlockHeaderHash{})),
 		Height:     header.Height(),
 		Time:       header.Timestamp(),

@@ -62,7 +62,7 @@ func finalizeBlock(block OrderedBlock, result *BlockResult) (finalizedBlock, err
 // receiptHeader returns the metadata for the finalized transaction body.
 func (b finalizedBlock) receiptHeader() (receiptdb.BlockHeader, error) {
 	header := receiptdb.BlockHeader{
-		Number: b.context.Number, Hash: b.context.BlockHash, ParentHash: b.context.ParentHash,
+		Number: b.context.Number, Hash: (abevm.EvmBlockHeader{Height: abevm.EvmHeight(b.context.Number)}).Hash(), ParentHash: b.context.ParentHash,
 		UnixNano: b.context.UnixNano, GasLimit: b.context.GasLimit, GasUsed: b.gasUsed,
 		LogsBloom: ethtypes.MergeBloom(b.receipts), TxCount: uint64(len(b.txs)),
 	}

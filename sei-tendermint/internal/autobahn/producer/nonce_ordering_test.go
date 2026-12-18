@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -46,10 +47,10 @@ func (a *nonceOrderingApp) evmNonce(addr common.Address) uint64 {
 	return nonce
 }
 
-func (a *nonceOrderingApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (a *nonceOrderingApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	for gate, ctrl := range a.gate.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return !gate.pauseFinalizeBlock }); err != nil {
-			return abevm.FinalizeBlockResp{}, err
+			return abapp.FinalizeBlockResp{}, err
 		}
 	}
 	return a.testApp.FinalizeBlock(ctx, req)

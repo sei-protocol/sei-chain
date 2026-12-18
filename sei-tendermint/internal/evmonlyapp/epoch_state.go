@@ -3,6 +3,8 @@ package evmonlyapp
 import (
 	"fmt"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
@@ -35,9 +37,9 @@ type epochRegistryState struct{ registry *atypes.EpochRegistry }
 // params.EpochLength() roads per epoch.
 func OpenEpochRegistry(
 	storage *bootstrap.GigaStorageManager,
-	chainID atypes.ChainID,
+	chainID abevm.ChainID,
 	firstRoad atypes.RoadHeight,
-	validators abevm.CommitteeWeights,
+	validators abapp.CommitteeWeights,
 	params *atypes.EpochParams,
 ) (*EpochRegistry, error) {
 	weights, err := epochWeights(validators)
@@ -82,7 +84,7 @@ func (e *EpochRegistry) Registry() *atypes.EpochRegistry {
 }
 
 // epochWeights maps each validator with positive power to its voting weight.
-func epochWeights(validators abevm.CommitteeWeights) (map[atypes.PublicKey]uint64, error) {
+func epochWeights(validators abapp.CommitteeWeights) (map[atypes.PublicKey]uint64, error) {
 	weights := make(map[atypes.PublicKey]uint64, len(validators))
 	for key, weight := range validators {
 		if weight > 0 {

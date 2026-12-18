@@ -291,7 +291,7 @@ func traceBlockHash(height int64) common.Hash {
 // blockRef returns the execution context the chain executed block height at.
 func (c *traceChain) blockRef(height int64) abevm.BlockRef {
 	return abevm.BlockRef{
-		Height:     atypes.RoadHeight(height),                                                  //nolint:gosec // G115: test heights are positive.
+		Height:     abevm.EvmHeight(height),                                                    //nolint:gosec // G115: test heights are positive.
 		UnixNano:   uint64(traceBlockTime.Add(time.Duration(height) * time.Second).UnixNano()), //nolint:gosec // G115: positive.
 		ParentHash: traceBlockHash(height - 1),
 	}

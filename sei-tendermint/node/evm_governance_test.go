@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
@@ -16,7 +18,6 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -27,7 +28,7 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	rng := utils.TestRng()
 	first := atypes.GenSecretKey(rng).Public()
 	second := atypes.GenSecretKey(rng).Public()
-	validators := abevm.CommitteeWeights{first: 1, second: 1}
+	validators := abapp.CommitteeWeights{first: 1, second: 1}
 	fc := &config.AutobahnFileConfig{Validators: []config.AutobahnValidator{
 		{ValidatorKey: first, EVMVoter: utils.Some(common.HexToAddress("0xa1"))},
 		{ValidatorKey: second, EVMVoter: utils.Some(common.HexToAddress("0xa2"))},
@@ -107,7 +108,7 @@ func TestEVMOnlyCommitteeWeights(t *testing.T) {
 	}}
 	weights, err := evmOnlyCommitteeWeights(fc)
 	require.NoError(t, err)
-	require.Equal(t, abevm.CommitteeWeights{first: 1, second: 1}, weights)
+	require.Equal(t, abapp.CommitteeWeights{first: 1, second: 1}, weights)
 	fc.Validators = append(fc.Validators, config.AutobahnValidator{ValidatorKey: first})
 	_, err = evmOnlyCommitteeWeights(fc)
 	require.Error(t, err)
@@ -119,7 +120,7 @@ func TestEVMOnlyGenesisElectorateUsesCommitteeWeights(t *testing.T) {
 	second := atypes.GenSecretKey(rng).Public()
 	firstVoter := common.HexToAddress("0xa1")
 	secondVoter := common.HexToAddress("0xa2")
-	weights := abevm.CommitteeWeights{second: 9, first: math.MaxInt64 + 1}
+	weights := abapp.CommitteeWeights{second: 9, first: math.MaxInt64 + 1}
 	fc := &config.AutobahnFileConfig{Validators: []config.AutobahnValidator{
 		{ValidatorKey: first, EVMVoter: utils.Some(firstVoter)},
 		{ValidatorKey: second, EVMVoter: utils.Some(secondVoter)},

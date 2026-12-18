@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -119,10 +121,10 @@ func GenPublicKey(rng utils.Rng) PublicKey {
 }
 
 // TestChainID is the chain ID of the messages that the test fixtures build.
-const TestChainID ChainID = 713700
+const TestChainID abevm.ChainID = 713700
 
 // OtherTestChainID is the chain ID of a second test chain, different from TestChainID.
-const OtherTestChainID ChainID = 713701
+const OtherTestChainID abevm.ChainID = 713701
 
 // RequireBadSig fails the test unless err reports a signature that does not verify. Call it from
 // the main test goroutine only.
@@ -384,14 +386,14 @@ func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 
 // TestEpochOnChain returns ep with a committee of chainID that has the lanes and weights of the
 // committee of ep.
-func TestEpochOnChain(ep *Epoch, chainID ChainID) *Epoch {
+func TestEpochOnChain(ep *Epoch, chainID abevm.ChainID) *Epoch {
 	c := ep.Committee()
 	committee := utils.OrPanic1(newCommittee(chainID, c.lanes, c.weights, 0))
 	return NewEpoch(ep.EpochIndex(), ep.RoadRange().First, committee, ep.Params())
 }
 
 // TestRegistryOnChain returns r with each epoch replaced by TestEpochOnChain(epoch, chainID).
-func TestRegistryOnChain(r *EpochRegistry, chainID ChainID) *EpochRegistry {
+func TestRegistryOnChain(r *EpochRegistry, chainID abevm.ChainID) *EpochRegistry {
 	epochs := make([]*Epoch, len(r.epochs))
 	for i, ep := range r.epochs {
 		epochs[i] = TestEpochOnChain(ep, chainID)

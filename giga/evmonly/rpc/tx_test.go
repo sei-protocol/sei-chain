@@ -120,7 +120,7 @@ func TestGetTransactionCountEndToEnd(t *testing.T) {
 
 func TestGetTransactionReceipt(t *testing.T) {
 	txHash := common.HexToHash("0x1234")
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 7}).Hash()
 	sender := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	recipient := common.HexToAddress("0x2000000000000000000000000000000000000002")
 	logAddress := common.HexToAddress("0x3000000000000000000000000000000000000003")
@@ -154,7 +154,7 @@ func TestGetTransactionReceipt(t *testing.T) {
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(7), *req.Height)
-			return &testBlock{Hash: blockHash}, nil
+			return &testBlock{Hash: blockHash, Height: 7}, nil
 		},
 	}
 	handler, err := newHandler(withStore(backend, store), noRPCLimits)
@@ -263,7 +263,7 @@ func TestGetTransactionByHash(t *testing.T) {
 	raw, err := tx.MarshalBinary()
 	require.NoError(t, err)
 
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 9}).Hash()
 	blockTime := time.Unix(1_700_000_000, 0)
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
@@ -282,9 +282,10 @@ func TestGetTransactionByHash(t *testing.T) {
 			require.NotNil(t, req.Height)
 			require.Equal(t, coretypes.Int64(9), *req.Height)
 			return &testBlock{
-				Hash: blockHash,
-				Time: blockTime,
-				Txs:  []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
+				Hash:   blockHash,
+				Height: 9,
+				Time:   blockTime,
+				Txs:    []abevm.RawTx{abevm.RawTx("some other transaction"), raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },
@@ -401,7 +402,7 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	tx, raw := testSignedTransaction(t)
 	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx)
 	require.NoError(t, err)
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 4}).Hash()
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
 		TxHash: tx.Hash(),
@@ -416,9 +417,10 @@ func TestGetTransactionByHashEndToEnd(t *testing.T) {
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 			return &testBlock{
-				Hash: blockHash,
-				Time: time.Unix(1_700_000_000, 0),
-				Txs:  []abevm.RawTx{raw},
+				Hash:   blockHash,
+				Height: 4,
+				Time:   time.Unix(1_700_000_000, 0),
+				Txs:    []abevm.RawTx{raw},
 			}, nil
 		},
 		chainConfig: func() *params.ChainConfig { return chainConfig },

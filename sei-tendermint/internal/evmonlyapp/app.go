@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -118,7 +120,7 @@ func newEVMOnlyCursorState() *evmOnlyCursorState {
 	}
 }
 
-var _ abevm.Application = (*evmOnlyApplication)(nil)
+var _ abapp.Application = (*evmOnlyApplication)(nil)
 
 // NewEVMOnlyApplication returns the raw-Ethereum application Autobahn runs.
 // Storage owns state, receipts and blocks; execution sizes the executor and
@@ -137,7 +139,7 @@ func NewEVMOnlyApplication(
 	customPrecompiles utils.Option[precompiles.Registry],
 	alloc GenesisAlloc,
 	homeDir utils.Option[string],
-) (abevm.Application, error) {
+) (abapp.Application, error) {
 	if epochRegistry == nil {
 		return nil, errors.New("EVM-only application requires an epoch registry")
 	}
@@ -276,7 +278,7 @@ func (a *evmOnlyApplication) encodeCursorChangeSet(
 	panic("unreachable")
 }
 
-func (a *evmOnlyApplication) InitChain(req abevm.InitConfig) error {
+func (a *evmOnlyApplication) InitChain(req abapp.InitConfig) error {
 	initialHeight, ok := utils.SafeCast[int64](req.InitialHeight)
 	if !ok || initialHeight <= 0 {
 		return fmt.Errorf("EVM-only initial height must be positive and fit in int64: %d", req.InitialHeight)
@@ -327,9 +329,9 @@ func (a *evmOnlyApplication) seedInitialStateVersion(initialHeight int64) error 
 	return nil
 }
 
-func (a *evmOnlyApplication) Info() *abevm.ResponseInfo {
+func (a *evmOnlyApplication) Info() *abapp.ResponseInfo {
 	for state := range a.cursor.Lock() {
-		return &abevm.ResponseInfo{
+		return &abapp.ResponseInfo{
 			LastBlockHeight:  state.committed.height,
 			LastBlockAppHash: append([]byte(nil), state.committed.appHash[:]...),
 		}
@@ -375,31 +377,31 @@ func (a *evmOnlyApplication) EvmGasLimit() uint64 {
 	panic("unreachable")
 }
 
-func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	// TODO(evmonly-production): close the gap between admission and block validity
 	// before accepting arbitrary traffic; this test app assumes executable load-test transactions.
 	if err := a.checkAdmissionPolicy(tx); err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	if err := a.checkTxLimits(tx.Transaction()); err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	if tx.Gas() > math.MaxInt64 {
-		return abevm.CheckTxResp{}, errors.New("transaction gas limit exceeds int64")
+		return abapp.CheckTxResp{}, errors.New("transaction gas limit exceeds int64")
 	}
 	view := a.storage.StateDB().OpenView()
 	defer view.Close()
 	if err := a.checkStatelessRules(view, tx); err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	balance := a.admissionBalance(view, tx.Sender())
 	if err := checkSenderCanPay(tx.Sender(), balance, tx.Cost()); err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
-	return abevm.CheckTxResp{
+	return abapp.CheckTxResp{
 		GasEstimated:   tx.Gas(),
 		CommittedNonce: view.GetNonce(evmOnlyStoreAddress(tx.Sender())),
 		SenderBalance:  balance,
@@ -883,30 +885,30 @@ func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *eth
 	return executor.CreateAccessListAt(ctx, view, blockCtx, msg)
 }
 
-func (a *evmOnlyApplication) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (a *evmOnlyApplication) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	response, err := a.finalizeBlock(ctx, req)
 	var needed *upgrade.NeededError
 	if errors.As(err, &needed) {
-		return abevm.FinalizeBlockResp{}, a.haltForUpgrade(needed, err)
+		return abapp.FinalizeBlockResp{}, a.haltForUpgrade(needed, err)
 	}
 	return response, err
 }
 
-func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	height, validHeight := utils.SafeCast[int64](req.Height)
 	if !validHeight || height <= 0 {
-		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block height must be positive and fit in int64: %d", req.Height)
+		return abapp.FinalizeBlockResp{}, fmt.Errorf("EVM-only block height must be positive and fit in int64: %d", req.Height)
 	}
 	number := uint64(req.Height)
 	unixNano, ok := utils.SafeCast[uint64](req.Time.UnixNano())
 	if !ok {
-		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block timestamp is negative: %s", req.Time)
+		return abapp.FinalizeBlockResp{}, fmt.Errorf("EVM-only block timestamp is negative: %s", req.Time)
 	}
 	prevRandao := evmonly.PrevRandao(req.Time)
 	blockHash := req.Hash
 	executor, ok := a.settler.Load().Get()
 	if !ok {
-		return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block finalized before InitChain")
+		return abapp.FinalizeBlockResp{}, fmt.Errorf("EVM-only block finalized before InitChain")
 	}
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	parentHash, parentKnown := a.startBlock(height, blockHash)
@@ -914,25 +916,25 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	prepared, err := executor.PrepareDecodedBlock(ctx,
 		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
-		return abevm.FinalizeBlockResp{}, err
+		return abapp.FinalizeBlockResp{}, err
 	}
 	prepared.TxsOrdered = req.TxsOrdered
 	if parentKnown {
 		executor.SpeculateEarly(ctx, prepared)
 	}
 	if err := a.waitTurn(ctx, height); err != nil {
-		return abevm.FinalizeBlockResp{}, err
+		return abapp.FinalizeBlockResp{}, err
 	}
 	// A cancel must not abort a block after some stores have taken its writes.
 	ctx = context.WithoutCancel(ctx)
 	for executor := range a.executor.Lock() {
 		executor, ok := executor.Get()
 		if !ok {
-			return abevm.FinalizeBlockResp{}, fmt.Errorf("EVM-only block finalized before InitChain")
+			return abapp.FinalizeBlockResp{}, fmt.Errorf("EVM-only block finalized before InitChain")
 		}
 		parent, err := a.beginBlock(height)
 		if err != nil {
-			return abevm.FinalizeBlockResp{}, err
+			return abapp.FinalizeBlockResp{}, err
 		}
 		a.finalizePhases.SetPhase(finalizePhaseExecute)
 		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao, parent.blockHash, blockHash)
@@ -947,13 +949,13 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		// Closed while executor is held: a deferred Reset would run after the next block's turn starts.
 		a.finalizePhases.Reset()
 		if err != nil {
-			return abevm.FinalizeBlockResp{}, errors.Join(err, a.abandonPending(executor, height))
+			return abapp.FinalizeBlockResp{}, errors.Join(err, a.abandonPending(executor, height))
 		}
 		defer result.Release()
 		if err := a.finishBlock(height); err != nil {
-			return abevm.FinalizeBlockResp{}, err
+			return abapp.FinalizeBlockResp{}, err
 		}
-		return abevm.FinalizeBlockResp{GasUsed: result.GasUsed}, nil
+		return abapp.FinalizeBlockResp{GasUsed: result.GasUsed}, nil
 	}
 	panic("unreachable")
 }

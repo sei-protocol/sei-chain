@@ -5,12 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/netip"
 	"net/url"
 	"slices"
 	"testing"
 	"time"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -38,26 +39,26 @@ type testAppBlock struct {
 }
 
 type testAppState struct {
-	Init       utils.Option[abevm.InitConfig]
-	Validators abevm.CommitteeWeights
+	Init       utils.Option[abapp.InitConfig]
+	Validators abapp.CommitteeWeights
 	Blocks     []testAppBlock
 	Txs        map[shaHash]bool
 	AppHash    shaHash
 }
 
 func testAppStateJSON(rng utils.Rng) json.RawMessage {
-	weights := abevm.CommitteeWeights{atypes.GenSecretKey(rng).Public(): rng.Uint64() >> 1}
+	weights := abapp.CommitteeWeights{atypes.GenSecretKey(rng).Public(): rng.Uint64() >> 1}
 	return utils.OrPanic1(json.Marshal(weights))
 }
 
 type testApp struct {
 	head utils.AtomicSend[int64]
-	abevm.Application
+	abapp.Application
 	state utils.Watch[*testAppState]
 }
 
 func newTestApp(genesis []byte) *testApp {
-	var weights abevm.CommitteeWeights
+	var weights abapp.CommitteeWeights
 	utils.OrPanic(json.Unmarshal(genesis, &weights))
 	return &testApp{
 		head: utils.NewAtomicSend[int64](0),
@@ -74,20 +75,20 @@ func (a *testApp) EvmNonce(common.Address) uint64 { return 0 }
 // EvmCommittedNonce matches EvmNonce: the test app has no commit in flight.
 func (a *testApp) EvmCommittedNonce(addr common.Address) uint64 { return a.EvmNonce(addr) }
 
-func (a *testApp) Info() *abevm.ResponseInfo {
+func (a *testApp) Info() *abapp.ResponseInfo {
 	for state := range a.state.Lock() {
 		init, ok := state.Init.Get()
 		if !ok {
-			return &abevm.ResponseInfo{}
+			return &abapp.ResponseInfo{}
 		}
 		if len(state.Blocks) == 0 {
 			// Initialization alone leaves LastBlockHeight=0.
-			return &abevm.ResponseInfo{
+			return &abapp.ResponseInfo{
 				LastBlockHeight:  0,
 				LastBlockAppHash: slices.Clone(state.AppHash[:]),
 			}
 		}
-		return &abevm.ResponseInfo{
+		return &abapp.ResponseInfo{
 			LastBlockHeight:  int64(init.InitialHeight) + int64(len(state.Blocks)) - 1,
 			LastBlockAppHash: slices.Clone(state.AppHash[:]),
 		}
@@ -110,11 +111,11 @@ func (a *testApp) EvmBlockNumber() utils.AtomicRecv[int64] {
 	return a.head.Subscribe()
 }
 
-func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
-	return abevm.CheckTxResp{GasEstimated: 1, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
+func (a *testApp) CheckTx(tx abevm.EvmTx) (abapp.CheckTxResp, error) {
+	return abapp.CheckTxResp{GasEstimated: 1, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
 }
 
-func (a *testApp) InitChain(req abevm.InitConfig) error {
+func (a *testApp) InitChain(req abapp.InitConfig) error {
 	for state, ctrl := range a.state.Lock() {
 		if state.Init.IsPresent() {
 			return fmt.Errorf("chain already initialized")
@@ -129,16 +130,16 @@ func (a *testApp) InitChain(req abevm.InitConfig) error {
 	panic("unreachable")
 }
 
-func (a *testApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (a *testApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	for state, ctrl := range a.state.Lock() {
 		init, ok := state.Init.Get()
 		if !ok {
-			return abevm.FinalizeBlockResp{}, fmt.Errorf("app not initialized")
+			return abapp.FinalizeBlockResp{}, fmt.Errorf("app not initialized")
 		}
 		if err := ctrl.WaitUntil(ctx, func() bool {
 			return init.InitialHeight+atypes.RoadHeight(len(state.Blocks)) >= req.Height
 		}); err != nil {
-			return abevm.FinalizeBlockResp{}, err
+			return abapp.FinalizeBlockResp{}, err
 		}
 		txs := make([][]byte, len(req.Txs))
 		for i, tx := range req.Txs {
@@ -152,7 +153,7 @@ func (a *testApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq)
 		a.head.Store(int64(req.Height)) //nolint:gosec // test heights fit int64.
 		logger.Info("FinalizeBlock", "n", req.Height-init.InitialHeight)
 		ctrl.Updated()
-		return abevm.FinalizeBlockResp{}, nil
+		return abapp.FinalizeBlockResp{}, nil
 	}
 	panic("unreachable")
 }
@@ -213,7 +214,7 @@ func TestInitChainThenFinalize(t *testing.T) {
 	initialHeight := rng.Int63n(100000) + 1
 
 	// InitChain
-	err := app.InitChain(abevm.InitConfig{
+	err := app.InitChain(abapp.InitConfig{
 		InitialHeight: atypes.RoadHeight(initialHeight)})
 	require.NoError(t, err)
 
@@ -224,7 +225,7 @@ func TestInitChainThenFinalize(t *testing.T) {
 
 	// FinalizeBlock should succeed after InitChain
 	blockHash := sha256.Sum256([]byte("test-block"))
-	_, err = app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(ctx, abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(blockHash[:]),
 		Height: atypes.RoadHeight(initialHeight)})
 	require.NoError(t, err)
@@ -254,8 +255,8 @@ func testGigaConsensusParams() *tmtypes.ConsensusParams {
 	return params
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }
 
 func testEVMRPCURL() url.URL {

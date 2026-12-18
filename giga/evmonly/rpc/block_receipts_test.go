@@ -253,7 +253,7 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 }
 
 func TestGetBlockReceiptsEndToEnd(t *testing.T) {
-	blockHash := common.HexToHash("0xabcd")
+	blockHash := (abevm.EvmBlockHeader{Height: 9}).Hash()
 	block, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
 	backend := &testBackend{
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {

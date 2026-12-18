@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	commonerrors "github.com/sei-protocol/sei-chain/sei-db/common/errors"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -160,7 +161,7 @@ func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
-	err = app.InitChain(abevm.InitConfig{
+	err = app.InitChain(abapp.InitConfig{
 		InitialHeight: atypes.RoadHeight(initialHeight),
 		GasLimit:      30_000_000})
 	require.NoError(t, err)
@@ -168,7 +169,7 @@ func TestFirstAppHashFollowsTheGenesisHeight(t *testing.T) {
 	var blockHash [32]byte
 	binary.BigEndian.PutUint64(blockHash[:], uint64(initialHeight))
 	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), uint64(initialHeight), blockHash))
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(blockHash[:]),
 		Height: atypes.RoadHeight(initialHeight),
 		Time:   time.Unix(1_700_000_000+initialHeight, 0)})

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
@@ -31,7 +33,7 @@ var ErrNoChainID = errors.New("no chain ID")
 // Config is the config for the data State.
 type Config struct {
 	// App supplies the chain ID, and the retained epoch window at startup and epoch transitions.
-	App *abevm.Proxy
+	App *abapp.Proxy
 	// GenesisTimestamp is the timestamp of the first proposal.
 	GenesisTimestamp time.Time
 }
@@ -179,7 +181,7 @@ func (i *inner) updateNextFullBlock(m *metrics.Metrics) {
 // Contains blocks in global order and proofs of sequencing: (CommitQC) and execution result (AppQC).
 type State struct {
 	cfg        *Config
-	chainID    types.ChainID
+	chainID    abevm.ChainID
 	metrics    *metrics.Metrics
 	inner      utils.Watch[*inner]
 	blockStore *blockstore.Store
@@ -190,7 +192,7 @@ type State struct {
 // The caller owns blockStore and must close it after State.Run returns (nodeImpl
 // owns this in production); State never closes it.
 func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
-	chainID := types.ChainID(cfg.App.EvmChainID())
+	chainID := cfg.App.EvmChainID()
 	if chainID == 0 {
 		return nil, fmt.Errorf("App.EvmChainID() = 0: %w", ErrNoChainID)
 	}
@@ -315,7 +317,7 @@ func (s *State) First() types.RoadHeight {
 func (s *State) GenesisTimestamp() time.Time { return s.cfg.GenesisTimestamp }
 
 // ChainID returns the chain ID of the app, which every message the State accepts or builds names.
-func (s *State) ChainID() types.ChainID { return s.chainID }
+func (s *State) ChainID() abevm.ChainID { return s.chainID }
 
 // PushPartialBlock pushes FullCommitQC and a subset of blocks that were finalized by it.
 // Pushing the qc and blocks is atomic, so that no unnecessary GetBlock RPCs are issued.

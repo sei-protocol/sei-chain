@@ -71,7 +71,7 @@ type Backend interface {
 	// answers only the parent's hash.
 	EvmBlockContext(block abevm.EvmBlockHeader, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight]
+	EvmBlockNumber() utils.AtomicRecv[int64]
 	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
 	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
 	HighestFinalizedBlock() abevm.EvmHeight
@@ -139,7 +139,7 @@ type Backend interface {
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
 	LatestReceiptVersion() utils.Option[abevm.EvmHeight]
 	// ReceiptHead observes the highest block whose receipts are queryable.
-	ReceiptHead() utils.AtomicRecv[abevm.EvmHeight]
+	ReceiptHead() utils.AtomicRecv[int64]
 	// EarliestBlock returns the lowest block whose receipts and logs are held, or 0 when none has
 	// been pruned.
 	EarliestBlock(ctx context.Context) abevm.EvmHeight
@@ -219,7 +219,7 @@ type headPinKey struct{}
 // still read live state.
 func pinHeadPerRequest(backend Backend, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		head := sync.OnceValue(func() int64 { return utils.Clamp[int64](backend.EvmBlockNumber().Load()) })
+		head := sync.OnceValue(func() int64 { return backend.EvmBlockNumber().Load() })
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), headPinKey{}, head)))
 	})
 }
@@ -286,7 +286,7 @@ func committedHead(ctx context.Context, backend Backend) int64 {
 	if head, ok := pinnedHead(ctx).Get(); ok {
 		return head
 	}
-	return utils.Clamp[int64](backend.EvmBlockNumber().Load())
+	return backend.EvmBlockNumber().Load()
 }
 
 // websocketHandler upgrades incoming connections to WebSocket and serves the
@@ -316,7 +316,7 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig) (*ethrpc.Server, e
 	if err := rpcServer.RegisterName("eth", &stateAPI{backend: backend}); err != nil {
 		return nil, fmt.Errorf("register EVM-only state RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: utils.Clamp[int64](backend.EvmBlockNumber().Load())}); err != nil {
+	if err := rpcServer.RegisterName("eth", &infoAPI{backend: backend, startingBlock: backend.EvmBlockNumber().Load()}); err != nil {
 		return nil, fmt.Errorf("register EVM-only info RPC: %w", err)
 	}
 	blocks := &blockAPI{backend: backend}

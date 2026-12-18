@@ -403,7 +403,7 @@ func (b *traceReplayBackend) EvmBlockContext(block abevm.EvmBlockHeader, state v
 }
 
 func (b *traceReplayBackend) EvmStateAt(ctx context.Context, height utils.Option[abevm.EvmHeight]) (vm.SeiStateDB, func(), error) {
-	view, err := b.stateAt(utils.Clamp[int64](height.Or(b.EvmBlockNumber().Load())))
+	view, err := b.stateAt(height.Map(utils.Clamp[int64]).Or(b.EvmBlockNumber().Load()))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -3,6 +3,8 @@ package types
 import (
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -15,14 +17,14 @@ type AppHash []byte
 // AppProposal .
 type AppProposal struct {
 	utils.ReadOnly
-	chainID    ChainID
+	chainID    abevm.ChainID
 	epochIndex EpochIndex
 	height     RoadHeight
 	appHash    AppHash
 }
 
 // NewAppProposal creates a new AppProposal of chainID.
-func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
+func NewAppProposal(chainID abevm.ChainID, view View, appHash AppHash) *AppProposal {
 	return &AppProposal{
 		chainID:    chainID,
 		epochIndex: view.EpochIndex,
@@ -32,7 +34,7 @@ func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
 }
 
 // ChainID returns the chain ID of the chain the proposal belongs to.
-func (m *AppProposal) ChainID() ChainID { return m.chainID }
+func (m *AppProposal) ChainID() abevm.ChainID { return m.chainID }
 
 // Height returns the road height of the proposal.
 func (m *AppProposal) Height() RoadHeight { return m.height }
@@ -66,7 +68,7 @@ func (m *AppProposal) VerifyView(qc *CommitQC) error {
 
 // verifyChainID checks the chain ID of the AppProposal against the committee c.
 func (m *AppProposal) verifyChainID(c *Committee) error {
-	if err := m.chainID.Verify(c.ChainID()); err != nil {
+	if err := VerifyChainID(m.chainID, c.ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	return nil
@@ -96,7 +98,7 @@ var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 			return nil, fmt.Errorf("chain_id: missing")
 		}
 		return &AppProposal{
-			chainID:    ChainID(*m.ChainId),
+			chainID:    abevm.ChainID(*m.ChainId),
 			epochIndex: EpochIndex(*m.EpochIndex),
 			height:     RoadHeight(*m.Height),
 			appHash:    AppHash(m.AppHash),

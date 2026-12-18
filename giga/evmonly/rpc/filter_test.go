@@ -21,6 +21,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -34,7 +35,7 @@ var (
 )
 
 func filterBlockHash(height uint64) common.Hash {
-	return common.BytesToHash(fmt.Appendf(nil, "block-%d", height))
+	return (abevm.EvmBlockHeader{Height: abevm.EvmHeight(height)}).Hash()
 }
 
 func filterTxHash(height uint64, txIndex uint32) common.Hash {

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -20,7 +22,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -46,7 +47,7 @@ func stakingStartTestGenesis(operator common.Address) staking.Genesis {
 // and funds funded as evmOnlyTestAlloc does. With genesis the node runs staking
 // and holds stakingStartUpgrade's handler; without it, the node is a binary
 // that predates stakingStartUpgrade.
-func openStakingStartTestNode(t *testing.T, home string, configured abevm.CommitteeWeights, genesis utils.Option[staking.Genesis], funded ...common.Address) upgradeTestNode {
+func openStakingStartTestNode(t *testing.T, home string, configured abapp.CommitteeWeights, genesis utils.Option[staking.Genesis], funded ...common.Address) upgradeTestNode {
 	t.Helper()
 	handlers := upgradeHandlers()
 	delete(handlers, testUpgradeName)
@@ -75,7 +76,7 @@ func openStakingStartTestNode(t *testing.T, home string, configured abevm.Commit
 
 // stakingValidator returns staking's validator for operator, or an error when
 // staking has none.
-func stakingValidator(t *testing.T, app abevm.Application, operator common.Address) (staking.Validator, error) {
+func stakingValidator(t *testing.T, app abapp.Application, operator common.Address) (staking.Validator, error) {
 	t.Helper()
 	out, err := precompileCall(t, app, staking.Address, staking.ABI, staking.ValidatorMethod, operator)
 	if err != nil {
@@ -85,7 +86,7 @@ func stakingValidator(t *testing.T, app abevm.Application, operator common.Addre
 }
 
 // appliedAt returns the height app's chain applied the upgrade name at, or 0.
-func appliedAt(t *testing.T, app abevm.Application, name string) uint64 {
+func appliedAt(t *testing.T, app abapp.Application, name string) uint64 {
 	t.Helper()
 	out, err := precompileCall(t, app, upgrade.Address, upgrade.ABI, upgrade.AppliedPlanMethod, name)
 	require.NoError(t, err)
@@ -111,11 +112,11 @@ func TestStakingStartUpgradeStartsStakingOnAChainThatBeganWithoutIt(t *testing.T
 	configured := map[types.PublicKey]uint64{configuredKey: 1}
 	operator := common.HexToAddress("0xc1")
 	home := t.TempDir()
-	old := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis](), operator)
+	old := openStakingStartTestNode(t, home, abapp.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis](), operator)
 	haltAtStakingStart(t, old)
 	old.close(t)
 
-	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(stakingStartTestGenesis(operator)), operator)
+	node := openStakingStartTestNode(t, home, abapp.CommitteeWeights{configuredKey: 1}, utils.Some(stakingStartTestGenesis(operator)), operator)
 	t.Cleanup(func() { node.close(t) })
 	_, err := stakingValidator(t, node.app, operator)
 	require.Error(t, err, "staking has no validator before the upgrade")
@@ -171,11 +172,11 @@ func TestStakingStartUpgradeLeavesOutAValidatorWhoseOperatorCannotPayItsSelfDele
 	genesis := stakingStartTestGenesis(paying)
 	genesis.Validators = append(genesis.Validators, testGenesisValidator(unfunded, ed25519.TestSecretKey([]byte("unfunded")).Public(), 10))
 	home := t.TempDir()
-	old := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis](), paying)
+	old := openStakingStartTestNode(t, home, abapp.CommitteeWeights{configuredKey: 1}, utils.None[staking.Genesis](), paying)
 	haltAtStakingStart(t, old)
 	old.close(t)
 
-	node := openStakingStartTestNode(t, home, abevm.CommitteeWeights{configuredKey: 1}, utils.Some(genesis), paying)
+	node := openStakingStartTestNode(t, home, abapp.CommitteeWeights{configuredKey: 1}, utils.Some(genesis), paying)
 	t.Cleanup(func() { node.close(t) })
 	var logs bytes.Buffer
 	previousLogger := logger

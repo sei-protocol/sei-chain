@@ -7,6 +7,8 @@ import (
 	"sort"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
@@ -79,7 +81,7 @@ func ParseRoadBlockHeaderHash(bytes []byte) (RoadBlockHeaderHash, error) {
 // RoadBlockHeader identifies a road block and contains its parent hash, timestamp and lane ranges.
 type RoadBlockHeader struct {
 	utils.ReadOnly
-	chainID    ChainID
+	chainID    abevm.ChainID
 	epochIndex EpochIndex
 	height     RoadHeight
 	parentHash utils.Option[RoadBlockHeaderHash]
@@ -88,7 +90,7 @@ type RoadBlockHeader struct {
 }
 
 func newRoadBlockHeader(
-	chainID ChainID,
+	chainID abevm.ChainID,
 	epochIndex EpochIndex,
 	height RoadHeight,
 	parentHash utils.Option[RoadBlockHeaderHash],
@@ -184,7 +186,7 @@ func (m *RoadBlockHeader) NextTimestamp() time.Time { return m.Timestamp().Add(m
 // Verify checks the chain ID, epoch binding, road range, and lane-range validity.
 func (m *RoadBlockHeader) Verify(ep *Epoch) error {
 	c := ep.Committee()
-	if err := m.chainID.Verify(c.ChainID()); err != nil {
+	if err := VerifyChainID(m.chainID, c.ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	if err := m.view(0).Verify(ep); err != nil {
@@ -352,7 +354,7 @@ var RoadBlockHeaderConv = protoutils.Conv[*RoadBlockHeader, *pb.RoadBlockHeader]
 			}
 			parentHash = utils.Some(h)
 		}
-		header := newRoadBlockHeader(ChainID(*m.ChainId), EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
+		header := newRoadBlockHeader(abevm.ChainID(*m.ChainId), EpochIndex(*m.EpochIndex), RoadHeight(*m.Height), parentHash, timestamp, laneRanges)
 		if len(header.laneRanges) != len(laneRanges) {
 			return nil, fmt.Errorf("lane_ranges: duplicate ranges")
 		}

@@ -8,12 +8,13 @@ import (
 	"testing"
 	"testing/synctest"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -75,7 +76,7 @@ func runNonceProxy(ctx context.Context, env *gigaEvmTestFixture, service *nonceP
 
 func TestGigaPendingNonceForwardsToLane(t *testing.T) {
 	address := common.Address{1}
-	env := newAutobahnEnvWithApp(t, utils.TestRng(), false, abevm.NewProxy(broadcastEVMApp{}))
+	env := newAutobahnEnvWithApp(t, utils.TestRng(), false, abapp.NewProxy(broadcastEVMApp{}))
 	service := &nonceProxyService{requests: make(chan nonceProxyRequest, 1), nonce: 9}
 	require.NoError(t, runNonceProxy(t.Context(), env, service, func(ctx context.Context, _ scope.Scope) error {
 		nonce, err := env.Router.EvmPendingNonce(ctx, address)
@@ -102,7 +103,7 @@ func TestGigaPendingNonceForwardsToLane(t *testing.T) {
 
 func TestGigaPendingNonceReturnsProxyErrorWithoutLocalFallback(t *testing.T) {
 	address := common.Address{1}
-	env := newAutobahnEnvWithApp(t, utils.TestRng(), false, abevm.NewProxy(broadcastEVMApp{}))
+	env := newAutobahnEnvWithApp(t, utils.TestRng(), false, abapp.NewProxy(broadcastEVMApp{}))
 	service := &nonceProxyService{requests: make(chan nonceProxyRequest, 1), err: utils.Some[error](sendProxyError{})}
 	require.NoError(t, runNonceProxy(t.Context(), env, service, func(ctx context.Context, _ scope.Scope) error {
 		nonce, err := env.Router.EvmPendingNonce(ctx, address)
@@ -124,7 +125,7 @@ func TestGigaPendingNonceReturnsProxyErrorWithoutLocalFallback(t *testing.T) {
 func TestGigaPendingNoncePropagatesCanceledRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		address := common.Address{1}
-		env := newAutobahnEnvWithApp(t, utils.TestRng(), false, abevm.NewProxy(broadcastEVMApp{}))
+		env := newAutobahnEnvWithApp(t, utils.TestRng(), false, abapp.NewProxy(broadcastEVMApp{}))
 		gate := make(chan struct{})
 		service := &nonceProxyService{
 			requests:     make(chan nonceProxyRequest, 1),
@@ -154,7 +155,7 @@ func TestGigaPendingNoncePropagatesCanceledRequest(t *testing.T) {
 
 func TestGigaPendingNonceIncludesLocalAdmissions(t *testing.T) {
 	app := &senderCacheApp{}
-	env := newAutobahnEnvWithApp(t, utils.TestRng(), true, abevm.NewProxy(app))
+	env := newAutobahnEnvWithApp(t, utils.TestRng(), true, abapp.NewProxy(app))
 	mempool := env.Router.mempool.OrPanic("validator mempool")
 	tx := signedEVMStateTestTx(t, 0)
 	raw := utils.OrPanic1(tx.MarshalBinary())

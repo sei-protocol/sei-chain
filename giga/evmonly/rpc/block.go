@@ -294,7 +294,7 @@ func (api *blockAPI) encodeFullBlock(ctx context.Context, block *abevm.EvmBlock)
 		transactions[i] = result
 		size += uint64(len(raw)) //nolint:gosec // Slice lengths are non-negative.
 	}
-	result := blockFields(header, block.Hash(), size, transactions)
+	result := blockFields(header, size, transactions)
 	result["totalDifficulty"] = (*hexutil.Big)(big.NewInt(0)) // inapplicable to Sei
 	return result, nil
 }
@@ -312,11 +312,11 @@ func (api *blockAPI) encodeBlockSummary(ctx context.Context, found utils.Option[
 	for i, hash := range block.TxHashes {
 		transactions[i] = hash
 	}
-	return blockFields(header, block.Hash(), block.TxBytes, transactions), nil
+	return blockFields(header, block.TxBytes, transactions), nil
 }
 
-func blockFields(header abevm.EvmBlockHeader, hash common.Hash, size uint64, transactions any) map[string]any {
-	result := headerFields(header, hash)
+func blockFields(header abevm.EvmBlockHeader, size uint64, transactions any) map[string]any {
+	result := headerFields(header)
 	result["size"] = hexutil.Uint64(size)
 	result["uncles"] = []common.Hash{} // inapplicable to Sei
 	result["transactions"] = transactions
@@ -362,11 +362,11 @@ func blockResponseHeader(ctx context.Context, backend Backend, ref abevm.EvmBloc
 }
 
 // headerFields returns the Ethereum JSON fields of header.
-func headerFields(header abevm.EvmBlockHeader, hash common.Hash) map[string]any {
+func headerFields(header abevm.EvmBlockHeader) map[string]any {
 	return map[string]any{
 		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(header.Height))),
-		"hash":             hash,
-		"parentHash":       header.ParentHash,
+		"hash":             header.Hash(),
+		"parentHash":       rpcParentHash(header),
 		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
 		"mixHash":          header.PrevRandao(),
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
@@ -383,6 +383,14 @@ func headerFields(header abevm.EvmBlockHeader, hash common.Hash) map[string]any 
 		"receiptsRoot":     common.Hash{},
 		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee.ToBig()),
 	}
+}
+
+// rpcParentHash returns the EVM identifier of the parent of header.
+func rpcParentHash(header abevm.EvmBlockHeader) common.Hash {
+	if header.Height == 0 || header.ParentHash == (common.Hash{}) {
+		return common.Hash{}
+	}
+	return (abevm.EvmBlockHeader{Height: header.Height - 1}).Hash()
 }
 
 // blockTotals reads the gas total and bloom for a block with no persisted header.
@@ -439,7 +447,7 @@ func lookupBlockByNumber[T any](
 	}
 	found, err := lookup(ctx, height.Map(utils.Clamp[abevm.EvmHeight]))
 	if errors.Is(err, abevm.ErrPruned) && !height.IsPresent() {
-		height = utils.Some(utils.Clamp[int64](backend.EvmBlockNumber().Load()))
+		height = utils.Some(backend.EvmBlockNumber().Load())
 	}
 	return found, TranslateBlockError(err, height)
 }

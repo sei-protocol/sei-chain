@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
@@ -19,7 +21,7 @@ type handshakeMsg struct {
 }
 
 type gigaHandshake struct {
-	ChainID           atypes.ChainID
+	ChainID           abevm.ChainID
 	Validator         utils.Option[validatorHandshake]
 	ExpectedNodeKey   utils.Option[atypes.NodePublicKey]
 	ExpectedValidator utils.Option[atypes.PublicKey]
@@ -51,7 +53,7 @@ var gigaHandshakeConv = protoutils.Conv[gigaHandshake, *pb.GigaHandshakeV2]{
 			return gigaHandshake{}, fmt.Errorf("expected_validator: %w", err)
 		}
 		return gigaHandshake{
-			ChainID:           atypes.ChainID(*p.ChainId),
+			ChainID:           abevm.ChainID(*p.ChainId),
 			Validator:         validator,
 			ExpectedNodeKey:   expectedNodeKey,
 			ExpectedValidator: expectedValidator,

@@ -151,12 +151,12 @@ func (b *testBackend) EarliestBlock(context.Context) abevm.EvmHeight {
 	return utils.Clamp[abevm.EvmHeight](b.store.EarliestVersion())
 }
 
-func (b *testBackend) ReceiptHead() utils.AtomicRecv[abevm.EvmHeight] {
+func (b *testBackend) ReceiptHead() utils.AtomicRecv[int64] {
 	if b.store == nil {
-		send := utils.NewAtomicSend(abevm.EvmHeight(0))
+		send := utils.NewAtomicSend(int64(-1))
 		return send.Subscribe()
 	}
-	return utils.MapAtomicRecv(b.store.Head(), utils.Clamp[abevm.EvmHeight])
+	return b.store.Head()
 }
 
 func (b *testBackend) FilterLogs(
@@ -292,7 +292,7 @@ func optionalTestBlock(block *testBlock, err error) (utils.Option[*abevm.EvmBloc
 func testRPCBlock(block *testBlock) *abevm.EvmBlock {
 	header := abevm.EvmBlockHeader{
 		Height: abevm.EvmHeight(block.Height), ParentHash: block.ParentHash,
-		FinalizedHash: utils.Some(block.Hash), Timestamp: abevm.EvmTimestamp(utils.Clamp[uint64](block.Time.UnixNano())),
+		Timestamp: abevm.EvmTimestamp(utils.Clamp[uint64](block.Time.UnixNano())),
 	}
 	return &abevm.EvmBlock{EvmBlockHeader: header, Txs: block.Txs}
 }
@@ -342,13 +342,13 @@ func (b *testBackend) EvmWaitForHeader(ctx context.Context, height abevm.EvmHeig
 	return abevm.EvmBlockHeader{}, ctx.Err()
 }
 
-func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
+func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
 	if b.blockNumberUpdates != nil {
-		return utils.MapAtomicRecv(b.blockNumberUpdates(), utils.Clamp[abevm.EvmHeight])
+		return b.blockNumberUpdates()
 	}
-	var height abevm.EvmHeight
+	var height int64
 	if b.blockNumber != nil {
-		height = utils.Clamp[abevm.EvmHeight](b.blockNumber())
+		height = utils.Clamp[int64](b.blockNumber())
 	}
 	head := utils.NewAtomicSend(height)
 	return head.Subscribe()

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -38,7 +40,7 @@ var rewardsTestTipPrice = big.NewInt(3 * evmOnlyGenesisMinFeePerGas)
 
 // rewardsTestConfigured is the rewards test chains' configured committee,
 // the same on every node.
-var rewardsTestConfigured = abevm.CommitteeWeights{autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public()): 1}
+var rewardsTestConfigured = abapp.CommitteeWeights{autobahnKey(ed25519.TestSecretKey([]byte("configured")).Public()): 1}
 
 // rewardsTestStakingGenesis is a staking genesis whose only validator
 // self-delegates 10 SEI from rewardsTestOperator, at no commission.
@@ -104,7 +106,7 @@ func signedDistributionTx(t *testing.T, key *ecdsa.PrivateKey, nonce uint64, met
 
 // distributionAmount returns the amount distribution's view method returns
 // for args.
-func distributionAmount(t *testing.T, app abevm.Application, method string, args ...interface{}) *big.Int {
+func distributionAmount(t *testing.T, app abapp.Application, method string, args ...interface{}) *big.Int {
 	t.Helper()
 	out, err := precompileCall(t, app, distribution.Address, distribution.ABI, method, args...)
 	require.NoError(t, err)
@@ -112,7 +114,7 @@ func distributionAmount(t *testing.T, app abevm.Application, method string, args
 }
 
 // evmBalance returns addr's balance in app's latest state.
-func evmBalance(app abevm.Application, addr common.Address) *big.Int {
+func evmBalance(app abapp.Application, addr common.Address) *big.Int {
 	balance := app.EvmBalance(addr)
 	return balance.ToBig()
 }

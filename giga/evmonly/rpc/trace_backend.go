@@ -189,8 +189,10 @@ func (b *traceBackend) ethBlock(ctx context.Context, block *abevm.EvmBlock) (*et
 		return nil, err
 	}
 	// The tracer hands this block back for each transaction, so the header carries the block time
-	// in nanoseconds in Nonce, which a header leaves zero after the merge, for tracedBlockHeader.
+	// in nanoseconds in Nonce and the execution parent hash in Extra for tracedBlockHeader.
 	header.Nonce = ethtypes.EncodeNonce(block.Timestamp.UnixNano())
+	header.Extra = block.ParentHash.Bytes()
+	header.ParentHash = rpcParentHash(block.EvmBlockHeader)
 	eth := ethtypes.NewBlockWithHeader(header).WithBody(ethtypes.Body{Transactions: txs})
 	eth.OverwriteHash(block.Hash())
 	return eth, nil
@@ -201,7 +203,7 @@ func tracedBlockHeader(block *ethtypes.Block) abevm.EvmBlockHeader {
 	header := block.Header()
 	return abevm.EvmBlockHeader{
 		Height: abevm.EvmHeight(header.Number.Uint64()), Timestamp: abevm.EvmTimestamp(header.Nonce.Uint64()),
-		ParentHash: header.ParentHash, BaseFee: *uint256.MustFromBig(header.BaseFee), GasLimit: header.GasLimit,
+		ParentHash: common.BytesToHash(header.Extra), BaseFee: *uint256.MustFromBig(header.BaseFee), GasLimit: header.GasLimit,
 	}
 }
 

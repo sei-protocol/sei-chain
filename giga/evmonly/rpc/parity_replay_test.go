@@ -210,8 +210,8 @@ func (b *replayBackend) EvmWaitForHeader(ctx context.Context, height abevm.EvmHe
 	return abevm.EvmBlockHeader{}, errNotReplayed
 }
 
-func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[abevm.EvmHeight] {
-	return utils.MapAtomicRecv(b.receipts.Head(), utils.Clamp[abevm.EvmHeight])
+func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+	return b.receipts.Head()
 }
 
 func (*replayBackend) GenesisInitialHeight() abevm.EvmHeight {
@@ -312,7 +312,7 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 
 // HighestFinalizedBlock is the replayed head, the last block the replay holds.
 func (b *replayBackend) HighestFinalizedBlock() abevm.EvmHeight {
-	return utils.MapAtomicRecv(b.receipts.Head(), utils.Clamp[abevm.EvmHeight]).Load()
+	return utils.Clamp[abevm.EvmHeight](b.receipts.Head().Load())
 }
 
 // PeerCount is 0 because the replay runs on no network.
@@ -367,8 +367,8 @@ func (b *replayBackend) LatestReceiptVersion() utils.Option[abevm.EvmHeight] {
 	return utils.Some(utils.Clamp[abevm.EvmHeight](b.receipts.LatestVersion()))
 }
 
-func (b *replayBackend) ReceiptHead() utils.AtomicRecv[abevm.EvmHeight] {
-	return utils.MapAtomicRecv(b.receipts.Head(), utils.Clamp[abevm.EvmHeight])
+func (b *replayBackend) ReceiptHead() utils.AtomicRecv[int64] {
+	return b.receipts.Head()
 }
 
 func (b *replayBackend) FilterLogs(

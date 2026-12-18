@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -12,13 +14,13 @@ import (
 // TimeoutVote .
 type TimeoutVote struct {
 	utils.ReadOnly
-	chainID         ChainID
+	chainID         abevm.ChainID
 	view            View
 	latestPrepareQC utils.Option[ViewNumber]
 }
 
 // NewTimeoutVote creates a new TimeoutVote of chainID.
-func NewTimeoutVote(chainID ChainID, view View, latestPrepareQC utils.Option[ViewNumber]) *TimeoutVote {
+func NewTimeoutVote(chainID abevm.ChainID, view View, latestPrepareQC utils.Option[ViewNumber]) *TimeoutVote {
 	return &TimeoutVote{
 		chainID:         chainID,
 		view:            view,
@@ -36,7 +38,7 @@ func (m *TimeoutVote) EpochIndex() EpochIndex { return m.view.EpochIndex }
 
 // Verify checks the chain ID, epoch binding and road range validity of the vote.
 func (m *TimeoutVote) Verify(ep *Epoch) error {
-	if err := m.chainID.Verify(ep.Committee().ChainID()); err != nil {
+	if err := VerifyChainID(m.chainID, ep.Committee().ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	return m.view.Verify(ep)
@@ -57,7 +59,7 @@ type FullTimeoutVote struct {
 }
 
 // NewFullTimeoutVote creates a new FullTimeoutVote of chainID.
-func NewFullTimeoutVote(chainID ChainID, key SecretKey, view View, latestPrepareQC utils.Option[*PrepareQC]) *FullTimeoutVote {
+func NewFullTimeoutVote(chainID abevm.ChainID, key SecretKey, view View, latestPrepareQC utils.Option[*PrepareQC]) *FullTimeoutVote {
 	vote := NewTimeoutVote(chainID, view, latestPrepareQC.Map(func(qc *PrepareQC) ViewNumber { return qc.View().Number }))
 	return &FullTimeoutVote{
 		vote:            key.Sign(vote),
@@ -278,7 +280,7 @@ var TimeoutVoteConv = protoutils.Conv[*TimeoutVote, *pb.TimeoutVote]{
 			return nil, fmt.Errorf("chain_id: missing")
 		}
 		return &TimeoutVote{
-			chainID: ChainID(*m.ChainId),
+			chainID: abevm.ChainID(*m.ChainId),
 			view:    view,
 			latestPrepareQC: func() utils.Option[ViewNumber] {
 				if v := m.LatestPrepareQcViewNumber; v != nil {
