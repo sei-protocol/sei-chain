@@ -804,6 +804,20 @@ func ReplayWAL(
 		if toVersion >= 0 && entry.Version > toVersion {
 			return nil
 		}
+		restoreEmptyValues(entry.Changesets)
 		return handler(entry)
 	})
+}
+
+// restoreEmptyValues undoes what the WAL encoding does to empty values: proto3
+// omits empty bytes, so a pair set to []byte{} decodes with a nil Value, which
+// ApplyChangesetSync would apply as a delete. Only KVPair.Delete marks a delete.
+func restoreEmptyValues(changesets []*proto.NamedChangeSet) {
+	for _, cs := range changesets {
+		for _, pair := range cs.Changeset.Pairs {
+			if !pair.Delete && pair.Value == nil {
+				pair.Value = []byte{}
+			}
+		}
+	}
 }
