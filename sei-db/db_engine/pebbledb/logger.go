@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/cockroachdb/pebble/v2"
 )
@@ -16,8 +17,7 @@ type Logger struct {
 var _ pebble.Logger = Logger{}
 
 // NewLogger returns a Logger that writes the informational messages of Pebble to logger at debug
-// level and its errors at error level. A fatal message is written to logger at error level and then
-// handled by pebble.DefaultLogger, which exits the process.
+// level, and its errors and fatal messages at error level. After a fatal message, it exits the process.
 func NewLogger(logger *slog.Logger) Logger {
 	return Logger{logger: logger}
 }
@@ -35,9 +35,9 @@ func (l Logger) Errorf(format string, args ...any) {
 	l.logger.Error(fmt.Sprintf(format, args...))
 }
 
-// Fatalf writes a message at error level and then passes it to pebble.DefaultLogger.
+// Fatalf writes a message at error level and then exits the process with status 1.
 func (l Logger) Fatalf(format string, args ...any) {
 	l.logger.Error(fmt.Sprintf(format, args...))
 	// Pebble requires that Fatalf does not return.
-	pebble.DefaultLogger.Fatalf(format, args...)
+	os.Exit(1)
 }

@@ -129,7 +129,8 @@ type VersionedChangesets struct {
 	AtDrain func()
 }
 
-func newPebbleOptions(config config.StateStoreConfig, cache *pebble.Cache) *pebble.Options {
+// newPebbleOptions returns the Pebble options of the MVCC database in dataDir.
+func newPebbleOptions(dataDir string, config config.StateStoreConfig, cache *pebble.Cache) *pebble.Options {
 	// Select comparer based on config. Note: UseDefaultComparer is NOT backwards compatible
 	// with existing databases created with MVCCComparer - Pebble will refuse to open due to
 	// comparer name mismatch. Only use UseDefaultComparer for NEW databases.
@@ -144,7 +145,7 @@ func newPebbleOptions(config config.StateStoreConfig, cache *pebble.Cache) *pebb
 	opts := &pebble.Options{
 		Cache:    cache,
 		Comparer: comparer,
-		Logger:   pebbledbmetrics.NewLogger(logger),
+		Logger:   pebbledbmetrics.NewLogger(logger.With("dir", dataDir)),
 		// FormatMajorVersion is pinned to a specific version to prevent accidental
 		// breaking changes when updating the pebble dependency. Using FormatNewest
 		// would cause the on-disk format to silently upgrade when pebble is updated,
@@ -193,7 +194,7 @@ func OpenDB(dataDir string, config config.StateStoreConfig) (*Database, error) {
 	cache := pebble.NewCache(1024 * 1024 * 32)
 	defer cache.Unref()
 
-	opts := newPebbleOptions(config, cache)
+	opts := newPebbleOptions(dataDir, config, cache)
 	db, err := pebble.Open(dataDir, opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open PebbleDB: %w", err)
@@ -476,7 +477,7 @@ func (db *Database) SetCheckpointVersion(destDir string, version int64) error {
 		return fmt.Errorf("version must be non-negative")
 	}
 
-	opts := newPebbleOptions(db.config, nil)
+	opts := newPebbleOptions(destDir, db.config, nil)
 	opts.DisableAutomaticCompactions = true
 	checkpoint, err := pebble.Open(destDir, opts)
 	if err != nil {

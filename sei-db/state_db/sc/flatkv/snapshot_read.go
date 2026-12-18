@@ -263,12 +263,17 @@ func ReadSnapshotMiscValue(dir, moduleName string, key []byte) ([]byte, bool, er
 // openPebbleReadOnly opens the Pebble DB at dbDir read-only and returns the Pebble error unchanged. It
 // modifies none of the database's files, and a LOCK file that the open creates goes when the DB closes.
 func openPebbleReadOnly(dbDir string) (*pebble.DB, error) {
-	return pebble.Open(dbDir, &pebble.Options{
+	return pebble.Open(dbDir, readOnlyPebbleOptions(dbDir))
+}
+
+// readOnlyPebbleOptions returns the options with which openPebbleReadOnly opens the Pebble DB at dbDir.
+func readOnlyPebbleOptions(dbDir string) *pebble.Options {
+	return &pebble.Options{
 		ReadOnly:           true,
 		FormatMajorVersion: pebbledb.FormatMajorVersion,
 		FS:                 transientLockFS{FS: vfs.Default},
 		Logger:             pebbledb.NewLogger(logger.With("dir", dbDir)),
-	})
+	}
 }
 
 // transientLockFS is a vfs.FS whose Lock returns a lock that removes the lock file on release when

@@ -360,15 +360,20 @@ func (a *snapshotAuditor) readDatabase(
 // openPebbleReadOnly opens the Pebble DB at dbDir read-only: it modifies none of the database's files, and
 // creates only a LOCK file when there is none.
 func openPebbleReadOnly(dbDir string) (*pebble.DB, error) {
-	db, err := pebble.Open(dbDir, &pebble.Options{
-		ReadOnly:           true,
-		FormatMajorVersion: pebbledb.FormatMajorVersion,
-		Logger:             pebbledb.NewLogger(logger.With("dir", dbDir)),
-	})
+	db, err := pebble.Open(dbDir, readOnlyPebbleOptions(dbDir))
 	if err != nil {
 		return nil, fmt.Errorf("open pebble read-only: %w", err)
 	}
 	return db, nil
+}
+
+// readOnlyPebbleOptions returns the options with which openPebbleReadOnly opens the Pebble DB at dbDir.
+func readOnlyPebbleOptions(dbDir string) *pebble.Options {
+	return &pebble.Options{
+		ReadOnly:           true,
+		FormatMajorVersion: pebbledb.FormatMajorVersion,
+		Logger:             pebbledb.NewLogger(logger.With("dir", dbDir)),
+	}
 }
 
 // newBatch returns an empty batch for the named database.
