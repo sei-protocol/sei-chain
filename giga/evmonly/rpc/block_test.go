@@ -15,9 +15,11 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -361,9 +363,56 @@ func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, common.Hash{}, got["stateRoot"])
-	require.Equal(t, common.Hash{}, got["transactionsRoot"])
 	require.Equal(t, common.Hash{}, got["receiptsRoot"])
 	require.Equal(t, common.Address{}, got["miner"])
+}
+
+// TestBlockTransactionsRootThroughEthclient fetches an empty block and a block mixing legacy and
+// typed transactions with go-ethereum's ethclient, and checks each header's transactionsRoot
+// against the root derived from the transactions it lists.
+func TestBlockTransactionsRootThroughEthclient(t *testing.T) {
+	legacy, rawLegacy := secondSignedTransaction(t)
+	typed, rawTyped := dynamicFeeTransfer(t, 0)
+	blocks := map[int64]*abevm.EvmBlock{
+		4: {Hash: common.HexToHash("0x04"), Height: 4, Time: time.Unix(1_700_000_000, 0)},
+		5: {Hash: common.HexToHash("0x05"), Height: 5, Time: time.Unix(1_700_000_001, 0), Txs: []abevm.RawTx{rawTyped, rawLegacy}},
+	}
+	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		require.NotNil(t, req.Height)
+		return blocks[int64(*req.Height)], nil
+	})
+	backend.blockByHash = func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+		for _, block := range blocks {
+			if common.BytesToHash(req.Hash) == block.Hash {
+				return block, nil
+			}
+		}
+		return nil, nil
+	}
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client, err := ethclient.DialContext(t.Context(), server.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+
+	empty, err := client.BlockByNumber(t.Context(), big.NewInt(4))
+	require.NoError(t, err)
+	require.Empty(t, empty.Transactions())
+	require.Equal(t, ethtypes.EmptyTxsHash, empty.TxHash())
+	emptyByHash, err := client.BlockByHash(t.Context(), common.HexToHash("0x04"))
+	require.NoError(t, err)
+	require.Equal(t, ethtypes.EmptyTxsHash, emptyByHash.TxHash())
+
+	full, err := client.BlockByNumber(t.Context(), big.NewInt(5))
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{typed.Hash(), legacy.Hash()}, []common.Hash{full.Transactions()[0].Hash(), full.Transactions()[1].Hash()})
+	want := ethtypes.DeriveSha(ethtypes.Transactions{typed, legacy}, trie.NewStackTrie(nil))
+	require.NotEqual(t, ethtypes.EmptyTxsHash, want)
+	require.Equal(t, want, full.TxHash())
+	require.Equal(t, want, ethtypes.DeriveSha(full.Transactions(), trie.NewStackTrie(nil)))
 }
 
 func TestEncodeBlockReturnsParentHash(t *testing.T) {
