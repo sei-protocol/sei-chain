@@ -33,9 +33,9 @@ var (
 	// errRestoreNeedsFullnode is returned for a home with a pending restore that starts as a
 	// validator.
 	errRestoreNeedsFullnode = errors.New("this home has a pending giga state sync restore, which a validator cannot finish")
-	// ErrRestoreAnchorNotSigned is returned for a restored home whose BlockDB holds an AppQC that
-	// does not sign the restore anchor of the app-hash vault.
-	ErrRestoreAnchorNotSigned = errors.New("the AppQC of the BlockDB does not sign the restore anchor of the app-hash vault")
+	// ErrRestoredAppHashNotSigned is returned for a restored home whose BlockDB holds an AppQC that
+	// does not sign the app hash that the app-hash vault holds for the restored road.
+	ErrRestoredAppHashNotSigned = errors.New("the AppQC of the BlockDB does not sign the app hash of the restored road in the app-hash vault")
 )
 
 // stateSyncStart is the giga state sync state of a home at node start.
@@ -153,7 +153,7 @@ func readRestoreSeed(chainID atypes.ChainID, proofPath, checkpointDir string, ro
 	if err != nil {
 		return none, fmt.Errorf("read the state sync proof file: %w", err)
 	}
-	proof, _, err := verifyRestoreProof(chainID, checkpointDir, road, proofFile)
+	proof, err := verifyRestoreProof(chainID, checkpointDir, road, proofFile)
 	if err != nil {
 		return none, err
 	}
@@ -212,11 +212,11 @@ func requireSeededBlockStore(
 	}
 	entry, err := appHashBuilder.GetAppHash(ctx, uint64(road))
 	if err != nil {
-		return fmt.Errorf("read the restore anchor of road %d: %w", road, err)
+		return fmt.Errorf("read the app hash record of road %d: %w", road, err)
 	}
-	anchor := entry.AppHash()
-	if signed := appQC.Proposal().AppHash(); !bytes.Equal(signed, anchor[:]) {
-		return fmt.Errorf("%w: the app-hash vault holds %x for road %d, but the AppQC signs %x", ErrRestoreAnchorNotSigned, anchor, road, signed)
+	restored := entry.AppHash()
+	if signed := appQC.Proposal().AppHash(); !bytes.Equal(signed, restored[:]) {
+		return fmt.Errorf("%w: the app-hash vault holds %x for road %d, but the AppQC signs %x", ErrRestoredAppHashNotSigned, restored, road, signed)
 	}
 	return nil
 }

@@ -19,9 +19,9 @@ func (n ViewNumber) Next() ViewNumber { return n + 1 }
 
 // View represents a consensus view.
 type View struct {
+	EpochIndex EpochIndex
 	Height     RoadHeight
 	Number     ViewNumber
-	EpochIndex EpochIndex
 }
 
 // Less checks if v is earlier than b.

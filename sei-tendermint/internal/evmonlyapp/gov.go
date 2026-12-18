@@ -202,7 +202,41 @@ func (p stakingPrecompile) startAtUpgrade(block precompiles.BlockContext, state 
 	if staking.HasParams(state) {
 		return nil
 	}
-	return p.WriteGenesis(block, state, p.genesis)
+	genesis, skipped := fundedGenesis(state, p.genesis)
+	// Staking with no validator could never start, so writing the configured
+	// validators fails the block instead.
+	if len(genesis.Validators) == 0 {
+		return p.WriteGenesis(block, state, p.genesis)
+	}
+	if err := p.WriteGenesis(block, state, genesis); err != nil {
+		return err
+	}
+	for _, v := range skipped {
+		logger.Warn("skipping staking genesis validator; operator cannot pay self-delegation",
+			"height", block.Number,
+			"operator", v.Operator,
+			"balance", state.GetBalance(v.Operator),
+			"self_delegation", v.SelfDelegation,
+		)
+	}
+	return nil
+}
+
+// fundedGenesis returns g with only the validators whose operator holds at
+// least its self-delegation in state, and the validators it left out.
+func fundedGenesis(state precompiles.State, g staking.Genesis) (staking.Genesis, []staking.GenesisValidator) {
+	// Operators' balances move between configuration and the upgrade.
+	funded := make([]staking.GenesisValidator, 0, len(g.Validators))
+	var skipped []staking.GenesisValidator
+	for _, v := range g.Validators {
+		if state.GetBalance(v.Operator).Cmp(v.SelfDelegation) < 0 {
+			skipped = append(skipped, v)
+			continue
+		}
+		funded = append(funded, v)
+	}
+	g.Validators = funded
+	return g, skipped
 }
 
 // paramsPrecompile is the params precompile, refusing calls until the first
