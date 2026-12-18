@@ -59,10 +59,9 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
-		MaxTxsPerBlock: 1,
-		DialInterval:   jsonutil.Duration(time.Second),
-		EVMChainID:     713700,
+		Validators:   []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
+		DialInterval: jsonutil.Duration(time.Second),
+		EVMChainID:   713700,
 
 		PersistentStateDir: "autobahn",
 	}

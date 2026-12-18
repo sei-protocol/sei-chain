@@ -226,8 +226,6 @@ type AutobahnFileConfig struct {
 	// EVMRPC is this validator's advertised WebSocket RPC endpoint. Fullnodes omit it.
 	EVMRPC     utils.Option[URL]   `json:"evmrpc,omitzero"`
 	Validators []AutobahnValidator `json:"validators"`
-	// Deprecated: use epoch params max_txs. This field is ignored.
-	MaxTxsPerBlock uint64 `json:"max_txs_per_block,omitempty"`
 	// PersistentStateDir is the on-disk root for Autobahn's durable state
 	// (Giga storage, BlockDB, hashvault, epoch snapshots, and the validator's
 	// consensus persister, each in a subdirectory). A relative path is
@@ -246,8 +244,6 @@ type AutobahnFileConfig struct {
 	// cannot starve the consensus and data loops of CPU.
 	// Absent ⇒ half of GOMAXPROCS (at least 1).
 	MaxConcurrentCheckTx utils.Option[uint64] `json:"max_concurrent_check_tx,omitzero"`
-	// Deprecated: this option has no effect.
-	EnableEvmProxy utils.Option[bool] `json:"enable_evm_proxy,omitzero"`
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
 	// validators' evm_voter addresses, or with evm_staking by staked power once
 	// staking bonds its first set. Voters are read from this file at every start

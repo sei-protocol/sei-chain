@@ -117,7 +117,6 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 	for i, v := range net.validators {
 		fc := defaultFileConfig(t, entries)
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
-		fc.EnableEvmProxy = utils.Some(false)
 		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
 		fc.EVMAlloc = alloc
