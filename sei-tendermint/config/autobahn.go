@@ -1,8 +1,6 @@
 package config
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -15,7 +13,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -316,57 +313,6 @@ type AutobahnFileConfig struct {
 	// staking rewards. Like evm_staking, this section must be identical on
 	// every node.
 	EVMDistribution utils.Option[EVMDistribution] `json:"evm_distribution,omitzero"`
-	// EVMAlloc is each listed EVM account's balance, nonce, code and storage at
-	// the chain's initial height, and every other account starts empty. A node
-	// refuses to start without one, or with one that funds no account.
-	// Set it only in a new chain's genesis and identically on every node; a
-	// node refuses to resume a chain that started with any other alloc.
-	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
-}
-
-// EVMGenesisAlloc returns the accounts EVMAlloc sets.
-func (fc *AutobahnFileConfig) EVMGenesisAlloc() map[common.Address]evmonly.GenesisAccount {
-	accounts := make(map[common.Address]evmonly.GenesisAccount, len(fc.EVMAlloc))
-	for addr, account := range fc.EVMAlloc {
-		genesis := evmonly.GenesisAccount{Nonce: uint64(account.Nonce), Code: account.Code, Storage: account.Storage}
-		if balance, ok := account.Balance.Get(); ok {
-			genesis.Balance = new(uint256.Int).Set((*uint256.Int)(&balance))
-		}
-		accounts[addr] = genesis
-	}
-	return accounts
-}
-
-// EVMGenesisAccount is an evm_alloc entry: an account's balance, nonce, code
-// and storage at the chain's initial height.
-type EVMGenesisAccount struct {
-	Balance utils.Option[hexutil.U256]  `json:"balance,omitzero"`
-	Nonce   hexutil.Uint64              `json:"nonce,omitzero"`
-	Code    hexutil.Bytes               `json:"code,omitempty"`
-	Storage map[common.Hash]common.Hash `json:"storage,omitempty"`
-}
-
-// UnmarshalJSON reads an account object, or a hex string that is the account's
-// balance alone. An object with an unknown field is refused.
-func (a *EVMGenesisAccount) UnmarshalJSON(data []byte) error {
-	// legacy parsing support
-	if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '"' {
-		var balance hexutil.U256
-		if err := json.Unmarshal(trimmed, &balance); err != nil {
-			return err
-		}
-		*a = EVMGenesisAccount{Balance: utils.Some(balance)}
-		return nil
-	}
-	type account EVMGenesisAccount
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	var decoded account
-	if err := decoder.Decode(&decoded); err != nil {
-		return err
-	}
-	*a = EVMGenesisAccount(decoded)
-	return nil
 }
 
 // DefaultMaxInboundFullnodePeers is the built-in cap used when

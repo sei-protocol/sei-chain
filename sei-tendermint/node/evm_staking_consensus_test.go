@@ -72,7 +72,7 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *stakingNetwork {
 	t.Helper()
 	net := &stakingNetwork{delegator: newTestAccount(t, "staking-network-delegator")}
-	alloc := map[common.Address]config.EVMGenesisAccount{
+	alloc := map[common.Address]types.EVMGenesisAccount{
 		net.delegator.address: stakingTestAccount(sei(1_000)),
 	}
 	var entries []config.AutobahnValidator
@@ -111,6 +111,7 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 			ViewTimeout:  utils.Some(jsonutil.Duration(500 * time.Millisecond)),
 			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
 			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
+			EVMAlloc:     alloc,
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
@@ -120,7 +121,6 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
 		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
 		fc.EVMStaking = utils.Some(config.EVMStaking{})
-		fc.EVMAlloc = alloc
 		cfg := config.TestConfig().SetRoot(t.TempDir())
 		cfg.Mode = config.ModeValidator
 		cfg.P2P.ListenAddress = "tcp://" + entries[i].Address.String()
