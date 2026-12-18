@@ -356,3 +356,39 @@ func TestGetBlockReceiptsReadsEachBlockOnce(t *testing.T) {
 	require.ErrorIs(t, err, errBlockReceiptsPruned)
 	require.Equal(t, 2, reads)
 }
+
+// TestGetBlockReceiptsResolvesHeaderOnly checks that eth_getBlockReceipts resolves the requested
+// block by number and by hash through the header-only backend methods, never loading full blocks.
+func TestGetBlockReceiptsResolvesHeaderOnly(t *testing.T) {
+	block, _, _, memory := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	header := block.Header()
+	backend := &testBackend{
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			t.Fatal("unexpected full block read by number")
+			return nil, nil
+		},
+		blockByHash: func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+			t.Fatal("unexpected full block read by hash")
+			return nil, nil
+		},
+		blockHeader: func(_ context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+			require.Equal(t, utils.Some[int64](9), height)
+			return utils.Some(header), nil
+		},
+		blockHeaderByHash: func(_ context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+			require.Equal(t, header.Hash, hash)
+			return utils.Some(header), nil
+		},
+		blockNumber: func() uint64 { return 9 },
+		store:       memory,
+	}
+	api := &blockAPI{backend: backend}
+
+	byNumber, err := api.GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
+	require.NoError(t, err)
+	require.Len(t, decodeBlockReceipts(t, byNumber), 2)
+
+	byHash, err := api.GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithHash(header.Hash, false))
+	require.NoError(t, err)
+	require.Equal(t, string(byNumber), string(byHash))
+}

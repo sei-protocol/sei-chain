@@ -177,6 +177,16 @@ func (b *replayBackend) BlockByHash(ctx context.Context, hash common.Hash) (util
 	return utils.Some(block), nil
 }
 
+func (b *replayBackend) BlockHeaderByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+	found, err := b.BlockByNumber(ctx, height)
+	return optionalTestHeader(found, err)
+}
+
+func (b *replayBackend) BlockHeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	found, err := b.BlockByHash(ctx, hash)
+	return optionalTestHeader(found, err)
+}
+
 func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 	view := b.store.OpenView()
 	defer view.Close()

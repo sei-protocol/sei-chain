@@ -153,6 +153,20 @@ type EvmBlock struct {
 	Execution  utils.Option[BlockExecution]
 }
 
+// EvmBlockHeader identifies a finalized block without its transactions.
+type EvmBlockHeader struct {
+	// ParentHash is zero for the first road block.
+	ParentHash common.Hash
+	Hash       common.Hash
+	Height     types.RoadHeight
+	Time       time.Time
+}
+
+// Header returns the block without its transactions.
+func (b *EvmBlock) Header() EvmBlockHeader {
+	return EvmBlockHeader{ParentHash: b.ParentHash, Hash: b.Hash, Height: b.Height, Time: b.Time}
+}
+
 // BlockExecution holds the execution results available with a finalized block.
 type BlockExecution struct {
 	BaseFee *big.Int

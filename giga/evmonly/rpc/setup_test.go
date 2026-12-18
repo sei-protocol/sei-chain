@@ -79,9 +79,11 @@ type testBackend struct {
 	createAccessList        func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	createAccessListAt      func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
 
-	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
-	stateAt       func(context.Context, int64) (vm.SeiStateDB, func(), error)
-	stateBeforeTx func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error)
+	blockContext      func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
+	blockHeader       func(context.Context, utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error)
+	blockHeaderByHash func(context.Context, common.Hash) (utils.Option[abevm.EvmBlockHeader], error)
+	stateAt           func(context.Context, int64) (vm.SeiStateDB, func(), error)
+	stateBeforeTx     func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error)
 
 	// store serves the receipt and log methods Backend requires; nil answers as an unconfigured
 	// receipt store would.
@@ -271,6 +273,30 @@ func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[int
 func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
 	result, err := b.blockByHash(ctx, &coretypes.RequestBlockByHash{Hash: hash.Bytes()})
 	return optionalTestBlock(result, err)
+}
+
+func (b *testBackend) BlockHeaderByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[abevm.EvmBlockHeader], error) {
+	if b.blockHeader != nil {
+		return b.blockHeader(ctx, height)
+	}
+	found, err := b.BlockByNumber(ctx, height)
+	return optionalTestHeader(found, err)
+}
+
+func (b *testBackend) BlockHeaderByHash(ctx context.Context, hash common.Hash) (utils.Option[abevm.EvmBlockHeader], error) {
+	if b.blockHeaderByHash != nil {
+		return b.blockHeaderByHash(ctx, hash)
+	}
+	found, err := b.BlockByHash(ctx, hash)
+	return optionalTestHeader(found, err)
+}
+
+func optionalTestHeader(found utils.Option[*abevm.EvmBlock], err error) (utils.Option[abevm.EvmBlockHeader], error) {
+	block, ok := found.Get()
+	if err != nil || !ok {
+		return utils.None[abevm.EvmBlockHeader](), err
+	}
+	return utils.Some(block.Header()), nil
 }
 
 func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
