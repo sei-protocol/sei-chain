@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"testing"
@@ -45,11 +46,24 @@ func (s *floorReceiptStore) EarliestVersion() int64 {
 	return floor
 }
 
+// decodeBlockReceipts splits an eth_getBlockReceipts result into its receipts.
+func decodeBlockReceipts(t *testing.T, encoded json.RawMessage) []json.RawMessage {
+	t.Helper()
+	var receipts []json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &receipts))
+	return receipts
+}
+
 // receiptTxHashes returns the transactionHash of each encoded receipt, in order.
-func receiptTxHashes(receipts []map[string]any) []common.Hash {
+func receiptTxHashes(t *testing.T, encoded json.RawMessage) []common.Hash {
+	t.Helper()
+	var receipts []struct {
+		TransactionHash common.Hash `json:"transactionHash"`
+	}
+	require.NoError(t, json.Unmarshal(encoded, &receipts))
 	hashes := make([]common.Hash, len(receipts))
 	for i, r := range receipts {
-		hashes[i] = r["transactionHash"].(common.Hash)
+		hashes[i] = r.TransactionHash
 	}
 	return hashes
 }
@@ -141,7 +155,7 @@ func TestGetBlockReceipts(t *testing.T) {
 				return
 			}
 			require.NotNil(t, got)
-			require.Equal(t, tc.want, receiptTxHashes(got))
+			require.Equal(t, tc.want, receiptTxHashes(t, got))
 		})
 	}
 }
@@ -203,12 +217,14 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 			backend.store = memory
 			got, err := (&blockAPI{backend: backend}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 			require.NoError(t, err)
-			require.Equal(t, tc.want, receiptTxHashes(got))
-			for i, r := range got {
-				require.Equal(t, tc.wantIndexes[i], r["transactionIndex"])
+			require.Equal(t, tc.want, receiptTxHashes(t, got))
+			for i, r := range decodeBlockReceipts(t, got) {
 				byHash, err := (&txAPI{backend: backend}).GetTransactionReceipt(t.Context(), tc.want[i])
 				require.NoError(t, err)
-				require.Equal(t, byHash, r)
+				require.Equal(t, tc.wantIndexes[i], byHash["transactionIndex"])
+				want, err := json.Marshal(byHash)
+				require.NoError(t, err)
+				require.Equal(t, string(want), string(r))
 			}
 		})
 	}
