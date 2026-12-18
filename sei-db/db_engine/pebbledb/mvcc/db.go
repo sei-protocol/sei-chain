@@ -144,6 +144,7 @@ func newPebbleOptions(config config.StateStoreConfig, cache *pebble.Cache) *pebb
 	opts := &pebble.Options{
 		Cache:    cache,
 		Comparer: comparer,
+		Logger:   pebbledbmetrics.NewLogger(logger),
 		// FormatMajorVersion is pinned to a specific version to prevent accidental
 		// breaking changes when updating the pebble dependency. Using FormatNewest
 		// would cause the on-disk format to silently upgrade when pebble is updated,

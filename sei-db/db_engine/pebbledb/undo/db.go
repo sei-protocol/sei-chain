@@ -150,6 +150,7 @@ func newPebbleOptions(cache *pebble.Cache) *pebble.Options {
 	opts := &pebble.Options{
 		Cache:    cache,
 		Comparer: Comparer,
+		Logger:   pebbledbmetrics.NewLogger(logger),
 		// Excise needs virtual SSTables. Pinned, as in the MVCC store, so a Pebble upgrade cannot
 		// silently move the on-disk format. The fixed-position Split also requires this format:
 		// synthetic prefixes, introduced in FormatSyntheticPrefixSuffix, are not supported.

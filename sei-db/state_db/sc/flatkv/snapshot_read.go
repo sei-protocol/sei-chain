@@ -267,6 +267,7 @@ func openPebbleReadOnly(dbDir string) (*pebble.DB, error) {
 		ReadOnly:           true,
 		FormatMajorVersion: pebbledb.FormatMajorVersion,
 		FS:                 transientLockFS{FS: vfs.Default},
+		Logger:             pebbledb.NewLogger(logger.With("dir", dbDir)),
 	})
 }
 

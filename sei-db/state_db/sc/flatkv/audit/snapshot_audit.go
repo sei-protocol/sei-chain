@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble/v2"
+	"github.com/sei-protocol/seilog"
 	"golang.org/x/time/rate"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
@@ -24,6 +25,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/lthash"
 )
+
+var logger = seilog.NewLogger("db", "state-db", "sc", "flatkv", "audit")
 
 const (
 	// snapshotAuditDirPrefix names the temporary directory, under the FlatKV root, that an audit links its
@@ -360,6 +363,7 @@ func openPebbleReadOnly(dbDir string) (*pebble.DB, error) {
 	db, err := pebble.Open(dbDir, &pebble.Options{
 		ReadOnly:           true,
 		FormatMajorVersion: pebbledb.FormatMajorVersion,
+		Logger:             pebbledb.NewLogger(logger.With("dir", dbDir)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open pebble read-only: %w", err)
