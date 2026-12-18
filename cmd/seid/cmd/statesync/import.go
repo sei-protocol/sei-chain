@@ -73,7 +73,7 @@ func importWith(ctx context.Context, t target, src source, stderr io.Writer, sto
 	if err := node.RemoveImportStaging(t.layout); err != nil {
 		return err
 	}
-	resume, err := checkHome(t.layout, lock)
+	resume, err := checkHome(t.layout, t.nodeDirs, lock)
 	if err != nil {
 		return err
 	}
@@ -276,8 +276,9 @@ func installRestore(
 // checkHome reports whether the persistent state dir holds the restore marker, in which case its
 // data is from an earlier import and the start that did not finish it, which import replaces.
 // Without the marker, it returns an error when the persistent state dir holds a file that import
-// did not write, FlatKV data or an app-hash vault.
-func checkHome(layout node.AutobahnLayout, lock *flatkv.RootLock) (resume bool, err error) {
+// did not write, FlatKV data or an app-hash vault. nodeDirs are the dirs of the node home that the
+// error must not tell the operator to remove.
+func checkHome(layout node.AutobahnLayout, nodeDirs []string, lock *flatkv.RootLock) (resume bool, err error) {
 	// Only import writes the marker, and it writes it before the FlatKV checkpoint. A start removes
 	// the marker once its data state accepts the seeded BlockDB, before it runs a block.
 	if _, err := os.Stat(layout.RestoreMarkerFile); err == nil {
@@ -290,9 +291,7 @@ func checkHome(layout node.AutobahnLayout, lock *flatkv.RootLock) (resume bool, 
 		return false, err
 	}
 	if len(foreign) > 0 {
-		return false, fmt.Errorf("import needs a persistent state dir without other data, and %s holds files that import did not write, such as %s; "+
-			"if a node has run on this home, remove %s and run import again",
-			layout.PersistentStateDir, strings.Join(foreign, ", "), layout.PersistentStateDir)
+		return false, foreignFilesError(layout, nodeDirs, foreign)
 	}
 	empty, err := lock.Empty()
 	if err != nil {
@@ -307,6 +306,25 @@ func checkHome(layout node.AutobahnLayout, lock *flatkv.RootLock) (resume bool, 
 		return false, fmt.Errorf("stat the app-hash vault: %w", err)
 	}
 	return false, nil
+}
+
+// foreignFilesError returns the error for the files foreign under the persistent state dir of
+// layout. It tells the operator to remove the persistent state dir only when that dir is not, and
+// does not hold, one of nodeDirs.
+func foreignFilesError(layout node.AutobahnLayout, nodeDirs, foreign []string) error {
+	psd := layout.PersistentStateDir
+	names := make([]string, len(foreign))
+	for i, path := range foreign {
+		names[i] = strings.TrimPrefix(path, psd+string(filepath.Separator))
+	}
+	msg := fmt.Sprintf("the persistent state dir %s holds files that import did not write, such as %s", psd, strings.Join(names, ", "))
+	holdsNodeDir := slices.ContainsFunc(nodeDirs, func(dir string) bool {
+		return dir == psd || strings.HasPrefix(dir, psd+string(filepath.Separator))
+	})
+	if holdsNodeDir {
+		return fmt.Errorf("%s; it is or holds a dir of the node home, so set persistent_state_dir to a dir of its own", msg)
+	}
+	return fmt.Errorf("%s; if a node has run on this home, remove %s and run import again", msg, psd)
 }
 
 // maxForeignFiles is the number of foreign files that checkHome names.

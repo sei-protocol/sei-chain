@@ -14,6 +14,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go/logging"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/require"
 )
@@ -34,6 +35,8 @@ type fakeS3 struct {
 	uploads map[string]bool
 	// signed holds, for each request in order, whether it carried an Authorization header.
 	signed []bool
+	// compositeChecksums makes each GET answer with the checksum of an object uploaded in parts.
+	compositeChecksums bool
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +74,10 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("ETag", obj.version)
 		w.Header().Set("Last-Modified", obj.modified.Format(http.TimeFormat))
+		if f.compositeChecksums {
+			w.Header().Set("x-amz-checksum-crc32", "AAAAAA==-2")
+			w.Header().Set("x-amz-checksum-type", "COMPOSITE")
+		}
 		_, _ = w.Write(obj.data)
 	case http.MethodHead:
 		if !ok {
@@ -348,12 +355,45 @@ func TestS3StoreClaimUploadLosesAWriteConflict(t *testing.T) {
 	require.False(t, got)
 }
 
-func TestS3StoreDoesNotLogSkippedChecksums(t *testing.T) {
-	for _, allowUnsigned := range []bool{false, true} {
-		isolateAWSConfig(t)
-		store, _ := startFakeS3(t, allowUnsigned)
+// logsOfACompositeChecksumGet reads an object back from a fakeS3 that answers with a composite
+// checksum, through a store of newS3Store with allowUnsigned and opts, and returns what its S3 client
+// logged.
+func logsOfACompositeChecksumGet(t *testing.T, allowUnsigned bool, opts ...func(*s3.Options)) string {
+	t.Helper()
+	var logs strings.Builder
+	opts = append(opts, func(o *s3.Options) {
+		o.Logger = logging.LoggerFunc(func(_ logging.Classification, format string, v ...any) {
+			_, _ = fmt.Fprintf(&logs, format+"\n", v...)
+		})
+	})
+	store, fake := startFakeS3(t, allowUnsigned, opts...)
+	fake.compositeChecksums = true
+	require.NoError(t, putString(t, store, "k", "content", Precondition{}))
 
-		require.True(t, store.client.Options().DisableLogOutputChecksumValidationSkipped)
+	body, _, err := store.Get(t.Context(), "k")
+	require.NoError(t, err)
+	defer func() { _ = body.Close() }()
+	_, err = io.ReadAll(body)
+	require.NoError(t, err)
+	return logs.String()
+}
+
+func TestS3StoreDoesNotLogSkippedChecksums(t *testing.T) {
+	const skipped = "Skipped validation of multipart checksum"
+	t.Run("the client logs it when the option is off", func(t *testing.T) {
+		isolateAWSConfig(t)
+		logs := logsOfACompositeChecksumGet(t, false, func(o *s3.Options) {
+			o.DisableLogOutputChecksumValidationSkipped = false
+		})
+
+		require.Contains(t, logs, skipped)
+	})
+	for _, allowUnsigned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allowUnsigned=%t", allowUnsigned), func(t *testing.T) {
+			isolateAWSConfig(t)
+
+			require.NotContains(t, logsOfACompositeChecksumGet(t, allowUnsigned), skipped)
+		})
 	}
 }
 

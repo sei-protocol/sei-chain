@@ -328,8 +328,21 @@ func TestImportRejectsAHomeWithOtherData(t *testing.T) {
 		require.NoError(t, os.WriteFile(other, []byte("x"), 0o600))
 
 		err := runImport(t.Context(), tg, bytesSource(archive), io.Discard)
-		require.ErrorContains(t, err, other)
+		require.ErrorContains(t, err, "such as "+filepath.Join("blockdb", "0", "data"))
 		require.ErrorContains(t, err, fmt.Sprintf("if a node has run on this home, remove %s", tg.layout.PersistentStateDir))
+	})
+	t.Run("other file in a persistent state dir that holds a node dir", func(t *testing.T) {
+		tg := freshHome(t)
+		tg.nodeDirs = []string{filepath.Join(tg.layout.PersistentStateDir, "config")}
+		other := filepath.Join(tg.layout.PersistentStateDir, "config", "node_key.json")
+		require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o750))
+		require.NoError(t, os.WriteFile(other, []byte("x"), 0o600))
+
+		err := runImport(t.Context(), tg, bytesSource(archive), io.Discard)
+		require.ErrorContains(t, err, "such as "+filepath.Join("config", "node_key.json"))
+		require.ErrorContains(t, err, "set persistent_state_dir to a dir of its own")
+		require.NotContains(t, err.Error(), "if a node has run on this home")
+		require.FileExists(t, other)
 	})
 	t.Run("FlatKV data without the marker", func(t *testing.T) {
 		tg := freshHome(t)

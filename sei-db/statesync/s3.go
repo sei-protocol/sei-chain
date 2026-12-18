@@ -92,8 +92,9 @@ func newS3Store(ctx context.Context, bucket, region string, allowUnsigned bool, 
 // quietSkippedChecksums stops the S3 client from logging a warning for each download whose
 // checksum it does not validate.
 func quietSkippedChecksums(o *s3.Options) {
-	// The SDK cannot validate the composite checksum of an object uploaded in parts, which every
-	// archive is. Import verifies an archive against its manifest and its state sync proof.
+	// The SDK cannot validate the composite checksum of an object uploaded in parts, which Put does
+	// with each archive large enough. Import verifies an archive against its manifest and its state
+	// sync proof.
 	o.DisableLogOutputChecksumValidationSkipped = true
 }
 

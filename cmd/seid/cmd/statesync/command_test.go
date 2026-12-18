@@ -99,20 +99,33 @@ func runCmdOutput(t *testing.T, sctx *server.Context, args ...string) (string, e
 }
 
 func TestCommandsPrintNoUsageOnARunError(t *testing.T) {
-	for _, args := range [][]string{
-		{"import", "--from", filepath.Join(t.TempDir(), "missing.tar")},
-		{"check", "--bucket", ""},
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{
+		{[]string{"import", "--from", filepath.Join(t.TempDir(), "missing.tar")}, os.ErrNotExist},
+		{[]string{"check", "--bucket", ""}, errNoBucket},
 	} {
-		t.Run(args[0], func(t *testing.T) {
+		t.Run(tc.args[0], func(t *testing.T) {
 			sctx, _ := commandHome(t)
 			sctx.Viper.Set("giga.state_sync.snapshot_bucket", "")
 
-			out, err := runCmdOutput(t, sctx, args...)
+			out, err := runCmdOutput(t, sctx, tc.args...)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, tc.want)
 			require.NotContains(t, out, "Usage:")
 		})
 	}
+}
+
+func TestResolveTargetNamesTheNodeDirs(t *testing.T) {
+	sctx, _ := commandHome(t)
+
+	tg, err := resolveTargetFromConfig(sctx.Config, sctx.Viper)
+
+	require.NoError(t, err)
+	home := sctx.Config.RootDir
+	require.Equal(t, []string{home, filepath.Join(home, "config"), filepath.Join(home, "data")}, tg.nodeDirs)
 }
 
 func TestCommandsPrintUsageOnAFlagError(t *testing.T) {
