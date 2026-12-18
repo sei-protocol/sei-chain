@@ -793,7 +793,7 @@ func (cs *State) receiveWhileFrozen(ctx context.Context, txsAvailable <-chan str
 	}
 }
 
-func (cs *State) fsyncAndCompleteProposal(ctx context.Context, fsyncUponCompletion bool, height int64, span otrace.Span, onPropose bool) {
+func (cs *State) fsyncAndCompleteProposal(ctx context.Context, fsyncUponCompletion bool, span otrace.Span, onPropose bool) {
 	Global.ProposalBlockCreatedOnProposeAt(strconv.FormatBool(onPropose)).Add(1)
 	if fsyncUponCompletion {
 		if err := cs.wal.Sync(); err != nil { // fsync
@@ -801,7 +801,7 @@ func (cs *State) fsyncAndCompleteProposal(ctx context.Context, fsyncUponCompleti
 		}
 	}
 	Global.MarkCompleteProposalTime(time.Since(cs.roundState.ProposalReceiveTime()))
-	cs.handleCompleteProposal(ctx, height, span)
+	cs.handleCompleteProposal(ctx, span)
 }
 
 // state transitions on complete-proposal, 2/3-any, 2/3-one
@@ -832,7 +832,7 @@ func (cs *State) handleMsg(ctx context.Context, mi msgInfo, fsyncUponCompletion 
 			break
 		}
 		if cs.tryCreateProposalBlock(spanCtx) {
-			cs.fsyncAndCompleteProposal(ctx, fsyncUponCompletion, msg.Proposal.Height, span, true)
+			cs.fsyncAndCompleteProposal(ctx, fsyncUponCompletion, span, true)
 		}
 
 	case *BlockPartMessage:
@@ -864,7 +864,7 @@ func (cs *State) handleMsg(ctx context.Context, mi msgInfo, fsyncUponCompletion 
 
 		cs.mtx.Lock()
 		if added && cs.roundState.ProposalBlockParts().IsComplete() {
-			cs.fsyncAndCompleteProposal(ctx, fsyncUponCompletion, msg.Height, span, false)
+			cs.fsyncAndCompleteProposal(ctx, fsyncUponCompletion, span, false)
 		}
 		if added {
 			cs.eventMsg(mi)
@@ -2381,7 +2381,8 @@ func (cs *State) buildProposalBlock(proposal *types.Proposal) *types.Block {
 	return block
 }
 
-func (cs *State) handleCompleteProposal(ctx context.Context, height int64, handleBlockPartSpan otrace.Span) {
+func (cs *State) handleCompleteProposal(ctx context.Context, handleBlockPartSpan otrace.Span) {
+	height := cs.roundState.Height()
 	// Update Valid* if we can.
 	prevotes := cs.roundState.Votes().Prevotes(cs.roundState.Round())
 	blockID, hasTwoThirds := prevotes.TwoThirdsMajority()
