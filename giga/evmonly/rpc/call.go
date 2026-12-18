@@ -12,6 +12,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // defaultCallGasCap is the call gas cap before Osaka. It matches evmrpc's simulation_gas_limit
@@ -49,14 +50,18 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	if err != nil {
 		return nil, err
 	}
-	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
+	executionBlock, blockBaseFee, err := callBlock(ctx, api.backend, height, latest)
+	if err != nil {
+		return nil, err
+	}
+	baseFee := overrides.BaseFee(blockBaseFee)
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
 	msg := args.ToMessage(baseFee, true)
 
-	result, err := api.execute(ctx, msg, height, latest, overrides)
+	result, err := api.execute(ctx, msg, executionBlock, overrides)
 	if err != nil {
 		return nil, err
 	}
@@ -69,15 +74,25 @@ func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block
 	return result.Return(), nil
 }
 
-// execute runs msg with overrides against the latest committed state, or else
-// against the state after the block at height.
-func (api *callAPI) execute(ctx context.Context, msg *core.Message, height int64, latest bool, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
-	if latest {
+// execute runs msg with overrides against the state after block, or against the latest committed
+// state when block is unset.
+func (api *callAPI) execute(ctx context.Context, msg *core.Message, block utils.Option[abevm.BlockRef], overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+	ref, ok := block.Get()
+	if !ok {
 		return api.backend.EvmCall(ctx, msg, overrides)
 	}
-	block, err := executionBlockAt(ctx, api.backend, height)
-	if err != nil {
-		return nil, err
+	return api.backend.EvmCallAt(ctx, msg, ref, overrides)
+}
+
+// callBlock returns the block a read-only execution against the state after height runs in, unset
+// for the latest committed state, and the base fee that block runs at.
+func callBlock(ctx context.Context, backend Backend, height int64, latest bool) (utils.Option[abevm.BlockRef], *big.Int, error) {
+	if latest {
+		return utils.None[abevm.BlockRef](), backend.EvmBaseFee(), nil
 	}
-	return api.backend.EvmCallAt(ctx, msg, block, overrides)
+	block, err := executionBlockAt(ctx, backend, height)
+	if err != nil {
+		return utils.None[abevm.BlockRef](), nil, err
+	}
+	return utils.Some(block), block.BaseFee, nil
 }

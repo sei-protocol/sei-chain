@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/export"
@@ -198,6 +199,49 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 			require.Equal(t, hexutil.Bytes{0x2a}, got)
 		})
 	}
+}
+
+// A past block's call prices its EIP-1559 fees at that block's base fee, not the latest block's.
+func TestCallPricesAtAPastBlocksBaseFee(t *testing.T) {
+	const gwei = 1_000_000_000
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	store := evmonly.NewMemoryReceiptStore()
+	setBlockBaseFee(t, store, 3, 5*gwei)
+	backend := withStore(pastBlocksBackend(5), store)
+	backend.baseFee = func() *big.Int { return big.NewInt(1 * gwei) }
+	var prices []*big.Int
+	record := func(msg *core.Message, ref abevm.BlockRef) {
+		require.Equal(t, big.NewInt(5*gwei), ref.BaseFee)
+		prices = append(prices, msg.GasPrice.ToBig())
+	}
+	backend.callAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (*core.ExecutionResult, error) {
+		record(msg, ref)
+		return &core.ExecutionResult{}, nil
+	}
+	backend.estimateGasAt = func(_ context.Context, msg *core.Message, _ uint64, ref abevm.BlockRef) (uint64, []byte, error) {
+		record(msg, ref)
+		return params.TxGas, nil, nil
+	}
+	backend.createAccessListAt = func(_ context.Context, msg *core.Message, ref abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+		record(msg, ref)
+		return nil, &core.ExecutionResult{}, nil
+	}
+	args := export.TransactionArgs{
+		To:                   &to,
+		MaxFeePerGas:         (*hexutil.Big)(big.NewInt(10 * gwei)),
+		MaxPriorityFeePerGas: (*hexutil.Big)(big.NewInt(1 * gwei)),
+	}
+	block := ethrpc.BlockNumberOrHashWithNumber(3)
+
+	_, err := (&callAPI{backend: backend}).Call(t.Context(), args, block, nil, nil)
+	require.NoError(t, err)
+	_, err = (&estimateAPI{backend: backend}).EstimateGas(t.Context(), args, &block, nil, nil)
+	require.NoError(t, err)
+	_, err = (&callAPI{backend: backend}).CreateAccessList(t.Context(), args, &block)
+	require.NoError(t, err)
+
+	want := big.NewInt(6 * gwei)
+	require.Equal(t, []*big.Int{want, want, want}, prices)
 }
 
 // On a chain starting above block 1, a call at earliest runs in the first block's context, whose
