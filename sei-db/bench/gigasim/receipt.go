@@ -1,7 +1,6 @@
 package gigasim
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -52,8 +51,11 @@ var txHashHexWidth = "0x" + hex.EncodeToString(make([]byte, hashLen))
 // addressHexWidth is an address of addressHexLen bytes, so a sized Transfer log includes one.
 var addressHexWidth = "0x" + hex.EncodeToString(make([]byte, keys.AddressLen))
 
-// receiptBloom is the logs bloom every receipt carries.
-var receiptBloom = bytes.Repeat([]byte{0xa5}, ethtypes.BloomByteLength)
+// transferEventTopicBytes is transferEventTopic as the bytes a logs bloom is built from.
+var transferEventTopicBytes = common.HexToHash(transferEventTopic)
+
+// sizingLogsBloom is a logs bloom of the width every receipt encodes, so a sized receipt includes one.
+var sizingLogsBloom = make([]byte, ethtypes.BloomByteLength)
 
 // sizingLogData is a 32-byte amount, so a sized Transfer log includes one.
 var sizingLogData = make([]byte, hashLen)
@@ -84,7 +86,7 @@ func maxReceiptSize(gasPerTransaction uint64, count int) int {
 		From:              addressHexWidth,
 		To:                addressHexWidth,
 		ContractAddress:   addressHexWidth,
-		LogsBloom:         receiptBloom,
+		LogsBloom:         sizingLogsBloom,
 		Logs:              []*evmtypes.Log{sizingTransferLog()},
 	}).Size()
 }
@@ -149,6 +151,7 @@ type receiptBuffer struct {
 	logRefs []*evmtypes.Log
 	topics  []string
 	amounts []byte
+	blooms  []byte
 
 	// The gas every receipt in the block records, the same figure the block's gas totals and
 	// gigasim_gas_used_total count.
@@ -168,13 +171,14 @@ func newReceiptBuffer(count int, gasPerTransaction uint64) *receiptBuffer {
 		logRefs:           make([]*evmtypes.Log, count),
 		topics:            make([]string, count*topicsPerTransferLog),
 		amounts:           make([]byte, count*hashLen),
+		blooms:            make([]byte, count*ethtypes.BloomByteLength),
 		gasPerTransaction: gasPerTransaction,
 	}
 }
 
 // build records the receipt for txn at index and encodes that receipt as its body. It records txn.drawn,
-// the sender, and the recipient or the contract. An ERC20 transfer carries one Transfer log; a native
-// transfer carries none. It does not draw from rand.
+// the sender, the recipient or the contract, and the logs bloom of the receipt's logs. An ERC20 transfer
+// carries one Transfer log; a native transfer carries none. It does not draw from rand.
 func (b *receiptBuffer) build(index int, rand *crand.CannedRandom, txn *transaction, blockNumber int64) error {
 	var txHash [hashLen]byte
 	writeSyntheticTxHash(txHash[:], rand, blockNumber, index)
@@ -191,16 +195,19 @@ func (b *receiptBuffer) build(index int, rand *crand.CannedRandom, txn *transact
 		TransactionIndex:  uint32(index),
 		Status:            uint32(ethtypes.ReceiptStatusSuccessful),
 		From:              addressHex(addressFromKey(txn.srcAccount)),
-		LogsBloom:         receiptBloom,
 	}
+	var bloom ethtypes.Bloom
 	if txn.kind == nativeTransfer {
 		built.To = addressHex(addressFromKey(txn.dstAccount))
 	} else {
 		contract := addressHex(addressFromKey(txn.erc20Contract))
 		built.To = contract
 		built.ContractAddress = contract
-		built.Logs = b.transferLog(index, txn, contract, txn.drawn.amount)
+		built.Logs, bloom = b.transferLog(index, txn, contract, txn.drawn.amount)
 	}
+	logsBloom := b.blooms[index*ethtypes.BloomByteLength : (index+1)*ethtypes.BloomByteLength]
+	copy(logsBloom, bloom[:])
+	built.LogsBloom = logsBloom
 	window := b.bodies[index*b.stride : (index+1)*b.stride]
 	n, err := built.MarshalToSizedBuffer(window)
 	if err != nil {
@@ -217,9 +224,14 @@ func (b *receiptBuffer) build(index int, rand *crand.CannedRandom, txn *transact
 	return nil
 }
 
-// transferLog is txn's ERC20 Transfer log: contract as the emitter, the sender and recipient as indexed
-// topics, and amount as the 32-byte data.
-func (b *receiptBuffer) transferLog(index int, txn *transaction, contract string, amount uint64) []*evmtypes.Log {
+// transferLog returns txn's ERC20 Transfer log and the logs bloom of that log. The log has contract as the
+// emitter, the sender and recipient as indexed topics, and amount as the 32-byte data.
+func (b *receiptBuffer) transferLog(
+	index int,
+	txn *transaction,
+	contract string,
+	amount uint64,
+) ([]*evmtypes.Log, ethtypes.Bloom) {
 	sender := indexedAddressTopic(addressFromKey(txn.srcAccount))
 	recipient := indexedAddressTopic(addressFromKey(txn.dstAccount))
 	topics := b.topics[index*topicsPerTransferLog : (index+1)*topicsPerTransferLog]
@@ -237,7 +249,13 @@ func (b *receiptBuffer) transferLog(index int, txn *transaction, contract string
 	}
 	b.logCount++
 	b.logRefs[index] = &b.logs[index]
-	return b.logRefs[index : index+1]
+
+	var bloom ethtypes.Bloom
+	bloom.Add(addressFromKey(txn.erc20Contract))
+	bloom.Add(transferEventTopicBytes[:])
+	bloom.Add(sender[:])
+	bloom.Add(recipient[:])
+	return b.logRefs[index : index+1], bloom
 }
 
 // indexedAddressTopic right-aligns an address in a log topic, which is how an indexed address is encoded.
