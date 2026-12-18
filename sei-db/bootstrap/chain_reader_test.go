@@ -26,6 +26,7 @@ import (
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -460,6 +461,77 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	cancel()
 	_, err = reader.BlockByNumber(cancelled, utils.Some[int64](1))
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestChainReaderBlockHeaders(t *testing.T) {
+	blocks := blockstore.NewTestStore(t)
+	receipts := evmonly.NewMemoryReceiptStore()
+	block1 := writeBlock(t, blocks, 1)
+	block2 := writeBlock(t, blocks, 2)
+	storeReceipts(t, receipts, 1)
+
+	want1 := abevm.EvmBlockHeader{
+		ParentHash: common.Hash(block1.Header().ParentHash().Or(types.RoadBlockHeaderHash{})),
+		Hash:       common.Hash(block1.Header().Hash()),
+		Height:     1,
+		Time:       block1.Header().Timestamp().UTC(),
+	}
+	reader := bootstrap.NewChainReader(blocks, receipts, nil)
+
+	byNumber, err := reader.BlockHeaderByNumber(t.Context(), utils.Some[int64](1))
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(want1), byNumber)
+
+	latest, err := reader.BlockHeaderByNumber(t.Context(), utils.None[int64]())
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(want1), latest)
+
+	byHash, err := reader.BlockHeaderByHash(t.Context(), want1.Hash)
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(want1), byHash)
+
+	aboveHead, err := reader.BlockHeaderByNumber(t.Context(), utils.Some[int64](2))
+	require.NoError(t, err)
+	require.False(t, aboveHead.IsPresent())
+
+	aboveHeadByHash, err := reader.BlockHeaderByHash(t.Context(), common.Hash(block2.Header().Hash()))
+	require.NoError(t, err)
+	require.False(t, aboveHeadByHash.IsPresent())
+
+	unknown, err := reader.BlockHeaderByHash(t.Context(), common.Hash{0xee})
+	require.NoError(t, err)
+	require.False(t, unknown.IsPresent())
+
+	_, err = reader.BlockHeaderByNumber(t.Context(), utils.Some[int64](0))
+	require.ErrorIs(t, err, abevm.ErrPruned)
+
+	// Prune block 1's receipts and verify archive fallback serves its header.
+	storeReceipts(t, receipts, 2)
+	require.NoError(t, receipts.PruneHistory(2))
+
+	_, err = reader.BlockHeaderByNumber(t.Context(), utils.Some[int64](1))
+	require.ErrorIs(t, err, abevm.ErrPruned)
+	_, err = reader.BlockHeaderByHash(t.Context(), want1.Hash)
+	require.ErrorIs(t, err, abevm.ErrPruned)
+
+	history := &testArchive{blocks: []*archive.Block{{
+		Number:     1,
+		Hash:       want1.Hash,
+		ParentHash: want1.ParentHash,
+		UnixNano:   uint64(want1.Time.UnixNano()), //nolint:gosec // test timestamp is positive.
+	}}}
+	withArchive := bootstrap.NewChainReader(blocks, receipts, history)
+
+	wantArchived := want1
+	wantArchived.Time = time.Unix(0, want1.Time.UnixNano())
+
+	archivedByNum, err := withArchive.BlockHeaderByNumber(t.Context(), utils.Some[int64](1))
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(wantArchived), archivedByNum)
+
+	archivedByHash, err := withArchive.BlockHeaderByHash(t.Context(), want1.Hash)
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(wantArchived), archivedByHash)
 }
 
 func TestChainReaderWaitsForABlockToBeExecuted(t *testing.T) {

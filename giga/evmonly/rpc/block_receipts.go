@@ -27,9 +27,13 @@ var (
 // tags resolve to the latest block whose receipts are indexed. Each receipt is
 // encoded as eth_getTransactionReceipt encodes it.
 func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (json.RawMessage, error) {
-	block, err := api.resolveReceiptsBlock(ctx, blockNrOrHash)
-	if err != nil || block == nil {
+	found, err := api.resolveReceiptsBlock(ctx, blockNrOrHash)
+	if err != nil {
 		return nil, err
+	}
+	block, ok := found.Get()
+	if !ok {
+		return nil, nil
 	}
 	height := uint64(block.Height)
 	if _, latest := indexedRange(ctx, api.backend); height > latest {
@@ -58,24 +62,33 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	return encoded, nil
 }
 
-// resolveReceiptsBlock returns the block blockNrOrHash names, or a nil block
-// when there is none. Current-state tags name the latest block whose receipts
-// are indexed rather than the committed head.
-func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (*abevm.EvmBlock, error) {
+// resolveReceiptsBlock returns the header of the block blockNrOrHash names, or
+// None when there is none. Current-state tags name the latest block whose
+// receipts are indexed rather than the committed head.
+func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (utils.Option[abevm.EvmBlockHeader], error) {
 	if hash, ok := blockNrOrHash.Hash(); ok {
-		return resolveBlockByHash(ctx, api.backend, hash)
+		found, err := api.backend.BlockHeaderByHash(ctx, hash)
+		return found, TranslateBlockError(err, utils.None[int64]())
 	}
 	number, ok := blockNrOrHash.Number()
 	if !ok {
-		return nil, rpcerr.InvalidParams(errBlockReceiptsNoBlock)
+		return utils.None[abevm.EvmBlockHeader](), rpcerr.InvalidParams(errBlockReceiptsNoBlock)
 	}
 	kind, err := classifyBlockNumber(number)
 	if err != nil {
-		return nil, err
+		return utils.None[abevm.EvmBlockHeader](), err
 	}
+	height := api.blockHeight(ctx, kind, number)
 	if kind == headBlock {
 		_, latest := indexedRange(ctx, api.backend)
-		return fetchBlock(ctx, api.backend, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
+		height = utils.Some(int64(latest)) //nolint:gosec // G115: an indexed height fits in int64.
 	}
-	return api.resolveBlockByNumber(ctx, number)
+	header, err := loadFromBackend(ctx, api.backend, height, api.backend.BlockHeaderByNumber)
+	if errors.Is(err, errBlockAboveHead) || errors.Is(err, errZeroOrNegativeHeight) {
+		return utils.None[abevm.EvmBlockHeader](), nil
+	}
+	if err != nil {
+		return utils.None[abevm.EvmBlockHeader](), err
+	}
+	return utils.Some(header), nil
 }

@@ -517,6 +517,32 @@ func (s *Store) ReadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*t
 	return utils.Some(block), nil
 }
 
+// ReadBlockHeaderByHash returns the header of the block with hash without decoding its lane blocks.
+func (s *Store) ReadBlockHeaderByHash(hash types.RoadBlockHeaderHash) (utils.Option[*types.RoadBlockHeader], error) {
+	value, exists, err := s.getRecord((blockHashKey{Hash: hash}).encode())
+	if err != nil {
+		return utils.None[*types.RoadBlockHeader](), fmt.Errorf("s.getRecord(): %w", err)
+	}
+	if !exists {
+		return utils.None[*types.RoadBlockHeader](), nil
+	}
+	// Pruned hash lookups do not decode values that are no longer served.
+	if len(value) >= 8 && types.RoadHeight(binary.BigEndian.Uint64(value)) < s.First() {
+		return utils.None[*types.RoadBlockHeader](), nil
+	}
+	header, err := DecodeBlockHeader(value)
+	if err != nil {
+		return utils.None[*types.RoadBlockHeader](), fmt.Errorf("DecodeBlockHeader(): %w", err)
+	}
+	if header.Height() < s.First() {
+		return utils.None[*types.RoadBlockHeader](), nil
+	}
+	if header.Hash() != hash {
+		return utils.None[*types.RoadBlockHeader](), types.ErrQCBlocksMismatch
+	}
+	return utils.Some(header), nil
+}
+
 func (s *Store) ReadQC(n types.RoadHeight) (utils.Option[*types.FullCommitQC], error) {
 	// Below-watermark blocks are not served, so neither is their covering QC.
 	if n < s.First() {

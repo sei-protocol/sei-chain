@@ -100,34 +100,30 @@ func consumeValue(value []byte) ([]byte, []byte, error) {
 	return value[:length], value[length:], nil
 }
 
-// DecodeBlock decodes a road block and validates its stored height and hash.
-func DecodeBlock(value []byte) (*types.RoadBlock, error) {
-	if len(value) < 8 {
-		return nil, fmt.Errorf("truncated road height")
-	}
-	height := types.RoadHeight(binary.BigEndian.Uint64(value))
-	value = value[8:]
-	var hash types.RoadBlockHeaderHash
-	if len(value) < len(hash) {
-		return nil, fmt.Errorf("truncated block hash")
-	}
-	copy(hash[:], value[:len(hash)])
-	value = value[len(hash):]
-	qcBytes, value, err := consumeValue(value)
+// DecodeBlockHeader decodes a road block's header and validates its stored height and hash
+// without decoding its lane blocks.
+func DecodeBlockHeader(value []byte) (*types.RoadBlockHeader, error) {
+	qc, hash, _, err := decodeBlockPrefix(value)
 	if err != nil {
-		return nil, fmt.Errorf("consumeValue(): %w", err)
+		return nil, err
 	}
-	qc, err := types.FullCommitQCConv.Unmarshal(qcBytes)
-	if err != nil {
-		return nil, fmt.Errorf("types.FullCommitQCConv.Unmarshal(): %w", err)
-	}
-	if qc.Height() != height {
+	header := qc.Header()
+	if header.Hash() != hash {
 		return nil, types.ErrQCBlocksMismatch
 	}
+	return header, nil
+}
+
+// DecodeBlock decodes a road block and validates its stored height and hash.
+func DecodeBlock(value []byte) (*types.RoadBlock, error) {
+	qc, hash, rest, err := decodeBlockPrefix(value)
+	if err != nil {
+		return nil, err
+	}
 	var lanes []*types.LaneBlock
-	for len(value) > 0 {
+	for len(rest) > 0 {
 		var laneBytes []byte
-		laneBytes, value, err = consumeValue(value)
+		laneBytes, rest, err = consumeValue(rest)
 		if err != nil {
 			return nil, fmt.Errorf("consumeValue(): %w", err)
 		}
@@ -142,6 +138,32 @@ func DecodeBlock(value []byte) (*types.RoadBlock, error) {
 		return nil, types.ErrQCBlocksMismatch
 	}
 	return block, nil
+}
+
+func decodeBlockPrefix(value []byte) (*types.FullCommitQC, types.RoadBlockHeaderHash, []byte, error) {
+	if len(value) < 8 {
+		return nil, types.RoadBlockHeaderHash{}, nil, fmt.Errorf("truncated road height")
+	}
+	height := types.RoadHeight(binary.BigEndian.Uint64(value))
+	value = value[8:]
+	var hash types.RoadBlockHeaderHash
+	if len(value) < len(hash) {
+		return nil, types.RoadBlockHeaderHash{}, nil, fmt.Errorf("truncated block hash")
+	}
+	copy(hash[:], value[:len(hash)])
+	value = value[len(hash):]
+	qcBytes, rest, err := consumeValue(value)
+	if err != nil {
+		return nil, types.RoadBlockHeaderHash{}, nil, fmt.Errorf("consumeValue(): %w", err)
+	}
+	qc, err := types.FullCommitQCConv.Unmarshal(qcBytes)
+	if err != nil {
+		return nil, types.RoadBlockHeaderHash{}, nil, fmt.Errorf("types.FullCommitQCConv.Unmarshal(): %w", err)
+	}
+	if qc.Height() != height {
+		return nil, types.RoadBlockHeaderHash{}, nil, types.ErrQCBlocksMismatch
+	}
+	return qc, hash, rest, nil
 }
 
 func checkedSize(size uint64) uint32 {

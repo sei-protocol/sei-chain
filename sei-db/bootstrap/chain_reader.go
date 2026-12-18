@@ -319,6 +319,35 @@ func (r *ChainReader) BlockByHash(ctx context.Context, hash common.Hash) (tmutil
 	return r.orArchived(ctx, found, err, archived, archiveErr)
 }
 
+// BlockHeaderByNumber returns the header of the executed block at height, or the head block when height is None.
+// A block above the head returns None; a non-positive height, and one neither this node nor the archive holds, fail
+// with abevm.ErrPruned.
+func (r *ChainReader) BlockHeaderByNumber(ctx context.Context, height tmutils.Option[int64]) (tmutils.Option[abevm.EvmBlockHeader], error) {
+	head := r.head()
+	number := height.Or(head)
+	if number > head || (!height.IsPresent() && number <= 0) {
+		return tmutils.None[abevm.EvmBlockHeader](), nil
+	}
+	found, err := r.storedBlockHeader(number)
+	if r.archive == nil || number <= 0 || !errors.Is(err, abevm.ErrPruned) {
+		return found, err
+	}
+	archived, archiveErr := r.archive.BlockHeader(ctx, tmutils.Clamp[uint64](number))
+	return r.orArchivedHeader(ctx, found, err, archived, archiveErr)
+}
+
+// BlockHeaderByHash returns the header of the executed block with hash, or None when neither this node nor the archive
+// holds it.
+func (r *ChainReader) BlockHeaderByHash(ctx context.Context, hash common.Hash) (tmutils.Option[abevm.EvmBlockHeader], error) {
+	found, err := r.storedBlockHeaderByHash(hash)
+	// This node answers an unknown or pruned block with None, and a block whose receipts it pruned with ErrPruned.
+	if r.archive == nil || found.IsPresent() || (err != nil && !errors.Is(err, abevm.ErrPruned)) {
+		return found, err
+	}
+	archived, archiveErr := r.archive.BlockByHash(ctx, hash)
+	return r.orArchivedHeader(ctx, found, err, archived, archiveErr)
+}
+
 // EvmWaitForBlock waits until the block at height is executed and returns it. A negative height fails with
 // abevm.ErrPruned.
 func (r *ChainReader) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
@@ -372,6 +401,94 @@ func (r *ChainReader) storedBlockByHash(hash common.Hash) (tmutils.Option[*abevm
 		return tmutils.None[*abevm.EvmBlock](), nil
 	}
 	return r.evmBlock(block)
+}
+
+// storedBlockHeader returns the header of the block at height, at or below the head, from the block store
+// without decoding its lane blocks. It fails with abevm.ErrPruned when the block store or the receipt store
+// no longer holds it.
+func (r *ChainReader) storedBlockHeader(height int64) (tmutils.Option[abevm.EvmBlockHeader], error) {
+	pruned := &abevm.PrunedError{Height: height}
+	n, ok := tmutils.SafeCast[types.RoadHeight](height)
+	if !ok {
+		return tmutils.None[abevm.EvmBlockHeader](), pruned
+	}
+	found, err := r.blocks.ReadQC(n)
+	switch {
+	case errors.Is(err, types.ErrPruned):
+		return tmutils.None[abevm.EvmBlockHeader](), pruned
+	case err != nil:
+		return tmutils.None[abevm.EvmBlockHeader](), fmt.Errorf("read block %d qc: %w", n, err)
+	}
+	qc, ok := found.Get()
+	if !ok {
+		return tmutils.None[abevm.EvmBlockHeader](), pruned
+	}
+	return r.evmBlockHeader(qc.Header())
+}
+
+// storedBlockHeaderByHash returns the header of the block with hash from the block store without decoding its
+// lane blocks, or None when it holds none.
+func (r *ChainReader) storedBlockHeaderByHash(hash common.Hash) (tmutils.Option[abevm.EvmBlockHeader], error) {
+	found, err := r.blocks.ReadBlockHeaderByHash(types.RoadBlockHeaderHash(hash))
+	if err != nil {
+		return tmutils.None[abevm.EvmBlockHeader](), fmt.Errorf("read block header %s: %w", hash, err)
+	}
+	header, ok := found.Get()
+	if !ok {
+		return tmutils.None[abevm.EvmBlockHeader](), nil
+	}
+	return r.evmBlockHeader(header)
+}
+
+// evmBlockHeader returns header if its block is executed and retained, None when it is above the head, or
+// abevm.ErrPruned when the receipt store no longer holds the block.
+func (r *ChainReader) evmBlockHeader(header *types.RoadBlockHeader) (tmutils.Option[abevm.EvmBlockHeader], error) {
+	height, ok := tmutils.SafeCast[int64](header.Height())
+	if !ok {
+		return tmutils.None[abevm.EvmBlockHeader](), fmt.Errorf("invalid block height %d", header.Height())
+	}
+	if height > r.head() {
+		return tmutils.None[abevm.EvmBlockHeader](), nil
+	}
+	if floor := r.retentionFloor(); floor > 0 && uint64(header.Height()) < floor {
+		return tmutils.None[abevm.EvmBlockHeader](), &abevm.PrunedError{Height: height}
+	}
+	return tmutils.Some(abevm.EvmBlockHeader{
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(types.RoadBlockHeaderHash{})),
+		Height:     header.Height(),
+		Time:       header.Timestamp(),
+	}), nil
+}
+
+// orArchivedHeader returns the header of the block the archive read returned with archiveErr, or found and err,
+// this node's own answer, when the archive holds no such block at or below the head.
+func (r *ChainReader) orArchivedHeader(
+	ctx context.Context,
+	found tmutils.Option[abevm.EvmBlockHeader],
+	err error,
+	archived *archive.Block,
+	archiveErr error,
+) (tmutils.Option[abevm.EvmBlockHeader], error) {
+	switch {
+	case errors.Is(archiveErr, archive.ErrNotFound):
+		return found, err
+	case archiveErr != nil:
+		return tmutils.None[abevm.EvmBlockHeader](), archiveError(ctx, archiveErr, "read the block header from the archive")
+	case !r.executed(archived.Number):
+		return found, err
+	}
+	return tmutils.Some(evmBlockHeaderOf(archived)), nil
+}
+
+// evmBlockHeaderOf returns the header of block, as read from the archive, in the form this node serves it.
+func evmBlockHeaderOf(block *archive.Block) abevm.EvmBlockHeader {
+	return abevm.EvmBlockHeader{
+		ParentHash: block.ParentHash,
+		Hash:       block.Hash,
+		Height:     types.RoadHeight(block.Number),
+		Time:       time.Unix(0, tmutils.Clamp[int64](block.UnixNano)),
+	}
 }
 
 // evmBlock returns block with the transactions it executed, in execution order, or None when it is above the head.
