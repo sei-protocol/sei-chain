@@ -191,16 +191,7 @@ if [ "$AUTOBAHN" = "true" ]; then
     GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
   fi
   # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
-  # autobahn_evm_alloc.sh writes the genesis accounts; EVM_PREINSTALLS picks
-  # the standard contracts added to them, defaulting to all of them.
-  EVM_ALLOC_JSON="$HOME/.sei/config/evm_alloc.json"
-  sh docker/localnode/scripts/autobahn_evm_alloc.sh "$EVM_ALLOC_JSON" ||
-    { echo "ERROR: writing the EVM genesis alloc failed" >&2; exit 1; }
-  ALLOC_FLAGS="--evm-alloc $EVM_ALLOC_JSON"
-  if [ -n "$EVM_PREINSTALLS" ]; then
-    ALLOC_FLAGS="$ALLOC_FLAGS --evm-preinstalls $EVM_PREINSTALLS"
-  fi
-  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS $ALLOC_FLAGS --evm-chain-id 713700 --evmrpc "$(cat "build/generated/node_${NODE_ID}/evmrpc_url.txt")" --output "$AUTOBAHN_CONFIG" ||
+  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --evm-chain-id 713700 --evmrpc "$(cat "build/generated/node_${NODE_ID}/evmrpc_url.txt")" --output "$AUTOBAHN_CONFIG" ||
     { echo "ERROR: gen-autobahn-config failed" >&2; exit 1; }
   # Autobahn serves the EVM JSON-RPC only: clear the Tendermint RPC and Cosmos
   # query surfaces it does not serve.

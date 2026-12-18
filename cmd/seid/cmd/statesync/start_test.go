@@ -42,6 +42,7 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		ChainID:       testChainID,
 		InitialHeight: 1,
 		GenesisTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Autobahn:      utils.Some(tmtypes.AutobahnParams{EVMAlloc: testEVMAlloc}),
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
 	require.NoError(t, genDoc.SaveAs(conf.GenesisFile()))
@@ -60,7 +61,6 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
 		EVMChainID:         testEVMChainID,
-		EVMAlloc:           testEVMAlloc,
 	}
 	data, err := json.Marshal(fc)
 	require.NoError(t, err)

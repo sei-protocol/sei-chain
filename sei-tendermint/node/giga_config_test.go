@@ -33,7 +33,12 @@ func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 }
 
 func genesisAt(initialHeight int64) *types.GenesisDoc {
-	return &types.GenesisDoc{InitialHeight: initialHeight}
+	return &types.GenesisDoc{
+		InitialHeight: initialHeight,
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMAlloc: map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+		}),
+	}
 }
 
 func TestBuildGigaStorageConfigStartsTheBuilderAtTheGenesisHeight(t *testing.T) {
@@ -103,6 +108,16 @@ func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
 	require.Equal(t, uint64(713701), app.EvmChainID())
+}
+
+func TestMakeEVMApplicationRequiresGenesisEVMAlloc(t *testing.T) {
+	validator := makeValidator([]byte("alloc-validator"), []byte("alloc-node"), "localhost:26660")
+	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{validator}))
+
+	_, _, _, err := makeEVMApplication(storageContext(t), &config.Config{
+		AutobahnConfigFile: autobahnConfigFile,
+	}, gigaconfig.DefaultConfig, &types.GenesisDoc{InitialHeight: 1})
+	require.ErrorContains(t, err, "sets no evm_alloc")
 }
 
 func TestMakeEVMApplicationRemovesTheStagingDirOfAStoppedImport(t *testing.T) {

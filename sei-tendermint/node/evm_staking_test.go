@@ -120,16 +120,16 @@ func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileC
 		edit(&params)
 	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{Params: utils.Some(config.NewEVMStakingParams(params))})
-	// Each operator holds its self-delegation and 1 SEI for gas.
-	fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{
-		c.opA.address:       stakingTestAccount(sei(31)),
-		c.opB.address:       stakingTestAccount(sei(21)),
-		c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
-	}
 	editConfig(fc)
 
+	// Each operator holds its self-delegation and 1 SEI for gas.
 	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
 		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
+		EVMAlloc: map[common.Address]types.EVMGenesisAccount{
+			c.opA.address:       stakingTestAccount(sei(31)),
+			c.opB.address:       stakingTestAccount(sei(21)),
+			c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
+		},
 	})}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),
@@ -147,8 +147,8 @@ func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileC
 }
 
 // stakingTestAccount returns an evm_alloc account holding balance wei.
-func stakingTestAccount(balance *big.Int) config.EVMGenesisAccount {
-	return config.EVMGenesisAccount{Balance: utils.Some(hexutil.U256(*uint256.MustFromBig(balance)))}
+func stakingTestAccount(balance *big.Int) types.EVMGenesisAccount {
+	return types.EVMGenesisAccount{Balance: utils.Some(hexutil.U256(*uint256.MustFromBig(balance)))}
 }
 
 // finalize finalizes the next block, holding txs.

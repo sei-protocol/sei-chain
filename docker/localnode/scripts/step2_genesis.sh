@@ -73,5 +73,20 @@ cp -r build/generated/exported_keys ~/exported_keys
 echo "Collecting all gentx"
 seid collect-gentxs >/dev/null 2>&1
 
+if [ "$AUTOBAHN" = "true" ]; then
+  # autobahn_evm_alloc.sh writes the genesis accounts; EVM_PREINSTALLS picks
+  # the standard contracts added to them, defaulting to all of them.
+  EVM_ALLOC_JSON="$HOME/.sei/config/evm_alloc.json"
+  sh docker/localnode/scripts/autobahn_evm_alloc.sh "$EVM_ALLOC_JSON" ||
+    { echo "ERROR: writing the EVM genesis alloc failed" >&2; exit 1; }
+  if [ -n "$EVM_PREINSTALLS" ]; then
+    set -- --evm-preinstalls "$EVM_PREINSTALLS"
+  else
+    set --
+  fi
+  seid tendermint gen-evm-alloc --evm-alloc "$EVM_ALLOC_JSON" "$@" --evm-chain-id 713700 --genesis ~/.sei/config/genesis.json ||
+    { echo "ERROR: gen-evm-alloc failed" >&2; exit 1; }
+fi
+
 cp ~/.sei/config/genesis.json build/generated/genesis.json
 echo "Genesis file has been created successfully"

@@ -1,4 +1,4 @@
-// Package preinstalls holds the standard singleton contracts gen-autobahn-config
+// Package preinstalls holds the standard singleton contracts gen-evm-alloc
 // writes into an EVM-only chain's genesis alloc, grouped into levels.
 package preinstalls
 
