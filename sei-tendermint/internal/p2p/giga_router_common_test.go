@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -43,7 +44,7 @@ func registerEvmProxyForTest(t *testing.T, router *GigaRouterCommon, validator a
 	require.NoError(t, err)
 	t.Cleanup(client.Close)
 	for proxies := range router.proxies.Lock() {
-		proxies[validator] = client
+		proxies[validator] = newLaneClient(validator, client)
 	}
 	return client
 }
@@ -999,7 +1000,7 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 		})
 		return router.dialAndRunConn(ctx, atypes.GenSecretKey(rng).Public(), makeKey(rng).Public(),
 			tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
-			func(context.Context, rpc.Client[giga.API], validatorHandshake) error { return nil })
+			func(context.Context, rpc.Client[giga.API], validatorHandshake, netip.Addr) error { return nil })
 	})
 	// Cancelling the handshake half-closes the socket, so the connection pump
 	// often reports EOF before handshake returns the deadline.
@@ -1032,7 +1033,7 @@ func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 				cfg:      &GigaRouterCommonConfig{},
 				key:      makeKey(rng),
 				poolOut:  giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-				proxies:  utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+				proxies:  utils.NewRWMutex(map[atypes.PublicKey]*laneClient{}),
 				gigaSpec: gigaHandshakeSpec{ChainID: local},
 			}
 			dialed := make(chan struct{})
@@ -1061,7 +1062,7 @@ func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 				s.SpawnBg(func() error {
 					return utils.IgnoreAfterCancel(ctx, router.dialAndRunConn(ctx, validatorKey.Public(), peerKey.Public(),
 						tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
-						func(ctx context.Context, _ rpc.Client[giga.API], _ validatorHandshake) error {
+						func(ctx context.Context, _ rpc.Client[giga.API], _ validatorHandshake, _ netip.Addr) error {
 							close(dialed)
 							<-ctx.Done()
 							return ctx.Err()
@@ -1225,7 +1226,7 @@ func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 			require.NoError(t, router.runEvmProxy(t.Context(), validatorHandshake{
 				auth:   keys[0].Sign(atypes.Challenge{}),
 				EVMRPC: *utils.OrPanic1(url.Parse(endpoint)),
-			}))
+			}, netip.MustParseAddr("127.0.0.1")))
 			for proxies := range router.proxies.RLock() {
 				_, present := proxies[keys[0].Public()]
 				require.False(t, present)
@@ -1340,7 +1341,7 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 		cfg:      &GigaRouterCommonConfig{DialInterval: time.Second, AllowLocalAddrs: true},
 		key:      localKey,
 		poolOut:  giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-		proxies:  utils.NewRWMutex(map[atypes.PublicKey]*ethrpc.Client{}),
+		proxies:  utils.NewRWMutex(map[atypes.PublicKey]*laneClient{}),
 		gigaSpec: gigaHandshakeSpec{ChainID: atypes.TestChainID},
 	}
 	disconnect := make(chan struct{})
@@ -1373,8 +1374,8 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 		finished := s.Spawn1(func() (struct{}, error) {
 			err := router.dialAndRunConn(ctx, validatorKey.Public(), peerKey.Public(),
 				tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
-				func(ctx context.Context, _ rpc.Client[giga.API], peer validatorHandshake) error {
-					return router.runEvmProxy(ctx, peer)
+				func(ctx context.Context, _ rpc.Client[giga.API], peer validatorHandshake, peerIP netip.Addr) error {
+					return router.runEvmProxy(ctx, peer, peerIP)
 				})
 			if err == nil {
 				return struct{}{}, fmt.Errorf("giga connection ended without a disconnect error")
