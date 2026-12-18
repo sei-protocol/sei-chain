@@ -129,7 +129,7 @@ func TestReceiptGCPruneSnapshotsIsANoOp(t *testing.T) {
 
 	kept, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), kept.BlockNumber)
+	require.Equal(t, uint64(1), kept.OrPanic("kept receipt").BlockNumber)
 }
 
 // The head is 0 until receipts land, so a store that is still filling reports a floor of 0 and the
@@ -178,11 +178,12 @@ func TestReceiptGCRollbackFloorAndPruneHistory(t *testing.T) {
 	require.NoError(t, prunable.PruneHistory(3))
 	require.Equal(t, int64(3), store.EarliestVersion(), "PruneHistory must advance the retention floor")
 
-	_, err := store.GetReceipt(ctx, litTxHash(1, 0))
-	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a receipt below the floor must not be served")
+	pruned, err := store.GetReceipt(ctx, litTxHash(1, 0))
+	require.NoError(t, err)
+	require.False(t, pruned.IsPresent(), "a receipt below the floor must not be served")
 	kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), kept.BlockNumber)
+	require.Equal(t, uint64(3), kept.OrPanic("kept receipt").BlockNumber)
 
 	// The floor only advances: a later, lower cycle must not re-expose what was pruned.
 	require.NoError(t, prunable.PruneHistory(1))
@@ -215,6 +216,6 @@ func TestReceiptGCPruneHistoryAboveHead(t *testing.T) {
 
 		kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 		require.NoError(t, err, "honoring the request literally would drop every block the store holds")
-		require.Equal(t, uint64(3), kept.BlockNumber)
+		require.Equal(t, uint64(3), kept.OrPanic("kept receipt").BlockNumber)
 	})
 }

@@ -20,6 +20,8 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -252,10 +254,15 @@ func TestSubscriptionLogCriteria(t *testing.T) {
 	}
 }
 
-// heldReceipts returns the receipts store holds for block height.
+// heldReceipts returns records that write again the receipts store holds for block height.
 func heldReceipts(t *testing.T, store receiptdb.GigaReceiptStore, height uint64) []receipttypes.ReceiptRecord {
 	t.Helper()
 	found, err := store.GetBlockReceipts(height)
 	require.NoError(t, err)
-	return found.OrPanic("held block")
+	held := found.OrPanic("held block")
+	receipts := make([]receipthash.HashableReceipt, len(held))
+	for i := range held {
+		receipts[i] = held[i].Receipt
+	}
+	return receipttest.NewReceiptRecords(t, height, receipts)
 }

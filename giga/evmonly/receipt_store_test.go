@@ -7,77 +7,87 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
-func TestMemoryReceiptStoreIndexesOwnedReceiptCopies(t *testing.T) {
+// memoryTestReceipt returns the receipt of a NewDummyReceiptBuilder() transaction with nonce that used gasUsed.
+func memoryTestReceipt(t *testing.T, nonce uint64, gasUsed uint64) receipthash.HashableReceipt {
+	t.Helper()
+	builder := receipttest.NewDummyReceiptBuilder(nonce)
+	builder.GasLimit = max(builder.GasLimit, gasUsed)
+	builder.GasUsed = gasUsed
+	_, receipt := builder.Build(t)
+	return receipt
+}
+
+func TestMemoryReceiptStoreKeepsItsOwnCopyOfAWrittenReceipt(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	txHash := common.Hash{1}
-	record := receipttypes.ReceiptRecord{
-		TxHash: txHash,
-		Receipt: &evmtypes.Receipt{
-			TxHashHex:   txHash.Hex(),
-			BlockNumber: 5,
-			LogsBloom:   []byte{2},
-			Logs: []*evmtypes.Log{{
-				Address: common.Address{3}.Hex(),
-				Topics:  []string{common.Hash{4}.Hex()},
-				Data:    []byte{5},
-			}},
-		},
-	}
+	builder := receipttest.NewDummyReceiptBuilder(0)
+	builder.Logs = []receipttest.DummyLog{{Address: common.Address{3}, Topics: []common.Hash{{4}}, Data: []byte{5}}}
+	_, receipt := builder.Build(t)
+	records := receipttest.NewReceiptRecords(t, 5, []receipthash.HashableReceipt{receipt})
+	want, err := receipthash.NewIndexedReceipts(5, []receipthash.HashableReceipt{receipt})
+	require.NoError(t, err)
 
 	receiptCtx := newReceiptContext(t.Context(), 5)
-	require.NoError(t, store.SetReceipts(receiptCtx, []receipttypes.ReceiptRecord{record}))
-	record.Receipt.LogsBloom[0] = 12
-	record.Receipt.Logs[0].Address = common.Address{13}.Hex()
-	record.Receipt.Logs[0].Topics[0] = common.Hash{14}.Hex()
-	record.Receipt.Logs[0].Data[0] = 15
+	require.NoError(t, store.SetReceipts(receiptCtx, records))
+	written := records[0].Receipt
+	written.LogsBloom[0] = 12
+	written.Logs[0].Address = common.Address{13}.Hex()
+	written.Logs[0].Topics[0] = common.Hash{14}.Hex()
+	written.Logs[0].Data[0] = 15
 
-	stored, err := store.GetReceipt(receiptCtx, txHash)
+	stored, err := store.GetReceipt(receiptCtx, receipt.TxHash())
 	require.NoError(t, err)
-	require.Equal(t, []byte{2}, stored.LogsBloom)
-	require.Equal(t, common.Address{3}.Hex(), stored.Logs[0].Address)
-	require.Equal(t, []string{common.Hash{4}.Hex()}, stored.Logs[0].Topics)
-	require.Equal(t, []byte{5}, stored.Logs[0].Data)
-
-	stored.Status = 1
-	stored.Logs[0].Data[0] = 16
-	storedAgain, err := store.GetReceipt(receiptCtx, txHash)
-	require.NoError(t, err)
-	require.Zero(t, storedAgain.Status)
-	require.Equal(t, []byte{5}, storedAgain.Logs[0].Data)
+	require.Equal(t, want[0], stored.OrPanic("stored receipt"))
 	require.Equal(t, int64(5), store.LatestVersion())
+}
+
+func TestMemoryReceiptStoreRefusesAReceiptThatDoesNotConvert(t *testing.T) {
+	store := NewMemoryReceiptStore()
+	records := receipttest.NewReceiptRecords(t, 5, []receipthash.HashableReceipt{memoryTestReceipt(t, 0, 21_000)})
+	records[0].Receipt.From = ""
+
+	err := store.SetReceipts(newReceiptContext(t.Context(), 5), records)
+	require.ErrorContains(t, err, "parsing the sender")
+	hashes, err := store.GetBlockTxHashes(5)
+	require.NoError(t, err)
+	require.False(t, hashes.IsPresent())
+}
+
+func TestMemoryReceiptStoreRefusesTheReceiptOfAnotherTransaction(t *testing.T) {
+	store := NewMemoryReceiptStore()
+	records := receipttest.NewReceiptRecords(t, 5, []receipthash.HashableReceipt{memoryTestReceipt(t, 0, 21_000)})
+	records[0].TxHash = common.Hash{9}
+
+	err := store.SetReceipts(newReceiptContext(t.Context(), 5), records)
+	require.ErrorContains(t, err, "holds the receipt of tx")
 }
 
 func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	first := receipttypes.ReceiptRecord{
-		TxHash:  common.Hash{1},
-		Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 7, GasUsed: 21_000},
-	}
-	second := receipttypes.ReceiptRecord{
-		TxHash:  common.Hash{2},
-		Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{2}.Hex(), BlockNumber: 7, GasUsed: 30_000},
-	}
+	first := receipttest.NewReceiptRecords(t, 7, []receipthash.HashableReceipt{memoryTestReceipt(t, 1, 21_000)})
+	second := receipttest.NewReceiptRecords(t, 7, []receipthash.HashableReceipt{memoryTestReceipt(t, 2, 30_000)})
 	ctx := newReceiptContext(t.Context(), 7)
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{first}))
+	require.NoError(t, store.SetReceipts(ctx, first))
 	stats, err := store.GetBlockStats(ctx, 7)
 	require.NoError(t, err)
 
-	err = store.SetReceipts(ctx, []receipttypes.ReceiptRecord{second})
+	err = store.SetReceipts(ctx, second)
 	require.ErrorContains(t, err, "receipt block 7 was already written")
 	err = store.SetReceipts(ctx, nil)
 	require.ErrorContains(t, err, "receipt block 7 was already written")
 
 	hashes, err := store.GetBlockTxHashes(7)
 	require.NoError(t, err)
-	require.Equal(t, []common.Hash{first.TxHash}, hashes.OrPanic("stored block"))
-	_, err = store.GetReceipt(ctx, second.TxHash)
-	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	require.Equal(t, []common.Hash{first[0].TxHash}, hashes.OrPanic("stored block"))
+	refused, err := store.GetReceipt(ctx, second[0].TxHash)
+	require.NoError(t, err)
+	require.False(t, refused.IsPresent())
 	statsAfter, err := store.GetBlockStats(ctx, 7)
 	require.NoError(t, err)
 	require.Equal(t, stats, statsAfter)
@@ -85,16 +95,17 @@ func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
 
 func TestMemoryReceiptStoreMovesReceiptsAndRecordsEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	txHash := common.Hash{1}
-	first := &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 7}
-	second := &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 8}
+	receipt := memoryTestReceipt(t, 0, 21_000)
+	txHash := receipt.TxHash()
 
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 7), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: first}}))
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 8), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: second}}))
+	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 7),
+		receipttest.NewReceiptRecords(t, 7, []receipthash.HashableReceipt{receipt})))
+	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 8),
+		receipttest.NewReceiptRecords(t, 8, []receipthash.HashableReceipt{receipt})))
 
 	stored, err := store.GetReceipt(newReceiptContext(t.Context(), 8), txHash)
 	require.NoError(t, err)
-	require.Equal(t, uint64(8), stored.BlockNumber)
+	require.Equal(t, uint64(8), stored.OrPanic("moved receipt").BlockNumber)
 	block7, err := store.GetBlockTxHashes(7)
 	require.NoError(t, err)
 	require.Empty(t, block7.OrPanic("stored empty block"))
@@ -117,36 +128,34 @@ func TestMemoryReceiptStoreMovesReceiptsAndRecordsEmptyBlocks(t *testing.T) {
 
 func TestMemoryReceiptStorePrunesHistory(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	oldHash := common.Hash{1}
-	newHash := common.Hash{2}
-	records := []receipttypes.ReceiptRecord{
-		{TxHash: oldHash, Receipt: &evmtypes.Receipt{TxHashHex: oldHash.Hex(), BlockNumber: 3}},
-		{TxHash: newHash, Receipt: &evmtypes.Receipt{TxHashHex: newHash.Hex(), BlockNumber: 4}},
-	}
+	oldReceipt, newReceipt := memoryTestReceipt(t, 1, 21_000), memoryTestReceipt(t, 2, 21_000)
+	records := append(receipttest.NewReceiptRecords(t, 3, []receipthash.HashableReceipt{oldReceipt}),
+		receipttest.NewReceiptRecords(t, 4, []receipthash.HashableReceipt{newReceipt})...)
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4), records))
 
 	require.NoError(t, store.PruneHistory(4))
-	_, err := store.GetReceipt(newReceiptContext(t.Context(), 4), oldHash)
-	require.ErrorIs(t, err, receiptdb.ErrNotFound)
-	_, err = store.GetReceipt(newReceiptContext(t.Context(), 4), newHash)
+	pruned, err := store.GetReceipt(newReceiptContext(t.Context(), 4), oldReceipt.TxHash())
 	require.NoError(t, err)
+	require.False(t, pruned.IsPresent())
+	kept, err := store.GetReceipt(newReceiptContext(t.Context(), 4), newReceipt.TxHash())
+	require.NoError(t, err)
+	require.True(t, kept.IsPresent())
 	require.Equal(t, int64(4), store.EarliestVersion())
 	require.Equal(t, uint64(2), store.GetRollbackFloor(2))
 }
 
 func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	hash1, hash2 := common.Hash{1}, common.Hash{2}
-	records := []receipttypes.ReceiptRecord{
-		{TxHash: hash1, Receipt: &evmtypes.Receipt{TxHashHex: hash1.Hex(), BlockNumber: 5, GasUsed: 10}, Reward: big.NewInt(100)},
-		{TxHash: hash2, Receipt: &evmtypes.Receipt{TxHashHex: hash2.Hex(), BlockNumber: 5, GasUsed: 20}, Reward: big.NewInt(300)},
-	}
+	records := receipttest.NewReceiptRecords(t, 5,
+		[]receipthash.HashableReceipt{memoryTestReceipt(t, 1, 21_000), memoryTestReceipt(t, 2, 42_000)})
+	records[0].Reward = big.NewInt(100)
+	records[1].Reward = big.NewInt(300)
 	receiptCtx := newReceiptContext(t.Context(), 5)
 	require.NoError(t, store.SetReceipts(receiptCtx, records))
 
 	stats, err := store.GetBlockStats(receiptCtx, 5)
 	require.NoError(t, err)
-	require.Equal(t, uint64(30), stats.TotalGasUsed)
+	require.Equal(t, uint64(63_000), stats.TotalGasUsed)
 	require.Equal(t, uint32(2), stats.TxCount)
 	min, ok := stats.RewardAt(0)
 	require.True(t, ok)
@@ -160,19 +169,17 @@ func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 // old block's cached stats even when other receipts remain there.
 func TestMemoryReceiptStoreInvalidatesStatsOnAPartialMove(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	hashA, hashB := common.Hash{1}, common.Hash{2}
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 7), []receipttypes.ReceiptRecord{
-		{TxHash: hashA, Receipt: &evmtypes.Receipt{TxHashHex: hashA.Hex(), BlockNumber: 7, GasUsed: 10}},
-		{TxHash: hashB, Receipt: &evmtypes.Receipt{TxHashHex: hashB.Hex(), BlockNumber: 7, GasUsed: 20}},
-	}))
+	receiptA, receiptB := memoryTestReceipt(t, 1, 21_000), memoryTestReceipt(t, 2, 21_000)
+	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 7),
+		receipttest.NewReceiptRecords(t, 7, []receipthash.HashableReceipt{receiptA, receiptB})))
 	_, err := store.GetBlockStats(newReceiptContext(t.Context(), 7), 7)
 	require.NoError(t, err, "sanity: block 7 has stats before the move")
 
-	// hashA is re-included at block 8; block 7 still holds hashB, so it is not empty.
+	// receiptA is re-included at block 8; block 7 still holds receiptB, so it is not empty.
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 8),
-		[]receipttypes.ReceiptRecord{{TxHash: hashA, Receipt: &evmtypes.Receipt{TxHashHex: hashA.Hex(), BlockNumber: 8, GasUsed: 10}}}))
+		receipttest.NewReceiptRecords(t, 8, []receipthash.HashableReceipt{receiptA})))
 
-	require.Contains(t, store.blocks, uint64(7), "block 7 still holds hashB")
+	require.Contains(t, store.blocks, uint64(7), "block 7 still holds receiptB")
 	_, err = store.GetBlockStats(newReceiptContext(t.Context(), 7), 7)
 	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported,
 		"block 7's stats must be invalidated, not left reporting both receipts")
@@ -180,11 +187,9 @@ func TestMemoryReceiptStoreInvalidatesStatsOnAPartialMove(t *testing.T) {
 
 func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 	store := NewMemoryReceiptStore()
-	oldHash, newHash := common.Hash{1}, common.Hash{2}
-	records := []receipttypes.ReceiptRecord{
-		{TxHash: oldHash, Receipt: &evmtypes.Receipt{TxHashHex: oldHash.Hex(), BlockNumber: 3, GasUsed: 1}},
-		{TxHash: newHash, Receipt: &evmtypes.Receipt{TxHashHex: newHash.Hex(), BlockNumber: 4, GasUsed: 2}},
-	}
+	records := append(
+		receipttest.NewReceiptRecords(t, 3, []receipthash.HashableReceipt{memoryTestReceipt(t, 1, 21_000)}),
+		receipttest.NewReceiptRecords(t, 4, []receipthash.HashableReceipt{memoryTestReceipt(t, 2, 42_000)})...)
 	receiptCtx := newReceiptContext(t.Context(), 4)
 	require.NoError(t, store.SetReceipts(receiptCtx, records))
 	require.NoError(t, store.PruneHistory(4))
@@ -193,13 +198,14 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 	stats, err := store.GetBlockStats(receiptCtx, 4)
 	require.NoError(t, err)
-	require.Equal(t, uint64(2), stats.TotalGasUsed)
+	require.Equal(t, uint64(42_000), stats.TotalGasUsed)
 }
 
 func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 3), nil)) // empty block
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4), []receipttypes.ReceiptRecord{{TxHash: common.Hash{1}, Receipt: &evmtypes.Receipt{TxHashHex: common.Hash{1}.Hex(), BlockNumber: 4}}}))
+	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4),
+		receipttest.NewReceiptRecords(t, 4, []receipthash.HashableReceipt{memoryTestReceipt(t, 0, 21_000)})))
 	block3, err := store.GetBlockTxHashes(3)
 	require.NoError(t, err)
 	require.Empty(t, block3.OrPanic("stored empty block"))
@@ -232,10 +238,9 @@ func TestMemoryReceiptStoreHonorsCanceledContext(t *testing.T) {
 func TestMemoryReceiptStoreRecordsTheBlockBaseFee(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	baseFee := big.NewInt(1_000_000_000)
-	txHash := common.Hash{1}
 
 	require.NoError(t, store.SetReceipts(receiptdb.WithBlockBaseFee(newReceiptContext(t.Context(), 3), baseFee),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 3}}}))
+		receipttest.NewReceiptRecords(t, 3, []receipthash.HashableReceipt{memoryTestReceipt(t, 0, 21_000)})))
 	require.NoError(t, store.SetReceipts(receiptdb.WithBlockBaseFee(newReceiptContext(t.Context(), 4), baseFee), nil))
 	baseFee.SetInt64(1)
 

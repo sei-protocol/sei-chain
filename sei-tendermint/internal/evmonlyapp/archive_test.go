@@ -19,6 +19,7 @@ import (
 	"math/rand/v2"
 
 	filters "github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -493,20 +494,22 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
 	ctx := sdk.Context{}.WithContext(t.Context())
-	want := make([]*evmtypes.Receipt, len(txs))
+	want := make([]receipthash.IndexedReceipt, len(txs))
 	for i, raw := range txs {
-		want[i], err = local.GetReceipt(ctx, raw.Hash())
+		found, err := local.GetReceipt(ctx, raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
+		want[i] = found.OrPanic("held receipt")
 	}
-	require.NotEmpty(t, want[1].Logs, "the creation logs")
-	require.Zero(t, want[2].Status, "the failed creation")
+	require.NotEmpty(t, want[1].Receipt.Logs(), "the creation logs")
+	require.False(t, want[2].Receipt.Succeeded(), "the failed creation")
 	wantStats, err := local.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
 
 	require.NoError(t, local.PruneHistory(2))
-	_, err = local.GetReceipt(ctx, txs[0].Hash())
-	require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
+	pruned, err := local.GetReceipt(ctx, txs[0].Hash())
+	require.NoError(t, err)
+	require.False(t, pruned.IsPresent(), "the node no longer holds block 1")
 	chain := app.storage.ChainReader()
 	for i, raw := range txs {
 		found, err := chain.TransactionReceipt(t.Context(), raw.Hash())
@@ -514,6 +517,11 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		archived, ok := found.Get()
 		require.True(t, ok, "transaction %d", i)
 		require.Equal(t, block.Hash, archived.BlockHash, "transaction %d", i)
+		if len(want[i].Receipt.Logs()) == 0 {
+			// A receipt without logs has no first log, and one archived receipt does not tell how many logs
+			// precede it in its block.
+			archived.Receipt.FirstLogIndex = want[i].FirstLogIndex
+		}
 		require.Equal(t, want[i], archived.Receipt, "transaction %d", i)
 	}
 	stats, err := chain.GetBlockStats(t.Context(), 1)

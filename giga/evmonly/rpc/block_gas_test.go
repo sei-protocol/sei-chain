@@ -12,6 +12,8 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -19,7 +21,6 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
@@ -39,19 +40,17 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 		{name: "all receipts missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx1, raw1 := testSignedTransaction(t)
-			tx2, raw2 := secondSignedTransaction(t)
+			_, raw1, receipt1 := builtTransaction(t, receipttest.NewDummyReceiptBuilder(0))
+			builder2 := receipttest.NewDummyReceiptBuilder(1)
+			builder2.GasUsed = 22_500
+			_, raw2, receipt2 := builtTransaction(t, builder2)
 			store := evmonly.NewMemoryReceiptStore()
 			var records []receipttypes.ReceiptRecord
 			if tc.first {
-				records = append(records, receipttypes.ReceiptRecord{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{
-					TxHashHex: tx1.Hash().Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000,
-				}})
+				records = append(records, receiptRecordAt(t, receipt1, 9, 0, 21_000))
 			}
 			if tc.lastHeight != 0 {
-				records = append(records, receipttypes.ReceiptRecord{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{
-					TxHashHex: tx2.Hash().Hex(), BlockNumber: tc.lastHeight, TransactionIndex: 1, GasUsed: 22_500, CumulativeGasUsed: 43_500,
-				}})
+				records = append(records, receiptRecordAt(t, receipt2, tc.lastHeight, 1, 43_500))
 			}
 			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
 			trailing := raw2
@@ -102,8 +101,8 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 	require.NoError(t, memory.SetLatestVersion(9))
 	store := stubBlockReceiptsStore{
 		GigaReceiptStore: memory,
-		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-			return utils.None[[]receipttypes.ReceiptRecord](), readErr
+		blockReceipts: func(uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
+			return utils.None[[]receipthash.IndexedReceipt](), readErr
 		},
 	}
 	block := &abevm.EvmBlock{

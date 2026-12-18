@@ -5,18 +5,17 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // TestGetLogsLittIdxLogIndexMatchesReceipt writes Giga-shaped receipts, whose
@@ -37,38 +36,15 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	const height = 5
-	log := func(address common.Address, index uint32, topics ...common.Hash) *evmtypes.Log {
-		hexTopics := make([]string, len(topics))
-		for i, topic := range topics {
-			hexTopics[i] = topic.Hex()
-		}
-		return &evmtypes.Log{Address: address.Hex(), Topics: hexTopics, Data: []byte{byte(index)}, Index: index}
-	}
-	stored := func(txIndex uint32, logs ...*evmtypes.Log) receipttypes.ReceiptRecord {
-		hash := filterTxHash(height, txIndex)
-		ethLogs := make([]*ethtypes.Log, len(logs))
-		for i, lg := range logs {
-			ethLogs[i] = &ethtypes.Log{Address: common.HexToAddress(lg.Address)}
-			for _, topic := range lg.Topics {
-				ethLogs[i].Topics = append(ethLogs[i].Topics, common.HexToHash(topic))
-			}
-		}
-		bloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: ethLogs})
-		return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
-			TxHashHex:        hash.Hex(),
-			BlockNumber:      height,
-			TransactionIndex: txIndex,
-			From:             common.HexToAddress("0x5e5de4").Hex(),
-			LogsBloom:        bloom[:],
-			Logs:             logs,
-		}}
-	}
 	// tx0 emits one log, tx1 two and tx2 one, numbered 0..3 across the block.
-	records := []receipttypes.ReceiptRecord{
-		stored(0, log(filterContractB, 0, filterTopicY)),
-		stored(1, log(filterContractA, 1, filterTopicX), log(filterContractA, 2, filterTopicY)),
-		stored(2, log(filterContractA, 3, filterTopicX)),
-	}
+	records := receipttest.NewReceiptRecords(t, height, []receipthash.HashableReceipt{
+		filterReceipt(t, height, 0, filterLog(filterContractB, 0, filterTopicY)),
+		filterReceipt(t, height, 1,
+			filterLog(filterContractA, 1, filterTopicX),
+			filterLog(filterContractA, 2, filterTopicY),
+		),
+		filterReceipt(t, height, 2, filterLog(filterContractA, 3, filterTopicX)),
+	})
 	for h := int64(1); h < height; h++ {
 		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
 	}
@@ -86,12 +62,15 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 		require.Equal(t, uint(i), lg.Index, "log %d", i) //nolint:gosec // small test indices
 		require.Equal(t, uint64(height), lg.BlockNumber)
 		require.Equal(t, filterBlockHash(height), lg.BlockHash)
-		require.Equal(t, filterTxHash(height, uint32(lg.TxIndex)), lg.TxHash) //nolint:gosec // small test indices
+		txIndex := uint32(lg.TxIndex) //nolint:gosec // small test indices
+		require.Equal(t, filterTxHash(t, height, txIndex), lg.TxHash)
 
 		// eth_getTransactionReceipt reports the stored index verbatim.
-		rcpt, err := store.GetReceipt(ctx, lg.TxHash)
+		found, err := store.GetReceipt(ctx, lg.TxHash)
 		require.NoError(t, err)
-		require.Equal(t, uint(rcpt.Logs[lg.Index-uint(rcpt.Logs[0].Index)].Index), lg.Index)
+		rcpt := found.OrPanic("stored receipt")
+		receiptLogs := receipthash.ConvertToEthLogs(&rcpt)
+		require.Equal(t, lg.Index, receiptLogs[lg.Index-uint(rcpt.FirstLogIndex)].Index)
 	}
 
 	logs, err = api.GetLogs(t.Context(), filters.FilterCriteria{

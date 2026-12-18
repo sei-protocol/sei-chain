@@ -44,7 +44,8 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 	require.Equal(t, int64(1), store.LatestVersion())
 	got, err := store.GetReceipt(ctx, record.TxHash)
 	require.NoError(t, err)
-	require.Equal(t, record.Receipt.TxHashHex, got.TxHashHex)
+	stored := got.OrPanic("stored receipt")
+	require.Equal(t, record.TxHash, stored.Receipt.TxHash())
 }
 
 // setupLittIdxSync is setupLittIdx with the write buffer off, so a write is applied on the caller
@@ -111,9 +112,10 @@ func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	require.NoError(t, err)
 	records := found.OrPanic("stored block")
 	require.Len(t, records, 1)
-	require.Equal(t, first.Receipt, records[0].Receipt)
-	_, err = store.GetReceipt(ctx, litTxHash(1, 1))
-	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	require.Equal(t, littidx.IndexedReceiptOf(t, first.Receipt), records[0])
+	refused, err := store.GetReceipt(ctx, litTxHash(1, 1))
+	require.NoError(t, err)
+	require.False(t, refused.IsPresent())
 	stats, err := store.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), stats.TxCount)
@@ -277,14 +279,16 @@ func TestLittIdxReadWrite(t *testing.T) {
 		block   uint64
 		txIndex uint32
 	}{{1, 0}, {1, 1}, {2, 0}} {
-		rcpt, err := store.GetReceipt(ctx, litTxHash(e.block, e.txIndex))
+		found, err := store.GetReceipt(ctx, litTxHash(e.block, e.txIndex))
 		require.NoError(t, err)
+		rcpt := found.OrPanic("stored receipt")
 		require.Equal(t, e.block, rcpt.BlockNumber)
 		require.Equal(t, e.txIndex, rcpt.TransactionIndex)
 	}
 
-	_, err := store.GetReceipt(ctx, litTxHash(9, 9))
-	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	unknown, err := store.GetReceipt(ctx, litTxHash(9, 9))
+	require.NoError(t, err)
+	require.False(t, unknown.IsPresent())
 	require.Equal(t, int64(2), store.LatestVersion())
 }
 
@@ -310,7 +314,7 @@ func TestLittIdxWriteCache(t *testing.T) {
 	for _, record := range records {
 		got, err := store.GetReceipt(ctx, record.TxHash)
 		require.NoError(t, err)
-		require.Equal(t, record.Receipt, got)
+		require.Equal(t, littidx.IndexedReceiptOf(t, record.Receipt), got.OrPanic("stored receipt"))
 	}
 
 	hashes, err := store.GetBlockTxHashes(1)
@@ -319,10 +323,10 @@ func TestLittIdxWriteCache(t *testing.T) {
 
 	found, err := store.GetBlockReceipts(1)
 	require.NoError(t, err)
-	blockRecords := found.OrPanic("stored block")
-	require.Len(t, blockRecords, len(records))
+	blockReceipts := found.OrPanic("stored block")
+	require.Len(t, blockReceipts, len(records))
 	for i, record := range records {
-		require.Equal(t, record.Receipt, blockRecords[i].Receipt)
+		require.Equal(t, littidx.IndexedReceiptOf(t, record.Receipt), blockReceipts[i])
 	}
 
 	unfiltered, err := store.FilterLogs(ctx, 1, 1, filters.FilterCriteria{}, nil)
@@ -525,7 +529,7 @@ func TestLittIdxReopen(t *testing.T) {
 
 	rcpt, err := store.GetReceipt(ctx, litTxHash(3, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), rcpt.BlockNumber)
+	require.Equal(t, uint64(3), rcpt.OrPanic("stored receipt").BlockNumber)
 
 	logs, err := store.FilterLogs(ctx, 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
@@ -570,8 +574,9 @@ func TestLittIdxPrune(t *testing.T) {
 
 	// Pruned blocks are invisible (tag entries deleted, read floor enforced).
 	for block := uint64(1); block <= 5; block++ {
-		_, err := store.GetReceipt(ctx, litTxHash(block, 0))
-		require.ErrorIs(t, err, receiptdb.ErrNotFound, "block %d should be pruned", block)
+		pruned, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		require.NoError(t, err)
+		require.False(t, pruned.IsPresent(), "block %d should be pruned", block)
 	}
 	logs, err := store.FilterLogs(ctx, 1, 5, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)
@@ -581,7 +586,7 @@ func TestLittIdxPrune(t *testing.T) {
 	for block := uint64(6); block <= 10; block++ {
 		rcpt, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoError(t, err)
-		require.Equal(t, block, rcpt.BlockNumber)
+		require.Equal(t, block, rcpt.OrPanic("retained receipt").BlockNumber)
 	}
 	logs, err = store.FilterLogs(ctx, 1, 10, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
 	require.NoError(t, err)

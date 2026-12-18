@@ -41,7 +41,6 @@ import (
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"go.opentelemetry.io/otel"
 )
 
@@ -356,38 +355,31 @@ func (s *littReceiptStore) GetBlockTxHashes(height int64) (tmutils.Option[[]comm
 
 // GetBlockReceipts returns the retained block's receipts in execution order, or None if the block is not
 // retained.
-func (s *littReceiptStore) GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+func (s *littReceiptStore) GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipthash.IndexedReceipt], error) {
 	if !s.retainsBlock(blockNumber) {
-		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+		return tmutils.None[[]receipthash.IndexedReceipt](), nil
 	}
 	value, exists, err := s.receipts.Get(littBlockKey(blockNumber))
 	if err != nil {
-		return tmutils.None[[]receipttypes.ReceiptRecord](),
+		return tmutils.None[[]receipthash.IndexedReceipt](),
 			fmt.Errorf("read receipts for block %d: %w", blockNumber, err)
 	}
 	if !exists {
-		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+		return tmutils.None[[]receipthash.IndexedReceipt](), nil
 	}
 	entries, err := deserializeBlockValue(value)
 	if err != nil {
-		return tmutils.None[[]receipttypes.ReceiptRecord](),
+		return tmutils.None[[]receipthash.IndexedReceipt](),
 			fmt.Errorf("decode receipts for block %d: %w", blockNumber, err)
 	}
-	records := make([]receipttypes.ReceiptRecord, len(entries))
+	receipts := make([]receipthash.IndexedReceipt, len(entries))
 	for i, entry := range entries {
-		receipt, err := decodeReceiptRecord(entry.record)
-		if err != nil {
-			return tmutils.None[[]receipttypes.ReceiptRecord](),
+		if receipts[i], err = decodeReceiptRecord(entry.record); err != nil {
+			return tmutils.None[[]receipthash.IndexedReceipt](),
 				fmt.Errorf("decode receipt %s: %w", entry.txHash, err)
 		}
-		proto, err := convertToReceiptProto(&receipt)
-		if err != nil {
-			return tmutils.None[[]receipttypes.ReceiptRecord](),
-				fmt.Errorf("convert receipt %s: %w", entry.txHash, err)
-		}
-		records[i] = receipttypes.ReceiptRecord{TxHash: entry.txHash, Receipt: proto}
 	}
-	return tmutils.Some(records), nil
+	return tmutils.Some(receipts), nil
 }
 
 // retainsBlock reports whether blockNumber lies within the store's retention floor and head.
@@ -426,27 +418,27 @@ func (s *littReceiptStore) SetEarliestVersion(version int64) error {
 	return nil
 }
 
-func (s *littReceiptStore) GetReceipt(_ sdk.Context, txHash common.Hash) (*types.Receipt, error) {
+// GetReceipt returns the receipt of the transaction with txHash, or None if the store holds none or has pruned it.
+func (s *littReceiptStore) GetReceipt(
+	_ sdk.Context,
+	txHash common.Hash,
+) (tmutils.Option[receipthash.IndexedReceipt], error) {
 	val, exists, err := s.receipts.Get(txHash[:])
 	if err != nil {
-		return nil, fmt.Errorf("read receipt %s: %w", txHash, err)
+		return tmutils.None[receipthash.IndexedReceipt](), fmt.Errorf("read receipt %s: %w", txHash, err)
 	}
 	if !exists {
-		return nil, receiptdb.ErrNotFound
+		return tmutils.None[receipthash.IndexedReceipt](), nil
 	}
 	receipt, err := decodeReceiptRecord(val)
 	if err != nil {
-		return nil, fmt.Errorf("decode receipt %s: %w", txHash, err)
+		return tmutils.None[receipthash.IndexedReceipt](), fmt.Errorf("decode receipt %s: %w", txHash, err)
 	}
 	if s.belowRetentionFloor(receipt.BlockNumber) {
 		// litt expires values lazily via TTL, so a pruned block may still be physically present.
-		return nil, receiptdb.ErrNotFound
+		return tmutils.None[receipthash.IndexedReceipt](), nil
 	}
-	proto, err := convertToReceiptProto(&receipt)
-	if err != nil {
-		return nil, fmt.Errorf("convert receipt %s: %w", txHash, err)
-	}
-	return proto, nil
+	return tmutils.Some(receipt), nil
 }
 
 func (s *littReceiptStore) belowRetentionFloor(blockNumber uint64) bool {
