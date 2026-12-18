@@ -241,7 +241,7 @@ func (s *State) PushCommitQC(ctx context.Context, qc *types.CommitQC) error {
 		inner.roads.pushBack(newRoad(qc, epoch))
 		metrics.ObserveCommitQC(qc)
 		leader := epoch.Committee().Leader(qc.View())
-		consMeters.Commits.WithLabelValues(leader.ED25519().Address().String()).Add(1)
+		consMeters.CommitsInc(leader)
 		// The persist goroutine advances nextCommitQCToPersist after writing to disk
 		// (or immediately for no-op persisters), so consensus won't advance
 		// until the CommitQC is durable.
