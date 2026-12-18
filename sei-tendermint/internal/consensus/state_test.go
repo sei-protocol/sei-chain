@@ -2594,6 +2594,38 @@ func TestInstalledProposalInCommitStepFinalizesBlock(t *testing.T) {
 	require.Equal(t, height+1, cs.GetRoundState().Height)
 }
 
+func TestProposalMismatchingCommitCertificateInCommitStepIsIgnored(t *testing.T) {
+	ctx := t.Context()
+	config := configSetup(t)
+	chainID := tmconfig.TestLoadGenesis(config).ChainID
+
+	cs, vss := makeState(ctx, t, makeStateArgs{config: config, nonLeaderLocal: true})
+	height, round := cs.roundState.Height(), cs.roundState.Round()
+	leader := cs.leaderValidatorStubAtRound(ctx, t, vss, height, round)
+	proposal, _ := cs.decideProposal(ctx, t, leader, height, round)
+	cs.startTestRound(ctx, height, round)
+	peerID, err := types.NewNodeID("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	require.NoError(t, err)
+	committed := types.BlockID{
+		Hash:          tmrand.Bytes(crypto.HashSize),
+		PartSetHeader: types.NewPartSetFromData(tmrand.Bytes(256), types.BlockPartSizeBytes).Header(),
+	}
+
+	// The other validators precommit another block before the node has the proposal, so the node enters the commit step.
+	for _, precommit := range signVotes(ctx, t, tmproto.PrecommitType, chainID, committed, cs.nonLocalValidatorStubs(ctx, t, vss)...) {
+		cs.handleMsg(ctx, msgInfo{&VoteMessage{precommit}, peerID, tmtime.Now()}, false)
+	}
+	cs.handleMsg(ctx, msgInfo{&ProposalMessage{proposal}, peerID, tmtime.Now()}, false)
+
+	rs := cs.GetRoundState()
+	// The node does not store a proposal for a block other than the committed one.
+	require.Nil(t, rs.Proposal)
+	// The node still waits in the commit step for the parts of the committed block.
+	require.Equal(t, height, rs.Height)
+	require.Equal(t, cstypes.RoundStepCommit, rs.Step)
+	require.Equal(t, committed.PartSetHeader, rs.ProposalBlockParts.Header())
+}
+
 func TestSetProposal_InvalidProposer(t *testing.T) {
 	ctx := t.Context()
 	config := configSetup(t)
