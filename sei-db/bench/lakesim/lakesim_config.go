@@ -37,9 +37,6 @@ type LakesimConfig struct {
 	// The number of blocks each object of a lane's data lake holds.
 	BatchSize uint64
 
-	// The number of uncompressed bytes after which a frame of an object of a lane's data lake ends.
-	FrameSize uint64
-
 	// The maximum number of deletes and metadata writes each lane's data lake performs at once.
 	ParallelWrites int
 
@@ -115,7 +112,6 @@ func DefaultLakesimConfig() *LakesimConfig {
 		RetainedBlocks:                  10_000,
 		MaxDeletionBacklog:              1_000,
 		BatchSize:                       lakeDefaults.BatchSize,
-		FrameSize:                       lakeDefaults.FrameSize,
 		ParallelWrites:                  lakeDefaults.WriterCount,
 		QueuedWrites:                    lakeDefaults.WorkBufferSize,
 		BucketURL:                       "",
@@ -177,7 +173,6 @@ func (c *LakesimConfig) DataLakeConfig() seqlake.DataLakeConfig {
 	config := seqlake.DefaultDataLakeConfig()
 	config.BucketURL = c.BucketURL
 	config.BatchSize = c.BatchSize
-	config.FrameSize = c.FrameSize
 	config.WriterCount = c.ParallelWrites
 	config.WorkBufferSize = c.QueuedWrites
 	config.MetadataWriteInterval = time.Duration(c.MetadataWriteIntervalMs) * time.Millisecond

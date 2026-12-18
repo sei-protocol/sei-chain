@@ -25,8 +25,8 @@ type dataLakeReader struct {
 	// Opens objects and reads metadata, retrying transient failures.
 	reader *bucketReader
 
-	// Decompresses frames.
-	codec *frameCodec
+	// Decompresses values.
+	codec *valueCodec
 
 	// Runs the codec's decompression.
 	pool threading.Pool
@@ -47,7 +47,7 @@ func OpenDataLakeReader(
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
 	config DataLakeConfig,
-	// Decompresses the frames read. Must stay open until Close() returns. When None, the reader runs a
+	// Decompresses the values read. Must stay open until Close() returns. When None, the reader runs a
 	// single-worker pool of its own.
 	pool utils.Option[threading.Pool],
 ) (
@@ -80,7 +80,7 @@ func OpenDataLakeReader(
 			}
 		}()
 	}
-	codec, err := newFrameCodec(config, readPool)
+	codec, err := newValueCodec(config, readPool)
 	if err != nil {
 		return nil, false, fmt.Errorf("create the codec of store %q: %w", storeName, err)
 	}
@@ -122,15 +122,13 @@ func (l *dataLakeReader) GetHighestKey() (uint64, bool) {
 	return l.metadata.DurableWatermark() - 1, true
 }
 
-// Returns the value for the provided key, reading up to the whole object holding it. See
+// Returns the value for the provided key, reading only its record and the parts of the object that locate it. See
 // datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok bool, err error) {
 	if key < l.metadata.ScheduledDeletionWatermark() || key >= l.metadata.DurableWatermark() {
 		return nil, false, nil
 	}
-	cursor := newBatchCursor(l.view())
-	defer func() { _ = cursor.Close() }()
-	value, _, err = cursor.ValueAt(ctx, key)
+	value, _, err = readBatchValue(ctx, l.view(), key)
 	if err != nil {
 		return nil, false, fmt.Errorf("get key %d: %w", key, err)
 	}

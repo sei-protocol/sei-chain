@@ -24,10 +24,6 @@ type DataLakeConfig struct {
 	// first batch after the store opens.
 	BatchSize uint64
 
-	// The number of uncompressed bytes after which an object's current frame of values ends and a new one starts.
-	// Bounds the memory a write or a read of one object holds. Larger frames compress better.
-	FrameSize uint64
-
 	// The minimum time between the starts of metadata writes made while the store's metadata has changed. The
 	// metadata writes that Close() requires do not wait for it.
 	MetadataWriteInterval time.Duration
@@ -67,7 +63,7 @@ type DataLakeConfig struct {
 	// The largest value, in bytes, the store writes or reads. 0 disables the limit.
 	MaxValueSize uint64
 
-	// Configures the zstd compression and decompression of frames.
+	// Configures the zstd compression and decompression of values.
 	Zstd ZstdConfig
 }
 
@@ -77,7 +73,6 @@ func DefaultDataLakeConfig() DataLakeConfig {
 	return DataLakeConfig{
 		Enabled:               true,
 		BatchSize:             128,
-		FrameSize:             128 << 20, // 128 MiB
 		MetadataWriteInterval: time.Second,
 		WriterCount:           16,
 		ReaderCount:           16,
@@ -99,7 +94,6 @@ func DefaultTestDataLakeConfig(dir string) DataLakeConfig {
 	config := DefaultDataLakeConfig()
 	config.BucketURL = (&url.URL{Scheme: fileblob.Scheme, Path: filepath.ToSlash(dir)}).String()
 	config.BatchSize = 1
-	config.FrameSize = 64
 	config.MetadataWriteInterval = 5 * time.Millisecond
 	config.WriterCount = 4
 	config.ReaderCount = 4
@@ -121,9 +115,6 @@ func (c DataLakeConfig) Validate() error {
 	}
 	if c.BatchSize == 0 {
 		return errors.New("batch size must be positive")
-	}
-	if c.FrameSize == 0 {
-		return errors.New("frame size must be positive")
 	}
 	if c.MetadataWriteInterval <= 0 {
 		return fmt.Errorf("metadata write interval must be positive, got %s", c.MetadataWriteInterval)
@@ -155,7 +146,8 @@ func (c DataLakeConfig) Validate() error {
 	if err := c.Compression.Validate(); err != nil {
 		return fmt.Errorf("invalid compression: %w", err)
 	}
-	// Checked whatever the compression, since the store reads zstd frames whatever compression it writes.
+	// Checked whatever the compression, since the store reads zstd-compressed values whatever compression it
+	// writes.
 	if err := c.Zstd.Validate(); err != nil {
 		return fmt.Errorf("invalid zstd config: %w", err)
 	}

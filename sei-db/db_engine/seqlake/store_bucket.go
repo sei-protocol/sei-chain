@@ -88,6 +88,48 @@ func (o *storeBucket) OpenBatch(
 	return reader, uint64(max(reader.Size(), 0)), true, nil
 }
 
+// Reads the provided range of the object holding the provided batch whole.
+func (o *storeBucket) ReadBatchRange(
+	ctx context.Context,
+	batch batchRange,
+	// The offset in the object of the first byte read.
+	offset uint64,
+	// The number of bytes read.
+	length uint64,
+) (
+	// The bytes read, fewer than length only if the object ends inside the range.
+	data []byte,
+	// The size of the whole object.
+	size uint64,
+	// False if the object does not exist.
+	found bool,
+	err error,
+) {
+	//nolint:gosec // an object offset or length never nears 2^63
+	reader, err := o.bucket.NewRangeReader(ctx, o.batchObjectKey(batch), int64(offset), int64(length), nil)
+	if gcerrors.Code(err) == gcerrors.NotFound {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("open reader for batch %s: %w", batch.ObjectName(), err)
+	}
+	// The object is only read, so closing it cannot lose anything.
+	defer func() { _ = reader.Close() }()
+	//nolint:gosec // max() leaves no negative size
+	size = uint64(max(reader.Size(), 0))
+	if offset < size {
+		length = min(length, size-offset)
+	} else {
+		length = 0
+	}
+	data = make([]byte, length)
+	if _, err := io.ReadFull(reader, data); err != nil {
+		return nil, 0, false, fmt.Errorf("read %d bytes at offset %d of batch %s: %w",
+			length, offset, batch.ObjectName(), err)
+	}
+	return data, size, true, nil
+}
+
 // Reports whether the object holding the provided batch exists.
 func (o *storeBucket) HasBatch(ctx context.Context, batch batchRange) (bool, error) {
 	exists, err := o.bucket.Exists(ctx, o.batchObjectKey(batch))

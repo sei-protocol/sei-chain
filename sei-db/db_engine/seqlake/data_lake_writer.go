@@ -51,8 +51,8 @@ type dataLakeWriter struct {
 	// Opens objects and reads metadata. The control loop stops it when it exits.
 	reader *bucketReader
 
-	// Compresses and decompresses frames.
-	codec *frameCodec
+	// Compresses and decompresses values.
+	codec *valueCodec
 
 	// Runs the codec's compression and decompression.
 	pool threading.Pool
@@ -126,7 +126,7 @@ func NewDataLakeWriter(
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
 	config DataLakeConfig,
-	// Compresses and decompresses the store's frames. Must stay open until Close() returns. When None, the store
+	// Compresses and decompresses the store's values. Must stay open until Close() returns. When None, the store
 	// runs a single-worker pool of its own.
 	pool utils.Option[threading.Pool],
 ) (_ datalaketypes.DataLakeWriter, err error) {
@@ -156,7 +156,7 @@ func NewDataLakeWriter(
 			}
 		}()
 	}
-	codec, err := newFrameCodec(config, compressionPool)
+	codec, err := newValueCodec(config, compressionPool)
 	if err != nil {
 		return nil, fmt.Errorf("create the codec of store %q: %w", storeName, err)
 	}
@@ -182,7 +182,7 @@ func NewDataLakeWriter(
 
 	writer := newBucketWriter(context.Background(), storeBucket, config, storeName)
 	store := storeAttrs(storeName)
-	uploader := newBatchUploader(storeBucket, codec, config.FrameSize, config.WorkBufferSize, store)
+	uploader := newBatchUploader(storeBucket, codec, config.WorkBufferSize, store)
 	requestQueue := commonmetrics.NewQueueMeter(
 		dataLakeMeter, "datalake_request", attribute.String("store", storeName))
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())

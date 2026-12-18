@@ -3,8 +3,11 @@ package seqlake
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -216,7 +219,6 @@ func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
 func TestDataLakeReaderSurvivesTheCompletionOfAPartialBatch(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
-	config.FrameSize = 16
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
 	require.NoError(t, lake.Close())
@@ -315,7 +317,6 @@ func TestDataLakeForkRollbackIntoThePartialBatchDropsIt(t *testing.T) {
 func TestDataLakeIteratesAcrossBatches(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
-	config.FrameSize = 20
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 5, 42)
 	require.NoError(t, lake.Close())
@@ -324,7 +325,7 @@ func TestDataLakeIteratesAcrossBatches(t *testing.T) {
 		for _, depth := range []int{1, 3, 50} {
 			config.PrefetchDepth = depth
 			reader := openTestDataLakeReader(t, config)
-			for _, start := range []uint64{0, 5, 6, 10, 38} {
+			for _, start := range []uint64{0, 5, 6, 10, 38, 42} {
 				iterator, err := reader.Iterator(ctx, start, prefetch)
 				require.NoError(t, err)
 				require.Equal(t, keyRange(max(start, 5), 42), iterateTestKeys(t, iterator),
@@ -599,7 +600,6 @@ func TestDataLakeRetriesTransientMetadataAndDeleteFailures(t *testing.T) {
 func TestDataLakeResumesADroppedRead(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
-	config.FrameSize = 16
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
 	require.NoError(t, lake.Close())
@@ -607,7 +607,7 @@ func TestDataLakeResumesADroppedRead(t *testing.T) {
 
 	var reads atomic.Int64
 	faulty.SetHook(func(_ context.Context, op string, _ string) error {
-		// Fail the middle of every object's first read, after its header and first frame.
+		// Fail the middle of every object's first read, after its header and first record.
 		if op == "stream" && reads.Add(1)%3 == 0 {
 			return errors.New("connection reset")
 		}
@@ -766,11 +766,10 @@ func TestDataLakeCallsFailAfterClose(t *testing.T) {
 	require.ErrorContains(t, lake.PruneBelow(ctx, 1), "closed")
 }
 
-func TestDataLakeStreamsLargeBatchesInFrames(t *testing.T) {
+func TestDataLakeIteratorStartsInsideABatch(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
 	config.BatchSize = 64
-	config.FrameSize = 1 << 10
 	lake := openTestDataLake(t, config)
 	for key := uint64(0); key < 64; key++ {
 		require.NoError(t, lake.Put(ctx, key, bytes.Repeat(testValue(key), 50)))
@@ -787,4 +786,47 @@ func TestDataLakeStreamsLargeBatchesInFrames(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, bytes.Repeat(testValue(key), 50), value)
 	}
+}
+
+func TestDataLakeGetReadsOnlyTheKeysRecord(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 3)
+	require.NoError(t, lake.Close())
+
+	// Corrupt the stored length of key 1's record, which a read streaming the object to a later key trips on.
+	batch := batchRange{0, 3}
+	stream, size, found, err := storeBucket.OpenBatch(ctx, batch, 0)
+	require.NoError(t, err)
+	require.True(t, found)
+	object, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	offset, length, err := recordBoundsRange(size, 1)
+	require.NoError(t, err)
+	start, _, err := parseRecordBounds(object[offset:offset+length], size, 1)
+	require.NoError(t, err)
+	binary.BigEndian.PutUint64(object[start:], math.MaxUint32)
+	writer, err := storeBucket.NewBatchWriter(ctx, batch)
+	require.NoError(t, err)
+	_, err = writer.Write(object)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	reader := openTestDataLakeReader(t, config)
+	for _, key := range []uint64{0, 2, 3} {
+		requireValue(t, reader, key, testValue(key))
+	}
+	_, _, err = reader.Get(ctx, 1)
+	require.ErrorContains(t, err, "but the index gives it")
+	iterator, err := reader.Iterator(ctx, 0, true)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, iterator.Close()) }()
+	ok, err := iterator.Next(ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = iterator.Next(ctx)
+	require.ErrorContains(t, err, "larger than the limit", "a read streaming past the record trips on it")
 }

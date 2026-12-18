@@ -18,7 +18,8 @@ type bucketReader struct {
 	// The store's configuration.
 	config DataLakeConfig
 
-	// Hands reads to idle reader goroutines. Each is an *openRead, *hasRead, *metadataRead or *listRead.
+	// Hands reads to idle reader goroutines. Each is an *openRead, *rangeRead, *hasRead, *metadataRead or
+	// *listRead.
 	queue chan any
 
 	// Cancelled by Close().
@@ -41,6 +42,34 @@ type openRead struct {
 
 	// The reader opened.
 	object io.ReadCloser
+
+	// The size of the whole object.
+	size uint64
+
+	// False if the object does not exist.
+	found bool
+
+	// The read's failure, if any.
+	err error
+
+	// Closed when the read finishes.
+	done chan struct{}
+}
+
+// rangeRead reads a range of a batch object whole. Its fields other than batch, offset and length are valid once done
+// is closed.
+type rangeRead struct {
+	// The batch whose object is read.
+	batch batchRange
+
+	// The offset in the object of the first byte read.
+	offset uint64
+
+	// The number of bytes read.
+	length uint64
+
+	// The bytes read, fewer than length only if the object ends inside the range.
+	data []byte
 
 	// The size of the whole object.
 	size uint64
@@ -165,6 +194,33 @@ func closeOrphanedObject(read *openRead) {
 	}
 }
 
+// Reads the provided range of the object holding the provided batch whole.
+func (r *bucketReader) ReadBatchRange(
+	ctx context.Context,
+	batch batchRange,
+	// The offset in the object of the first byte read.
+	offset uint64,
+	// The number of bytes read.
+	length uint64,
+) (
+	// The bytes read, fewer than length only if the object ends inside the range.
+	data []byte,
+	// The size of the whole object.
+	size uint64,
+	// False if the object does not exist.
+	found bool,
+	err error,
+) {
+	read := &rangeRead{batch: batch, offset: offset, length: length, done: make(chan struct{})}
+	if err := r.submit(ctx, read); err != nil {
+		return nil, 0, false, fmt.Errorf("range read of batch %s abandoned: %w", batch.ObjectName(), err)
+	}
+	if err := waitForRead(ctx, read.done); err != nil {
+		return nil, 0, false, fmt.Errorf("range read of batch %s: %w", batch.ObjectName(), err)
+	}
+	return read.data, read.size, read.found, read.err
+}
+
 // Reports whether the object holding the provided batch exists.
 func (r *bucketReader) HasBatch(ctx context.Context, batch batchRange) (bool, error) {
 	read := &hasRead{batch: batch, done: make(chan struct{})}
@@ -255,6 +311,8 @@ func (r *bucketReader) perform(read any) {
 	switch read := read.(type) {
 	case *openRead:
 		r.performOpen(read)
+	case *rangeRead:
+		r.performRange(read)
 	case *hasRead:
 		r.performHas(read)
 	case *metadataRead:
@@ -273,6 +331,22 @@ func (r *bucketReader) performOpen(read *openRead) {
 	for retries := 0; ; retries++ {
 		var err error
 		read.object, read.size, read.found, err = r.storeBucket.OpenBatch(r.ctx, read.batch, read.offset)
+		retry, failure := r.retryAfter(description, err, retries)
+		if !retry {
+			read.err = failure
+			return
+		}
+	}
+}
+
+// performRange reads the range read names of the object holding read.batch.
+func (r *bucketReader) performRange(read *rangeRead) {
+	defer close(read.done)
+	description := fmt.Sprintf("range read of batch %s", read.batch.ObjectName())
+	for retries := 0; ; retries++ {
+		var err error
+		read.data, read.size, read.found, err = r.storeBucket.ReadBatchRange(
+			r.ctx, read.batch, read.offset, read.length)
 		retry, failure := r.retryAfter(description, err, retries)
 		if !retry {
 			read.err = failure

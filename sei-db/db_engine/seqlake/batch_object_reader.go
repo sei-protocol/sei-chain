@@ -9,13 +9,13 @@ import (
 )
 
 // batchObjectReader reads the values of one batch object in key order, from a starting key. A read of the object that
-// fails partway resumes with a new read from the start of the frame it was in. Not goroutine safe.
+// fails partway resumes with a new read from the start of the record it was in. Not goroutine safe.
 type batchObjectReader struct {
 	// Opens the object.
 	reader *bucketReader
 
-	// Decompresses the object's frames.
-	codec *frameCodec
+	// Decompresses the object's values.
+	codec *valueCodec
 
 	// The store's configuration.
 	config DataLakeConfig
@@ -26,26 +26,32 @@ type batchObjectReader struct {
 	// The next key Next() returns.
 	nextKey uint64
 
-	// The open read of the object, positioned at frameOffset, or nil when none is open.
+	// The open read of the object, positioned at recordOffset, or nil when none is open.
 	object io.ReadCloser
 
 	// The size of the whole object.
 	objectSize uint64
 
-	// The compression of the object's frames.
+	// The compression of the object's values.
 	compression CompressionSchema
 
-	// The offset in the object of the next frame to read.
-	frameOffset uint64
+	// The offset in the object of the record of nextKey.
+	recordOffset uint64
+}
 
-	// The key of the first value of the next frame to read.
-	frameKey uint64
+// recordLocation is where a batch object holds the record of one key.
+type recordLocation struct {
+	// The compression of the object's values.
+	compression CompressionSchema
 
-	// The values of the frame read last, the first of them at valuesKey.
-	values [][]byte
+	// The size of the whole object.
+	objectSize uint64
 
-	// The key of values[0].
-	valuesKey uint64
+	// The offset in the object of the record's first byte.
+	start uint64
+
+	// The offset in the object one past the record's last byte.
+	end uint64
 }
 
 // Opens a reader of the object holding the provided batch whose first value is the one at startKey, which must lie in
@@ -53,22 +59,21 @@ type batchObjectReader struct {
 func openBatchObjectReader(
 	ctx context.Context,
 	reader *bucketReader,
-	codec *frameCodec,
+	codec *valueCodec,
 	config DataLakeConfig,
 	batch batchRange,
 	startKey uint64,
 ) (*batchObjectReader, bool, error) {
 	r := &batchObjectReader{
-		reader:      reader,
-		codec:       codec,
-		config:      config,
-		batch:       batch,
-		nextKey:     startKey,
-		frameOffset: batchObjectHeaderSize,
-		frameKey:    batch.First,
+		reader:       reader,
+		codec:        codec,
+		config:       config,
+		batch:        batch,
+		nextKey:      startKey,
+		recordOffset: batchObjectHeaderSize,
 	}
 	for retries := 0; ; retries++ {
-		found, resumable, err := r.readHeader(ctx)
+		found, resumable, err := r.open(ctx)
 		if err == nil {
 			return r, found, nil
 		}
@@ -79,7 +84,33 @@ func openBatchObjectReader(
 	}
 }
 
-// readHeader opens a read of the object at its start and reads its header, leaving the read at the first frame.
+// open reads what the reader needs before the record of nextKey. From the batch's first key, it opens a read of the
+// object at its start and reads its header. From a later key, it finds the key's record through the object's index,
+// leaving the read of the record to the first call to Next().
+func (r *batchObjectReader) open(ctx context.Context) (
+	// False if the object does not exist.
+	found bool,
+	// True if a failed read may succeed when attempted again.
+	resumable bool,
+	err error,
+) {
+	if r.nextKey == r.batch.First {
+		return r.readHeader(ctx)
+	}
+	location, found, err := locateRecord(ctx, r.reader, r.config, r.batch, r.nextKey)
+	if err != nil {
+		return false, false, fmt.Errorf("locate the record of key %d: %w", r.nextKey, err)
+	}
+	if !found {
+		return false, false, nil
+	}
+	r.objectSize = location.objectSize
+	r.compression = location.compression
+	r.recordOffset = location.start
+	return true, false, nil
+}
+
+// readHeader opens a read of the object at its start and reads its header, leaving the read at the first record.
 func (r *batchObjectReader) readHeader(ctx context.Context) (
 	// False if the object does not exist.
 	found bool,
@@ -124,13 +155,11 @@ func (r *batchObjectReader) Next(ctx context.Context) (
 	if r.nextKey > r.batch.Last {
 		return 0, nil, false, nil
 	}
-	for r.nextKey >= r.valuesKey+uint64(len(r.values)) {
-		if err := r.readFrame(ctx); err != nil {
-			return 0, nil, false, fmt.Errorf("read batch %s: %w", r.batch.ObjectName(), err)
-		}
+	value, err = r.readRecord(ctx)
+	if err != nil {
+		return 0, nil, false, fmt.Errorf("read batch %s: %w", r.batch.ObjectName(), err)
 	}
 	key = r.nextKey
-	value = r.values[key-r.valuesKey]
 	r.nextKey++
 	return key, value, true, nil
 }
@@ -148,42 +177,41 @@ func (r *batchObjectReader) Close() error {
 	return nil
 }
 
-// readFrame reads and decompresses the next frame, retrying a read that fails partway from the frame's start.
-func (r *batchObjectReader) readFrame(ctx context.Context) error {
-	if r.frameKey > r.batch.Last {
-		return fmt.Errorf("the object holds more values than its %d keys", r.batch.Len())
-	}
-	if r.frameOffset >= r.objectSize {
-		return fmt.Errorf("the object holds values only up to key %d, below its last key %d",
-			r.frameKey-1, r.batch.Last)
-	}
+// readRecord reads the record of nextKey and returns its value, retrying a read that fails partway from the record's
+// start.
+func (r *batchObjectReader) readRecord(ctx context.Context) ([]byte, error) {
 	for retries := 0; ; retries++ {
-		stored, resumable, err := r.readStoredFrame(ctx)
+		stored, resumable, err := r.readStoredValue(ctx)
 		if err == nil {
-			return r.decodeFrame(stored)
+			return r.decodeRecord(stored)
 		}
 		_ = r.Close()
 		if !resumable || !r.mayResume(ctx, err, retries) {
-			return err
+			return nil, err
 		}
 	}
 }
 
-// readStoredFrame reads the next frame's stored bytes, opening a read of the object at the frame if none is open.
-func (r *batchObjectReader) readStoredFrame(ctx context.Context) (
+// readStoredValue reads the stored value of the record of nextKey, opening a read of the object at the record if none
+// is open.
+func (r *batchObjectReader) readStoredValue(ctx context.Context) (
 	stored []byte,
 	// True if the read may succeed when attempted again, false if the object is corrupt.
 	resumable bool,
 	err error,
 ) {
-	if r.objectSize-r.frameOffset < frameLengthSize {
-		return nil, false, fmt.Errorf("the object ends inside the length of the frame at offset %d",
-			r.frameOffset)
+	// The records end before the index entries of the records up to this one.
+	indexSize := (r.nextKey - r.batch.First + 1) * indexEntrySize
+	if r.objectSize < indexSize || r.objectSize-indexSize < r.recordOffset ||
+		r.objectSize-indexSize-r.recordOffset < recordLengthSize {
+		return nil, false, fmt.Errorf("the object is %d bytes, too few to hold the record of key %d at offset "+
+			"%d and its index", r.objectSize, r.nextKey, r.recordOffset)
 	}
+	available := r.objectSize - indexSize - r.recordOffset - recordLengthSize
 	if r.object == nil {
-		object, size, found, err := r.reader.OpenBatch(ctx, r.batch, r.frameOffset)
+		object, size, found, err := r.reader.OpenBatch(ctx, r.batch, r.recordOffset)
 		if err != nil {
-			return nil, false, fmt.Errorf("reopen at offset %d: %w", r.frameOffset, err)
+			return nil, false, fmt.Errorf("reopen at offset %d: %w", r.recordOffset, err)
 		}
 		if !found {
 			return nil, false, errors.New("the object disappeared while it was read")
@@ -195,53 +223,143 @@ func (r *batchObjectReader) readStoredFrame(ctx context.Context) (
 		}
 		r.object = object
 	}
-	lengthBytes := make([]byte, frameLengthSize)
+	lengthBytes := make([]byte, recordLengthSize)
 	if _, err := io.ReadFull(r.object, lengthBytes); err != nil {
-		return nil, true, fmt.Errorf("read the length of the frame at offset %d: %w", r.frameOffset, err)
+		return nil, true, fmt.Errorf("read the stored length of the record at offset %d: %w",
+			r.recordOffset, err)
 	}
 	length := binary.BigEndian.Uint64(lengthBytes)
-	if limit := r.codec.MaxStoredFrameSize(); limit != 0 && length > limit {
-		return nil, false, fmt.Errorf("the frame at offset %d is %d bytes, larger than the limit of %d",
-			r.frameOffset, length, limit)
+	if err := checkStoredLength(length, r.codec.MaxStoredValueSize()); err != nil {
+		return nil, false, fmt.Errorf("the record at offset %d: %w", r.recordOffset, err)
 	}
-	if length > r.objectSize-r.frameOffset-frameLengthSize {
-		return nil, false, fmt.Errorf("the frame at offset %d is %d bytes, past the object's end",
-			r.frameOffset, length)
+	if length > available {
+		return nil, false, fmt.Errorf("the record at offset %d holds %d bytes, past the start of the object's "+
+			"index", r.recordOffset, length)
 	}
 	stored = make([]byte, length)
 	if _, err := io.ReadFull(r.object, stored); err != nil {
-		return nil, true, fmt.Errorf("read the frame at offset %d: %w", r.frameOffset, err)
+		return nil, true, fmt.Errorf("read the record at offset %d: %w", r.recordOffset, err)
 	}
 	return stored, false, nil
 }
 
-// decodeFrame decompresses a frame read whole and moves past it.
-func (r *batchObjectReader) decodeFrame(stored []byte) error {
-	values, err := r.codec.Decompress(r.compression, stored)
+// decodeRecord decompresses the stored value of the record of nextKey, read whole, and moves past the record.
+func (r *batchObjectReader) decodeRecord(stored []byte) ([]byte, error) {
+	value, err := r.codec.Decompress(r.compression, stored)
 	if err != nil {
-		return fmt.Errorf("decode the frame at offset %d: %w", r.frameOffset, err)
+		return nil, fmt.Errorf("decode the record at offset %d: %w", r.recordOffset, err)
 	}
-	if uint64(len(values)) > r.batch.End()-r.frameKey {
-		return fmt.Errorf("the frame at offset %d holds %d values, past the batch's last key %d",
-			r.frameOffset, len(values), r.batch.Last)
+	r.recordOffset += recordLengthSize + uint64(len(stored))
+	indexSize := r.batch.Len() * indexEntrySize
+	if r.nextKey == r.batch.Last && r.objectSize-r.recordOffset != indexSize {
+		return nil, fmt.Errorf("the object holds %d bytes after its last record, not the %d of its index",
+			r.objectSize-r.recordOffset, indexSize)
 	}
-	r.values = values
-	r.valuesKey = r.frameKey
-	r.frameKey += uint64(len(values))
-	r.frameOffset += frameLengthSize + uint64(len(stored))
-	if r.frameKey > r.batch.Last && r.frameOffset != r.objectSize {
-		return fmt.Errorf("the object holds %d bytes past its last value", r.objectSize-r.frameOffset)
-	}
-	return nil
+	return value, nil
 }
 
-// mayResume reports whether a frame read that failed partway with err may be attempted again, sleeping the backoff
-// first if so.
+// mayResume reports whether a read that failed partway with err may be attempted again, sleeping the backoff first if
+// so.
 func (r *batchObjectReader) mayResume(ctx context.Context, err error, retries int) bool {
 	if ctx.Err() != nil || !r.config.mayRetry(retries) {
 		return false
 	}
 	logger.Warn("resuming a failed read of a batch object",
-		"batch", r.batch.ObjectName(), "offset", r.frameOffset, "retry", retries+1, "err", err)
+		"batch", r.batch.ObjectName(), "offset", r.recordOffset, "retry", retries+1, "err", err)
 	return sleepBackoff(ctx, r.config)
+}
+
+// Returns the value for the provided key, reading only the header of the object holding it, the index entries that
+// bound its record, and the record.
+func readBatchValue(ctx context.Context, view readView, key uint64) (
+	value []byte,
+	// True if the key's object is missing because the key has been pruned, in which case err describes it.
+	pruned bool,
+	err error,
+) {
+	batch, ok := view.history.BatchOf(key)
+	if !ok {
+		return nil, false, fmt.Errorf("no batch holds key %d", key)
+	}
+	location, found, err := locateRecord(ctx, view.reader, view.config, batch, key)
+	if err != nil {
+		return nil, false, fmt.Errorf("locate key %d in batch %s: %w", key, batch.ObjectName(), err)
+	}
+	var record []byte
+	if found {
+		// A continuation that replaced the object since keeps the record where it was.
+		length := location.end - location.start
+		record, _, found, err = view.reader.ReadBatchRange(ctx, batch, location.start, length)
+		if err != nil {
+			return nil, false, fmt.Errorf("read the record of key %d: %w", key, err)
+		}
+	}
+	if !found {
+		pruned, err := explainMissingObject(ctx, view.reader, key, view.minSequenceNumber)
+		return nil, pruned, fmt.Errorf("read key %d: %w", key, err)
+	}
+	stored, err := parseRecord(record, view.codec.MaxStoredValueSize())
+	if err != nil {
+		return nil, false, fmt.Errorf("parse the record of key %d at offset %d of batch %s: %w",
+			key, location.start, batch.ObjectName(), err)
+	}
+	value, err = view.codec.Decompress(location.compression, stored)
+	if err != nil {
+		return nil, false, fmt.Errorf("decode the record of key %d at offset %d of batch %s: %w",
+			key, location.start, batch.ObjectName(), err)
+	}
+	return value, false, nil
+}
+
+// Reads the header of the object holding the provided batch and the index entries that bound the record of the
+// provided key, which must lie in the batch. Returns false if the object does not exist.
+func locateRecord(
+	ctx context.Context,
+	reader *bucketReader,
+	config DataLakeConfig,
+	batch batchRange,
+	key uint64,
+) (recordLocation, bool, error) {
+	position := key - batch.First
+	for attempts := 0; ; attempts++ {
+		header, size, found, err := reader.ReadBatchRange(ctx, batch, 0, batchObjectHeaderSize)
+		if err != nil {
+			return recordLocation{}, false, fmt.Errorf("read the header: %w", err)
+		}
+		if !found {
+			return recordLocation{}, false, nil
+		}
+		if len(header) < batchObjectHeaderSize {
+			return recordLocation{}, false, fmt.Errorf("the object is %d bytes, too few to hold its header",
+				size)
+		}
+		compression, err := parseBatchObjectHeader(header)
+		if err != nil {
+			return recordLocation{}, false, fmt.Errorf("parse the header: %w", err)
+		}
+		offset, length, err := recordBoundsRange(size, position)
+		if err != nil {
+			return recordLocation{}, false, fmt.Errorf("find the index entries: %w", err)
+		}
+		entries, entriesObjectSize, found, err := reader.ReadBatchRange(ctx, batch, offset, length)
+		if err != nil {
+			return recordLocation{}, false, fmt.Errorf("read the index entries: %w", err)
+		}
+		if !found {
+			return recordLocation{}, false, nil
+		}
+		if entriesObjectSize != size {
+			// A continuation replaced the object between the reads, moving its index.
+			if !config.mayRetry(attempts) {
+				return recordLocation{}, false, errors.New(
+					"the object kept changing size while its index was read")
+			}
+			continue
+		}
+		start, end, err := parseRecordBounds(entries, size, position)
+		if err != nil {
+			return recordLocation{}, false, fmt.Errorf("parse the index entries: %w", err)
+		}
+		return recordLocation{compression: compression, objectSize: size, start: start, end: end}, true, nil
+	}
 }

@@ -23,7 +23,6 @@ func testConfig(dir string) *LakesimConfig {
 	config.Lanes = []LaneConfig{{ValueSize: 1024}, {ValueSize: 64}, {ValueSize: 0}}
 	config.MaxBlocks = 300
 	config.BatchSize = 10
-	config.FrameSize = 4 << 10
 	config.RetainedBlocks = 50
 	config.MaxDeletionBacklog = 20
 	config.ParallelWrites = 4

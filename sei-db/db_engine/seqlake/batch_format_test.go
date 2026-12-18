@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"slices"
@@ -23,9 +24,9 @@ func newTestPool(t *testing.T) threading.Pool {
 	return pool
 }
 
-// newTestCodec returns the frame codec of a store with config.
-func newTestCodec(t *testing.T, config DataLakeConfig) *frameCodec {
-	codec, err := newFrameCodec(config, newTestPool(t))
+// newTestCodec returns the value codec of a store with config.
+func newTestCodec(t *testing.T, config DataLakeConfig) *valueCodec {
+	codec, err := newValueCodec(config, newTestPool(t))
 	require.NoError(t, err)
 	return codec
 }
@@ -33,7 +34,7 @@ func newTestCodec(t *testing.T, config DataLakeConfig) *frameCodec {
 // encodeTestBatch returns a batch object holding values, as a store with config writes it.
 func encodeTestBatch(t *testing.T, config DataLakeConfig, values [][]byte) []byte {
 	var object bytes.Buffer
-	encoder, err := newBatchObjectEncoder(&object, newTestCodec(t, config), config.FrameSize)
+	encoder, err := newBatchObjectEncoder(&object, newTestCodec(t, config))
 	require.NoError(t, err)
 	for _, value := range values {
 		require.NoError(t, encoder.Add(value))
@@ -43,25 +44,58 @@ func encodeTestBatch(t *testing.T, config DataLakeConfig, values [][]byte) []byt
 	return object.Bytes()
 }
 
-// decodeTestBatch returns the values of each frame of a batch object, read with config.
-func decodeTestBatch(t *testing.T, config DataLakeConfig, object []byte) ([][][]byte, error) {
-	codec := newTestCodec(t, config)
+// decodeTestValue returns the value of the record at the provided position of a batch object, found through the
+// object's index.
+func decodeTestValue(codec *valueCodec, object []byte, position uint64) ([]byte, error) {
 	compression, err := parseBatchObjectHeader(object[:batchObjectHeaderSize])
 	if err != nil {
 		return nil, fmt.Errorf("parse header: %w", err)
 	}
-	var frames [][][]byte
-	for offset := uint64(batchObjectHeaderSize); offset < uint64(len(object)); {
-		length := binary.BigEndian.Uint64(object[offset : offset+frameLengthSize])
-		offset += frameLengthSize
-		values, err := codec.Decompress(compression, object[offset:offset+length])
-		if err != nil {
-			return nil, fmt.Errorf("decompress: %w", err)
-		}
-		frames = append(frames, values)
+	size := uint64(len(object))
+	offset, length, err := recordBoundsRange(size, position)
+	if err != nil {
+		return nil, fmt.Errorf("locate entries: %w", err)
+	}
+	start, end, err := parseRecordBounds(object[offset:offset+length], size, position)
+	if err != nil {
+		return nil, fmt.Errorf("parse entries: %w", err)
+	}
+	stored, err := parseRecord(object[start:end], codec.MaxStoredValueSize())
+	if err != nil {
+		return nil, fmt.Errorf("parse record: %w", err)
+	}
+	value, err := codec.Decompress(compression, stored)
+	if err != nil {
+		return nil, fmt.Errorf("decompress: %w", err)
+	}
+	return value, nil
+}
+
+// decodeTestRecords returns the values of the first count records of a batch object, read in order from its first
+// record, and checks that the object's index follows them.
+func decodeTestRecords(t *testing.T, codec *valueCodec, object []byte, count int) [][]byte {
+	compression, err := parseBatchObjectHeader(object[:batchObjectHeaderSize])
+	require.NoError(t, err)
+	var values [][]byte
+	offset := uint64(batchObjectHeaderSize)
+	for range count {
+		length := binary.BigEndian.Uint64(object[offset : offset+recordLengthSize])
+		offset += recordLengthSize
+		value, err := codec.Decompress(compression, object[offset:offset+length])
+		require.NoError(t, err)
+		values = append(values, value)
 		offset += length
 	}
-	return frames, nil
+	require.Equal(t, uint64(len(object))-offset, uint64(count)*indexEntrySize, "the index follows the records")
+	return values
+}
+
+// requireSameValues checks that two lists of values hold equal bytes, treating nil and empty values as equal.
+func requireSameValues(t *testing.T, expected [][]byte, actual [][]byte, description string) {
+	require.Len(t, actual, len(expected), description)
+	for i := range expected {
+		require.True(t, bytes.Equal(expected[i], actual[i]), "%s, value %d", description, i)
+	}
 }
 
 func TestBatchObjectNames(t *testing.T) {
@@ -227,58 +261,113 @@ func TestBatchObjectRoundTrips(t *testing.T) {
 	random.Read(incompressible)
 	values := [][]byte{nil, []byte("a"), bytes.Repeat([]byte("block "), 40), incompressible, {}, []byte("last")}
 	for _, compression := range []CompressionSchema{CompressionNone, CompressionZstd} {
-		for _, frameSize := range []uint64{1, 64, 1 << 20} {
-			config := newTestConfig(t)
-			config.Compression = compression
-			config.FrameSize = frameSize
-			frames, err := decodeTestBatch(t, config, encodeTestBatch(t, config, values))
-			require.NoError(t, err)
-			var decoded [][]byte
-			for _, frame := range frames {
-				decoded = append(decoded, frame...)
+		config := newTestConfig(t)
+		config.Compression = compression
+		codec := newTestCodec(t, config)
+		// Each prefix of the values is the object of a partial batch.
+		for count := 1; count <= len(values); count++ {
+			description := fmt.Sprintf("compression %d, %d values", compression, count)
+			object := encodeTestBatch(t, config, values[:count])
+			var indexed [][]byte
+			for position := range count {
+				value, err := decodeTestValue(codec, object, uint64(position))
+				require.NoError(t, err, description)
+				indexed = append(indexed, value)
 			}
-			require.Len(t, decoded, len(values))
-			for i := range values {
-				require.True(t, bytes.Equal(values[i], decoded[i]),
-					"compression %d, frame size %d, value %d", compression, frameSize, i)
-			}
-			switch frameSize {
-			case 1:
-				require.Len(t, frames, len(values), "a frame ends at its first value")
-			case 1 << 20:
-				require.Len(t, frames, 1, "every value fits one frame")
-			}
+			requireSameValues(t, values[:count], indexed, description+", read through the index")
+			requireSameValues(t, values[:count], decodeTestRecords(t, codec, object, count),
+				description+", read in order")
 		}
 	}
 }
 
-func TestBatchObjectCompressesAcrossValues(t *testing.T) {
+func TestBatchObjectContinuationMatchesAWholeObject(t *testing.T) {
 	config := newTestConfig(t)
-	config.FrameSize = 1 << 20
-	var values [][]byte
-	for i := range 100 {
-		value := fmt.Sprintf("a block that resembles its neighbours closely, number %d", i)
-		values = append(values, []byte(value))
+	codec := newTestCodec(t, config)
+	values := [][]byte{[]byte("first"), {}, bytes.Repeat([]byte("third "), 30), []byte("fourth"), []byte("fifth")}
+	whole := encodeTestBatch(t, config, values)
+	for prefixCount := 1; prefixCount < len(values); prefixCount++ {
+		partial := encodeTestBatch(t, config, values[:prefixCount])
+		recordsEnd := uint64(len(partial)) - uint64(prefixCount)*indexEntrySize
+
+		var continued bytes.Buffer
+		continued.Write(partial[:batchObjectHeaderSize])
+		uploader := &batchUploader{codec: codec}
+		// The records are copied from the whole object too, as after a crash that lost the metadata of the
+		// continuation.
+		for _, source := range [][]byte{partial, whole} {
+			continued.Truncate(batchObjectHeaderSize)
+			records := bytes.NewReader(source[batchObjectHeaderSize:])
+			recordEnds, err := uploader.copyRecords(records, &continued, uint64(prefixCount), recordsEnd)
+			require.NoError(t, err, "%d records", prefixCount)
+			encoder := newContinuingBatchObjectEncoder(&continued, codec, config.Compression, recordEnds)
+			for _, value := range values[prefixCount:] {
+				require.NoError(t, encoder.Add(value))
+			}
+			require.NoError(t, encoder.Finish())
+			require.Equal(t, int64(continued.Len()), encoder.Written())
+			require.Equal(t, whole, continued.Bytes(), "%d records", prefixCount)
+		}
 	}
+
+	partial := encodeTestBatch(t, config, values[:2])
+	recordsEnd := uint64(len(partial)) - 2*indexEntrySize
+	uploader := &batchUploader{codec: codec}
+	_, err := uploader.copyRecords(bytes.NewReader(partial[batchObjectHeaderSize:]), io.Discard, 2, recordsEnd-1)
+	require.ErrorContains(t, err, "past the end of the records")
+	_, err = uploader.copyRecords(bytes.NewReader(partial[batchObjectHeaderSize:]), io.Discard, 1, recordsEnd)
+	require.ErrorContains(t, err, "the records end at offset")
+}
+
+func TestBatchObjectCompressesEachValue(t *testing.T) {
+	config := newTestConfig(t)
+	values := [][]byte{bytes.Repeat([]byte("a receipt that repeats itself "), 100)}
 	compressed := encodeTestBatch(t, config, values)
 	config.Compression = CompressionNone
 	uncompressed := encodeTestBatch(t, config, values)
 	require.Less(t, len(compressed), len(uncompressed)/4)
 }
 
-func TestFrameValuesRejectCorruption(t *testing.T) {
-	frame := binary.BigEndian.AppendUint64(nil, 3)
-	frame = append(frame, "abc"...)
-	values, err := parseFrameValues(frame, 0)
-	require.NoError(t, err)
-	require.Equal(t, [][]byte{[]byte("abc")}, values)
+func TestBatchObjectIndexRejectsCorruption(t *testing.T) {
+	config := newTestConfig(t)
+	codec := newTestCodec(t, config)
+	object := encodeTestBatch(t, config, [][]byte{[]byte("a"), []byte("bb"), []byte("ccc")})
+	size := uint64(len(object))
 
-	_, err = parseFrameValues(nil, 0)
-	require.ErrorContains(t, err, "no value")
-	_, err = parseFrameValues(frame[:5], 0)
-	require.ErrorContains(t, err, "inside the length")
-	_, err = parseFrameValues(frame[:10], 0)
-	require.ErrorContains(t, err, "holds only")
-	_, err = parseFrameValues(frame, 2)
+	_, _, err := recordBoundsRange(batchObjectHeaderSize+3*indexEntrySize, 3)
+	require.ErrorContains(t, err, "too few to hold an index entry")
+	_, _, err = recordBoundsRange(batchObjectHeaderSize-1, 0)
+	require.ErrorContains(t, err, "too few to hold an index entry")
+
+	offset, length, err := recordBoundsRange(size, 1)
+	require.NoError(t, err)
+	start, end, err := parseRecordBounds(object[offset:offset+length], size, 1)
+	require.NoError(t, err)
+	entries := object[offset : offset+length]
+	_, _, err = parseRecordBounds(withIndexEntry(entries, 0, start), size, 1)
+	require.ErrorContains(t, err, "do not fit", "a record too short to hold its stored length")
+	_, _, err = parseRecordBounds(withIndexEntry(entries, 0, size), size, 1)
+	require.ErrorContains(t, err, "do not fit", "a record overlapping the index")
+	_, _, err = parseRecordBounds(withIndexEntry(entries, 1, 0), size, 1)
+	require.ErrorContains(t, err, "do not fit", "a record overlapping the header")
+	_, _, err = parseRecordBounds(withIndexEntry(entries, 1, end+1), size, 1)
+	require.ErrorContains(t, err, "do not fit", "a record ending before it starts")
+
+	record := slices.Clone(object[start:end])
+	stored, err := parseRecord(record, codec.MaxStoredValueSize())
+	require.NoError(t, err)
+	_, err = parseRecord(record, uint64(len(stored))-1)
 	require.ErrorContains(t, err, "larger than the limit")
+	_, err = parseRecord(record[:recordLengthSize-1], 0)
+	require.ErrorContains(t, err, "too few to hold its stored length")
+	binary.BigEndian.PutUint64(record, uint64(len(stored))+1)
+	_, err = parseRecord(record, 0)
+	require.ErrorContains(t, err, "but the index gives it")
+}
+
+// withIndexEntry returns a copy of the provided index entries with the entry at the provided position replaced.
+func withIndexEntry(entries []byte, entry int, value uint64) []byte {
+	replaced := slices.Clone(entries)
+	binary.BigEndian.PutUint64(replaced[entry*indexEntrySize:], value)
+	return replaced
 }

@@ -5,8 +5,8 @@ type readView struct {
 	// Opens the store's objects.
 	reader *bucketReader
 
-	// Decompresses the objects' frames.
-	codec *frameCodec
+	// Decompresses the objects' values.
+	codec *valueCodec
 
 	// The store's configuration.
 	config DataLakeConfig
