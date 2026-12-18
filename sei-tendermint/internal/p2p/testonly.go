@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	dbm "github.com/tendermint/tm-db"
 
 	"github.com/gogo/protobuf/proto"
@@ -66,7 +68,7 @@ type TestNodeOptions struct {
 }
 
 // TestHandshakeChainID returns the chain ID that r sends and checks in the Giga handshake.
-func (r *GigaRouterCommon) TestHandshakeChainID() atypes.ChainID {
+func (r *GigaRouterCommon) TestHandshakeChainID() abevm.ChainID {
 	return r.gigaSpec.ChainID
 }
 

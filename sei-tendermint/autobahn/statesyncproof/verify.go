@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 )
 
 // DecodeAndVerify decodes the state sync proof file data of road and verifies it against the epoch of
 // road in registry and against chainID.
-func DecodeAndVerify(chainID types.ChainID, registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, error) {
+func DecodeAndVerify(chainID abevm.ChainID, registry *types.EpochRegistry, data []byte, road types.RoadHeight) (*Proof, error) {
 	if err := registry.VerifyChainID(chainID); err != nil {
 		return nil, err
 	}

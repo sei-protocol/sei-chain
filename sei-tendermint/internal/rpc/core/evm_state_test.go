@@ -1,8 +1,9 @@
 package core
 
 import (
-	"math/big"
 	"testing"
+
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -13,7 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-type evmStateApp struct{ abevm.Application }
+type evmStateApp struct{ abapp.Application }
 
 func (a evmStateApp) EvmChainID() uint64 { return 1 }
 
@@ -26,14 +27,14 @@ func (a evmStateApp) EvmNonce(common.Address) uint64               { return 3 }
 func (a evmStateApp) EvmCommittedNonce(addr common.Address) uint64 { return a.EvmNonce(addr) }
 func (a evmStateApp) EvmBalance(common.Address) uint256.Int        { return *uint256.NewInt(99) }
 
-func TestGigaEnvironmentReadsStateWithoutABCI(t *testing.T) {
-	app := abevm.NewProxy(evmStateApp{})
+func TestGigaRPCBackendReadsStateWithoutABCI(t *testing.T) {
+	app := abapp.NewProxy(evmStateApp{})
 	env := newAutobahnEnvWithApp(t, false, app)
 	require.Equal(t, int64(17), env.EvmBlockNumber().Load())
 	require.Equal(t, uint64(3), env.EvmTransactionCount(common.Address{1}))
 	require.Equal(t, *uint256.NewInt(99), app.EvmBalance(common.Address{1}))
 }
 
-func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+func newTestSigner(chainID abevm.ChainID, workers int) *abevm.Signer {
+	return abevm.NewSigner(ethtypes.LatestSignerForChainID(chainID.ToBig()), 1024, workers)
 }

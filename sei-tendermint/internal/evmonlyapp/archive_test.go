@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ClickHouse/ch-go"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -73,7 +75,7 @@ func newArchivedTestApp(t *testing.T, alloc GenesisAlloc) *evmOnlyApplication {
 // openArchivedTestApp returns an initialized application of a chain with alloc and the genesis validators
 // evmOnlyTestGenesisValidators makes of validators, which writes its blocks to the archive in archiveConfig and
 // holds the state after its newest block only.
-func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, validators abevm.CommitteeWeights, alloc GenesisAlloc) *evmOnlyApplication {
+func openArchivedTestApp(t *testing.T, archiveConfig clickhouse.Config, validators abapp.CommitteeWeights, alloc GenesisAlloc) *evmOnlyApplication {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -325,7 +327,7 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		require.NoError(t, err, "transaction %d", i)
 		archived, ok := found.Get()
 		require.True(t, ok, "transaction %d", i)
-		require.Equal(t, block.Hash, archived.BlockHash, "transaction %d", i)
+		require.Equal(t, (abevm.EvmBlockHeader{Height: 1}).Hash(), archived.BlockHash, "transaction %d", i)
 		require.Equal(t, want[i], archived.Receipt, "transaction %d", i)
 	}
 	stats, err := chain.GetBlockStats(t.Context(), 1)

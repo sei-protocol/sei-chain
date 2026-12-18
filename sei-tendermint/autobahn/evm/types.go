@@ -3,14 +3,12 @@ package evm
 import (
 	"errors"
 	"math/big"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -32,7 +30,7 @@ var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local
 var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 
 // ErrPruned indicates that requested data is outside retained history.
-var ErrPruned = types.ErrPruned
+var ErrPruned = errors.New("pruned: below retention watermark")
 
 // PrunedError identifies a pruned block height and its retention floor when known.
 type PrunedError struct {
@@ -46,48 +44,9 @@ func (e *PrunedError) Error() string { return ErrPruned.Error() }
 // Unwrap returns ErrPruned.
 func (e *PrunedError) Unwrap() error { return ErrPruned }
 
-// ResponseInfo describes the application's committed state.
-type ResponseInfo struct {
-	LastBlockHeight  int64
-	LastBlockAppHash []byte
-}
-
-// CommitteeWeights maps Autobahn validator keys to voting weights.
-type CommitteeWeights = map[types.PublicKey]uint64
-
-// InitConfig contains the initial block height and fixed block gas limit.
-type InitConfig struct {
-	InitialHeight types.RoadHeight
-	GasLimit      uint64
-}
-
-// FinalizeBlockReq contains a block to execute.
-type FinalizeBlockReq struct {
-	Height types.RoadHeight
-	// Road block timestamp.
-	Time time.Time
-	Hash common.Hash
-	Txs  []EvmTx
-	// true if transactions have been already ordered,
-	// false if canonical ordering needs to be applied.
-	TxsOrdered bool
-}
-
-// FinalizeBlockResp contains the gas consumed by a finalized block.
-type FinalizeBlockResp struct{ GasUsed uint64 }
-
-// CheckTxResp contains app-computed metadata for an accepted EVM transaction.
-type CheckTxResp struct {
-	GasEstimated uint64
-	// CommittedNonce is the sender's nonce in the admission snapshot.
-	CommittedNonce uint64
-	// SenderBalance is the sender's balance in the admission snapshot.
-	SenderBalance uint256.Int
-}
-
 // BlockRef contains the execution context of a historical EVM block.
 type BlockRef struct {
-	Height types.RoadHeight
+	Height EvmHeight
 	// UnixNano is the block time in Unix nanoseconds.
 	UnixNano   uint64
 	ParentHash common.Hash
@@ -142,21 +101,21 @@ type EvmTxRaw struct {
 func (tx EvmTxRaw) EvmTx() EvmTx { return tx.evmTx }
 func (tx EvmTxRaw) Raw() RawTx   { return tx.raw }
 
-// EvmBlock contains finalized block data used by EVM RPCs.
+// EvmHeight is an EVM block number. Each RoadBlock has one EVM block at the same height.
+type EvmHeight uint64
+
+// EvmBlock contains a finalized header and the executed transactions in order.
 type EvmBlock struct {
-	// ParentHash is zero for the first road block.
-	ParentHash common.Hash
-	Hash       common.Hash
-	Height     types.RoadHeight
-	Time       time.Time
-	Txs        []RawTx
-	Execution  utils.Option[BlockExecution]
+	EvmBlockHeader
+	Txs []RawTx
 }
 
-// BlockExecution holds the execution results available with a finalized block.
-type BlockExecution struct {
-	BaseFee *big.Int
-	GasUsed uint64
+// EvmBlockHeaderWithTxHashes contains a finalized header, its ordered transaction hashes,
+// and the total size of the encoded transactions.
+type EvmBlockHeaderWithTxHashes struct {
+	EvmBlockHeader
+	TxHashes []common.Hash
+	TxBytes  uint64
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

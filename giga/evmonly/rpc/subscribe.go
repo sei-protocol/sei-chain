@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -203,13 +206,13 @@ func (api *subscribeAPI) streamHeads(
 
 // header renders the header of an indexed block.
 func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]any, error) {
-	block, err := api.backend.EvmWaitForBlock(ctx, height)
+	block, err := api.backend.EvmWaitForHeader(ctx, utils.Clamp[abevm.EvmHeight](height))
 	if err != nil {
 		return nil, err
 	}
-	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
+	header, err := blockResponseHeader(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, block, gasUsed, logsBloom)
+	return headerFields(header), nil
 }

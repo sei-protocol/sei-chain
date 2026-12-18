@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	dbm "github.com/tendermint/tm-db"
@@ -41,7 +43,7 @@ const stakingNetworkSelfDelegation = 25
 type stakingNetworkValidator struct {
 	key      atypes.SecretKey
 	operator testAccount
-	app      abevm.Application
+	app      abapp.Application
 	router   *p2p.GigaRouterCommon
 	blocks   *ablockstore.Store
 	// firstRoad is the first road of epoch 0.
@@ -137,7 +139,7 @@ func buildStakingNetworkValidator(t *testing.T, v *stakingNetworkValidator, cfg 
 	t.Helper()
 	app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
 	require.NoError(t, err)
-	proxy := abevm.NewProxy(app)
+	proxy := abapp.NewProxy(app)
 	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1<<10, 0)
 	nodeInfo, err := makeNodeInfo(cfg, nodeKey, nil, genDoc, version.Consensus{Block: version.BlockProtocol}, false)
 	require.NoError(t, err)

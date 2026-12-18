@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -36,7 +38,7 @@ func (stubAppHashBuilder) GetAppHash(ctx context.Context, _ uint64) (*apphash.Ap
 	return nil, ctx.Err()
 }
 
-type broadcastEVMApp struct{ abevm.Application }
+type broadcastEVMApp struct{ abapp.Application }
 
 func (broadcastEVMApp) LastBlockHeight() int64 { return 0 }
 func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[int64] {
@@ -47,27 +49,27 @@ func (broadcastEVMApp) EvmBlockNumber() utils.AtomicRecv[int64] {
 // EvmNonce is the nonce the producer reports before its mempool is running.
 func (broadcastEVMApp) EvmNonce(common.Address) uint64 { return 7 }
 
-func newAutobahnBroadcastEnv(t *testing.T) *GigaEnvironment {
+func newAutobahnBroadcastEnv(t *testing.T) *GigaRPCBackend {
 	t.Helper()
 	return newAutobahnEnv(t, true)
 }
 
-func newAutobahnFullnodeEnv(t *testing.T) *GigaEnvironment {
+func newAutobahnFullnodeEnv(t *testing.T) *GigaRPCBackend {
 	t.Helper()
 	return newAutobahnEnv(t, false)
 }
 
-func newAutobahnEnv(t *testing.T, validator bool) *GigaEnvironment {
+func newAutobahnEnv(t *testing.T, validator bool) *GigaRPCBackend {
 	t.Helper()
-	return newAutobahnEnvWithApp(t, validator, abevm.NewProxy(broadcastEVMApp{}))
+	return newAutobahnEnvWithApp(t, validator, abapp.NewProxy(broadcastEVMApp{}))
 }
 
-func newAutobahnEnvWithApp(t *testing.T, validator bool, app *abevm.Proxy) *GigaEnvironment {
+func newAutobahnEnvWithApp(t *testing.T, validator bool, app *abapp.Proxy) *GigaRPCBackend {
 	t.Helper()
 	return newAutobahnEnvWithSigner(t, validator, app, newTestSigner(app.EvmChainID(), 0))
 }
 
-func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, signer *abevm.Signer) *GigaEnvironment {
+func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abapp.Proxy, signer *abevm.Signer) *GigaRPCBackend {
 	t.Helper()
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
@@ -97,7 +99,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 	}
 	registry, err := epoch.TestGenesisRegistry(committee, atypes.RoadHeight(genDoc.InitialHeight), atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
-	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	dataState, err := p2p.BuildDataState(&commonCfg, blockStore, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	var giga p2p.GigaRouter
 	if validator {
@@ -116,7 +118,7 @@ func newAutobahnEnvWithSigner(t *testing.T, validator bool, app *abevm.Proxy, si
 		require.NoError(t, err)
 		giga = router
 	}
-	return &GigaEnvironment{
+	return &GigaRPCBackend{
 		Proxy:  app,
 		GenDoc: genDoc,
 		Router: giga.Common(),

@@ -2,6 +2,7 @@ package evmonly
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"math/big"
 	"slices"
@@ -38,6 +39,8 @@ type MemoryReceiptStore struct {
 	blocks          map[uint64]map[common.Hash]*evmtypes.Receipt
 	byTxHash        map[common.Hash]memoryReceiptEntry
 	blockStats      map[uint64]receipttypes.BlockStats
+	headers         map[uint64]receiptdb.BlockHeader
+	headerNumbers   map[common.Hash]uint64
 }
 
 // NewMemoryReceiptStore returns an empty MemoryReceiptStore.
@@ -47,6 +50,8 @@ func NewMemoryReceiptStore() *MemoryReceiptStore {
 		blocks:        make(map[uint64]map[common.Hash]*evmtypes.Receipt),
 		byTxHash:      make(map[common.Hash]memoryReceiptEntry),
 		blockStats:    make(map[uint64]receipttypes.BlockStats),
+		headers:       make(map[uint64]receiptdb.BlockHeader),
+		headerNumbers: make(map[common.Hash]uint64),
 	}
 }
 
@@ -85,6 +90,29 @@ func (s *MemoryReceiptStore) GetBlockTxHashes(height int64) (tutils.Option[[]com
 		return tutils.None[[]common.Hash](), nil
 	}
 	return tutils.Some(executionOrder(block)), nil
+}
+
+func (s *MemoryReceiptStore) GetBlockHeader(ctx context.Context, number uint64) (tutils.Option[receiptdb.BlockHeader], error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.blockHeader(ctx, number)
+}
+
+func (s *MemoryReceiptStore) GetBlockHeaderByHash(ctx context.Context, hash common.Hash) (tutils.Option[receiptdb.BlockHeader], error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.blockHeader(ctx, s.headerNumbers[hash])
+}
+
+func (s *MemoryReceiptStore) blockHeader(ctx context.Context, number uint64) (tutils.Option[receiptdb.BlockHeader], error) {
+	if err := ctx.Err(); err != nil {
+		return tutils.None[receiptdb.BlockHeader](), err
+	}
+	header, ok := s.headers[number]
+	if !ok || number < tutils.Clamp[uint64](s.earliestVersion) {
+		return tutils.None[receiptdb.BlockHeader](), nil
+	}
+	return tutils.Some(header), nil
 }
 
 // GetBlockReceipts returns copies of the retained block's receipts in execution order, or None if absent.
@@ -202,8 +230,12 @@ func (s *MemoryReceiptStore) SetReceipts(ctx sdk.Context, records []receipttypes
 	if err := receiptContextError(ctx); err != nil {
 		return err
 	}
+	header, err := receiptdb.ReceiptBlockHeader(ctx)
+	if err != nil {
+		return err
+	}
 	stats := receiptBlockStats(ctx, stored)
-	if err := s.storeRecords(ctx, stored, stats, latestVersion); err != nil {
+	if err := s.storeRecords(ctx, stored, stats, latestVersion, header); err != nil {
 		return err
 	}
 
@@ -254,12 +286,18 @@ func (s *MemoryReceiptStore) GetBlockStats(_ sdk.Context, blockNumber uint64) (r
 }
 
 // storeRecords atomically installs receipts, block stats, and the store version.
-func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes.ReceiptRecord, stats map[uint64]receipttypes.BlockStats, latestVersion int64) error {
+func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes.ReceiptRecord, stats map[uint64]receipttypes.BlockStats, latestVersion int64, header tutils.Option[receiptdb.BlockHeader]) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := receiptContextError(ctx); err != nil {
 		return err
 	}
+	if h, ok := header.Get(); ok {
+		if _, found := stats[h.Number]; !found || len(stats) != 1 || uint64(len(stored)) != h.TxCount {
+			return fmt.Errorf("receipt write does not match the header of block %d", h.Number)
+		}
+	}
+
 	for blockNumber := range stats {
 		if s.blocks[blockNumber] != nil {
 			return fmt.Errorf("receipt block %d was already written; a block's receipts must arrive in one "+
@@ -293,6 +331,11 @@ func (s *MemoryReceiptStore) storeRecords(ctx sdk.Context, stored []receipttypes
 	}
 	for blockNumber, blockStats := range stats {
 		s.blockStats[blockNumber] = blockStats
+	}
+
+	if h, ok := header.Get(); ok {
+		s.headers[h.Number] = h
+		s.headerNumbers[h.Hash] = h.Number
 	}
 
 	if latestVersion > s.latestVersion.Load() {
@@ -396,6 +439,15 @@ func (s *MemoryReceiptStore) PruneHistory(blockNumber uint64) error {
 			delete(s.blockStats, height)
 		}
 	}
+	for number, header := range s.headers {
+		if number < blockNumber {
+			delete(s.headers, number)
+			if s.headerNumbers[header.Hash] == number {
+				delete(s.headerNumbers, header.Hash)
+			}
+		}
+	}
+
 	if n, ok := tutils.SafeCast[int64](blockNumber); ok {
 		s.earliestVersion = max(s.earliestVersion, n)
 	}

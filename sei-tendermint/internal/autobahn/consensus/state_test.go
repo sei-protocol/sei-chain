@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -1479,7 +1480,7 @@ func TestPushRejectsVoteForHeaderWithLaneOutsideTheCommittee(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],
@@ -1506,7 +1507,7 @@ func TestPushRejectsVoteForHeaderWithLaneOutsideTheCommittee(t *testing.T) {
 func TestPushRejectsVoteForHeaderWithInvalidLaneRange(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
-	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochAppOnChain(registry, types.TestChainID)}, blockstore.NewTestStore(t)))
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],
@@ -1541,7 +1542,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
 	other := types.OtherTestChainID
-	ds := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, other)}, blockstore.NewTestStore(t)))
+	ds := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochAppOnChain(registry, other)}, blockstore.NewTestStore(t)))
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],

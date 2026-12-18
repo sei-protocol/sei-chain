@@ -3,6 +3,8 @@ package types
 import (
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 )
@@ -11,12 +13,12 @@ import (
 type ValidatorAddrAnnouncement struct {
 	Version uint64
 	ValidatorAddr
-	ChainID ChainID
+	ChainID abevm.ChainID
 }
 
 // Verify checks that the announcement names the chain of the committee c.
 func (m ValidatorAddrAnnouncement) Verify(c *Committee) error {
-	if err := m.ChainID.Verify(c.ChainID()); err != nil {
+	if err := VerifyChainID(m.ChainID, c.ChainID()); err != nil {
 		return fmt.Errorf("chain_id: %w", err)
 	}
 	return nil
@@ -43,7 +45,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("addr: %w", err)
 		}
 		return ValidatorAddrAnnouncement{
-			ChainID:       ChainID(*m.ChainId),
+			ChainID:       abevm.ChainID(*m.ChainId),
 			Version:       *m.Version,
 			ValidatorAddr: addr,
 		}, nil

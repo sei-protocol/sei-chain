@@ -2,26 +2,24 @@ package types
 
 import (
 	"fmt"
-)
 
-// ChainID is the chain ID that every signed Autobahn message names. 0 is not a valid chain ID.
-type ChainID uint64
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+)
 
 // ErrWrongChainID is the error for a chain ID that differs from the one it must match.
 type ErrWrongChainID struct {
-	Got  ChainID
-	Want ChainID
+	Got  abevm.ChainID
+	Want abevm.ChainID
 }
 
-// Error implements error.
 func (e ErrWrongChainID) Error() string {
 	return fmt.Sprintf("wrong chain ID: got %d, want %d", e.Got, e.Want)
 }
 
-// Verify returns ErrWrongChainID when c differs from want, and nil otherwise.
-func (c ChainID) Verify(want ChainID) error {
-	if c != want {
-		return ErrWrongChainID{Got: c, Want: want}
+// VerifyChainID returns ErrWrongChainID when got differs from want.
+func VerifyChainID(got, want abevm.ChainID) error {
+	if got != want {
+		return ErrWrongChainID{Got: got, Want: want}
 	}
 	return nil
 }

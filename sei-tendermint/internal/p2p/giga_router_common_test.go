@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
@@ -49,14 +51,14 @@ func registerEvmProxyForTest(t *testing.T, router *GigaRouterCommon, validator a
 }
 
 type fixedHeightApp struct {
-	abevm.Application
+	abapp.Application
 	height int64
 }
 
 func (a *fixedHeightApp) LastBlockHeight() int64 { return a.height }
 
-func (a *fixedHeightApp) Info() *abevm.ResponseInfo {
-	return &abevm.ResponseInfo{LastBlockHeight: a.height}
+func (a *fixedHeightApp) Info() *abapp.ResponseInfo {
+	return &abapp.ResponseInfo{LastBlockHeight: a.height}
 }
 
 // manualAppHashBuilder is an AppHashBuilder whose app hashes become available
@@ -149,11 +151,11 @@ func newAppHashTestRouter(
 		DialInterval:       time.Second,
 		ValidatorAddrs:     map[atypes.PublicKey]atypes.ValidatorAddr{key.Public(): {}},
 		PersistentStateDir: t.TempDir(),
-		App:                abevm.NewProxy(app),
+		App:                abapp.NewProxy(app),
 		AppHashBuilder:     hashBuilder,
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	signer := newTestSigner(cfg.App.EvmChainID(), 0)
 	router := &GigaRouterCommon{
@@ -289,10 +291,10 @@ func TestBuildDataStateStartsRecoveryAtAppTip(t *testing.T) {
 		DialInterval:       time.Second,
 		ValidatorAddrs:     validatorAddrs,
 		PersistentStateDir: t.TempDir(),
-		App:                abevm.NewProxy(&fixedHeightApp{height: int64(last)}),
+		App:                abapp.NewProxy(&fixedHeightApp{height: int64(last)}),
 		AppHashBuilder:     newPublishingAppHashBuilder(),
 	}
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	got, err := state.TryBlock(atypes.LaneBlockPos{Height: last})
 	require.NoError(t, err)
@@ -323,13 +325,13 @@ func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epo
 }
 
 // testDataStateOnChain returns a data state of chainID of a genesis registry of committee.
-func testDataStateOnChain(t *testing.T, committee *atypes.Committee, chainID atypes.ChainID) (*data.State, *epoch.TestRegistry) {
+func testDataStateOnChain(t *testing.T, committee *atypes.Committee, chainID abevm.ChainID) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
 	registry, err := epoch.TestGenesisRegistry(committee, 1, atypes.DefaultEpochParams().EpochLength())
 	require.NoError(t, err)
 	db := blockstore.NewTestStore(t)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochAppOnChain(registry, chainID)}, db)
+	state, err := data.NewState(&data.Config{App: abapp.TestEpochAppOnChain(registry, chainID)}, db)
 	require.NoError(t, err)
 	return state, registry
 }
@@ -452,7 +454,7 @@ func TestGigaRouterCommon_runInboundConnAuthenticatesMemberAndClosesOnLeave(t *t
 	selfAddr := NodeAddress{NodeID: tmtypes.NodeIDFromPubKey(peerKey.Public()), HostPort: tcp.HostPort{Hostname: "validator.example", Port: 26656}}
 	dummy := atypes.GenSecretKey(rng)
 	epochs := newSettledEpochs(t, testEpoch(1, map[atypes.PublicKey]uint64{validatorKey.Public(): 1}))
-	app := abevm.NewProxy(newTestApp(testAppStateJSON(rng)))
+	app := abapp.NewProxy(newTestApp(testAppStateJSON(rng)))
 	cfg := testGigaCommonConfig(t, app)
 	cfg.MaxInboundFullnodePeers = 10
 	router, err := NewGigaFullnodeRouter(&cfg, localKey, epochs.state, newTestSigner(1, 0))
@@ -820,7 +822,7 @@ func testStateAtRoad(t *testing.T, registry *epoch.TestRegistry, qc *atypes.Full
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	utils.OrPanic(db.WriteBlock(t.Context(), atypes.NewRoadBlock(qc, blocks)))
 	utils.OrPanic(db.Flush())
-	state, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, db)
+	state, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, db)
 	require.NoError(t, err)
 	return state
 }
@@ -1014,7 +1016,7 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 func TestGigaRouterCommon_OutboundDialRejectsAPeerOfAnotherChain(t *testing.T) {
 	local := atypes.OtherTestChainID
 	for name, tc := range map[string]struct {
-		peerChainID atypes.ChainID
+		peerChainID abevm.ChainID
 		wantDialed  bool
 	}{
 		"same chain":    {peerChainID: local, wantDialed: true},
@@ -1103,7 +1105,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 			validator.Public(): {NodeKey: makeKey(rng).Public()},
 		},
 		PersistentStateDir:      t.TempDir(),
-		App:                     abevm.NewProxy(&fixedHeightApp{height: 1}),
+		App:                     abapp.NewProxy(&fixedHeightApp{height: 1}),
 		AppHashBuilder:          newPublishingAppHashBuilder(),
 		MaxInboundFullnodePeers: 3,
 		PersistentPeerIDs: map[tmtypes.NodeID]struct{}{
@@ -1112,7 +1114,7 @@ func TestGigaRouter_InboundFullnodeCap(t *testing.T) {
 		},
 	}
 	registry := testGenesisEpochs(t, genDoc, cfg.ValidatorAddrs)
-	state, err := BuildDataState(cfg, db, abevm.TestEpochApp(registry), genDoc.GenesisTime)
+	state, err := BuildDataState(cfg, db, abapp.TestEpochApp(registry), genDoc.GenesisTime)
 	require.NoError(t, err)
 	router, err := NewGigaFullnodeRouter(cfg, localKey, state, newTestSigner(cfg.App.EvmChainID(), 0))
 	require.NoError(t, err)
@@ -1219,7 +1221,7 @@ func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := atypes.GenCommittee(rng, 1)
 			state, _ := testDataState(t, committee)
-			cfg := testGigaCommonConfig(t, abevm.NewProxy(newTestApp(testAppStateJSON(rng))))
+			cfg := testGigaCommonConfig(t, abapp.NewProxy(newTestApp(testAppStateJSON(rng))))
 			router, err := NewGigaFullnodeRouter(&cfg, makeKey(rng), state, newTestSigner(1, 0))
 			require.NoError(t, err)
 			require.NoError(t, router.runEvmProxy(t.Context(), validatorHandshake{
@@ -1293,7 +1295,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 				},
 			},
 			DialInterval:       time.Second,
-			App:                abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
+			App:                abapp.NewProxy(newTestApp(testAppStateJSON(rng))),
 			AppHashBuilder:     newManualAppHashBuilder(),
 			PersistentStateDir: dir,
 		}

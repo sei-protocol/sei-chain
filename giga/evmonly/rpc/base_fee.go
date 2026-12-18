@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"math/big"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
@@ -13,7 +16,7 @@ import (
 // block's stats, or unrecordedBaseFee's when the stats hold none.
 func blockBaseFee(ctx context.Context, backend Backend, height int64) (*big.Int, error) {
 	if height > 0 {
-		stats, err := backend.GetBlockStats(ctx, uint64(height))
+		stats, err := backend.GetBlockStats(ctx, utils.Clamp[abevm.EvmHeight](height))
 		switch {
 		case err == nil && stats.BaseFee != nil:
 			return stats.BaseFee, nil

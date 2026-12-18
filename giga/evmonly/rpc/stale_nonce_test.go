@@ -42,7 +42,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 		},
 	}}))
 	blockHash := common.HexToHash("0x9")
-	block := &abevm.EvmBlock{
+	block := &testBlock{
 		Hash:   blockHash,
 		Height: 9,
 		Time:   time.Unix(1_700_000_000, 0),
@@ -52,7 +52,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	for i := range block.Txs {
 		block.Txs[i] = raw
 	}
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
@@ -107,14 +107,14 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	// Block 10 replays the transaction twice and has no receipts of its own.
 	require.NoError(t, memory.SetLatestVersion(10))
 	store := &statslessCountingStore{GigaReceiptStore: memory}
-	block := &abevm.EvmBlock{
+	block := &testBlock{
 		Hash:   common.HexToHash("0xa"),
 		Height: 10,
 		Time:   time.Unix(1_700_000_000, 0),
 		Txs:    []abevm.RawTx{raw, raw},
 	}
 
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1) }

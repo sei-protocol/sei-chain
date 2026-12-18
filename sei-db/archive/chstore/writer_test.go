@@ -78,7 +78,7 @@ func testWriter(t *testing.T, cfg clickhouse.Config) *writer {
 // rowCounts returns the row count of every archive table.
 func rowCounts(t *testing.T, cfg clickhouse.Config) map[string]uint64 {
 	out := map[string]uint64{}
-	for _, table := range []string{tableBlocks, tableTxs, tableBlockLocator, tableTxLocator, tableLogs, tableAccountChanges,
+	for _, table := range []string{tableBlocks, tableBlockHeaders, tableTxs, tableBlockLocator, tableTxLocator, tableLogs, tableAccountChanges,
 		tableAccountHistory, tableStorageChanges, tableStorageHistory, tableCode, tableCommits} {
 		out[table] = query(t, cfg, "SELECT count() AS a FROM "+table)[0]
 	}
@@ -113,6 +113,7 @@ func TestWrite(t *testing.T) {
 	require.Nil(t, interrupted)
 	require.Equal(t, map[string]uint64{
 		tableBlocks:         5,
+		tableBlockHeaders:   5,
 		tableTxs:            10,
 		tableBlockLocator:   5,
 		tableTxLocator:      10,
@@ -357,7 +358,7 @@ func TestStartExporterRefusesATableWithoutADeduplicationWindow(t *testing.T) {
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
-	require.Len(t, retriedTables(), 11, "every table but archive_meta")
+	require.Len(t, retriedTables(), 12, "every table but archive_meta")
 
 	for _, window := range []int{0, deduplicationWindow - 1} {
 		exec(t, cfg, cfg.Database, fmt.Sprintf(
@@ -569,6 +570,7 @@ func requireEachBlockOnce(t *testing.T, cfg clickhouse.Config, last uint64) {
 		rows  uint64
 	}{
 		{tableBlocks, "block_number", last},
+		{tableBlockHeaders, "block_number", last},
 		{tableTxs, "block_number, transaction_index", 2 * last},
 		{tableBlockLocator, "hash_prefix, block_number", last},
 		{tableTxLocator, "hash_prefix, location", 2 * last},

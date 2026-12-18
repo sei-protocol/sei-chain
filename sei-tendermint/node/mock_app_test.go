@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -33,10 +35,10 @@ func TestMockAppFinalizeBlockBumpsNoncesAndUsesGasWanted(t *testing.T) {
 	tx1, _, addr := buildFastCheckTxBytesForKey(t, key, 0, 21_000)
 	tx2, _, _ := buildFastCheckTxBytesForKey(t, key, 1, 31_000)
 	app := NewMockApp(mockAppFixture{})
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 3})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 3})
 	require.NoError(t, err)
 
-	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	res, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx1, tx2})),
 		Height: 3})
 	require.NoError(t, err)
@@ -80,17 +82,17 @@ func TestMockAppFinalizeBlockFailsNonceMismatch(t *testing.T) {
 	tx2, _, _ := buildFastCheckTxBytesForKey(t, key, 2, 31_000)
 	tx1, _, _ := buildFastCheckTxBytesForKey(t, key, 1, 41_000)
 	app := NewMockApp(mockAppFixture{})
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 1})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 1})
 	require.NoError(t, err)
 
-	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	res, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx0, tx2, tx1})),
 		Height: 1})
 	require.NoError(t, err)
 	require.Equal(t, uint64(62_000), res.GasUsed)
 	require.Equal(t, uint64(2), app.EvmNonce(addr))
 
-	duplicate, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	duplicate, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx1})),
 		Height: 2})
 	require.NoError(t, err)
@@ -105,12 +107,12 @@ func TestMockAppFinalizeBlockSkipsInvalidTransactions(t *testing.T) {
 	tx0, _, addr := buildFastCheckTxBytesForKey(t, key, 0, 21_000)
 	tx1, _, _ := buildFastCheckTxBytesForKey(t, key, 1, 31_000)
 	app := NewMockApp(mockAppFixture{})
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 1})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 1})
 	require.NoError(t, err)
 
 	invalid, _, _ := buildFastCheckTxBytesForKey(t, key, 0, math.MaxUint64)
 
-	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	res, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{tx0, invalid, tx1})),
 		Height: 1})
 	require.NoError(t, err)
@@ -121,20 +123,20 @@ func TestMockAppFinalizeBlockSkipsInvalidTransactions(t *testing.T) {
 
 func TestMockAppFinalizeBlockRequiresSequentialHeight(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
-	err := app.InitChain(abevm.InitConfig{InitialHeight: 4})
+	err := app.InitChain(abapp.InitConfig{InitialHeight: 4})
 	require.NoError(t, err)
 
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{})
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{})
 	require.Error(t, err)
 
 	// A later height waits for the blocks before it.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(ctx, abapp.FinalizeBlockReq{
 		Height: 5})
 	require.ErrorIs(t, err, context.Canceled)
 
-	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	res, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: 4})
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), res.GasUsed)
@@ -143,32 +145,32 @@ func TestMockAppFinalizeBlockRequiresSequentialHeight(t *testing.T) {
 
 func TestMockAppChecksTransitions(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{Height: 1})
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: 1})
 	require.Error(t, err)
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 1})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 1})
 	require.NoError(t, err)
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 1})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 1})
 	require.Error(t, err)
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{Height: 1})
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: 1})
 	require.NoError(t, err)
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{Height: 1})
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: 1})
 	require.Error(t, err)
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{Height: 2})
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: 2})
 	require.NoError(t, err)
 }
 
 func TestMockAppFinalizesHighBlocks(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
-	err := app.InitChain(abevm.InitConfig{InitialHeight: 10_005})
+	err := app.InitChain(abapp.InitConfig{InitialHeight: 10_005})
 	require.NoError(t, err)
 
-	res, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	res, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: 10_005})
 	require.NoError(t, err)
 	require.Equal(t, uint64(0), res.GasUsed)
 	require.Equal(t, int64(10005), app.LastBlockHeight())
 
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: 10_006})
 	require.NoError(t, err)
 	require.Equal(t, int64(10006), app.LastBlockHeight())
@@ -179,10 +181,10 @@ func TestMockAppForwardsInitChainAndIgnoresRestoreBlockTime(t *testing.T) {
 	app := NewMockApp(inner)
 	header := time.Unix(11, 0)
 
-	err := app.InitChain(abevm.InitConfig{})
+	err := app.InitChain(abapp.InitConfig{})
 	require.Error(t, err)
 
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 7})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 7})
 	require.NoError(t, err)
 	require.Equal(t, int64(6), app.LastBlockHeight())
 	app.RestoreBlockTime(header)
@@ -194,12 +196,12 @@ func TestMockAppForwardsInitChainAndIgnoresRestoreBlockTime(t *testing.T) {
 
 func TestMockAppAppHashRollsBlockHashes(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
-	err := app.InitChain(abevm.InitConfig{InitialHeight: 1})
+	err := app.InitChain(abapp.InitConfig{InitialHeight: 1})
 	require.NoError(t, err)
 	require.Empty(t, app.Info().LastBlockAppHash)
 
 	blockHash1 := common.BytesToHash([]byte("block-1"))
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: 1,
 		Hash:   blockHash1})
 	require.NoError(t, err)
@@ -207,7 +209,7 @@ func TestMockAppAppHashRollsBlockHashes(t *testing.T) {
 	require.Equal(t, wantHash1[:], app.Info().LastBlockAppHash)
 
 	blockHash2 := common.BytesToHash([]byte("block-2"))
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: 2,
 		Hash:   blockHash2})
 	require.NoError(t, err)
@@ -222,7 +224,7 @@ func TestMockAppAppHashRollsBlockHashes(t *testing.T) {
 
 func TestMockAppInfoReportsMockState(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
-	err := app.InitChain(abevm.InitConfig{InitialHeight: 9})
+	err := app.InitChain(abapp.InitConfig{InitialHeight: 9})
 	require.NoError(t, err)
 
 	info := app.Info()
@@ -263,16 +265,16 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = length
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, atypes.ChainID(mockAppFixtureEVMChainID), 1, abevm.CommitteeWeights{key.Public(): 1}, epochParams)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, abevm.ChainID(mockAppFixtureEVMChainID), 1, abapp.CommitteeWeights{key.Public(): 1}, epochParams)
 	require.NoError(t, err)
 
 	app := NewMockApp(mockAppFixture{})
 	app.storage = utils.Some(storage)
 	app.epochRegistry = epochs
-	err = app.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000})
+	err = app.InitChain(abapp.InitConfig{InitialHeight: 1, GasLimit: 30_000_000})
 	require.NoError(t, err)
 	for height := int64(1); height <= length; height++ {
-		_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{Height: atypes.RoadHeight(height)})
+		_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{Height: atypes.RoadHeight(height)})
 		require.NoError(t, err)
 	}
 	registry, err := app.EpochRegistry()
@@ -284,14 +286,14 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 const mockAppFixtureEVMChainID uint64 = 4242
 
 type mockAppFixture struct {
-	abevm.Application
+	abapp.Application
 }
 
-func (mockAppFixture) InitChain(abevm.InitConfig) error {
+func (mockAppFixture) InitChain(abapp.InitConfig) error {
 	return nil
 }
 func (mockAppFixture) EvmChainID() uint64        { return mockAppFixtureEVMChainID }
-func (mockAppFixture) Info() *abevm.ResponseInfo { return &abevm.ResponseInfo{} }
+func (mockAppFixture) Info() *abapp.ResponseInfo { return &abapp.ResponseInfo{} }
 
 type mockAppForwardTarget struct {
 	mockAppFixture
@@ -299,7 +301,7 @@ type mockAppForwardTarget struct {
 	lastHeader      utils.Option[time.Time]
 }
 
-func (app *mockAppForwardTarget) InitChain(abevm.InitConfig) error {
+func (app *mockAppForwardTarget) InitChain(abapp.InitConfig) error {
 	app.initChainCalled = true
 	return nil
 }
@@ -380,7 +382,7 @@ func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
 	mock, ok := app.(*MockApp)
 	require.True(t, ok)
 
-	err = mock.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000})
+	err = mock.InitChain(abapp.InitConfig{InitialHeight: 1, GasLimit: 30_000_000})
 	require.NoError(t, err)
 	registry, err := mock.EpochRegistry()
 	require.NoError(t, err)
@@ -390,7 +392,7 @@ func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
 	var blockHash [32]byte
 	blockHash[0] = 1
 	require.NoError(t, manager.AppHashBuilder().ReportBlockHash(t.Context(), 1, blockHash))
-	_, err = mock.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err = mock.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: 1})
 	require.NoError(t, err)
 	got, err := manager.AppHashBuilder().GetAppHash(t.Context(), 1)
@@ -428,15 +430,15 @@ func TestValidateNodeSetupConfigAllowsMockAppWithAutobahn(t *testing.T) {
 }
 
 type checkTxCountingApp struct {
-	abevm.Application
+	abapp.Application
 	called bool
 }
 
 func (*checkTxCountingApp) EvmChainID() uint64 { return mockAppFixtureEVMChainID }
 
-func (app *checkTxCountingApp) CheckTx(abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (app *checkTxCountingApp) CheckTx(abevm.EvmTx) (abapp.CheckTxResp, error) {
 	app.called = true
-	return abevm.CheckTxResp{}, nil
+	return abapp.CheckTxResp{}, nil
 }
 
 func buildFastCheckTxBytes(t *testing.T) ([]byte, *ethtypes.Transaction) {
@@ -479,7 +481,7 @@ func TestABCINodeIgnoresMockAppSetting(t *testing.T) {
 
 	env := node.RPCEnvironment()
 	require.True(t, env.App.IsPresent())
-	require.False(t, node.gigaRPCEnv.IsPresent())
+	require.False(t, node.giga.IsPresent())
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {

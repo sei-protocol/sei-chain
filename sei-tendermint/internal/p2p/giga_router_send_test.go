@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -211,7 +213,7 @@ func TestGigaInsertTxCachesOnlyAdmittedSenders(t *testing.T) {
 				Signer: ethtypes.LatestSignerForChainID(big.NewInt(1)),
 			}
 			signer := abevm.NewSigner(counted, 1024, 0)
-			env := newAutobahnEnvWithSigner(t, utils.TestRng(), true, abevm.NewProxy(app), signer)
+			env := newAutobahnEnvWithSigner(t, utils.TestRng(), true, abapp.NewProxy(app), signer)
 			router := env.Router
 			mp := env.common.mempool.OrPanic("validator mempool")
 			tx := signedEVMStateTestTx(t, 0)

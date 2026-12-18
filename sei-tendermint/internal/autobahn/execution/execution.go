@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
@@ -27,7 +29,7 @@ type Config struct {
 	// GenDoc is the genesis a fresh app is initialized from.
 	GenDoc *types.GenesisDoc
 	// App is the application blocks are executed on.
-	App *abevm.Proxy
+	App *abapp.Proxy
 	// Signer parses block transactions and retains admitted senders until execution.
 	Signer *abevm.Signer
 	// AppHashBuilder receives each block's hash before the block runs.
@@ -140,7 +142,7 @@ func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 		if !ok || gasLimit == 0 {
 			return 0, fmt.Errorf("invalid genesis block gas limit: %d", e.cfg.GenDoc.ConsensusParams.Block.MaxGas)
 		}
-		if err := app.InitChain(abevm.InitConfig{InitialHeight: next, GasLimit: gasLimit}); err != nil {
+		if err := app.InitChain(abapp.InitConfig{InitialHeight: next, GasLimit: gasLimit}); err != nil {
 			return 0, fmt.Errorf("App.InitChain(): %w", err)
 		}
 		return next, nil
@@ -174,7 +176,7 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atype
 	}
 
 	e.cfg.Signer.ForgetTxs(txs)
-	resp, err := app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{
+	resp, err := app.FinalizeBlock(ctx, abapp.FinalizeBlockReq{
 		Txs: txs,
 		// The road block hash identifies the block before execution and is fed as the block hash to EVM contracts.
 		Hash:   common.Hash(header.Hash()),

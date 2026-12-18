@@ -11,6 +11,8 @@ import (
 	"slices"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -29,7 +31,7 @@ import (
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
-var _ abevm.Application = (*MockApp)(nil)
+var _ abapp.Application = (*MockApp)(nil)
 
 var (
 	errMockAppNoExecution = errors.New("mock app does not execute EVM calls")
@@ -68,7 +70,7 @@ type mockAppState struct {
 
 // MockApp is an in-memory Autobahn application for EVM transaction load tests.
 type MockApp struct {
-	app         abevm.Application
+	app         abapp.Application
 	chainConfig *params.ChainConfig
 	state       utils.RWMutex[*mockAppState]
 	// finalized follows state.finalized, so FinalizeBlock waits for its turn without the lock.
@@ -79,7 +81,7 @@ type MockApp struct {
 	epochRegistry *evmonlyapp.EpochRegistry
 }
 
-func NewMockApp(app abevm.Application) *MockApp {
+func NewMockApp(app abapp.Application) *MockApp {
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = new(big.Int).SetUint64(app.EvmChainID())
 	state := &mockAppState{
@@ -95,7 +97,7 @@ func NewMockApp(app abevm.Application) *MockApp {
 	}
 }
 
-func (app *MockApp) InitChain(req abevm.InitConfig) error {
+func (app *MockApp) InitChain(req abapp.InitConfig) error {
 	initialHeight, ok := utils.SafeCast[int64](req.InitialHeight)
 	if !ok || initialHeight <= 0 {
 		return fmt.Errorf("mock app InitChain initial height must be > 0: %d", req.InitialHeight)
@@ -131,9 +133,9 @@ func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[int64] {
 	return app.finalized
 }
 
-func (app *MockApp) Info() *abevm.ResponseInfo {
+func (app *MockApp) Info() *abapp.ResponseInfo {
 	for state := range app.state.RLock() {
-		return &abevm.ResponseInfo{
+		return &abapp.ResponseInfo{
 			LastBlockHeight:  state.lastBlockHeight,
 			LastBlockAppHash: slices.Clone(state.lastBlockAppHash),
 		}
@@ -148,10 +150,10 @@ func (app *MockApp) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-func (app *MockApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (app *MockApp) CheckTx(tx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	resp, err := checkMockTx(tx)
 	if err != nil {
-		return abevm.CheckTxResp{}, err
+		return abapp.CheckTxResp{}, err
 	}
 	for state := range app.state.RLock() {
 		resp.CommittedNonce = state.nextNonce[tx.Sender()]
@@ -269,27 +271,27 @@ func (app *MockApp) EvmStateBeforeTx(context.Context, abevm.BlockRef, []abevm.Ra
 	return nil, errMockAppNoExecution
 }
 
-func (app *MockApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
+func (app *MockApp) FinalizeBlock(ctx context.Context, req abapp.FinalizeBlockReq) (abapp.FinalizeBlockResp, error) {
 	txs, err := parseMockAppTxs(req.Txs)
 	if err != nil {
-		return abevm.FinalizeBlockResp{}, err
+		return abapp.FinalizeBlockResp{}, err
 	}
 	if _, err := app.finalized.Wait(ctx, func(h int64) bool { return h+1 >= utils.Clamp[int64](req.Height) }); err != nil {
-		return abevm.FinalizeBlockResp{}, err
+		return abapp.FinalizeBlockResp{}, err
 	}
 	// A cancel must not abort a block after some stores have taken its writes.
 	ctx = context.WithoutCancel(ctx)
-	var response abevm.FinalizeBlockResp
+	var response abapp.FinalizeBlockResp
 	var height int64
 	for state := range app.state.Lock() {
 		response, err = state.finalizeBlock(req, txs)
 		if err != nil {
-			return abevm.FinalizeBlockResp{}, err
+			return abapp.FinalizeBlockResp{}, err
 		}
 		height = state.lastBlockHeight
 	}
 	if err := app.commitEmptyBlock(ctx, height); err != nil {
-		return abevm.FinalizeBlockResp{}, err
+		return abapp.FinalizeBlockResp{}, err
 	}
 	for state := range app.state.Lock() {
 		state.nextTransition = mockAppTransitionFinalize
@@ -342,13 +344,13 @@ type mockAppTx struct {
 	parseErr error
 }
 
-func (state *mockAppState) finalizeBlock(req abevm.FinalizeBlockReq, txs []mockAppTx) (abevm.FinalizeBlockResp, error) {
+func (state *mockAppState) finalizeBlock(req abapp.FinalizeBlockReq, txs []mockAppTx) (abapp.FinalizeBlockResp, error) {
 	if err := state.checkTransition(mockAppTransitionFinalize); err != nil {
-		return abevm.FinalizeBlockResp{}, err
+		return abapp.FinalizeBlockResp{}, err
 	}
 	height, ok := utils.SafeCast[int64](req.Height)
 	if !ok || height != state.lastBlockHeight+1 {
-		return abevm.FinalizeBlockResp{}, fmt.Errorf("mock app FinalizeBlock non-sequential height: got %d, want %d", req.Height, state.lastBlockHeight+1)
+		return abapp.FinalizeBlockResp{}, fmt.Errorf("mock app FinalizeBlock non-sequential height: got %d, want %d", req.Height, state.lastBlockHeight+1)
 	}
 	var gasUsed uint64
 	for _, parsed := range txs {
@@ -368,7 +370,7 @@ func (state *mockAppState) finalizeBlock(req abevm.FinalizeBlockReq, txs []mockA
 	state.lastBlockHeight = height
 	state.lastBlockAppHash = mockAppHash(state.lastBlockAppHash, req.Hash[:])
 	state.nextTransition = mockAppTransitionReportHashes
-	return abevm.FinalizeBlockResp{GasUsed: gasUsed}, nil
+	return abapp.FinalizeBlockResp{GasUsed: gasUsed}, nil
 }
 
 func (state *mockAppState) checkTransition(want mockAppTransition) error {
@@ -412,12 +414,12 @@ func mockAppHash(prevAppHash []byte, blockHash []byte) []byte {
 	return h.Sum(nil)
 }
 
-func checkMockTx(ethTx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func checkMockTx(ethTx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	gas := ethTx.Gas()
 	if gas > math.MaxInt64 {
-		return abevm.CheckTxResp{}, fmt.Errorf("EVM gas wanted exceeds int64 max")
+		return abapp.CheckTxResp{}, fmt.Errorf("EVM gas wanted exceeds int64 max")
 	}
-	return abevm.CheckTxResp{GasEstimated: gas, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
+	return abapp.CheckTxResp{GasEstimated: gas, SenderBalance: *new(uint256.Int).SetAllOne()}, nil
 }
 
 // EpochRegistry returns the mock application's retained epoch window.

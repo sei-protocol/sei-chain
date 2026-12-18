@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/holiman/uint256"
 
@@ -72,7 +74,7 @@ type readHookApp struct {
 	afterRead func() error
 }
 
-func (a *readHookApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
+func (a *readHookApp) CheckTx(tx abevm.EvmTx) (abapp.CheckTxResp, error) {
 	resp, err := a.testApp.CheckTx(tx)
 	if err != nil {
 		return resp, err

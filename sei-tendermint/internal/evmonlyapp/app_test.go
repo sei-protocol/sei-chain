@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -112,8 +114,8 @@ func signedEVMOnlyTestTxFrom(t *testing.T, key *ecdsa.PrivateKey, chainID uint64
 	return raw
 }
 
-func evmOnlyTestBlock(app abevm.Application, height int64, txs ...abevm.RawTx) abevm.FinalizeBlockReq {
-	return abevm.FinalizeBlockReq{
+func evmOnlyTestBlock(app abapp.Application, height int64, txs ...abevm.RawTx) abapp.FinalizeBlockReq {
+	return abapp.FinalizeBlockReq{
 		Txs:  utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs(txs)),
 		Hash: common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(height)))), //nolint:gosec // G115: test heights are positive.
 
@@ -125,7 +127,7 @@ func evmOnlyTestBlockTime(height int64) time.Time {
 	return time.Unix(1_700_000_000+height, 0)
 }
 
-func finalizeEVMOnlyTestBlock(t *testing.T, app abevm.Application, req abevm.FinalizeBlockReq) []byte {
+func finalizeEVMOnlyTestBlock(t *testing.T, app abapp.Application, req abapp.FinalizeBlockReq) []byte {
 	t.Helper()
 	_, err := app.FinalizeBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -159,13 +161,13 @@ func signedEVMOnlyTestCreateTxWithInitCode(t *testing.T, chainID uint64, initCod
 	return raw, crypto.PubkeyToAddress(key.PublicKey)
 }
 
-func evmOnlyTestInitChain() abevm.InitConfig {
-	return abevm.InitConfig{
+func evmOnlyTestInitChain() abapp.InitConfig {
+	return abapp.InitConfig{
 		InitialHeight: 1,
 		GasLimit:      30_000_000}
 }
 
-func newInitializedEVMOnlyTestApp(t *testing.T) abevm.Application {
+func newInitializedEVMOnlyTestApp(t *testing.T) abapp.Application {
 	t.Helper()
 	app := newEVMOnlyTestApp(t, nil)
 	err := app.InitChain(evmOnlyTestInitChain())
@@ -379,16 +381,16 @@ func newUndoLogEVMOnlyTestAppAt(t *testing.T, initialHeight int64) *evmOnlyAppli
 	return app.(*evmOnlyApplication)
 }
 
-func newEVMOnlyTestApp(t *testing.T, validators abevm.CommitteeWeights) abevm.Application {
+func newEVMOnlyTestApp(t *testing.T, validators abapp.CommitteeWeights) abapp.Application {
 	t.Helper()
 	return newEVMOnlyTestAppWithExecution(t, validators, gigaconfig.DefaultConfig.Execution)
 }
 
 func newEVMOnlyTestAppWithExecution(
 	t *testing.T,
-	validators abevm.CommitteeWeights,
+	validators abapp.CommitteeWeights,
 	execution gigaconfig.ExecutionConfig,
-) abevm.Application {
+) abapp.Application {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -397,10 +399,10 @@ func newEVMOnlyTestAppWithExecution(
 
 func newEVMOnlyTestAppWithStorage(
 	t *testing.T,
-	validators abevm.CommitteeWeights,
+	validators abapp.CommitteeWeights,
 	execution gigaconfig.ExecutionConfig,
 	storageConfig *seidbconfig.GigaStorageConfig,
-) abevm.Application {
+) abapp.Application {
 	t.Helper()
 	storage := openEVMOnlyTestStorage(t, storageConfig)
 	app, err := NewEVMOnlyApplication(
@@ -471,7 +473,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 // recovery, and the app hash builder resumes at the state's height only when it
 // holds the app hashes up to it. A node lowers its recovery target to the app
 // hashes it holds instead.
-func closeEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap.GigaStorageManager) {
+func closeEVMOnlyTestApp(t *testing.T, app abapp.Application, storage *bootstrap.GigaStorageManager) {
 	t.Helper()
 	settler, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
@@ -482,13 +484,13 @@ func closeEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap
 
 // reopenEVMOnlyTestApp closes app's storage and constructs a fresh application
 // over the same home, the way a restarted process does.
-func reopenEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap.GigaStorageManager, home string) (abevm.Application, *bootstrap.GigaStorageManager) {
+func reopenEVMOnlyTestApp(t *testing.T, app abapp.Application, storage *bootstrap.GigaStorageManager, home string) (abapp.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
 	return reopenEVMOnlyTestAppWithEpochs(t, app, storage, home, atypes.DefaultEpochParams().EpochLength())
 }
 
 // reopenEVMOnlyTestAppWithEpochs is reopenEVMOnlyTestApp for a chain whose epochs have length roads.
-func reopenEVMOnlyTestAppWithEpochs(t *testing.T, app abevm.Application, storage *bootstrap.GigaStorageManager, home string, length atypes.RoadHeight) (abevm.Application, *bootstrap.GigaStorageManager) {
+func reopenEVMOnlyTestAppWithEpochs(t *testing.T, app abapp.Application, storage *bootstrap.GigaStorageManager, home string, length atypes.RoadHeight) (abapp.Application, *bootstrap.GigaStorageManager) {
 	t.Helper()
 	closeEVMOnlyTestApp(t, app, storage)
 	reopened := openEVMOnlyTestStorageAt(t, home)
@@ -505,12 +507,12 @@ func reopenEVMOnlyTestAppWithEpochs(t *testing.T, app abevm.Application, storage
 }
 
 // evmOnlyTestGenesisValidators returns validators, or a one-validator set when validators is empty.
-func evmOnlyTestGenesisValidators(validators abevm.CommitteeWeights) abevm.CommitteeWeights {
+func evmOnlyTestGenesisValidators(validators abapp.CommitteeWeights) abapp.CommitteeWeights {
 	if len(validators) > 0 {
 		return validators
 	}
 	key := atypes.GenSecretKey(utils.TestRng())
-	return abevm.CommitteeWeights{key.Public(): 1}
+	return abapp.CommitteeWeights{key.Public(): 1}
 }
 
 // openEVMOnlyTestEpochs opens the epoch registry storage holds for a chain whose first block is
@@ -518,7 +520,7 @@ func evmOnlyTestGenesisValidators(validators abevm.CommitteeWeights) abevm.Commi
 func openEVMOnlyTestEpochs(
 	t *testing.T,
 	storage *bootstrap.GigaStorageManager,
-	validators abevm.CommitteeWeights,
+	validators abapp.CommitteeWeights,
 	initialHeight int64,
 ) *EpochRegistry {
 	t.Helper()
@@ -529,7 +531,7 @@ func openEVMOnlyTestEpochs(
 func openEVMOnlyTestEpochsWithLength(
 	t *testing.T,
 	storage *bootstrap.GigaStorageManager,
-	validators abevm.CommitteeWeights,
+	validators abapp.CommitteeWeights,
 	initialHeight int64,
 	length atypes.RoadHeight,
 ) *EpochRegistry {
@@ -565,7 +567,7 @@ func TestEVMOnlyApplicationExecutesRawEthereumBlock(t *testing.T) {
 	_, checkErr := app.CheckTx(utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(raw)).EvmTx())
 	require.NoError(t, checkErr)
 	require.Equal(t, uint64(0), app.EvmNonce(sender))
-	response, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	response, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -598,13 +600,13 @@ func TestEVMOnlyApplicationFinalizesBlocksWithoutReceiptStore(t *testing.T) {
 	storageConfig.ReceiptDBConfig.Enable = false
 	app := newEVMOnlyTestAppWithStorage(t, nil, gigaconfig.DefaultConfig.Execution, storageConfig)
 	require.Nil(t, app.(*evmOnlyApplication).storage.ReceiptDB())
-	err = app.InitChain(abevm.InitConfig{
+	err = app.InitChain(abapp.InitConfig{
 		InitialHeight: 1,
 		GasLimit:      30_000_000})
 	require.NoError(t, err)
 	raw, sender := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
 
-	response, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	response, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -761,7 +763,7 @@ func TestEVMOnlyApplicationProducesDeterministicRoot(t *testing.T) {
 	raw, _ := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
 	first := newInitializedEVMOnlyTestApp(t)
 	second := newInitializedEVMOnlyTestApp(t)
-	request := abevm.FinalizeBlockReq{
+	request := abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(first.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("same-block"))),
 		Height: 1,
@@ -781,13 +783,13 @@ func TestEVMOnlyApplicationExecutesCheckedTxLikeUncheckedTx(t *testing.T) {
 	require.True(t, ok)
 	unchecked := newInitializedEVMOnlyTestApp(t)
 
-	checkedProxy := abevm.NewProxy(checked)
-	request := abevm.FinalizeBlockReq{
-		Txs:    utils.OrPanic1(newTestSigner(checkedProxy.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
+	checkedProxy := abapp.NewProxy(checked)
+	request := abapp.FinalizeBlockReq{
+		Txs:    utils.OrPanic1(newTestSigner(uint64(checkedProxy.EvmChainID()), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("checked-block"))),
 		Height: 1,
 		Time:   time.Unix(1_700_000_001, 0)}
-	_, checkErr := checkedProxy.CheckTx(utils.OrPanic1(newTestSigner(checkedProxy.EvmChainID(), 0).ParseTx(raw)).EvmTx())
+	_, checkErr := checkedProxy.CheckTx(utils.OrPanic1(newTestSigner(uint64(checkedProxy.EvmChainID()), 0).ParseTx(raw)).EvmTx())
 	require.NoError(t, checkErr)
 	checkedResponse, err := checkedProxy.FinalizeBlock(t.Context(), request)
 	require.NoError(t, err)
@@ -802,8 +804,8 @@ func TestEVMOnlyApplicationExecutesCheckedTxLikeUncheckedTx(t *testing.T) {
 // CheckTx accepts a transaction whose verified sender was remembered before admission.
 func TestEVMOnlyApplicationChecksATxByItsRememberedSender(t *testing.T) {
 	raw, sender := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
-	app := abevm.NewProxy(newInitializedEVMOnlyTestApp(t))
-	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
+	app := abapp.NewProxy(newInitializedEVMOnlyTestApp(t))
+	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig())}
 	signer := abevm.NewSigner(recoverer, 1024, 1)
 	signer.Remember(abevm.TestSignedEvmTx(decodeEVMOnlyTestTx(t, raw)))
 
@@ -816,8 +818,8 @@ func TestEVMOnlyApplicationChecksATxByItsRememberedSender(t *testing.T) {
 
 func TestEVMOnlyApplicationForgetsARememberedSender(t *testing.T) {
 	raw, sender := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
-	app := abevm.NewProxy(newInitializedEVMOnlyTestApp(t))
-	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))}
+	app := abapp.NewProxy(newInitializedEVMOnlyTestApp(t))
+	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(app.EvmChainID().ToBig())}
 	signer := abevm.NewSigner(recoverer, 1024, 1)
 	remembered := abevm.TestSignedEvmTx(decodeEVMOnlyTestTx(t, raw))
 	signer.Remember(remembered)
@@ -849,7 +851,7 @@ func TestEVMOnlyApplicationRestoreBlockTimeSeedsBlockTime(t *testing.T) {
 	require.NoError(t, err)
 	err = app.InitChain(evmOnlyTestInitChain())
 	require.NoError(t, err)
-	var last abevm.FinalizeBlockReq
+	var last abapp.FinalizeBlockReq
 	for height := range int64(blocks) {
 		last = evmOnlyTestBlock(app, height+1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height))) //nolint:gosec // G115: test heights are positive.
 		// A fraction of a second, which the restored PREVRANDAO must keep.
@@ -885,7 +887,7 @@ func TestEVMOnlyApplicationResumesFromStorageAfterRestart(t *testing.T) {
 	key := newEVMOnlyTestKey()
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	const blocks = 3
-	block := func(app abevm.Application, height int64) abevm.FinalizeBlockReq {
+	block := func(app abapp.Application, height int64) abapp.FinalizeBlockReq {
 		return evmOnlyTestBlock(app, height, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height-1))) //nolint:gosec // G115: test heights are positive.
 	}
 
@@ -959,7 +961,7 @@ func TestEVMOnlyApplicationResumedAppSettlesItsCommits(t *testing.T) {
 
 func TestEVMOnlyApplicationResumesFromFinalizedBlock(t *testing.T) {
 	key := newEVMOnlyTestKey()
-	block := func(app abevm.Application, height int64) abevm.FinalizeBlockReq {
+	block := func(app abapp.Application, height int64) abapp.FinalizeBlockReq {
 		return evmOnlyTestBlock(app, height, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height-1))) //nolint:gosec // G115: test heights are positive.
 	}
 
@@ -1035,7 +1037,7 @@ func TestEVMOnlyApplicationRepeatsInitChainAfterSeedingOnly(t *testing.T) {
 func TestEVMOnlyApplicationRequiresInitChain(t *testing.T) {
 	app := newEVMOnlyTestApp(t, nil)
 
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
 		Time:   time.Unix(1_700_000_001, 0)})
@@ -1055,7 +1057,7 @@ func TestEVMOnlyApplicationEvmGasLimitReflectsConsensusParams(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, uint64(30_000_000), gasLimiter.EvmGasLimit())
 
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
 		Time:   time.Unix(1_700_000_001, 0)})
@@ -1146,13 +1148,13 @@ func TestEVMOnlyApplicationEvmMinGasPrice(t *testing.T) {
 func TestEVMOnlyApplicationMinGasPriceIsAdmissionOnly(t *testing.T) {
 	raw, _ := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
 	proposer := newInitializedEVMOnlyTestApp(t)
-	block := abevm.FinalizeBlockReq{
+	block := abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(proposer.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
 		Time:   time.Unix(1_700_000_001, 0)}
-	initChain := func(app abevm.Application) {
-		err := app.InitChain(abevm.InitConfig{
+	initChain := func(app abapp.Application) {
+		err := app.InitChain(abapp.InitConfig{
 			InitialHeight: 1,
 			GasLimit:      30_000_000})
 		require.NoError(t, err)
@@ -1187,7 +1189,7 @@ func TestEVMOnlyApplicationServesDeployedCode(t *testing.T) {
 	require.Empty(t, codeReader.EvmCode(contract))
 	require.Empty(t, codeReader.EvmCode(sender))
 
-	response, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	response, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -1213,7 +1215,7 @@ func TestEVMOnlyApplicationServesStoredStorage(t *testing.T) {
 	slot := common.BigToHash(big.NewInt(1))
 	require.Equal(t, common.Hash{}, storageReader.EvmStorage(contract, slot))
 
-	response, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	response, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -1378,7 +1380,7 @@ func TestEVMOnlyApplicationTimesEveryFinalizeBlockPhase(t *testing.T) {
 	evmOnlyApp.finalizePhases = seidbmetrics.NewPhaseTimer(meter, finalizeTimerName)
 
 	raw, _ := signedEVMOnlyTestTx(t, evmOnlyTestChainID, 0)
-	_, err := app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err := app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Txs:    utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs([]abevm.RawTx{raw})),
 		Hash:   common.BytesToHash(crypto.Keccak256([]byte("block-1"))),
 		Height: 1,
@@ -1414,7 +1416,7 @@ func TestEVMOnlyApplicationReadsSettleBehindFinalizeBlock(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t)
 	key := newEVMOnlyTestKey()
 	sender := crypto.PubkeyToAddress(key.PublicKey)
-	block := func(height int64) abevm.FinalizeBlockReq {
+	block := func(height int64) abapp.FinalizeBlockReq {
 		return evmOnlyTestBlock(app, height, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, uint64(height-1))) //nolint:gosec // G115: test heights are positive.
 	}
 
@@ -1474,7 +1476,7 @@ func TestEVMOnlyApplicationSurfacesAFailedCommitFromTheNextBlock(t *testing.T) {
 	t.Cleanup(func() { require.Error(t, storage.Close()) })
 	app, err := NewEVMOnlyApplication(evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1), gigaconfig.DefaultConfig.Execution, utils.None[precompiles.Registry](), evmOnlyTestAlloc(1), utils.None[string]())
 	require.NoError(t, err)
-	err = app.InitChain(abevm.InitConfig{
+	err = app.InitChain(abapp.InitConfig{
 		InitialHeight: 1,
 		GasLimit:      30_000_000})
 	require.NoError(t, err)
@@ -1558,7 +1560,7 @@ func TestEVMOnlyApplicationReadsRaceFinalizeBlock(t *testing.T) {
 	require.Equal(t, uint64(blocks), settler.EvmCommittedNonce(sender))
 }
 
-func newEVMOnlyTestAppWithAlloc(t *testing.T, alloc GenesisAlloc) abevm.Application {
+func newEVMOnlyTestAppWithAlloc(t *testing.T, alloc GenesisAlloc) abapp.Application {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
@@ -1645,7 +1647,7 @@ func TestEVMOnlyApplicationResumesOnlyWithTheAllocItStartedWith(t *testing.T) {
 		{"alloc changed", alloc(5), alloc(6), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			open := func(storage *bootstrap.GigaStorageManager, alloc GenesisAlloc) (abevm.Application, error) {
+			open := func(storage *bootstrap.GigaStorageManager, alloc GenesisAlloc) (abapp.Application, error) {
 				return NewEVMOnlyApplication(
 					evmOnlyTestChainID, storage,
 					openEVMOnlyTestEpochs(t, storage, nil, alloc.InitialHeight),
@@ -1709,7 +1711,7 @@ func TestEVMOnlyApplicationResumesOnlyOnTheChainIDItRanOn(t *testing.T) {
 }
 
 // newEVMOnlyTestAppOnChain constructs an application on chainID over storage.
-func newEVMOnlyTestAppOnChain(t *testing.T, storage *bootstrap.GigaStorageManager, chainID uint64) (abevm.Application, error) {
+func newEVMOnlyTestAppOnChain(t *testing.T, storage *bootstrap.GigaStorageManager, chainID uint64) (abapp.Application, error) {
 	t.Helper()
 	return NewEVMOnlyApplication(
 		chainID, storage,
@@ -2000,7 +2002,7 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 	}
 }
 
-func applicationHash(t *testing.T, app abevm.Application) []byte {
+func applicationHash(t *testing.T, app abapp.Application) []byte {
 	t.Helper()
 	concrete, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
@@ -2014,7 +2016,7 @@ func applicationHash(t *testing.T, app abevm.Application) []byte {
 	panic("unreachable")
 }
 
-func admissionError(app abevm.Application, raw []byte) error {
+func admissionError(app abapp.Application, raw []byte) error {
 	tx, err := newTestSigner(app.EvmChainID(), 0).ParseTx(raw)
 	if err != nil {
 		return err
@@ -2024,7 +2026,7 @@ func admissionError(app abevm.Application, raw []byte) error {
 }
 
 func TestEVMOnlyApplicationChecksLifecycleRanges(t *testing.T) {
-	for _, config := range []abevm.InitConfig{
+	for _, config := range []abapp.InitConfig{
 		{InitialHeight: 0, GasLimit: 30_000_000},
 		{InitialHeight: atypes.RoadHeight(math.MaxUint64), GasLimit: 30_000_000},
 		{InitialHeight: 1, GasLimit: 0},

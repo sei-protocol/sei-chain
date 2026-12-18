@@ -79,5 +79,75 @@
     "path": "result.receiptsRoot",
     "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
     "reason": "Autobahn does not supply a receipt root for EvmBlock; EVM-only block responses report the zero hash."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.hash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.parentHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockByHash",
+    "path": "result.transactions[*].blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.hash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.parentHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockByNumber",
+    "path": "result.transactions[*].blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockReceipts",
+    "path": "result[*].blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getBlockReceipts",
+    "path": "result[*].logs[*].blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getLogs",
+    "path": "result[*].blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getTransactionByBlockHashAndIndex",
+    "path": "result.blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getTransactionByBlockNumberAndIndex",
+    "path": "result.blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getTransactionByHash",
+    "path": "result.blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getTransactionReceipt",
+    "path": "result.blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
+  },
+  {
+    "method": "eth_getTransactionReceipt",
+    "path": "result.logs[*].blockHash",
+    "reason": "EVM-only block identifiers use the Keccak-256 hash of the block height."
   }
 ]

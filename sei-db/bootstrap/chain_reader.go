@@ -192,20 +192,20 @@ func (r *ChainReader) storedTransaction(ctx context.Context, receipt *evmtypes.R
 }
 
 // receiptBlock returns the block holding receipt's transaction, or None when that block is not executed.
-func (r *ChainReader) receiptBlock(ctx context.Context, receipt *evmtypes.Receipt) (tmutils.Option[*abevm.EvmBlock], error) {
+func (r *ChainReader) receiptBlock(ctx context.Context, receipt *evmtypes.Receipt) (tmutils.Option[*Block], error) {
 	height, ok := tmutils.SafeCast[int64](receipt.BlockNumber)
 	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("receipt block number %d exceeds int64", receipt.BlockNumber)
+		return tmutils.None[*Block](), fmt.Errorf("receipt block number %d exceeds int64", receipt.BlockNumber)
 	}
 	block, err := r.BlockByNumber(ctx, tmutils.Some(height))
 	if err != nil {
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read receipt block %d: %w", height, err)
+		return tmutils.None[*Block](), fmt.Errorf("read receipt block %d: %w", height, err)
 	}
 	return block, nil
 }
 
 // blockTransaction decodes receipt's transaction from block, the block that holds it.
-func blockTransaction(block *abevm.EvmBlock, receipt *evmtypes.Receipt) (*ethtypes.Transaction, error) {
+func blockTransaction(block *Block, receipt *evmtypes.Receipt) (*ethtypes.Transaction, error) {
 	index := receipt.TransactionIndex
 	if int(index) >= len(block.Txs) {
 		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
@@ -292,15 +292,25 @@ func storeReceipt(tx *archive.Tx) *evmtypes.Receipt {
 	return stored
 }
 
+// Block is an executed block and its transaction body.
+type Block struct {
+	ParentHash common.Hash
+	Hash       common.Hash
+	Height     types.RoadHeight
+	Time       time.Time
+	Txs        []abevm.RawTx
+	Header     tmutils.Option[receiptdb.BlockHeader]
+}
+
 // BlockByNumber returns the executed block at height, or the head block when height is None. A block above the head
 // returns None; a non-positive height, and one neither this node nor the archive holds, fail with abevm.ErrPruned.
-func (r *ChainReader) BlockByNumber(ctx context.Context, height tmutils.Option[int64]) (tmutils.Option[*abevm.EvmBlock], error) {
+func (r *ChainReader) BlockByNumber(ctx context.Context, height tmutils.Option[int64]) (tmutils.Option[*Block], error) {
 	head := r.head()
 	number := height.Or(head)
 	if number > head || (!height.IsPresent() && number <= 0) {
-		return tmutils.None[*abevm.EvmBlock](), nil
+		return tmutils.None[*Block](), nil
 	}
-	found, err := r.storedBlock(number)
+	found, err := r.storedBlock(ctx, number)
 	if r.archive == nil || number <= 0 || !errors.Is(err, abevm.ErrPruned) {
 		return found, err
 	}
@@ -309,8 +319,16 @@ func (r *ChainReader) BlockByNumber(ctx context.Context, height tmutils.Option[i
 }
 
 // BlockByHash returns the executed block with hash, or None when neither this node nor the archive holds it.
-func (r *ChainReader) BlockByHash(ctx context.Context, hash common.Hash) (tmutils.Option[*abevm.EvmBlock], error) {
-	found, err := r.storedBlockByHash(hash)
+func (r *ChainReader) BlockByHash(ctx context.Context, hash common.Hash) (tmutils.Option[*Block], error) {
+	indexed, err := r.receipts.GetBlockHeaderByHash(ctx, hash)
+	if err != nil {
+		return tmutils.None[*Block](), err
+	}
+	if header, ok := indexed.Get(); ok {
+		return r.BlockByNumber(ctx, tmutils.Some(tmutils.Clamp[int64](header.Number)))
+	}
+
+	found, err := r.storedBlockByHash(ctx, hash)
 	// This node answers an unknown or pruned block with None, and a block whose receipts it pruned with ErrPruned.
 	if r.archive == nil || found.IsPresent() || (err != nil && !errors.Is(err, abevm.ErrPruned)) {
 		return found, err
@@ -321,7 +339,7 @@ func (r *ChainReader) BlockByHash(ctx context.Context, hash common.Hash) (tmutil
 
 // EvmWaitForBlock waits until the block at height is executed and returns it. A negative height fails with
 // abevm.ErrPruned.
-func (r *ChainReader) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
+func (r *ChainReader) EvmWaitForBlock(ctx context.Context, height int64) (*Block, error) {
 	if height < 0 {
 		return nil, abevm.ErrPruned
 	}
@@ -341,57 +359,57 @@ func (r *ChainReader) EvmWaitForBlock(ctx context.Context, height int64) (*abevm
 
 // storedBlock returns the block at height, at or below the head, from the block store. It fails with abevm.ErrPruned
 // when the block store or the receipt store no longer holds it.
-func (r *ChainReader) storedBlock(height int64) (tmutils.Option[*abevm.EvmBlock], error) {
+func (r *ChainReader) storedBlock(ctx context.Context, height int64) (tmutils.Option[*Block], error) {
 	pruned := &abevm.PrunedError{Height: height}
 	n, ok := tmutils.SafeCast[types.RoadHeight](height)
 	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), pruned
+		return tmutils.None[*Block](), pruned
 	}
 	found, err := r.blocks.ReadBlock(n)
 	switch {
 	case errors.Is(err, types.ErrPruned):
-		return tmutils.None[*abevm.EvmBlock](), pruned
+		return tmutils.None[*Block](), pruned
 	case err != nil:
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %d: %w", n, err)
+		return tmutils.None[*Block](), fmt.Errorf("read block %d: %w", n, err)
 	}
 	block, ok := found.Get()
 	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), pruned
+		return tmutils.None[*Block](), pruned
 	}
-	return r.evmBlock(block)
+	return r.evmBlock(ctx, block)
 }
 
 // storedBlockByHash returns the block with hash from the block store, or None when it holds none.
-func (r *ChainReader) storedBlockByHash(hash common.Hash) (tmutils.Option[*abevm.EvmBlock], error) {
+func (r *ChainReader) storedBlockByHash(ctx context.Context, hash common.Hash) (tmutils.Option[*Block], error) {
 	found, err := r.blocks.ReadBlockByHash(types.RoadBlockHeaderHash(hash))
 	if err != nil {
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %s: %w", hash, err)
+		return tmutils.None[*Block](), fmt.Errorf("read block %s: %w", hash, err)
 	}
 	block, ok := found.Get()
 	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), nil
+		return tmutils.None[*Block](), nil
 	}
-	return r.evmBlock(block)
+	return r.evmBlock(ctx, block)
 }
 
 // evmBlock returns block with the transactions it executed, in execution order, or None when it is above the head.
 // It fails with abevm.ErrPruned when the receipt store no longer holds the block.
-func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.EvmBlock], error) {
+func (r *ChainReader) evmBlock(ctx context.Context, block *types.RoadBlock) (tmutils.Option[*Block], error) {
 	header := block.Header()
 	height, ok := tmutils.SafeCast[int64](header.Height())
 	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("invalid block height %d", header.Height())
+		return tmutils.None[*Block](), fmt.Errorf("invalid block height %d", header.Height())
 	}
 	if height > r.head() {
-		return tmutils.None[*abevm.EvmBlock](), nil
+		return tmutils.None[*Block](), nil
 	}
 	found, err := r.receipts.GetBlockTxHashes(height)
 	if err != nil {
-		return tmutils.None[*abevm.EvmBlock](), err
+		return tmutils.None[*Block](), err
 	}
 	hashes, ok := found.Get()
 	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), &abevm.PrunedError{Height: height}
+		return tmutils.None[*Block](), &abevm.PrunedError{Height: height}
 	}
 	// The block holds every transaction its lanes carried, including the ones it did not execute.
 	byHash := make(map[common.Hash]abevm.RawTx, len(hashes))
@@ -404,15 +422,26 @@ func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.Ev
 	for i, hash := range hashes {
 		raw, ok := byHash[hash]
 		if !ok {
-			return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("receipt transaction %s is missing from road block %d", hash, header.Height())
+			return tmutils.None[*Block](), fmt.Errorf("receipt transaction %s is missing from road block %d", hash, header.Height())
 		}
 		txs[i] = raw
 	}
-	return tmutils.Some(&abevm.EvmBlock{
-		Hash:       common.Hash(header.Hash()),
+	indexed, err := r.receipts.GetBlockHeader(ctx, uint64(header.Height()))
+	if err != nil {
+		return tmutils.None[*Block](), err
+	}
+
+	hash := common.Hash(header.Hash())
+	if h, ok := indexed.Get(); ok {
+		hash = h.Hash
+	}
+
+	return tmutils.Some(&Block{
+		Hash:       hash,
 		ParentHash: common.Hash(header.ParentHash().Or(types.RoadBlockHeaderHash{})),
 		Height:     header.Height(),
 		Time:       header.Timestamp(),
+		Header:     indexed,
 		Txs:        txs,
 	}), nil
 }
@@ -421,16 +450,16 @@ func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.Ev
 // when the archive holds no such block at or below the head.
 func (r *ChainReader) orArchived(
 	ctx context.Context,
-	found tmutils.Option[*abevm.EvmBlock],
+	found tmutils.Option[*Block],
 	err error,
 	archived *archive.Block,
 	archiveErr error,
-) (tmutils.Option[*abevm.EvmBlock], error) {
+) (tmutils.Option[*Block], error) {
 	switch {
 	case errors.Is(archiveErr, archive.ErrNotFound):
 		return found, err
 	case archiveErr != nil:
-		return tmutils.None[*abevm.EvmBlock](), archiveError(ctx, archiveErr, "read the block from the archive")
+		return tmutils.None[*Block](), archiveError(ctx, archiveErr, "read the block from the archive")
 	case !r.executed(archived.Number):
 		return found, err
 	}
@@ -438,17 +467,17 @@ func (r *ChainReader) orArchived(
 }
 
 // evmBlockOf returns block, as read from the archive, in the form this node serves it.
-func evmBlockOf(block *archive.Block) *abevm.EvmBlock {
+func evmBlockOf(block *archive.Block) *Block {
 	txs := make([]abevm.RawTx, len(block.Txs))
 	for i, tx := range block.Txs {
 		txs[i] = tx
 	}
-	return &abevm.EvmBlock{
+	return &Block{
 		ParentHash: block.ParentHash,
 		Hash:       block.Hash,
 		Height:     types.RoadHeight(block.Number),
 		Time:       time.Unix(0, tmutils.Clamp[int64](block.UnixNano)),
-		Execution:  tmutils.Some(abevm.BlockExecution{BaseFee: block.BaseFee, GasUsed: block.GasUsed}),
+		Header:     tmutils.Some(headerFromArchive(block)),
 		Txs:        txs,
 	}
 }

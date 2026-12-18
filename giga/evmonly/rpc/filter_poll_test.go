@@ -22,7 +22,6 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
@@ -40,7 +39,7 @@ func newPollFixture(t *testing.T) *pollFixture {
 	fx.head.Store(9)
 	backend := filterFixtureBackend(t, 0)
 	backend.blockNumber = fx.head.Load
-	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*testBlock, error) {
 		return filterFixtureBackend(t, fx.head.Load()).blockByHash(ctx, req)
 	}
 	backend.store = fx.store
@@ -354,7 +353,7 @@ func TestGetFilterChangesKeepsBlockHashesAfterAFailedLookup(t *testing.T) {
 	backend := fx.api.backend.(*testBackend)
 	serve := backend.block
 	failAt := uint64(11)
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 		if uint64(*req.Height) == failAt {
 			return nil, errors.New("block store unavailable")
 		}
@@ -380,7 +379,7 @@ func TestGetFilterChangesWaitsForAFutureBlock(t *testing.T) {
 	backend := fx.api.backend.(*testBackend)
 	serve := backend.block
 	futureHeight := int64(11)
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*testBlock, error) {
 		if int64(*req.Height) == futureHeight {
 			return nil, nil
 		}

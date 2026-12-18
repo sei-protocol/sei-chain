@@ -80,7 +80,7 @@ LIMIT 1`
 
 // blockHeaderSelect selects the header columns of a block.
 const blockHeaderSelect = `SELECT block_number, block_hash, parent_hash, toUInt64(toUnixTimestamp64Nano(block_time)) AS time, transaction_count,
-    gas_used, base_fee_per_gas
+    gas_used, gas_limit, base_fee_per_gas
 FROM ` + tableBlocks
 
 // blockByNumberQuery returns the header of block {number}.
@@ -664,7 +664,51 @@ func (r *Reader) BlockHeader(ctx context.Context, number uint64) (*archive.Block
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	block, _, err := r.findCommittedBlock(ctx, blockByNumberQuery, map[string]any{"number": number})
-	return block, err
+	if err != nil {
+		return nil, err
+	}
+	return block, r.readBlockMetadata(ctx, block)
+}
+
+// BlockHeaderByHash returns the committed block header identified by hash.
+func (r *Reader) BlockHeaderByHash(ctx context.Context, hash common.Hash) (*archive.Block, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	block, _, err := r.findCommittedBlock(ctx, blockByHashQuery, map[string]any{
+		"prefix": binary.BigEndian.Uint64(hash[:8]),
+		"hash":   hex.EncodeToString(hash[:]),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return block, r.readBlockMetadata(ctx, block)
+}
+
+// BlockTxHashes returns the ordered hashes and total payload size of a committed block.
+func (r *Reader) BlockTxHashes(ctx context.Context, number uint64) ([]common.Hash, uint64, error) {
+	if number < r.first || number > r.LatestBlock() {
+		return nil, 0, archive.ErrNotFound
+	}
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	var hashes []common.Hash
+	var total uint64
+	var hash proto.ColFixedStr32
+	var size proto.ColUInt64
+	err := r.client.Do(ctx, ch.Query{
+		Body: `SELECT transaction_hash, length(transaction_payload) AS payload_size
+FROM ` + tableTxs + ` WHERE block_number = {number:UInt64} ORDER BY transaction_index`,
+		Parameters: ch.Parameters(map[string]any{"number": number}),
+		Result:     proto.Results{{Name: "transaction_hash", Data: &hash}, {Name: "payload_size", Data: &size}},
+		OnResult: func(context.Context, proto.Block) error {
+			for i, length := range size {
+				hashes = append(hashes, hash[i])
+				total += length
+			}
+			return nil
+		},
+	})
+	return hashes, total, err
 }
 
 // readBlock returns the committed block whose header query selects when run with params, or archive.ErrNotFound
@@ -680,7 +724,29 @@ func (r *Reader) readBlock(ctx context.Context, query string, params map[string]
 	if len(block.Txs) != int(txCount) {
 		return nil, fmt.Errorf("archived block %d lists %d transactions but holds %d", block.Number, txCount, len(block.Txs))
 	}
-	return block, nil
+	return block, r.readBlockMetadata(ctx, block)
+}
+
+// readBlockMetadata fills the extra header fields persisted for an archived block.
+func (r *Reader) readBlockMetadata(ctx context.Context, block *archive.Block) error {
+	var root proto.ColFixedStr32
+	var bloom proto.ColFixedStr256
+	err := r.client.Do(ctx, ch.Query{
+		Body:       `SELECT logs_bloom, transactions_root FROM ` + tableBlockHeaders + ` WHERE block_number = {number:UInt64} LIMIT 1`,
+		Parameters: ch.Parameters(map[string]any{"number": block.Number}),
+		Result:     proto.Results{{Name: "logs_bloom", Data: &bloom}, {Name: "transactions_root", Data: &root}},
+		OnResult: func(context.Context, proto.Block) error {
+			if root.Rows() > 0 {
+				block.TxRoot = root[0]
+				block.LogsBloom = bloom[0]
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("read metadata for archived block %d: %w", block.Number, err)
+	}
+	return nil
 }
 
 // BlockBloom returns the union of a committed block's log blooms.
@@ -732,13 +798,13 @@ func (r *Reader) findCommittedBlock(ctx context.Context, query string, params ma
 // and the number of transactions the block lists. It returns archive.ErrNotFound when query selects none.
 func (r *Reader) findBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
 	var (
-		number, gasUsed proto.ColUInt64
-		hash, parent    proto.ColFixedStr32
-		blockTime       proto.ColUInt64
-		txCount         proto.ColUInt32
-		baseFee         proto.ColUInt256
-		block           *archive.Block
-		count           uint32
+		number, gasUsed, gasLimit proto.ColUInt64
+		hash, parent              proto.ColFixedStr32
+		blockTime                 proto.ColUInt64
+		txCount                   proto.ColUInt32
+		baseFee                   proto.ColUInt256
+		block                     *archive.Block
+		count                     uint32
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       query,
@@ -750,6 +816,7 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 			{Name: "time", Data: &blockTime},
 			{Name: "transaction_count", Data: &txCount},
 			{Name: "gas_used", Data: &gasUsed},
+			{Name: "gas_limit", Data: &gasLimit},
 			{Name: "base_fee_per_gas", Data: &baseFee},
 		},
 		OnResult: func(context.Context, proto.Block) error {
@@ -760,6 +827,8 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 					ParentHash: parent[0],
 					UnixNano:   blockTime[0],
 					GasUsed:    gasUsed[0],
+					GasLimit:   gasLimit[0],
+					TxCount:    txCount[0],
 					BaseFee:    bigFromU256(baseFee[0]),
 				}
 				count = txCount[0]

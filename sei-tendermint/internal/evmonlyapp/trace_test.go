@@ -11,7 +11,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -19,7 +18,7 @@ import (
 // the hash of the block before it.
 func traceTestHeader(height int64, parentHash common.Hash) abevm.BlockRef {
 	return abevm.BlockRef{
-		Height:     atypes.RoadHeight(height),
+		Height:     abevm.EvmHeight(height),
 		UnixNano:   uint64(evmOnlyTestBlockTime(height).Unix()) * uint64(time.Second), //nolint:gosec // G115: test times are positive.
 		ParentHash: parentHash,
 		BaseFee:    big.NewInt(evmOnlyGenesisMinFeePerGas),

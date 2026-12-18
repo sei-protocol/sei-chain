@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	gogoproto "github.com/gogo/protobuf/proto"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
@@ -35,7 +37,7 @@ func init() {
 // gigaHandshakeSpec configures the local Giga identity.
 type gigaHandshakeSpec struct {
 	// ChainID is the chain ID that the local node sends and that the Giga part of a peer must name.
-	ChainID      atypes.ChainID
+	ChainID      abevm.ChainID
 	ValidatorKey utils.Option[atypes.SecretKey]
 	EVMRPC       url.URL
 	// ExpectedNodeKey is the node key of the peer being dialed. Set only by a dialer.
@@ -161,7 +163,7 @@ func handshake(
 		// Runs before the expected-peer checks, so that the node reached refuses a peer of
 		// another chain with ErrWrongChainID and not with a key mismatch.
 		if selfIsGiga {
-			if err := giga.ChainID.Verify(gs.ChainID); err != nil {
+			if err := atypes.VerifyChainID(giga.ChainID, gs.ChainID); err != nil {
 				return nil, fmt.Errorf("handshakeMsg.giga.chain_id: %w", err)
 			}
 		}
@@ -189,9 +191,9 @@ func handshake(
 
 // Verify checks the validator claim of a peer against the local chainID and the session challenge
 // that both sides share. selfIsServer is the role of the local node in the session.
-func (v validatorHandshake) Verify(chainID atypes.ChainID, selfIsServer bool, challenge conn.Challenge) error {
+func (v validatorHandshake) Verify(chainID abevm.ChainID, selfIsServer bool, challenge conn.Challenge) error {
 	peerClaim := v.auth.Msg()
-	if err := peerClaim.ChainID.Verify(chainID); err != nil {
+	if err := atypes.VerifyChainID(peerClaim.ChainID, chainID); err != nil {
 		return fmt.Errorf("handshakeMsg.auth.chain_id: %w", err)
 	}
 	// The peer must sign the role opposite to the local node's role, so that a peer cannot send

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
@@ -26,7 +28,7 @@ var ErrRestoredStateMismatch = errors.New("the FlatKV checkpoint state hash diff
 // proof carries. It returns an error unless the epoch registry of the FlatKV checkpoint in
 // checkpointDir holds the epoch of height and the epoch after it, proof verifies against the
 // epoch of height and against chainID, and the checkpoint has the state hash of the record.
-func VerifyRestoreProof(chainID atypes.ChainID, checkpointDir string, height int64, proof []byte) (*apphash.AppHashData, error) {
+func VerifyRestoreProof(chainID abevm.ChainID, checkpointDir string, height int64, proof []byte) (*apphash.AppHashData, error) {
 	if height < 1 {
 		return nil, fmt.Errorf("checkpoint height %d is not positive", height)
 	}
@@ -41,7 +43,7 @@ func VerifyRestoreProof(chainID atypes.ChainID, checkpointDir string, height int
 // the epoch registry of the FlatKV checkpoint in checkpointDir holds the epoch of road and the
 // epoch after it, proof verifies against the epoch of road and against chainID, and the
 // checkpoint has the state hash of the app hash record of proof.
-func verifyRestoreProof(chainID atypes.ChainID, checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, error) {
+func verifyRestoreProof(chainID abevm.ChainID, checkpointDir string, road atypes.RoadHeight, proof []byte) (*statesyncproof.Proof, error) {
 	registry, err := evmonlyapp.ReadCheckpointEpochRegistry(checkpointDir)
 	if err != nil {
 		return nil, err

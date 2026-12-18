@@ -181,8 +181,8 @@ func (s uncachedMedianBlockStatsStore) GetBlockStats(sdk.Context, uint64) (recei
 // with no recorded BlockStats actually has (its receipts, if any, are just as retrievable).
 func emptyBlockBackend(gasLimit uint64, minGasPrice int64) *testBackend {
 	backend := testInfoBackend(gasLimit, minGasPrice)
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{}, nil
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+		return &testBlock{}, nil
 	}
 	return backend
 }
@@ -629,8 +629,8 @@ func TestFeeHistoryRecomputesAnUncachedPercentileFromReceipts(t *testing.T) {
 		Reward:  big.NewInt(999),
 	}}))
 	backend := testInfoBackend(1000, 1_000_000_000)
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+		return &testBlock{Txs: []abevm.RawTx{raw}}, nil
 	}
 	api := &infoAPI{backend: withStore(backend, store)}
 
@@ -652,8 +652,8 @@ func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 		Reward:  big.NewInt(599),
 	}}))
 	backend := testInfoBackend(1000, 1)
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+		return &testBlock{Txs: []abevm.RawTx{raw}}, nil
 	}
 	api := &infoAPI{backend: withStore(backend, store)}
 
@@ -675,8 +675,8 @@ func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
 		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx2.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 300}, Reward: big.NewInt(300)},
 	}))
 	backend := testInfoBackend(1000, 1_000_000_000)
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw1, raw2}}, nil
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*testBlock, error) {
+		return &testBlock{Txs: []abevm.RawTx{raw1, raw2}}, nil
 	}
 	api := &infoAPI{backend: withStore(backend, store)}
 

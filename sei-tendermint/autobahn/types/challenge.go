@@ -3,6 +3,8 @@ package types
 import (
 	"fmt"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 )
@@ -14,7 +16,7 @@ type SessionKey [32]byte
 type Challenge struct {
 	SessionKey SessionKey
 	IsServer   bool
-	ChainID    ChainID
+	ChainID    abevm.ChainID
 }
 
 // ChallengeConv is a protobuf converter for Challenge.
@@ -39,7 +41,7 @@ var ChallengeConv = protoutils.Conv[Challenge, *pb.Challenge]{
 		return Challenge{
 			SessionKey: SessionKey(m.SessionKey),
 			IsServer:   *m.IsServer,
-			ChainID:    ChainID(*m.ChainId),
+			ChainID:    abevm.ChainID(*m.ChainId),
 		}, nil
 	},
 }

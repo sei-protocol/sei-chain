@@ -44,7 +44,7 @@ func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Addres
 		if latest {
 			return api.backend.EvmTransactionCount(address), nil
 		}
-		return api.backend.EvmNonceAt(address, height)
+		return api.backend.EvmNonceAt(address, utils.Clamp[abevm.EvmHeight](height))
 	})
 	if err != nil {
 		return nil, err

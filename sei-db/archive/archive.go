@@ -55,6 +55,10 @@ type ArchivalReader interface {
 	// BlockHeader returns the block numbered number without its transactions, or ErrNotFound when the archive
 	// has committed none.
 	BlockHeader(ctx context.Context, number uint64) (*Block, error)
+	// BlockHeaderByHash returns the committed block header identified by hash.
+	BlockHeaderByHash(ctx context.Context, hash common.Hash) (*Block, error)
+	// BlockTxHashes returns the ordered hashes and total payload size of a committed block.
+	BlockTxHashes(ctx context.Context, number uint64) ([]common.Hash, uint64, error)
 	// BlockBloom returns the union of a committed block's log blooms.
 	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
 	// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted rewards.
@@ -100,9 +104,13 @@ type Block struct {
 	Hash       common.Hash
 	ParentHash common.Hash
 	// UnixNano is the block's unix time in nanoseconds.
-	UnixNano uint64
-	GasUsed  uint64
-	BaseFee  *big.Int
+	UnixNano  uint64
+	GasUsed   uint64
+	GasLimit  uint64
+	TxCount   uint32
+	BaseFee   *big.Int
+	LogsBloom ethtypes.Bloom
+	TxRoot    common.Hash
 	// Txs holds the canonical encoding of each of the block's transactions, in the block's order.
 	Txs [][]byte
 }
@@ -116,6 +124,8 @@ type ExecutedBlock struct {
 	GasLimit   uint64
 	GasUsed    uint64
 	BaseFee    *big.Int
+	LogsBloom  ethtypes.Bloom
+	TxRoot     common.Hash
 	Txs        []Tx
 	Changes    gigatypes.StateChangeSet
 }

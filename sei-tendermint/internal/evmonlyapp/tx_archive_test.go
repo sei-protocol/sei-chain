@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -61,7 +63,7 @@ var loggingTopic = common.HexToHash("0xaa")
 // eth_getTransactionReceipt, eth_getTransactionByHash and eth_getRawTransactionByHash answers for each of hashes,
 // its eth_getBlockByNumber, eth_getBlockReceipts, eth_feeHistory and eth_getLogs answers for block number, and the
 // block it names earliest.
-func lookUpOverRPC(ctx context.Context, env *rpccore.GigaEnvironment, number uint64, hashes []common.Hash) (blockLookups, error) {
+func lookUpOverRPC(ctx context.Context, env *rpccore.GigaRPCBackend, number uint64, hashes []common.Hash) (blockLookups, error) {
 	server, err := evmonlyrpc.Start(env, 0, 0, gigaconfig.DefaultConfig.RPC)
 	if err != nil {
 		return blockLookups{}, err
@@ -164,7 +166,7 @@ func finalizeRoadBlock(t *testing.T, app *evmOnlyApplication, keys []atypes.Secr
 	header := block.Header()
 	parsed, err := newTestSigner(evmOnlyTestChainID, 0).ParseTxs(txs)
 	require.NoError(t, err)
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
+	_, err = app.FinalizeBlock(t.Context(), abapp.FinalizeBlockReq{
 		Height: header.Height(), Time: header.Timestamp(), Hash: common.Hash(header.Hash()), Txs: parsed,
 	})
 	require.NoError(t, err)
@@ -175,7 +177,7 @@ func finalizeRoadBlock(t *testing.T, app *evmOnlyApplication, keys []atypes.Secr
 func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := atypes.GenCommittee(rng, 1)
-	validators := abevm.CommitteeWeights{keys[0].Public(): committee.Weight(keys[0].Public())}
+	validators := abapp.CommitteeWeights{keys[0].Public(): committee.Weight(keys[0].Public())}
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
@@ -214,8 +216,8 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	awaitArchive(t, app, 2)
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
-	env := &rpccore.GigaEnvironment{
-		Proxy:       abevm.NewProxy(app),
+	env := &rpccore.GigaRPCBackend{
+		Proxy:       abapp.NewProxy(app),
 		ChainReader: app.storage.ChainReader(),
 		GenDoc:      &types.GenesisDoc{ChainID: "tx-archive-test", InitialHeight: 1},
 	}

@@ -1,6 +1,8 @@
 package receiptdb
 
 import (
+	"context"
+
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -27,6 +29,11 @@ type GigaReceiptStore interface {
 	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
 	// block returns Some(empty); an unrecorded or pruned block returns None.
 	GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error)
+
+	// GetBlockHeader returns stored metadata for a retained block, or None.
+	GetBlockHeader(ctx context.Context, number uint64) (tmutils.Option[BlockHeader], error)
+	// GetBlockHeaderByHash returns stored metadata for a retained block with hash, or None.
+	GetBlockHeaderByHash(ctx context.Context, hash common.Hash) (tmutils.Option[BlockHeader], error)
 
 	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
 

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -39,7 +41,7 @@ func (api *stateAPI) GetBalance(ctx context.Context, address common.Address, blo
 		if latest {
 			return api.backend.EvmBalance(address), nil
 		}
-		return api.backend.EvmBalanceAt(address, height)
+		return api.backend.EvmBalanceAt(address, utils.Clamp[abevm.EvmHeight](height))
 	})
 	if err != nil {
 		return nil, err
@@ -58,7 +60,7 @@ func (api *stateAPI) GetCode(ctx context.Context, address common.Address, block 
 		if latest {
 			return api.backend.EvmCode(address)
 		}
-		return api.backend.EvmCodeAt(address, height)
+		return api.backend.EvmCodeAt(address, utils.Clamp[abevm.EvmHeight](height))
 	})
 }
 
@@ -116,7 +118,7 @@ func stateHeight(ctx context.Context, backend Backend, block ethrpc.BlockNumberO
 
 // blockHeightByHash returns the height of the stored block with hash.
 func blockHeightByHash(ctx context.Context, backend Backend, hash common.Hash) (int64, error) {
-	block, err := backend.BlockByHash(ctx, hash)
+	block, err := backend.HeaderByHash(ctx, hash)
 	if err != nil {
 		return 0, TranslateBlockError(err, utils.None[int64]())
 	}
@@ -146,7 +148,7 @@ func (api *stateAPI) GetStorageAt(ctx context.Context, address common.Address, h
 		if latest {
 			return api.backend.EvmStorage(address, key)
 		}
-		return api.backend.EvmStorageAt(address, key, height)
+		return api.backend.EvmStorageAt(address, key, utils.Clamp[abevm.EvmHeight](height))
 	})
 	if err != nil {
 		return nil, err

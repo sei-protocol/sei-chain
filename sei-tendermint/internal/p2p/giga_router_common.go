@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
+
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -98,7 +100,7 @@ func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpe
 func BuildDataState(
 	cfg *GigaRouterCommonConfig,
 	blockStore *ablockstore.Store,
-	app *abevm.Proxy,
+	app *abapp.Proxy,
 	genesisTimestamp time.Time,
 ) (*data.State, error) {
 	if err := cfg.Verify(); err != nil {

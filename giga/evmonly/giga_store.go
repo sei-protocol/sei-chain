@@ -124,6 +124,16 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	archiveStore := e.archive
+	archivePending := archiveStore != nil && req.Context.Number > archiveStore.LatestBlock()
+	var header receiptdb.BlockHeader
+	if (e.receiptStore != nil && blockNumber > 0) || archivePending {
+		header, err = finalized.receiptHeader()
+		if err != nil {
+			return nil, fmt.Errorf("build header for block %d: %w", blockNumber, err)
+		}
+	}
+
 	if receiptStore := e.receiptStore; receiptStore != nil {
 		e.blockPhases.SetPhase(phaseEncodeReceipts)
 		records, err := e.receiptRecordsParallel(ctx, finalized)
@@ -132,6 +142,9 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
 		receiptCtx := receiptdb.WithBlockBaseFee(newReceiptContext(ctx, blockNumber), req.Context.BaseFee)
+		if blockNumber > 0 {
+			receiptCtx = receiptdb.WithBlockHeader(receiptCtx, header)
+		}
 		if err := receiptStore.SetReceipts(receiptCtx, records); err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
@@ -155,8 +168,8 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		return nil, fmt.Errorf("commit state changes for block %d: %w", req.Context.Number, err)
 	}
 	// A restart replays blocks the archive may already hold.
-	if store := e.archive; store != nil && req.Context.Number > store.LatestBlock() {
-		if err := store.ArchiveBlock(ctx, archiveBlock(finalized)); err != nil {
+	if archivePending {
+		if err := archiveStore.ArchiveBlock(ctx, archiveBlock(finalized, header)); err != nil {
 			return nil, fmt.Errorf("archive block %d: %w", req.Context.Number, err)
 		}
 	}

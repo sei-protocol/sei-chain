@@ -24,6 +24,7 @@ const (
 	tableMeta           = "archive_meta"
 	tableCommits        = "archive_commits"
 	tableBlocks         = "blocks"
+	tableBlockHeaders   = "block_headers"
 	tableTxs            = "transactions_receipts"
 	tableBlockLocator   = "block_hash_locator"
 	tableTxLocator      = "transaction_hash_locator"
@@ -49,6 +50,7 @@ type batch struct {
 	bytes int
 
 	blockRows        blockColumns
+	blockHeaderRows  blockHeaderColumns
 	txRows           txColumns
 	blockLocatorRows locatorColumns
 	txLocatorRows    locatorColumns
@@ -139,6 +141,9 @@ func (b *batch) addHeader(block *archive.ExecutedBlock) {
 	r.gasUsed.Append(block.GasUsed)
 	r.gasLimit.Append(block.GasLimit)
 	r.baseFee.Append(u256(block.BaseFee))
+	b.blockHeaderRows.number.Append(block.Number)
+	b.blockHeaderRows.logsBloom.Append(block.LogsBloom)
+	b.blockHeaderRows.txRoot.Append(block.TxRoot)
 	b.blockLocatorRows.append(block.Hash, block.Number)
 }
 
@@ -239,6 +244,7 @@ type tableRows struct {
 func (b *batch) tables() []tableRows {
 	return []tableRows{
 		{tableBlocks, b.blockRows.input()},
+		{tableBlockHeaders, b.blockHeaderRows.input()},
 		{tableTxs, b.txRows.input()},
 		{tableBlockLocator, b.blockLocatorRows.input("block_number")},
 		{tableTxLocator, b.txLocatorRows.input("location")},
@@ -279,6 +285,20 @@ func (c *blockColumns) input() proto.Input {
 		{Name: "gas_used", Data: &c.gasUsed},
 		{Name: "gas_limit", Data: &c.gasLimit},
 		{Name: "base_fee_per_gas", Data: &c.baseFee},
+	}
+}
+
+type blockHeaderColumns struct {
+	number    proto.ColUInt64
+	logsBloom proto.ColFixedStr256
+	txRoot    proto.ColFixedStr32
+}
+
+func (c *blockHeaderColumns) input() proto.Input {
+	return proto.Input{
+		{Name: "block_number", Data: &c.number},
+		{Name: "logs_bloom", Data: &c.logsBloom},
+		{Name: "transactions_root", Data: &c.txRoot},
 	}
 }
 

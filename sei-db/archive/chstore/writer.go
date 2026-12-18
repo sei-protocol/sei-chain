@@ -16,7 +16,7 @@ const (
 	// writeTimeout bounds one attempt to write a batch.
 	writeTimeout = time.Minute
 	// writerConns is the number of data tables, which a write inserts at once.
-	writerConns = 10
+	writerConns = 11
 	// deduplicationWindow is the least non_replicated_deduplication_window a table the writer retries
 	// into must keep, as migration 0001 sets it.
 	deduplicationWindow = 1000

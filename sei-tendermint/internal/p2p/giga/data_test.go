@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abapp "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/app"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 
@@ -37,7 +37,7 @@ type testNode struct {
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
 	store := blockstore.NewTestStore(t)
-	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
+	dataState, err := data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, store)
 	if err != nil {
 		panic(fmt.Sprintf("data.NewState: %v", err))
 	}
@@ -541,7 +541,7 @@ func TestBlockFetcherBoundsParallelismWithOvershoot(t *testing.T) {
 				registry, keys := epoch.GenRegistryWithParams(rng, tc.validators, params)
 				ep := registry.MustEpoch(0)
 				limit := utils.Clamp[int](ep.TotalLaneBufferCap())
-				state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
+				state := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 				service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 				prev := utils.None[*types.CommitQC]()
 				blocks := map[types.LaneBlockPos]*types.LaneBlock{}
@@ -618,7 +618,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 		params = utils.OrPanic1(paramsBuilder.Build())
 		registry := utils.OrPanic1(epoch.TestGenesisRegistryWithParams(committee, 1, params))
 		require.NoError(t, registry.PushEpoch(0, map[types.PublicKey]uint64{keys[0].Public(): 1}))
-		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
+		state := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 		service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
 		blocks := map[types.LaneBlockPos]*types.LaneBlock{}
@@ -701,7 +701,7 @@ func TestFetchBlockExponentialBackoff(t *testing.T) {
 		rng := utils.TestRng()
 		committee, keys := types.GenCommittee(rng, 2)
 		registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 1, 108_000))
-		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
+		state := utils.OrPanic1(data.NewState(&data.Config{App: abapp.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
 		service := NewFullNodeService(state, NewValidatorAddrs(state, true))
 		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
 		qc, laneBlocks := data.TestCommitQCOnLane(registry.MustEpoch(0), keys, utils.None[*types.CommitQC](), lane)
