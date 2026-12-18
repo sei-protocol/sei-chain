@@ -205,7 +205,7 @@ func NewState(cfg *Config, blockStore *blockstore.Store) (*State, error) {
 	m.NextBlock.Certify.Set(utils.Clamp[int64](inner.nextAppQC))
 	m.NextBlock.Evict.Set(utils.Clamp[int64](inner.first))
 	if first, ok := inner.anchor.Load().First.Get(); ok {
-		m.AppQCEpoch.Set(utils.Clamp[int64](first.AppQC.Proposal().EpochIndex()))
+		m.SetAppQCEpoch(first.AppQC.Proposal().EpochIndex())
 	}
 	return &State{
 		cfg:        cfg,
@@ -847,7 +847,7 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 			if inner.first < status.First || (!inner.anchor.Load().First.IsPresent() && status.First < status.NextAppQC) {
 				inner.setAnchor(epochs)
 				if first, ok := inner.anchor.Load().First.Get(); ok {
-					s.metrics.AppQCEpoch.Set(utils.Clamp[int64](first.AppQC.Proposal().EpochIndex()))
+					s.metrics.SetAppQCEpoch(first.AppQC.Proposal().EpochIndex())
 				}
 			}
 			t := time.Now()
