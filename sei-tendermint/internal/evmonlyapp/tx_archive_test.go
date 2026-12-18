@@ -22,6 +22,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -439,4 +440,52 @@ func TestMidChainArchiveReplaysAContractDeployedBeforeArchival(t *testing.T) {
 	require.NoError(t, client.CallContext(t.Context(), &call, "debug_traceCall", map[string]any{"from": sender, "to": counter}, "0x3", tracer))
 	require.Empty(t, call.Error)
 	require.Equal(t, traced.Output, call.Output)
+}
+
+func TestMidChainArchiveTracesReportUnavailableState(t *testing.T) {
+	chain := newCounterChain(t)
+	// The archive starts at 3. This sender's first archived balance and nonce are from block 4.
+	key := newEVMOnlyTestKey()
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	chain.alloc.Accounts[sender] = evmonly.GenesisAccount{Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)}
+	chain.txs[4] = []abevm.RawTx{signedArchiveTestTx(t, key, 0, &chain.counter, nil)}
+	app := openArchivedTestApp(t, midChainArchive(t), nil, chain.alloc)
+	chain.finalize(t, app)
+	awaitArchive(t, app, 4)
+	requireStateNotHeld(t, app, 3)
+	local := app.storage.ReceiptDB()
+	require.NoError(t, local.Flush())
+	require.NoError(t, local.PruneHistory(4))
+	client := dialEVMOnlyRPC(t, app)
+
+	// A call on the state after block 3 succeeds even though replaying block 3 needs block 2.
+	var output hexutil.Bytes
+	call := map[string]any{"from": chain.sender, "to": chain.counter}
+	require.NoError(t, client.CallContext(t.Context(), &output, "eth_call", call, "earliest"))
+	require.Equal(t, hexutil.Bytes(common.BigToHash(big.NewInt(4)).Bytes()), output)
+	tracer := map[string]any{"tracer": "callTracer"}
+	var traced callTrace
+	require.NoError(t, client.CallContext(t.Context(), &traced, "debug_traceCall", call, "earliest", tracer))
+	require.Equal(t, output, traced.Output)
+
+	unavailable := func(method string, args ...any) {
+		t.Helper()
+		var result json.RawMessage
+		err := client.CallContext(t.Context(), &result, method, args...)
+		rpcErr, ok := errors.AsType[ethrpc.Error](err)
+		require.True(t, ok, "%s: %v", method, err)
+		require.Equal(t, rpcerr.CodeResourceUnavailable, rpcErr.ErrorCode(), "%s: %v", method, err)
+		require.Empty(t, result)
+	}
+	unavailable("debug_traceBlockByNumber", "0x2", tracer)
+	unavailable("debug_traceBlockByNumber", "earliest", tracer)
+	unavailable("debug_traceBlockByNumber", "0x3", tracer)
+	unavailable("debug_traceTransaction", chain.txs[3][0].Hash(), tracer)
+
+	// Block 3 is available, but its state cannot answer reads of the second sender.
+	transfer := map[string]any{"from": chain.sender, "to": sender, "value": "0x1"}
+	unavailable("debug_traceCall", transfer, "0x3", tracer)
+	unavailable("debug_traceTransaction", chain.txs[4][0].Hash(), tracer)
+	unavailable("debug_traceBlockByNumber", "0x4", tracer)
+	unavailable("debug_traceBlockByHash", evmOnlyTestBlock(app, 4).Hash, tracer)
 }
