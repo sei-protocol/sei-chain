@@ -12,6 +12,10 @@ import (
 // AutobahnParams contains Autobahn's genesis parameters.
 type AutobahnParams struct {
 	// EVMChainID is the EIP-155 chain ID the EVM-only executor signs and serves.
+	// TODO(PLT-2097): Separate JSON encoding from AutobahnParams so required genesis
+	// fields are non-Option and there is no implicit default AutobahnParams struct.
+	// TODO(PLT-2098): Evaluate moving evm_chain_id out of per-epoch AutobahnParams
+	// to outer GenesisDoc and unifying with App (x/evm) as the single source of truth.
 	EVMChainID utils.Option[jsonutil.Uint64] `json:"evm_chain_id,omitzero"`
 	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
