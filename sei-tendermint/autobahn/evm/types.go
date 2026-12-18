@@ -160,23 +160,10 @@ type BlockExecution struct {
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.
-// A nil baseFee means zero; an invalid base fee or transaction fee returns false.
-func (tx EvmTx) EffectiveGasTip(baseFee *big.Int) (uint256.Int, bool) {
-	base, ok := uint256BaseFee(baseFee)
-	if !ok {
-		return uint256.Int{}, false
-	}
-	tip, err := tx.tx.EffectiveGasTipUint256(&base)
+func (tx EvmTx) EffectiveGasTip(baseFee uint256.Int) (uint256.Int, bool) {
+	tip, err := tx.tx.EffectiveGasTipUint256(&baseFee)
 	if err != nil {
 		return uint256.Int{}, false
 	}
 	return tip, true
-}
-
-func uint256BaseFee(baseFee *big.Int) (uint256.Int, bool) {
-	var base uint256.Int
-	if baseFee != nil && (baseFee.Sign() < 0 || base.SetFromBig(baseFee)) {
-		return uint256.Int{}, false
-	}
-	return base, true
 }
