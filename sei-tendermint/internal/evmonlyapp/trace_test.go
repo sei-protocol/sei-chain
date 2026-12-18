@@ -8,7 +8,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -142,11 +141,11 @@ func TestEVMOnlyApplicationRefusesStateItDoesNotHold(t *testing.T) {
 		_, err = app.EvmStateBeforeTx(t.Context(), traceTestHeader(2, first.Hash), nil)
 		require.Error(t, err)
 
-		// Once block 3 commits, the state after block 2 is no longer held, and the latest one is.
+		// Once block 3 commits, the state after block 2 is no longer held, and the state after block 3 is.
 		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 		_, err = app.EvmStateAt(t.Context(), 2)
 		require.Error(t, err)
-		latest, err := app.EvmStateAt(t.Context(), rpc.LatestBlockNumber.Int64())
+		latest, err := app.EvmStateAt(t.Context(), 3)
 		require.NoError(t, err)
 		latest.Close()
 		require.NotNil(t, latest)

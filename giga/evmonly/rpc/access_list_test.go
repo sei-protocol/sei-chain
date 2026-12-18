@@ -62,7 +62,7 @@ func TestCreateAccessListEndToEnd(t *testing.T) {
 				chainID:     func() uint64 { return 713700 },
 				baseFee:     func() *big.Int { return new(big.Int) },
 				blockNumber: func() uint64 { return 0 },
-				createAccessList: func(_ context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
+				createAccessListAt: func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 					gotMsg = msg
 					return accessList, tc.result, tc.backErr
 				},
@@ -127,10 +127,10 @@ func TestEstimateGasAfterCalls(t *testing.T) {
 				chainID:     func() uint64 { return 713700 },
 				baseFee:     func() *big.Int { return new(big.Int) },
 				blockNumber: func() uint64 { return 0 },
-				estimateGas: func(_ context.Context, msg *core.Message, gasCap uint64) (uint64, []byte, error) {
+				estimateGasAt: func(_ context.Context, msg *core.Message, gasCap uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 					return estimate(nil, msg, gasCap)
 				},
-				estimateGasAfterCalls: func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64) (uint64, []byte, error) {
+				estimateGasAfterCallsAt: func(_ context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 					require.NotEmpty(t, calls)
 					return estimate(calls, msg, gasCap)
 				},
@@ -174,7 +174,7 @@ func TestCreateAccessListRunsAgainstAPastBlock(t *testing.T) {
 	for _, tc := range pastBlockSelectors {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
-			backend.createAccessList = func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
+			backend.createAccessListAt = func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 				t.Fatal("a past block's access list was built against the latest state")
 				return nil, nil, nil
 			}
@@ -199,7 +199,7 @@ func TestEstimateGasAfterCallsRunsAgainstAPastBlock(t *testing.T) {
 	for _, tc := range pastBlockSelectors {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
-			backend.estimateGasAfterCalls = func(context.Context, []*core.Message, *core.Message, uint64) (uint64, []byte, error) {
+			backend.estimateGasAfterCallsAt = func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
