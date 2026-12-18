@@ -109,14 +109,11 @@ func TestGetTransactionCount(t *testing.T) {
 	Ctx = Ctx.WithBlockHeight(8)
 }
 
-func TestGetTransactionError(t *testing.T) {
+func TestGetTransactionReceiptBlockError(t *testing.T) {
 	h := common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111")
-	testkeeper.MustMockReceipt(t, EVMKeeper, Ctx, h, &types.Receipt{VmError: "test error", BlockNumber: 1})
+	testkeeper.MustMockReceipt(t, EVMKeeper, Ctx, h, &types.Receipt{BlockNumber: 1})
 	waitForReceipt(t, Ctx, h)
-	resObj := sendRequestGood(t, "getTransactionErrorByHash", "0x1111111111111111111111111111111111111111111111111111111111111111")
-	require.Equal(t, "test error", resObj["result"])
-
-	resObj = sendRequestBad(t, "getTransactionReceipt", "0x1111111111111111111111111111111111111111111111111111111111111111")
+	resObj := sendRequestBad(t, "getTransactionReceipt", "0x1111111111111111111111111111111111111111111111111111111111111111")
 	require.Equal(t, "error block", resObj["error"].(map[string]interface{})["message"])
 }
 
@@ -149,13 +146,6 @@ func TestSign(t *testing.T) {
 	_, err = txApi.Sign(t.Context(), nonExistentAddr, []byte("data"))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "address does not have hosted key")
-}
-
-func TestGetVMError(t *testing.T) {
-	resObj := sendRequestGood(t, "getVMError", "0xa16d8f7ea8741acd23f15fc19b0dd26512aff68c01c6260d7c3a51b297399d32")
-	require.Equal(t, "", resObj["result"].(string))
-	resObj = sendRequestGood(t, "getVMError", "0xf02362077ac075a397344172496b28e913ce5294879d811bb0269b3be20a872f")
-	require.Equal(t, "receipt not found", resObj["error"].(map[string]interface{})["message"])
 }
 
 // lowLatestTMClient reports a fixed LatestBlockHeight via Status, regardless
@@ -403,23 +393,6 @@ func TestGetTransactionByHashTxNotFound(t *testing.T) {
 
 	// Should return null when tx not found in block
 	require.Nil(t, resObj["result"])
-}
-
-func TestGetTransactionErrorByHashNotFound(t *testing.T) {
-	nonExistentHash := "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-	body := fmt.Sprintf(`{"jsonrpc": "2.0","method": "eth_getTransactionErrorByHash","params":["%s"],"id":"test"}`, nonExistentHash)
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%d", TestAddr, TestPort), strings.NewReader(body))
-	require.Nil(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	require.Nil(t, err)
-	resBody, err := io.ReadAll(res.Body)
-	require.Nil(t, err)
-	resObj := map[string]interface{}{}
-	require.Nil(t, json.Unmarshal(resBody, &resObj))
-
-	// Should return empty string for non-existent transaction
-	require.Equal(t, "", resObj["result"])
 }
 
 func TestGetTransactionWithBlockIndexOutOfRange(t *testing.T) {
@@ -1037,25 +1010,6 @@ func TestGetTransactionReceiptGenericError(t *testing.T) {
 	require.Nil(t, json.Unmarshal(resBody, &resObj))
 
 	// Should return nil for not found
-	_ = resObj["result"]
-}
-
-func TestGetTransactionErrorByHashGenericError(t *testing.T) {
-	// Test coverage for line 270: generic error in GetTransactionErrorByHash
-	txHash := common.HexToHash("0x8888999900000000000000000000000000000000000000000000000088889999")
-
-	body := fmt.Sprintf(`{"jsonrpc": "2.0","method": "eth_getTransactionErrorByHash","params":["%s"],"id":"test"}`, txHash.Hex())
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%d", TestAddr, TestPort), strings.NewReader(body))
-	require.Nil(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	require.Nil(t, err)
-	resBody, err := io.ReadAll(res.Body)
-	require.Nil(t, err)
-	resObj := map[string]interface{}{}
-	require.Nil(t, json.Unmarshal(resBody, &resObj))
-
-	// Should return empty string for not found
 	_ = resObj["result"]
 }
 

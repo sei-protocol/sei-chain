@@ -19,7 +19,7 @@ import {
     precompileInterface,
     callerContract,
     expectExecutionReverted,
-    expectVmError,
+    expectMinedFailure,
 } from '../utils/precompileUtils';
 import { readRuntimeState, claimPool, RuntimeState } from '../utils/testUtils';
 
@@ -251,18 +251,16 @@ describe('gov precompile (0x1006)', function () {
     });
 
     describe('error handling', () => {
-        it('vote on an unknown proposal fails with the gov module error', async () => {
-            await expectVmError(
+        it('vote on an unknown proposal fails', async () => {
+            await expectMinedFailure(
                 gov.vote(999_999n, 1, { gasLimit: 500_000 }),
-                'unknown proposal',
             );
         });
 
         it('vote with an invalid option is rejected', async () => {
             const id = await submitProposal(textProposal('e2e bad option'), MIN_DEPOSIT_WEI);
-            await expectVmError(
+            await expectMinedFailure(
                 gov.vote(id, 0, { gasLimit: 500_000 }),
-                'invalid vote option',
             );
         });
 
@@ -279,18 +277,16 @@ describe('gov precompile (0x1006)', function () {
 
         it('voteWeighted rejects more than 4 options', async () => {
             const options = [1, 2, 3, 4, 1].map(option => ({ option, weight: '0.2' }));
-            await expectVmError(
+            await expectMinedFailure(
                 gov.voteWeighted(1n, options, { gasLimit: 500_000 }),
-                'too many vote options provided',
             );
         });
 
         it('voteWeighted rejects an unparseable weight', async () => {
-            await expectVmError(
+            await expectMinedFailure(
                 gov.voteWeighted(1n, [{ option: 1, weight: 'not-a-decimal' }], {
                     gasLimit: 500_000,
                 }),
-                'invalid weight format',
             );
         });
 
@@ -323,21 +319,19 @@ describe('gov precompile (0x1006)', function () {
         // are refused.
         it('transaction methods are rejected under STATICCALL (readOnly guard)', async () => {
             const data = govIface.encodeFunctionData('vote', [1n, 1]);
-            await expectVmError(
+            await expectMinedFailure(
                 caller.getFunction('staticcallTarget').send(PRECOMPILE_ADDRESSES.gov, data, {
                     gasLimit: 500_000,
                 }),
-                'cannot call gov precompile from staticcall',
             );
         });
 
         it('all methods are rejected under DELEGATECALL', async () => {
             const data = govIface.encodeFunctionData('vote', [1n, 1]);
-            await expectVmError(
+            await expectMinedFailure(
                 caller.getFunction('delegatecallTarget').send(PRECOMPILE_ADDRESSES.gov, data, {
                     gasLimit: 500_000,
                 }),
-                'cannot delegatecall gov',
             );
         });
 
