@@ -23,6 +23,11 @@ func (r *GigaRouterCommon) HighestFinalizedBlock() int64 {
 	return utils.Clamp[int64](next - 1)
 }
 
+// Epoch returns the epoch of the road after this node's certified anchor.
+func (r *GigaRouterCommon) Epoch() *atypes.Epoch {
+	return r.data.Anchor().Load().NextHeightEpoch()
+}
+
 // laneClient is the EVM RPC client of a lane, with the validator that owns the lane.
 type laneClient struct {
 	validator atypes.PublicKey

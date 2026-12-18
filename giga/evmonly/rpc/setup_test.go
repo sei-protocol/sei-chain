@@ -22,6 +22,7 @@ import (
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -63,6 +64,8 @@ type testBackend struct {
 	peerCount int
 	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
 	highestFinalizedBlock int64
+	// epoch is what Epoch reports; nil reports an epoch with the default parameters.
+	epoch *atypes.Epoch
 
 	balanceAt          func(common.Address, int64) (uint256.Int, error)
 	codeAt             func(common.Address, int64) ([]byte, error)
@@ -342,6 +345,19 @@ func (b *testBackend) GenesisInitialHeight() int64 {
 
 func (b *testBackend) HighestFinalizedBlock() int64 {
 	return b.highestFinalizedBlock
+}
+
+func (b *testBackend) Epoch() *atypes.Epoch {
+	if b.epoch == nil {
+		return testEpoch(atypes.DefaultEpochParams())
+	}
+	return b.epoch
+}
+
+// testEpoch returns the first epoch of a one-validator committee, with params.
+func testEpoch(params *atypes.EpochParams) *atypes.Epoch {
+	committee, _ := atypes.GenCommittee(utils.TestRng(), 1)
+	return atypes.NewEpoch(0, 0, committee, params)
 }
 
 func (b *testBackend) PeerCount() int {

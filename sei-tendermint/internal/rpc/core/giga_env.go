@@ -7,6 +7,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -38,6 +39,9 @@ func (env *GigaEnvironment) EvmPendingNonce(ctx context.Context, address common.
 
 // HighestFinalizedBlock returns the highest block this node holds a CommitQC for.
 func (env *GigaEnvironment) HighestFinalizedBlock() int64 { return env.Router.HighestFinalizedBlock() }
+
+// Epoch returns the epoch this node is processing blocks in.
+func (env *GigaEnvironment) Epoch() *atypes.Epoch { return env.Router.Epoch() }
 
 // PeerCount returns the number of remote nodes this node holds a Giga connection with.
 func (env *GigaEnvironment) PeerCount() int { return env.Router.PeerCount() }
