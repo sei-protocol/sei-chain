@@ -90,6 +90,7 @@ message Signature {
 message LaneBlockHeader {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 5; // required
   optional LaneID lane_id = 1; // required
   optional uint64 height = 2; // required
   optional bytes parent_hash = 3 [(wireguard.max_size) = 32]; // required
@@ -158,6 +159,7 @@ message RoadBlockHeader {
   reserved 4;
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 7; // required
   optional uint64 epoch_index = 3; // required
   optional uint64 height = 5; // required
   optional Timestamp timestamp = 1; // required
@@ -230,6 +232,7 @@ message FullCommitQC {
 message TimeoutVote {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 3; // required
   optional View view = 1; // required
   optional uint64 latest_prepare_qc_view_number = 2; // optional
 }
@@ -279,6 +282,8 @@ message AppProposal {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
 
+  // Chain this proposal belongs to.
+  optional uint64 chain_id = 8; // required
   // Epoch this proposal belongs to.
   optional uint64 epoch_index = 4; // required
   // Height of the commit qc finalizing the block.
@@ -380,6 +385,7 @@ message ConsensusMsg {
 message Committee {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 2; // required
   repeated EpochMember members = 1 [(wireguard.max_count) = 100];
 }
 
@@ -410,7 +416,8 @@ message EpochParams {
 
 // StateSyncProof is the packed BlockDB row of the proof road: the three
 // records a restored node writes into its empty BlockDB. The fourth record,
-// AppProposal, is app_qc's proposal.
+// AppProposal, is app_qc's proposal. app_hash_data is the serialized giga app
+// hash record of the proof road, whose app hash app_qc signs.
 message StateSyncProof {
   reserved "lane_blocks";
   reserved 2;
@@ -418,6 +425,7 @@ message StateSyncProof {
   optional FullCommitQC commit_qc = 1; // required
   repeated LaneBlock blocks = 4 [(wireguard.max_count) = 2000];
   optional AppQC app_qc = 3; // required
+  optional bytes app_hash_data = 5 [(wireguard.max_size) = 256]; // required
 }
 
 // Retained epoch registry state.
@@ -445,6 +453,7 @@ message LaneBlockPos {
 message Challenge {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 3; // required
   optional bytes session_key = 1 [(wireguard.max_size) = 32]; // required
   optional bool is_server = 2; // required
 }
@@ -472,6 +481,7 @@ message ValidatorAddrAnnouncement {
   option (wireguard.sized) = true;
   reserved 2, 3;
   reserved "node_key", "host_port";
+  optional uint64 chain_id = 5; // required
   optional uint64 version = 1; // required
   optional ValidatorAddr addr = 4; // required
 }

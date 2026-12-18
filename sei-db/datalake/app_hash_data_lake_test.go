@@ -142,31 +142,17 @@ func TestAppHashBackfillStopsAtTheHighestBlockToWrite(t *testing.T) {
 	requireAppHashes(t, config, 3, 6)
 }
 
-func TestAppHashBackfillSkipsARestoreAnchor(t *testing.T) {
+func TestBackfillsAnEmptyAppHashDataLakeFromTheLowestStoredRecord(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	anchor := apphash.NewRestoreAnchorAppHashData(testAppHashChainID, 10, appHashInput(10, 0))
-	hashVault := openTestHashVault(t, 1, append([]*apphash.AppHashData{anchor}, appHashDataRecords(11, 13)...)...)
+	// The vault of a restored node starts at the record of the restored block.
+	hashVault := openTestHashVault(t, 1, appHashDataRecords(10, 13)...)
 	lake, err := NewGigaDataLake(t.Context(), appHashConfigs(config), 0, 0, 12)
 	require.NoError(t, err)
 
 	require.NoError(t, lake.RepairAppHashes(t.Context(), hashVault, 1, 12))
 	require.Equal(t, utils.Some(uint64(13)), lake.appHashDataLake.Next())
 	require.NoError(t, lake.Close())
-	requireAppHashes(t, config, 11, 13)
-}
-
-func TestAppHashBackfillRefusesTheBlockOfARestoreAnchor(t *testing.T) {
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	writeAppHashes(t, config, 1, 10)
-	anchor := apphash.NewRestoreAnchorAppHashData(testAppHashChainID, 10, appHashInput(10, 0))
-	hashVault := openTestHashVault(t, 1, anchor)
-	lake, err := NewGigaDataLake(t.Context(), appHashConfigs(config), 0, 0, 10)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, lake.Close()) }()
-
-	err = lake.RepairAppHashes(t.Context(), hashVault, 1, 10)
-	require.ErrorContains(t, err, "heights 10 to 10 would be missing")
-	require.Equal(t, utils.Some(uint64(10)), lake.appHashDataLake.Next())
+	requireAppHashes(t, config, 10, 13)
 }
 
 func TestAppHashBackfillRefusesAGapBelowTheHashVault(t *testing.T) {

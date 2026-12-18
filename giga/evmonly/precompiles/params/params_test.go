@@ -492,6 +492,18 @@ func TestApplyChangesDistributionParams(t *testing.T) {
 	require.Equal(t, want, ReadDistribution(state), "a rejected change writes nothing")
 }
 
+func TestDistributionParamsChangeOnlyOnceWritten(t *testing.T) {
+	state := newMemState()
+	dao := common.BytesToHash(testDistribution.DAOAddress.Bytes()).Bytes()
+	changes := []Change{{"distribution", "daoaddress", dao}}
+	require.ErrorIs(t, Check(state, changes), errNotWritten)
+	require.ErrorIs(t, Apply(state, changes), errNotWritten)
+	require.False(t, HasDistribution(state), "a param change does not write distribution's params first")
+
+	require.NoError(t, WriteDistribution(state, testDistribution))
+	require.NoError(t, Apply(state, changes))
+}
+
 func TestApplyTurnsCreateValidatorOnAndOff(t *testing.T) {
 	state := newMemState()
 	require.NoError(t, WriteStaking(state, testStaking))

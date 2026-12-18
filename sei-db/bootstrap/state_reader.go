@@ -30,9 +30,69 @@ func NewStateReader(stateDB *giga.StateDB, archiveReader archive.ArchivalReader)
 	return &StateReader{stateDB: stateDB, archive: archiveReader}
 }
 
-// ViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
+// ViewAt opens the local or archived state after height, or returns abevm.ErrPruned.
+// The caller must close the view.
+func (r *StateReader) ViewAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
+	return r.openView(ctx, height, false)
+}
+
+// BlockStartView opens the state before block number and preloads recent changes for replay.
+// The caller must close the view.
+func (r *StateReader) BlockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
+	return r.openView(ctx, number-1, true)
+}
+
+func (r *StateReader) openView(ctx context.Context, height int64, preload bool) (gigatypes.EVMStateView, error) {
+	view, err := r.localViewAt(height)
+	if err == nil || r.archive == nil || !errors.Is(err, abevm.ErrPruned) {
+		return view, err
+	}
+	block := tmutils.Clamp[uint64](height)
+	if block < r.archive.FirstBlock() || block > r.archive.LatestBlock() {
+		return nil, heldNeither(height, abevm.ErrPruned)
+	}
+	archived := &archiveView{ctx: ctx, reader: r, height: height}
+	if !preload {
+		return archived, nil
+	}
+	state, err := r.archive.BlockStart(ctx, block+1)
+	switch {
+	case errors.Is(err, archive.ErrNotFound):
+		// The parent is committed but the block being replayed may still be in flight.
+	case err != nil:
+		return nil, fmt.Errorf("read the EVM state archived block %d executed against: %w", block+1, err)
+	default:
+		archived.accounts.preloaded = state.Accounts
+		archived.slots.preloaded = state.Slots
+		archived.codes.preloaded = state.Code
+	}
+	return archived, nil
+}
+
+// NonceAt returns address's nonce in the EVM state after height.
+func (r *StateReader) NonceAt(ctx context.Context, address common.Address, height int64) (uint64, error) {
+	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) uint64 { return view.GetNonce(address) })
+}
+
+// BalanceAt returns address's balance in the EVM state after height.
+func (r *StateReader) BalanceAt(ctx context.Context, address common.Address, height int64) (uint256.Int, error) {
+	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) uint256.Int { return balanceOf(view.GetBalance(address)) })
+}
+
+// CodeAt returns the contract code at address in the EVM state after height, or nil when the account held none.
+func (r *StateReader) CodeAt(ctx context.Context, address common.Address, height int64) ([]byte, error) {
+	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) []byte { return slices.Clone(view.GetCode(address)) })
+}
+
+// StorageAt returns the value at key in address's storage in the EVM state after height, or the zero hash when the
+// slot was unset.
+func (r *StateReader) StorageAt(ctx context.Context, address common.Address, key common.Hash, height int64) (common.Hash, error) {
+	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) common.Hash { return view.GetStorage(address, key) })
+}
+
+// localViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
 // longer holds height.
-func (r *StateReader) ViewAt(height int64) (gigatypes.StateView, error) {
+func (r *StateReader) localViewAt(height int64) (gigatypes.StateView, error) {
 	// The newest block is read from the live state DB, since the historical state DB applies blocks behind it.
 	view := r.stateDB.OpenView()
 	if view.GetBlockHeight() == height {
@@ -46,100 +106,25 @@ func (r *StateReader) ViewAt(height int64) (gigatypes.StateView, error) {
 	return view, nil
 }
 
-// NonceAt returns address's nonce in the EVM state after height.
-func (r *StateReader) NonceAt(ctx context.Context, address common.Address, height int64) (uint64, error) {
-	local := func(view gigatypes.StateView) uint64 { return view.GetNonce(address) }
-	nonce, err := readLocalAt(r, height, local)
-	if !r.archiveServes(err) {
-		return nonce, err
-	}
-	account, newest, err := r.archive.AccountAt(ctx, address, tmutils.Clamp[uint64](height))
-	return resolveArchived(r, height, local, account.Nonce, newest, err)
-}
-
-// BalanceAt returns address's balance in the EVM state after height.
-func (r *StateReader) BalanceAt(ctx context.Context, address common.Address, height int64) (uint256.Int, error) {
-	local := func(view gigatypes.StateView) uint256.Int { return balanceOf(view.GetBalance(address)) }
-	balance, err := readLocalAt(r, height, local)
-	if !r.archiveServes(err) {
-		return balance, err
-	}
-	account, newest, err := r.archive.AccountAt(ctx, address, tmutils.Clamp[uint64](height))
-	return resolveArchived(r, height, local, balanceOf(account.Balance), newest, err)
-}
-
-// CodeAt returns the contract code at address in the EVM state after height, or nil when the account held none.
-func (r *StateReader) CodeAt(ctx context.Context, address common.Address, height int64) ([]byte, error) {
-	local := func(view gigatypes.StateView) []byte { return slices.Clone(view.GetCode(address)) }
-	code, err := readLocalAt(r, height, local)
-	if !r.archiveServes(err) {
-		return code, err
-	}
-	account, newest, err := r.archive.AccountAt(ctx, address, tmutils.Clamp[uint64](height))
-	if err != nil || account.CodeHash == gigatypes.EmptyCodeHash {
-		return resolveArchived(r, height, local, nil, newest, err)
-	}
-	code, err = r.archive.Code(ctx, account.CodeHash)
-	if err != nil {
-		return nil, fmt.Errorf("read the code of %s after block %d from the archive: %w", address, height, err)
-	}
-	return code, nil
-}
-
-// StorageAt returns the value at key in address's storage in the EVM state after height, or the zero hash when the
-// slot was unset.
-func (r *StateReader) StorageAt(ctx context.Context, address common.Address, key common.Hash, height int64) (common.Hash, error) {
-	local := func(view gigatypes.StateView) common.Hash { return view.GetStorage(address, key) }
-	value, err := readLocalAt(r, height, local)
-	if !r.archiveServes(err) {
-		return value, err
-	}
-	value, newest, err := r.archive.StorageAt(ctx, address, key, tmutils.Clamp[uint64](height))
-	return resolveArchived(r, height, local, value, newest, err)
-}
-
-// archiveServes reports whether the archive serves a state read that failed on this node with err: an archive is
-// configured and this node no longer holds the height read.
-func (r *StateReader) archiveServes(err error) bool {
-	return r.archive != nil && errors.Is(err, abevm.ErrPruned)
-}
-
-// readLocalAt returns what read reads from this node's view of the EVM state after height.
-func readLocalAt[T any](r *StateReader, height int64, read func(gigatypes.StateView) T) (T, error) {
-	view, err := r.ViewAt(height)
+// readAt returns what read reads from the view of the EVM state after height, or the error the view's read failed
+// with.
+func readAt[T any](ctx context.Context, r *StateReader, height int64, read func(gigatypes.EVMStateView) T) (_ T, err error) {
+	view, err := r.ViewAt(ctx, height)
 	if err != nil {
 		var zero T
 		return zero, err
 	}
 	defer view.Close()
-	return read(view), nil
-}
-
-// resolveArchived returns value, read from the archive for the state after height with err, as callers see it.
-// archive.ErrUnchanged makes it read the state after newest, the archive's newest block, from this node with local.
-func resolveArchived[T any](
-	r *StateReader,
-	height int64,
-	local func(gigatypes.StateView) T,
-	value T,
-	newest uint64,
-	err error,
-) (T, error) {
-	var zero T
-	switch {
-	case errors.Is(err, archive.ErrUnchanged):
-		// The state holds after height what it holds after the archive's newest block.
-		value, err := readLocalAt(r, tmutils.Clamp[int64](newest), local)
-		if err != nil {
-			return zero, heldNeither(height, err)
+	defer func() {
+		if p := recover(); p != nil {
+			failed, ok := p.(failedRead)
+			if !ok {
+				panic(p)
+			}
+			err = failed.err
 		}
-		return value, nil
-	case errors.Is(err, archive.ErrNotFound):
-		return zero, heldNeither(height, abevm.ErrPruned)
-	case err != nil:
-		return zero, fmt.Errorf("read the EVM state after block %d from the archive: %w", height, err)
-	}
-	return value, nil
+	}()
+	return read(view), nil
 }
 
 // heldNeither returns the error for the state after height, which neither this node nor the archive holds, with

@@ -113,7 +113,7 @@ func testAnchorAt(ep, next *types.Epoch, keys []types.SecretKey, height types.Ro
 	}
 	qc := types.NewCommitQC(votes)
 	return data.Anchor{Epochs: [2]*types.Epoch{ep, next}, First: utils.Some(data.AnchorFirst{
-		CommitQC: qc, AppQC: data.TestAppQC(cks, types.NewAppProposal(qc.View(), types.AppHash{})),
+		CommitQC: qc, AppQC: data.TestAppQC(cks, types.NewAppProposal(types.TestChainID, qc.View(), types.AppHash{})),
 	})}
 }
 

@@ -139,24 +139,6 @@ func (l *GigaDataLake) RepairAppHashes(
 	// The vault knows the block before the giga activation height without storing it, and that block has no app
 	// hash data.
 	first := max(lowest, gigaActivationHeight)
-	if first <= highest {
-		lowestRecord, err := hashVault.Iterator(first, first)
-		if err != nil {
-			return fmt.Errorf("iterate the hash vault at block %d: %w", first, err)
-		}
-		hasRecord, err := lowestRecord.Next()
-		isRestoreAnchor := hasRecord && lowestRecord.Entry().IsRestoreAnchor()
-		if err := errors.Join(err, lowestRecord.Close()); err != nil {
-			return fmt.Errorf("read block %d from the hash vault: %w", first, err)
-		}
-		if !hasRecord {
-			return fmt.Errorf("the hash vault holds no record of block %d", first)
-		}
-		if isRestoreAnchor {
-			// A restore anchor holds only an app hash, and can only be the lowest stored record.
-			first++
-		}
-	}
 	last := min(highest, highestBlockToWrite)
 	next := l.appHashDataLake.Next().Or(first)
 	if err := requireNoGap(next, first); err != nil {
