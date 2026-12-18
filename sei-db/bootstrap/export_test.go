@@ -1,4 +1,4 @@
 package bootstrap
 
-// StoreReceipt is storeReceipt, for the external tests.
-var StoreReceipt = storeReceipt
+// ConvertArchivedReceipt is convertArchivedReceipt, for the external tests.
+var ConvertArchivedReceipt = convertArchivedReceipt

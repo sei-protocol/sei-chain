@@ -89,7 +89,7 @@ func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 	if !ok {
 		return nil, rpcerr.ResourceNotFound(errTraceTxNotFound)
 	}
-	if !executed(receipt.Receipt) {
+	if !executed(&receipt.Receipt) {
 		return nil, rpcerr.InvalidParams(errTraceTxNotExecuted)
 	}
 	// The tracer's lookup has no ctx and reports any failure as not found.

@@ -17,11 +17,11 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var (
@@ -193,17 +193,17 @@ func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) (
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	records, ok := found.Get()
+	receipts, ok := found.Get()
 	if !ok {
 		earliest, _ := indexedRange(ctx, b.backend)
 		return nil, prunedError(errTraceBlockPruned, height, earliest)
 	}
-	txs := make([]*ethtypes.Transaction, 0, len(records))
-	for _, record := range records {
-		if !executed(record.Receipt) {
+	txs := make([]*ethtypes.Transaction, 0, len(receipts))
+	for i := range receipts {
+		if !executed(&receipts[i]) {
 			continue
 		}
-		tx, err := blockTx(block, int(record.Receipt.TransactionIndex))
+		tx, err := blockTx(block, int(receipts[i].TransactionIndex))
 		if err != nil {
 			return nil, err
 		}
@@ -397,8 +397,8 @@ func readsLatestState(ctx context.Context) bool {
 // executed reports whether the transaction a stored receipt belongs to ran in the EVM. A transaction
 // the block rejected for a spent nonce stores a receipt that used no gas, while every transaction
 // that ran paid at least its intrinsic gas.
-func executed(receipt *evmtypes.Receipt) bool {
-	return receipt.GasUsed > 0
+func executed(receipt *receipthash.IndexedReceipt) bool {
+	return receipt.Receipt.GasUsed() > 0
 }
 
 // blockTx decodes the transaction at index of block's stored transactions.

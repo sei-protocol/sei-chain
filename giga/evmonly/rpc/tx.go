@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -12,11 +11,11 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 type txAPI struct {
@@ -60,7 +59,7 @@ func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (
 	if err != nil || !ok {
 		return nil, err
 	}
-	return encodeReceipt(hash, receipt.Receipt, receipt.BlockHash), nil
+	return encodeReceipt(&receipt.Receipt, receipt.BlockHash), nil
 }
 
 // GetTransactionByHash returns hash's transaction as committed in a finalized block, or nil when
@@ -137,57 +136,39 @@ func decodeBlockTx(raw abevm.RawTx, blockNumber int64, index int) (*ethtypes.Tra
 	return ethtx, nil
 }
 
-func encodeReceipt(hash common.Hash, stored *evmtypes.Receipt, blockHash common.Hash) map[string]any {
-	logs := make([]*ethtypes.Log, 0, len(stored.Logs))
-	for _, storedLog := range stored.Logs {
-		if storedLog == nil {
-			continue
-		}
-		topics := make([]common.Hash, len(storedLog.Topics))
-		for i, topic := range storedLog.Topics {
-			topics[i] = common.HexToHash(topic)
-		}
-		logs = append(logs, &ethtypes.Log{
-			Address:     common.HexToAddress(storedLog.Address),
-			Topics:      topics,
-			Data:        append([]byte(nil), storedLog.Data...),
-			BlockNumber: stored.BlockNumber,
-			TxHash:      hash,
-			TxIndex:     uint(stored.TransactionIndex),
-			BlockHash:   blockHash,
-			Index:       uint(storedLog.Index),
-		})
+// encodeReceipt returns receipt, held by the block with blockHash, as eth_getTransactionReceipt encodes it.
+func encodeReceipt(receipt *receipthash.IndexedReceipt, blockHash common.Hash) map[string]any {
+	logs := receipthash.ConvertToEthLogs(receipt)
+	for _, log := range logs {
+		log.BlockHash = blockHash
 	}
-
-	bloom := ethtypes.Bloom{}
-	bloom.SetBytes(stored.LogsBloom)
-	effectiveGasPrice := new(big.Int).SetUint64(stored.EffectiveGasPrice)
-
+	var status uint64
+	if receipt.Receipt.Succeeded() {
+		status = ethtypes.ReceiptStatusSuccessful
+	}
 	var contractAddress *common.Address
-	if stored.ContractAddress != "" {
-		address := common.HexToAddress(stored.ContractAddress)
+	if address, ok := receipt.Receipt.ContractAddress().Get(); ok {
 		contractAddress = &address
 	}
 	var to *common.Address
-	if stored.To != "" {
-		address := common.HexToAddress(stored.To)
+	if address, ok := receipt.Receipt.To().Get(); ok {
 		to = &address
 	}
 
 	return map[string]any{
 		"blockHash":         blockHash,
-		"blockNumber":       hexutil.Uint64(stored.BlockNumber),
+		"blockNumber":       hexutil.Uint64(receipt.BlockNumber),
 		"contractAddress":   contractAddress,
-		"cumulativeGasUsed": hexutil.Uint64(stored.CumulativeGasUsed),
-		"effectiveGasPrice": (*hexutil.Big)(effectiveGasPrice),
-		"from":              common.HexToAddress(stored.From),
-		"gasUsed":           hexutil.Uint64(stored.GasUsed),
+		"cumulativeGasUsed": hexutil.Uint64(receipt.CumulativeGasUsed),
+		"effectiveGasPrice": (*hexutil.Big)(receipt.Receipt.EffectiveGasPrice()),
+		"from":              receipt.Receipt.From(),
+		"gasUsed":           hexutil.Uint64(receipt.Receipt.GasUsed()),
 		"logs":              logs,
-		"logsBloom":         bloom,
-		"status":            hexutil.Uint64(stored.Status),
+		"logsBloom":         receipt.LogsBloom,
+		"status":            hexutil.Uint64(status),
 		"to":                to,
-		"transactionHash":   hash,
-		"transactionIndex":  hexutil.Uint64(stored.TransactionIndex),
-		"type":              hexutil.Uint64(stored.TxType),
+		"transactionHash":   receipt.Receipt.TxHash(),
+		"transactionIndex":  hexutil.Uint64(receipt.TransactionIndex),
+		"type":              hexutil.Uint64(receipt.Receipt.TxType()),
 	}
 }

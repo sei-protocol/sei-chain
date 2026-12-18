@@ -1,13 +1,13 @@
 package receiptdb
 
 import (
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 
 	"github.com/ethereum/go-ethereum/common"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // GigaReceiptStore stores EVM block receipts and indexes for Giga.
@@ -28,7 +28,8 @@ type GigaReceiptStore interface {
 	// block returns Some(empty); an unrecorded or pruned block returns None.
 	GetBlockTxHashes(height int64) (tmutils.Option[[]common.Hash], error)
 
-	GetReceipt(ctx sdk.Context, txHash common.Hash) (*evmtypes.Receipt, error)
+	// GetReceipt returns the receipt of the transaction with txHash. An unknown or pruned receipt returns None.
+	GetReceipt(ctx sdk.Context, txHash common.Hash) (tmutils.Option[receipthash.IndexedReceipt], error)
 
 	// SetReceipts writes the block's receipts, carrying the version markers with them. An
 	// implementation may apply the write in the background; LatestVersion reports when it lands.
@@ -50,7 +51,7 @@ type GigaReceiptStore interface {
 
 	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns
 	// Some(empty); an unrecorded or pruned block returns None.
-	GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error)
+	GetBlockReceipts(blockNumber uint64) (tmutils.Option[[]receipthash.IndexedReceipt], error)
 
 	Close() error
 }

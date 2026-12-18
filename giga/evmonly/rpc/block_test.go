@@ -20,6 +20,8 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -510,8 +512,8 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 	require.NoError(t, memory.SetLatestVersion(4))
 	store := stubReceiptStore{
 		GigaReceiptStore: memory,
-		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
-			return nil, want
+		get: func(sdk.Context, common.Hash) (utils.Option[receipthash.IndexedReceipt], error) {
+			return utils.None[receipthash.IndexedReceipt](), want
 		},
 	}
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -939,8 +941,8 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	receiptErr := errors.New("receipt db closed")
 	failingReceipts := stubReceiptStore{
 		GigaReceiptStore: evmonly.NewMemoryReceiptStore(),
-		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
-			return nil, receiptErr
+		get: func(sdk.Context, common.Hash) (utils.Option[receipthash.IndexedReceipt], error) {
+			return utils.None[receipthash.IndexedReceipt](), receiptErr
 		},
 	}
 
@@ -1119,23 +1121,21 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 // The logsBloom of eth_getBlockBy* and of a newHeads header is the union of the block's receipt
 // blooms.
 func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
-	tx1, raw1 := testSignedTransaction(t)
-	tx2, raw2 := secondSignedTransaction(t)
 	contract1 := common.HexToAddress("0x1000000000000000000000000000000000000011")
 	contract2 := common.HexToAddress("0x1000000000000000000000000000000000000022")
 	topic := common.HexToHash("0x2a")
+	builder1 := receipttest.NewDummyReceiptBuilder(0)
+	builder1.Logs = []receipttest.DummyLog{{Address: contract1, Topics: []common.Hash{topic}}}
+	_, raw1, receipt1 := builtTransaction(t, builder1)
+	builder2 := receipttest.NewDummyReceiptBuilder(1)
+	builder2.GasUsed = 22_500
+	builder2.Logs = []receipttest.DummyLog{{Address: contract2, Topics: []common.Hash{topic}}}
+	_, raw2, receipt2 := builtTransaction(t, builder2)
+	records := receipttest.NewReceiptRecords(t, 9, []receipthash.HashableReceipt{receipt1, receipt2})
 	receiptBloom := func(address common.Address) ethtypes.Bloom {
 		return ethtypes.CreateBloom(&ethtypes.Receipt{Logs: []*ethtypes.Log{{Address: address, Topics: []common.Hash{topic}}}})
 	}
 	bloom1, bloom2 := receiptBloom(contract1), receiptBloom(contract2)
-	records := []receipttypes.ReceiptRecord{
-		{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{
-			TxHashHex: tx1.Hash().Hex(), BlockNumber: 9, GasUsed: 21_000, LogsBloom: bloom1[:],
-		}},
-		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{
-			TxHashHex: tx2.Hash().Hex(), BlockNumber: 9, TransactionIndex: 1, GasUsed: 22_500, LogsBloom: bloom2[:],
-		}},
-	}
 	var want ethtypes.Bloom
 	for i := range want {
 		want[i] = bloom1[i] | bloom2[i]
@@ -1201,7 +1201,9 @@ func (*statslessCountingStore) GetBlockStats(sdk.Context, uint64) (receipttypes.
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-func (s *statslessCountingStore) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (s *statslessCountingStore) GetBlockReceipts(
+	blockNumber uint64,
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	s.blockReads++
 	return s.GigaReceiptStore.GetBlockReceipts(blockNumber)
 }

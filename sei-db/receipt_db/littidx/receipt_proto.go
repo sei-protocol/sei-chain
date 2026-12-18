@@ -6,7 +6,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // convertToHashableReceipts returns the receipts of records, in the same order. It returns an error if a receipt does
@@ -58,42 +57,4 @@ func requireRecordsMatchIndexedReceipts(
 		}
 	}
 	return nil
-}
-
-// convertToReceiptProto returns receipt as a receipt proto, with each log numbered across the block. It returns an
-// error if the effective gas price does not fit in a uint64.
-func convertToReceiptProto(receipt *receipthash.IndexedReceipt) (*evmtypes.Receipt, error) {
-	effectiveGasPrice := receipt.Receipt.EffectiveGasPrice()
-	if !effectiveGasPrice.IsUint64() {
-		return nil, fmt.Errorf("receipt of tx %s has effective gas price %s, wider than 64 bits",
-			receipt.Receipt.TxHash(), effectiveGasPrice)
-	}
-	var status uint32
-	if receipt.Receipt.Succeeded() {
-		status = 1
-	}
-	logs := receipthash.ConvertToEthLogs(receipt)
-	proto := &evmtypes.Receipt{
-		TxType:            uint32(receipt.Receipt.TxType()),
-		CumulativeGasUsed: receipt.CumulativeGasUsed,
-		TxHashHex:         receipt.Receipt.TxHash().Hex(),
-		GasUsed:           receipt.Receipt.GasUsed(),
-		EffectiveGasPrice: effectiveGasPrice.Uint64(),
-		BlockNumber:       receipt.BlockNumber,
-		TransactionIndex:  receipt.TransactionIndex,
-		Status:            status,
-		From:              receipt.Receipt.From().Hex(),
-		LogsBloom:         bytes.Clone(receipt.LogsBloom[:]),
-	}
-	if to, ok := receipt.Receipt.To().Get(); ok {
-		proto.To = to.Hex()
-	}
-	if contractAddress, ok := receipt.Receipt.ContractAddress().Get(); ok {
-		proto.ContractAddress = contractAddress.Hex()
-	}
-	if len(logs) > 0 {
-		// A receipt proto without logs unmarshals with nil logs, and this keeps to that form.
-		proto.Logs = evmtypes.NewLogsFromEth(logs)
-	}
-	return proto, nil
 }
