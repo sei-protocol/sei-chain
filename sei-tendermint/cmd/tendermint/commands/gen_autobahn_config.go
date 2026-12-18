@@ -170,6 +170,8 @@ func MakeGenEVMAllocCommand() *cobra.Command {
 			if (genesisPath == "") == (output == "") {
 				return fmt.Errorf("exactly one of --genesis or --output is required")
 			}
+			// TODO: When --genesis is passed, read autobahn.evm_chain_id from
+			// genesis.json instead of requiring a separate --evm-chain-id flag.
 			evmChainID, _ := cmd.Flags().GetUint64("evm-chain-id")
 			if evmChainID == 0 {
 				return fmt.Errorf("--evm-chain-id flag is required")

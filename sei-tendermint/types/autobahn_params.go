@@ -24,6 +24,10 @@ type AutobahnParams struct {
 	// EVMAlloc is each listed EVM account's balance, nonce, code and storage at
 	// the chain's initial height, and every other account starts empty. A node
 	// refuses to start without one, or with one that funds no account.
+	// TODO(PLT-2097): Make evm_alloc a required field once JSON encoding is
+	// separated from AutobahnParams and the implicit default AutobahnParams{} is removed.
+	// TODO(PLT-2098): Move evm_alloc out of per-epoch AutobahnParams if
+	// chain-level / non-epoch genesis fields are split out.
 	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
 	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
