@@ -1957,7 +1957,7 @@ func TestPushAppHashRecordsReceiveToExecuteLatency(t *testing.T) {
 	require.Equal(t, txs, sampleCount(t, m.TxReceiveToExecute)-txsBefore)
 }
 
-func TestPushAppHashSkipsReceiveToExecuteLatencyForReplayedBlocks(t *testing.T) {
+func TestPushAppHashRecordsReceiveToExecuteLatencyForReplayedBlocks(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
 	registry, keys := epoch.GenRegistry(rng, 3)
@@ -1966,11 +1966,9 @@ func TestPushAppHashSkipsReceiveToExecuteLatencyForReplayedBlocks(t *testing.T) 
 	writeToBlockStore(t, store, []*types.FullCommitQC{qc}, [][]*types.LaneBlock{blocks})
 	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, store)
 	m := state.metrics
-	before, executedBefore := sampleCount(t, m.BlockReceiveToExecute), sampleCount(t, m.BlockLatency.Execute)
+	before := sampleCount(t, m.BlockReceiveToExecute)
 
 	require.NoError(t, pushAppHashesRunning(ctx, state, rng, qc.Height(), qc.Height()+1))
 
-	// The blocks did execute, so a missing observation means they were skipped.
-	require.Equal(t, uint64(len(blocks)), sampleCount(t, m.BlockLatency.Execute)-executedBefore)
-	require.Equal(t, before, sampleCount(t, m.BlockReceiveToExecute))
+	require.Equal(t, uint64(len(blocks)), sampleCount(t, m.BlockReceiveToExecute)-before)
 }
