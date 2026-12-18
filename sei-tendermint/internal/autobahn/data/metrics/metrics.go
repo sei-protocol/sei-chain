@@ -12,7 +12,7 @@ type metrics struct {
 	// latency of resource processing up from production to the given stage
 	latency prometheus.HistogramVec `metrics_labels:"resource,stage" metrics_buckets:"exp(0.001, 1.5, 30)"`
 	// latency of resource processing from the block becoming executable, with it and every earlier block held in full, to its execution
-	receiveToExecuteLatency prometheus.HistogramVec `metrics_labels:"resource" metrics_buckets:"exp(0.001, 1.5, 30)"`
+	receiveToExecuteLatency prometheus.HistogramVec `metrics_labels:"resource" metrics_buckets:"exp(0.005, 1.3, 30)"`
 	// Next block to process in the given stage.
 	nextBlock prometheus.GaugeIntVec `metrics_labels:"stage"`
 	// size of executed transactions in bytes

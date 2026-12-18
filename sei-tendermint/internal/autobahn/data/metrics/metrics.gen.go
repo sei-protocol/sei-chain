@@ -32,7 +32,7 @@ func newMetrics() *metrics {
 			Subsystem: MetricsSubsystem,
 			Name:      "receive_to_execute_latency",
 			Help:      "latency of resource processing from the block becoming executable, with it and every earlier block held in full, to its execution",
-			Buckets:   prometheus.ExponentialBuckets(0.001, 1.5, 30),
+			Buckets:   prometheus.ExponentialBuckets(0.005, 1.3, 30),
 		}, []string{"resource"}),
 		nextBlock: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
 			Namespace: MetricsNamespace,
