@@ -16,6 +16,8 @@ import (
 var (
 	errBlockReceiptsNoBlock = errors.New("eth_getBlockReceipts requires a block number or hash")
 	errBlockReceiptsPruned  = errors.New("eth_getBlockReceipts block receipts are pruned")
+	// errBlockReceiptsLoadAborted is what readers waiting on a load that panicked observe.
+	errBlockReceiptsLoadAborted = errors.New("eth_getBlockReceipts load aborted")
 )
 
 // GetBlockReceipts returns the receipts stored for a finalized block, in
@@ -33,17 +35,27 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if _, latest := indexedRange(ctx, api.backend); height > latest {
 		return nil, nil
 	}
-	found, err := api.backend.GetBlockReceipts(ctx, height)
+	// Receipts of a finalized block never change, so every reader of a block shares one encoding.
+	encoded, err := api.receipts.get(ctx, block.Hash, func() (json.RawMessage, error) {
+		found, err := api.backend.GetBlockReceipts(ctx, height)
+		if err != nil {
+			return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
+		}
+		records, ok := found.Get()
+		if !ok {
+			earliest, _ := indexedRange(ctx, api.backend)
+			return nil, prunedError(errBlockReceiptsPruned, height, earliest)
+		}
+		// Encoding receipts directly costs a fraction of marshalling one map per receipt.
+		return appendBlockReceiptsJSON(make([]byte, 0, blockReceiptsJSONLen(records)), records, block.Hash), nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
+		return nil, err
 	}
-	records, ok := found.Get()
-	if !ok {
-		earliest, _ := indexedRange(ctx, api.backend)
+	if earliest, _ := indexedRange(ctx, api.backend); height < earliest {
 		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
-	// Encoding receipts directly costs a fraction of marshalling one map per receipt.
-	return appendBlockReceiptsJSON(make([]byte, 0, blockReceiptsJSONLen(records)), records, block.Hash), nil
+	return encoded, nil
 }
 
 // resolveReceiptsBlock returns the block blockNrOrHash names, or a nil block
