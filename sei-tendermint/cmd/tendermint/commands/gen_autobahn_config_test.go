@@ -259,16 +259,28 @@ func TestGenEVMAllocWritesAccountObjects(t *testing.T) {
 
 func TestGenEVMAllocUpdatesGenesisInPlace(t *testing.T) {
 	genesisPath := filepath.Join(t.TempDir(), "genesis.json")
+	cp := types.DefaultConsensusParams()
+	cp.Block.MaxGasWanted = 70_000_000
 	initial := &types.GenesisDoc{
-		ChainID:       "test-chain",
-		InitialHeight: 1,
-		AppState:      json.RawMessage(`{"kept":true}`),
-		Autobahn:      utils.Some(types.AutobahnParams{EpochLength: utils.Some(jsonutil.Uint64(5))}),
+		ChainID:         "test-chain",
+		InitialHeight:   1,
+		ConsensusParams: cp,
+		AppState:        json.RawMessage(`{"kept":true}`),
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID:  utils.Some(jsonutil.Uint64(713700)),
+			EpochLength: utils.Some(jsonutil.Uint64(5)),
+		}),
 	}
 	require.NoError(t, initial.SaveAs(genesisPath))
 
+	// A mismatched --evm-chain-id is rejected without modifying genesis.
+	mismatch := MakeGenEVMAllocCommand()
+	mismatch.SetArgs([]string{"--genesis", genesisPath, "--evm-chain-id", "713701", "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None})
+	require.Error(t, mismatch.Execute())
+
+	// Omitting --evm-chain-id defaults to genesis.json's autobahn.evm_chain_id.
 	cmd := MakeGenEVMAllocCommand()
-	cmd.SetArgs([]string{"--genesis", genesisPath, "--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None})
+	cmd.SetArgs([]string{"--genesis", genesisPath, "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None})
 	require.NoError(t, cmd.Execute())
 
 	got, err := types.GenesisDocFromFile(genesisPath)
@@ -276,6 +288,8 @@ func TestGenEVMAllocUpdatesGenesisInPlace(t *testing.T) {
 	var appState map[string]bool
 	require.NoError(t, json.Unmarshal(got.AppState, &appState))
 	require.Equal(t, map[string]bool{"kept": true}, appState)
+	require.Equal(t, int64(70_000_000), got.ConsensusParams.Block.MaxGasWanted)
+	require.Equal(t, utils.Some(jsonutil.Uint64(713700)), got.GetAutobahn().EVMChainID)
 	require.Equal(t, utils.Some(jsonutil.Uint64(5)), got.GetAutobahn().EpochLength)
 	require.Len(t, got.GetAutobahn().EVMAlloc, 1)
 	require.True(t, got.GetAutobahn().EVMAlloc[genFunder].Balance.IsPresent())

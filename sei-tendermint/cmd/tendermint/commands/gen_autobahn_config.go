@@ -170,9 +170,22 @@ func MakeGenEVMAllocCommand() *cobra.Command {
 			if (genesisPath == "") == (output == "") {
 				return fmt.Errorf("exactly one of --genesis or --output is required")
 			}
-			// TODO: When --genesis is passed, read autobahn.evm_chain_id from
-			// genesis.json instead of requiring a separate --evm-chain-id flag.
+			var genDoc *types.GenesisDoc
 			evmChainID, _ := cmd.Flags().GetUint64("evm-chain-id")
+			if genesisPath != "" {
+				var err error
+				genDoc, err = types.GenesisDocFromFile(genesisPath)
+				if err != nil {
+					return err
+				}
+				if genesisChainID, ok := genDoc.GetAutobahn().EVMChainID.Get(); ok {
+					if evmChainID == 0 {
+						evmChainID = uint64(genesisChainID)
+					} else if evmChainID != uint64(genesisChainID) {
+						return fmt.Errorf("--evm-chain-id %d does not match genesis autobahn.evm_chain_id %d", evmChainID, genesisChainID)
+					}
+				}
+			}
 			if evmChainID == 0 {
 				return fmt.Errorf("--evm-chain-id flag is required")
 			}
@@ -182,11 +195,7 @@ func MakeGenEVMAllocCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if genesisPath != "" {
-				genDoc, err := types.GenesisDocFromFile(genesisPath)
-				if err != nil {
-					return err
-				}
+			if genDoc != nil {
 				params := genDoc.Autobahn.Or(types.AutobahnParams{})
 				params.EVMAlloc = alloc
 				genDoc.Autobahn = utils.Some(params)
@@ -212,7 +221,7 @@ func MakeGenEVMAllocCommand() *cobra.Command {
 	}
 	cmd.Flags().String("genesis", "", "genesis.json file whose autobahn.evm_alloc field will be updated in place")
 	cmd.Flags().StringP("output", "o", "", "output file path for the merged evm_alloc JSON object")
-	cmd.Flags().Uint64("evm-chain-id", 0, "EIP-155 chain ID used to generate EVM preinstalls (required)")
+	cmd.Flags().Uint64("evm-chain-id", 0, "EIP-155 chain ID used to generate EVM preinstalls (defaults to genesis autobahn.evm_chain_id with --genesis)")
 	cmd.Flags().String("evm-alloc", "", "JSON file of genesis accounts, address to {balance, nonce, code, storage} (required)")
 	cmd.Flags().String("evm-preinstalls", "", fmt.Sprintf("standard contracts written into evm_alloc, one of %v; empty means full", preinstalls.Levels()))
 	return cmd
