@@ -24,11 +24,9 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga"
 	gigapb "github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/giga/pb"
@@ -533,7 +531,8 @@ func TestGigaRouterCommon_ValidatorAddrUsesConfiguredBook(t *testing.T) {
 // and that each inbound non-committee node counts.
 func TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce(t *testing.T) {
 	rng := utils.TestRng()
-	self := atypes.GenSecretKey(rng).Public()
+	selfKey := atypes.GenSecretKey(rng)
+	self := selfKey.Public()
 	bothWays := atypes.GenSecretKey(rng).Public()
 	dialledOnly := atypes.GenSecretKey(rng).Public()
 	dialledInOnly := atypes.GenSecretKey(rng).Public()
@@ -542,7 +541,7 @@ func TestGigaRouterCommon_PeerCountCountsEachRemoteNodeOnce(t *testing.T) {
 		poolIn:          giga.NewPool[NodePublicKey, rpc.Server[giga.API]](),
 		poolInCommittee: giga.NewPool[atypes.PublicKey, rpc.Server[giga.API]](),
 		poolOut:         giga.NewPool[atypes.PublicKey, rpc.Client[giga.API]](),
-		validatorKey:    utils.Some(self),
+		gigaSpec:        gigaHandshakeSpec{ValidatorKey: utils.Some(selfKey)},
 	}
 	require.Equal(t, 0, router.PeerCount())
 
@@ -1127,7 +1126,7 @@ func TestGigaRouterCommon_OutboundHandshakeBoundedByTimeout(t *testing.T) {
 		})
 		return router.dialAndRunConn(ctx, atypes.GenSecretKey(rng).Public(), makeKey(rng).Public(),
 			tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
-			func(context.Context, rpc.Client[giga.API]) error { return nil })
+			func(context.Context, rpc.Client[giga.API], validatorHandshake) error { return nil })
 	})
 	// Cancelling the handshake half-closes the socket, so the connection pump
 	// often reports EOF before handshake returns the deadline.
@@ -1285,13 +1284,11 @@ func TestGigaRouterCommon_EvmProxyRejectsLocalAddrs(t *testing.T) {
 
 func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 	rng := utils.TestRng()
-	committee, keys := atypes.GenCommittee(rng, 2)
+	committee, keys := atypes.GenCommittee(rng, 1)
 	state, _ := testDataState(t, committee)
-	validatorState, _ := testDataState(t, committee)
 	validatorKey := keys[0]
 	nodeKey := makeKey(rng)
 	localNodeKey := makeKey(rng)
-	localAddr := tcp.TestReserveAddr()
 	genDoc := &tmtypes.GenesisDoc{ChainID: "loopback-evmrpc", InitialHeight: 1}
 	require.NoError(t, genDoc.ValidateAndComplete())
 	dir := t.TempDir()
@@ -1309,7 +1306,7 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 				return fmt.Errorf("need a local evmrpc for this test")
 			}
 
-			// Accept and run the fullnode and validator P2P connections.
+			// Accept and run the fullnode P2P connection.
 			listener, err := tcp.Listen(addr)
 			if err != nil {
 				return fmt.Errorf("tcp.Listen(): %w", err)
@@ -1337,10 +1334,6 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 		})
 		cfg := GigaRouterCommonConfig{
 			ValidatorAddrs: map[atypes.PublicKey]GigaNodeAddr{
-				keys[1].Public(): {
-					Key:      localNodeKey.Public(),
-					HostPort: tcp.HostPort{Hostname: localAddr.Addr().String(), Port: localAddr.Port()},
-				},
 				validatorKey.Public(): {
 					Key:      nodeKey.Public(),
 					HostPort: tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
@@ -1350,21 +1343,11 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 			App:                abevm.NewProxy(newTestApp(testAppStateJSON(rng))),
 			AppHashBuilder:     newManualAppHashBuilder(),
 			PersistentStateDir: dir,
-			EnableEvmProxy:     true,
 		}
 		fullnodeRouter := utils.OrPanic1(NewGigaFullnodeRouter(&cfg, localNodeKey, state, newTestSigner(1, 0)))
 		s.SpawnBg(func() error { return utils.IgnoreCancel(fullnodeRouter.Run(ctx)) })
 
-		validatorRouter := utils.OrPanic1(NewGigaValidatorRouter(&GigaValidatorConfig{
-			GigaRouterCommonConfig: cfg,
-			ValidatorKey:           keys[1],
-			EVMRPC:                 testEVMRPCURL(),
-			ViewTimeout:            consensus.TestViewTimeout,
-			Producer:               &producer.Config{},
-		}, localNodeKey, validatorState, newTestSigner(1, 0)))
-		s.SpawnBg(func() error { return utils.IgnoreCancel(validatorRouter.Run(ctx)) })
-
-		// This test is not fully robust: these checks may be void in case runEvmProxy has not run yet,
+		// This test is not fully robust: this check may be void in case runEvmProxy has not run yet,
 		// even though the P2P connection is established.
 		if err := fullnodeRouter.poolOut.WaitFor(ctx, validatorKey.Public()); err != nil {
 			return err
@@ -1372,14 +1355,6 @@ func TestGigaRouterCommon_LoopbackEvmRPCDoesNotCreateProxy(t *testing.T) {
 		for proxies := range fullnodeRouter.proxies.RLock() {
 			if _, present := proxies[validatorKey.Public()]; present {
 				return fmt.Errorf("fullnode EVM proxy created for loopback EVM RPC address")
-			}
-		}
-		if err := validatorRouter.poolOut.WaitFor(ctx, validatorKey.Public()); err != nil {
-			return err
-		}
-		for proxies := range validatorRouter.proxies.RLock() {
-			if _, present := proxies[validatorKey.Public()]; present {
-				return fmt.Errorf("validator EVM proxy created for loopback EVM RPC address")
 			}
 		}
 		return nil
@@ -1443,9 +1418,8 @@ func TestGigaRouterCommon_EvmProxyClosesWithGigaConnection(t *testing.T) {
 		finished := s.Spawn1(func() (struct{}, error) {
 			err := router.dialAndRunConn(ctx, validatorKey.Public(), peerKey.Public(),
 				tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
-				func(ctx context.Context, _ rpc.Client[giga.API]) error {
-					<-ctx.Done()
-					return ctx.Err()
+				func(ctx context.Context, _ rpc.Client[giga.API], peer validatorHandshake) error {
+					return router.runEvmProxy(ctx, peer)
 				})
 			if err == nil {
 				return struct{}{}, fmt.Errorf("giga connection ended without a disconnect error")

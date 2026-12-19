@@ -22,9 +22,14 @@ func (tx RawTx) Hash() common.Hash {
 	return crypto.Keccak256Hash(tx)
 }
 
-// ErrPendingNonceUnavailable indicates that neither a connected shard owner nor
-// a local mempool can serve the pending nonce.
-var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and the sender's lane is not connected")
+// ErrPendingNonceUnavailable indicates that this node has no local mempool and
+// no reachable lane.
+var ErrPendingNonceUnavailable = errors.New("pending nonce unavailable: no local mempool and no reachable lane")
+
+// ErrLaneUnavailable indicates that the full node reached no lane for the sender,
+// or that the call to the lane returned no answer that the full node could use.
+// In the second case the lane may still have received the call.
+var ErrLaneUnavailable = errors.New("the sender's lane is unavailable")
 
 // ErrPruned indicates that requested data is outside retained history.
 var ErrPruned = types.ErrPruned
