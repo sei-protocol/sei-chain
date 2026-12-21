@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
@@ -33,12 +34,12 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 		{ValidatorKey: second, EVMVoter: utils.Some(common.HexToAddress("0xa2"))},
 	}}
 
-	none, err := evmOnlyCustomPrecompiles(&config.AutobahnFileConfig{Validators: make([]config.AutobahnValidator, 2)}, validators, nil, nil)
+	none, err := evmOnlyCustomPrecompiles(&config.AutobahnFileConfig{Validators: make([]config.AutobahnValidator, 2)}, validators, nil, nil, nil)
 	require.NoError(t, err)
 	require.False(t, none.IsPresent(), "no evm_governance, no precompiles")
 
 	fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
-	registry, err := evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	registry, err := evmOnlyCustomPrecompiles(fc, validators, nil, nil, nil)
 	require.NoError(t, err)
 	r, ok := registry.Get()
 	require.True(t, ok)
@@ -50,13 +51,13 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	_, ok = r.Get(staking.Address)
 	require.False(t, ok, "no evm_staking, no staking")
 
-	fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{}
+	alloc := map[common.Address]evmonly.GenesisAccount{}
 	for i, operator := range []common.Address{common.HexToAddress("0xb1"), common.HexToAddress("0xb2")} {
 		fc.Validators[i].EVMStake = utils.Some(config.EVMGenesisStake{Operator: operator, SelfDelegation: seiAmount(1), MinSelfDelegation: seiAmount(1)})
-		fc.EVMAlloc[operator] = stakingTestAccount(sei(1))
+		alloc[operator] = evmonly.GenesisAccount{Balance: uint256.MustFromBig(sei(1))}
 	}
 	fc.EVMStaking = utils.Some(config.EVMStaking{})
-	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	registry, err = evmOnlyCustomPrecompiles(fc, validators, alloc, nil, nil)
 	require.NoError(t, err)
 	r, ok = registry.Get()
 	require.True(t, ok)
@@ -68,7 +69,7 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	require.False(t, ok, "no evm_distribution, no distribution")
 
 	fc.EVMDistribution = utils.Some(config.EVMDistribution{DAOAddress: common.HexToAddress("0xda0")})
-	registry, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	registry, err = evmOnlyCustomPrecompiles(fc, validators, alloc, nil, nil)
 	require.NoError(t, err)
 	r, ok = registry.Get()
 	require.True(t, ok)
@@ -78,23 +79,23 @@ func TestEVMOnlyCustomPrecompiles(t *testing.T) {
 	require.Equal(t, []common.Address{upgrade.Address, distribution.Address, staking.Address}, r.BeginBlockers(), "distribution writes its genesis before staking writes its own")
 
 	fc.EVMDistribution = utils.Some(config.EVMDistribution{})
-	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	_, err = evmOnlyCustomPrecompiles(fc, validators, alloc, nil, nil)
 	require.ErrorContains(t, err, "daoaddress must not be the zero address")
 
 	stakingConfig := fc.EVMStaking
 	fc.EVMStaking = utils.None[config.EVMStaking]()
 	fc.EVMDistribution = utils.Some(config.EVMDistribution{DAOAddress: common.HexToAddress("0xda0")})
-	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	_, err = evmOnlyCustomPrecompiles(fc, validators, alloc, nil, nil)
 	require.ErrorContains(t, err, "evm_distribution needs evm_staking")
 	fc.EVMStaking, fc.EVMDistribution = stakingConfig, utils.None[config.EVMDistribution]()
 
 	fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]()
-	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	_, err = evmOnlyCustomPrecompiles(fc, validators, alloc, nil, nil)
 	require.Error(t, err)
 
 	fc.EVMStaking = utils.None[config.EVMStaking]()
 	fc.Validators[1].EVMVoter = utils.None[common.Address]()
-	_, err = evmOnlyCustomPrecompiles(fc, validators, nil, nil)
+	_, err = evmOnlyCustomPrecompiles(fc, validators, alloc, nil, nil)
 	require.Error(t, err)
 }
 
@@ -145,17 +146,16 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 	first := atypes.GenSecretKey(rng).Public()
 	second := atypes.GenSecretKey(rng).Public()
 	firstOperator, secondOperator := common.HexToAddress("0xb1"), common.HexToAddress("0xb2")
-	staked := func() *config.AutobahnFileConfig {
+	staked := func() (*config.AutobahnFileConfig, map[common.Address]evmonly.GenesisAccount) {
 		return &config.AutobahnFileConfig{
 			Validators: []config.AutobahnValidator{
 				{ValidatorKey: first, EVMStake: utils.Some(config.EVMGenesisStake{Operator: firstOperator, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)})},
 				{ValidatorKey: second, EVMStake: utils.Some(config.EVMGenesisStake{Operator: secondOperator, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)})},
 			},
 			EVMStaking: utils.Some(config.EVMStaking{}),
-			EVMAlloc: map[common.Address]config.EVMGenesisAccount{
-				firstOperator:  stakingTestAccount(sei(30)),
-				secondOperator: stakingTestAccount(sei(20)),
-			},
+		}, map[common.Address]evmonly.GenesisAccount{
+			firstOperator:  {Balance: uint256.MustFromBig(sei(30))},
+			secondOperator: {Balance: uint256.MustFromBig(sei(20))},
 		}
 	}
 	withParams := func(fc *config.AutobahnFileConfig, edit func(*chainparams.Staking)) {
@@ -169,54 +169,59 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 		fc.Validators[i].EVMStake = utils.Some(stake)
 	}
 
-	none, err := evmOnlyStakingGenesis(&config.AutobahnFileConfig{Validators: []config.AutobahnValidator{{ValidatorKey: first}}})
+	none, err := evmOnlyStakingGenesis(&config.AutobahnFileConfig{Validators: []config.AutobahnValidator{{ValidatorKey: first}}}, nil)
 	require.NoError(t, err)
 	require.False(t, none.IsPresent(), "no evm_staking, no staking genesis")
 
-	genesis, err := evmOnlyStakingGenesis(staked())
+	fc, alloc := staked()
+	genesis, err := evmOnlyStakingGenesis(fc, alloc)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(staking.Genesis{Params: staking.DefaultParams(), Validators: []staking.GenesisValidator{
 		{Operator: firstOperator, ConsensusPubkey: common.BytesToHash(first.Bytes()), SelfDelegation: sei(30), MinSelfDelegation: sei(1)},
 		{Operator: secondOperator, ConsensusPubkey: common.BytesToHash(second.Bytes()), SelfDelegation: sei(20), MinSelfDelegation: sei(1)},
 	}}), genesis, "each validator stakes under its validator_key, in config order, at the default params")
 
-	fc := staked()
+	fc, alloc = staked()
 	withParams(fc, func(p *chainparams.Staking) { p.UnbondingTime, p.MaxValidators = uint64(time.Hour), 2 })
-	genesis, err = evmOnlyStakingGenesis(fc)
+	genesis, err = evmOnlyStakingGenesis(fc, alloc)
 	require.NoError(t, err, "an alloc that pays every self-delegation")
 	require.Equal(t, uint64(time.Hour), genesis.OrPanic("evm_staking is set").Params.UnbondingTime)
 
 	for name, tc := range map[string]struct {
-		edit func(*config.AutobahnFileConfig)
+		edit func(*config.AutobahnFileConfig, *map[common.Address]evmonly.GenesisAccount)
 		want string
 	}{
-		"missing stake": {func(fc *config.AutobahnFileConfig) { fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]() }, "missing evm_stake"},
-		"shared operator": {func(fc *config.AutobahnFileConfig) {
+		"missing stake": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
+			fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]()
+		}, "missing evm_stake"},
+		"shared operator": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
 			setStake(fc, 1, func(s *config.EVMGenesisStake) { s.Operator = firstOperator })
 		}, "validator already exists for this operator"},
-		"shared validator key": {func(fc *config.AutobahnFileConfig) { fc.Validators[1].ValidatorKey = first }, "validator already exists for this consensus key"},
-		"no consensus power": {func(fc *config.AutobahnFileConfig) {
+		"shared validator key": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
+			fc.Validators[1].ValidatorKey = first
+		}, "validator already exists for this consensus key"},
+		"no consensus power": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
 			setStake(fc, 1, func(s *config.EVMGenesisStake) {
 				s.SelfDelegation, s.MinSelfDelegation = hexutil.U256(*uint256.NewInt(1e12)), hexutil.U256(*uint256.NewInt(1e12))
 			})
 		}, "worth no consensus power"},
-		"more validators than bond": {func(fc *config.AutobahnFileConfig) {
+		"more validators than bond": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
 			withParams(fc, func(p *chainparams.Staking) { p.MaxValidators = 1 })
 		}, "more genesis validators than max_validators bonds"},
-		"alloc short of a self-delegation": {func(fc *config.AutobahnFileConfig) {
-			fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{
-				firstOperator:  stakingTestAccount(sei(30)),
-				secondOperator: stakingTestAccount(new(big.Int).Sub(sei(20), big.NewInt(1))),
+		"alloc short of a self-delegation": {func(_ *config.AutobahnFileConfig, alloc *map[common.Address]evmonly.GenesisAccount) {
+			*alloc = map[common.Address]evmonly.GenesisAccount{
+				firstOperator:  {Balance: uint256.MustFromBig(sei(30))},
+				secondOperator: {Balance: uint256.MustFromBig(new(big.Int).Sub(sei(20), big.NewInt(1)))},
 			}
 		}, "less than its self_delegation"},
-		"operator missing from alloc": {func(fc *config.AutobahnFileConfig) {
-			fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{firstOperator: stakingTestAccount(sei(30))}
+		"operator missing from alloc": {func(_ *config.AutobahnFileConfig, alloc *map[common.Address]evmonly.GenesisAccount) {
+			*alloc = map[common.Address]evmonly.GenesisAccount{firstOperator: {Balance: uint256.MustFromBig(sei(30))}}
 		}, "less than its self_delegation"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fc := staked()
-			tc.edit(fc)
-			_, err := evmOnlyStakingGenesis(fc)
+			fc, alloc := staked()
+			tc.edit(fc, &alloc)
+			_, err := evmOnlyStakingGenesis(fc, alloc)
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
