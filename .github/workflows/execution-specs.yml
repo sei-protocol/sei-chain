@@ -136,7 +136,7 @@ jobs:
         with:
           name: exec-specs-build-${{ github.run_id }}
           path: exec-specs-build.tar.gz
-          retention-days: 14
+          retention-days: 5
 
   execution-specs:
     name: Execution Specs (${{ matrix.name }})

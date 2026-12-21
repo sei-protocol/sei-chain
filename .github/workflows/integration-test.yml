@@ -168,7 +168,7 @@ jobs:
         with:
           name: integration-ci-artifacts
           path: integration-build.tar.gz
-          retention-days: 14
+          retention-days: 5
 
   # rpcnode does not depend on seid, so it is built and pushed in parallel with
   # prepare-cluster instead of on its critical path.
