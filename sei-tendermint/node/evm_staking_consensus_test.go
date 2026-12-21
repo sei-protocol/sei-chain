@@ -100,6 +100,11 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		nodeKeys = append(nodeKeys, nodeKey)
 	}
 
+	genesisValidators := make([]types.AutobahnGenesisValidator, len(entries))
+	for i, entry := range entries {
+		genesisValidators[i] = types.AutobahnGenesisValidator{ValidatorKey: entry.ValidatorKey}
+	}
+
 	params := types.DefaultConsensusParams()
 	params.Block.MaxGas = testGenesisMaxGas
 	genDoc := &types.GenesisDoc{
@@ -112,6 +117,7 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
 			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
 			EVMAlloc:     alloc,
+			Validators:   genesisValidators,
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
