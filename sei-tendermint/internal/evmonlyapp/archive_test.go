@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
@@ -191,8 +192,8 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	require.ErrorContains(t, err, "the EVM state after block 0 is held neither by this node nor by the archive")
 }
 
-// An account or slot that a block after height first sets holds after height, as the archive serves it, the
-// empty state the chain started with.
+// An account or slot that a block after height first sets holds the empty state after height, as the archive serves
+// it from the state that block replaced.
 func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
@@ -236,8 +237,109 @@ func TestStateFirstSetAfterAPrunedHeightIsEmptyThere(t *testing.T) {
 	require.Zero(t, value, "a slot first set in block 2")
 }
 
+// For every earlier height the archive serves the state the node held right after that block, across blocks whose
+// transactions write one account or slot more than once, write it back to its old value, clear it, or write nothing,
+// and across the begin-block writes of the EIP-2935 history contract.
+func TestArchivedStateMatchesTheStateEveryBlockLeft(t *testing.T) {
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	recipient := common.Address{0xf0}
+	contract := crypto.CreateAddress(sender, 0)
+	slot := common.Hash{31: 0x01}
+	app := newArchivedTestApp(t, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		sender: {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
+	}})
+
+	// The runtime code stores the first word of its calldata at slot 1; the init code returns it.
+	runtime := []byte{0x60, 0x00, 0x35, 0x60, 0x01, 0x55, 0x00}
+	deploy := append([]byte{0x60, 0x07, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, 0x07, 0x60, 0x00, 0xf3}, runtime...)
+	nonce := uint64(0)
+	send := func(to *common.Address, data []byte) abevm.RawTx {
+		raw := signedArchiveTestTx(t, key, nonce, to, data)
+		nonce++
+		return raw
+	}
+	set := func(v byte) abevm.RawTx { return send(&contract, common.LeftPadBytes([]byte{v}, common.HashLength)) }
+	blocks := [][]abevm.RawTx{
+		{send(nil, deploy)},
+		{set(0x11), set(0x22), send(&recipient, nil), send(&recipient, nil)},
+		{set(0x33), set(0x22)}, // writes the slot and writes it back
+		{},
+		{set(0)}, // clears it
+		{set(0x55), send(&recipient, nil)},
+		{},
+		{set(0x66)},
+	}
+
+	type state struct {
+		senderNonce                                      uint64
+		senderBalance, recipientBalance, contractBalance uint256.Int
+		code                                             []byte
+		value                                            common.Hash
+		history                                          []common.Hash
+	}
+	// One history slot per block, which the begin of each block writes.
+	historySlots := len(blocks) + 1
+	observe := func() state {
+		st := state{
+			senderNonce:      app.EvmNonce(sender),
+			senderBalance:    app.EvmBalance(sender),
+			recipientBalance: app.EvmBalance(recipient),
+			contractBalance:  app.EvmBalance(contract),
+			code:             app.EvmCode(contract),
+			value:            app.EvmStorage(contract, slot),
+		}
+		for i := range historySlots {
+			st.history = append(st.history, app.EvmStorage(params.HistoryStorageAddress, common.BigToHash(big.NewInt(int64(i)))))
+		}
+		return st
+	}
+	after := []state{{}}
+	for i, txs := range blocks {
+		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, int64(i+1), txs...))
+		after = append(after, observe())
+	}
+	last := len(blocks)
+	awaitArchive(t, app, uint64(last))
+
+	written := 0
+	for h := 1; h < last; h++ {
+		want := after[h]
+		got := state{}
+		got.senderNonce, err = app.EvmNonceAt(sender, int64(h))
+		require.NoError(t, err, "height %d", h)
+		got.senderBalance, err = app.EvmBalanceAt(sender, int64(h))
+		require.NoError(t, err, "height %d", h)
+		got.recipientBalance, err = app.EvmBalanceAt(recipient, int64(h))
+		require.NoError(t, err, "height %d", h)
+		got.contractBalance, err = app.EvmBalanceAt(contract, int64(h))
+		require.NoError(t, err, "height %d", h)
+		got.code, err = app.EvmCodeAt(contract, int64(h))
+		require.NoError(t, err, "height %d", h)
+		got.value, err = app.EvmStorageAt(contract, slot, int64(h))
+		require.NoError(t, err, "height %d", h)
+		for i := range historySlots {
+			v, err := app.EvmStorageAt(params.HistoryStorageAddress, common.BigToHash(big.NewInt(int64(i))), int64(h))
+			require.NoError(t, err, "height %d history slot %d", h, i)
+			got.history = append(got.history, v)
+			if v != (common.Hash{}) {
+				written++
+			}
+		}
+		require.Equal(t, want, got, "the state after block %d", h)
+	}
+	// The comparison must cover real begin-block writes and real transaction writes, not only zeros.
+	require.Positive(t, written, "the history contract held block hashes at some pruned height")
+	require.NotEqual(t, after[1].value, after[2].value, "block 2 writes the slot")
+	require.Equal(t, after[2].value, after[3].value, "block 3 writes the slot back to what it held")
+	require.NotEqual(t, after[4].value, after[5].value, "block 5 clears the slot")
+	require.Zero(t, after[5].value.Big().Sign())
+}
+
 // An archive that starts after the chain's first block does not hold the state before that block. It serves
-// what no block it holds changed from this node's state after its newest block.
+// what no block it holds changed from this node's state after its newest block, and what a block it holds changed
+// from the state that block replaced.
 func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
@@ -268,9 +370,9 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, common.Hash{0x01}, value, "a slot no block the archive holds changed")
 
-	_, err = app.EvmBalanceAt(funded, 3)
-	require.ErrorIs(t, err, abevm.ErrPruned, "a balance first credited in block 4, after the archive's first block")
-	require.ErrorContains(t, err, "the EVM state after block 3 is held neither by this node nor by the archive")
+	balance, err := app.EvmBalanceAt(funded, 3)
+	require.NoError(t, err)
+	require.Zero(t, balance.Sign(), "a balance first credited in block 4, which the archive holds")
 	_, err = app.EvmNonceAt(sender, 2)
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block before the archive's first")
 }
@@ -717,7 +819,7 @@ func requireSameLogs(t *testing.T, want, got []logKey, format string, args ...an
 
 // openArchive returns a reader of the archive in cfg whose newest committed block is head.
 func openArchive(t *testing.T, cfg clickhouse.Config, head uint64) *chstore.Reader {
-	r, err := chstore.OpenReader(t.Context(), cfg, 1, func() uint64 { return head })
+	r, err := chstore.OpenReader(t.Context(), cfg, func() uint64 { return head })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r

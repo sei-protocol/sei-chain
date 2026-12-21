@@ -31,8 +31,7 @@ type ArchivalStore interface {
 var (
 	// ErrNotFound reports that an archive does not hold what was read.
 	ErrNotFound = errors.New("not found in the archive")
-	// ErrUnchanged reports that no block an archive holds changed the state read, in an archive that starts after
-	// the chain's first block.
+	// ErrUnchanged means no block after the requested height through the returned head changed the key.
 	ErrUnchanged = errors.New("unchanged in the archive")
 )
 
@@ -59,10 +58,9 @@ type ArchivalReader interface {
 	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
 	// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted rewards.
 	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64) (map[uint64]receipttypes.BlockStats, error)
-	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
-	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
-	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the
-	// archive does not hold block or the account's state after it.
+	// AccountAt returns addr's account after block and the committed archive head.
+	// ErrUnchanged allows a local read at any height from block through that head. ErrNotFound
+	// means the height or the requested state is unavailable.
 	AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error)
 	// StorageAt returns the value at slot in addr's storage after block, the zero hash for a cleared slot, and
 	// the newest block the archive holds. It fails as AccountAt does.
@@ -70,7 +68,8 @@ type ArchivalReader interface {
 	// Code returns the bytecode whose hash is codeHash, or ErrNotFound when the archive holds none.
 	Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 	// BlockStart returns a partial snapshot before block number for keys the block touches.
-	// Missing entries require point lookups. The caller owns the returned maps.
+	// Storage-only changes may omit their owning account. Missing entries require point lookups.
+	// The caller owns the returned maps.
 	// It returns ErrNotFound for a block outside the committed range.
 	BlockStart(ctx context.Context, number uint64) (*State, error)
 	// FirstBlock returns the archive's recorded start.

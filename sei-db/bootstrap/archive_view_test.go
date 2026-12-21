@@ -236,3 +236,58 @@ func TestArchiveViewConcurrentReads(t *testing.T) {
 		require.Equal(t, 7, value)
 	}
 }
+
+func TestArchiveViewWhileExporterLags(t *testing.T) {
+	db := newHeadOnlyStateDB(t)
+	history := &stateArchive{newest: 3, err: archive.ErrUnchanged}
+	db.TrackArchiveTip(history.LatestBlock)
+	addr := common.Address{2}
+	key := common.Hash{1}
+	for i := byte(4); i <= 5; i++ {
+		changes := evmBlock(2, i)
+		changes.Accounts[0].Prior.Nonce = uint64(i - 1)
+		if i == 4 {
+			changes.Accounts[0].Prior.Nonce = 2
+		}
+		changes.Storage = []gigatypes.StorageChange{{Address: addr, Key: key, Value: common.Hash{i}}}
+		require.NoError(t, db.CommitStateChanges(int64(i), changes))
+	}
+	require.Nil(t, db.OpenArchiveTip(4), "the exporter has only committed through block 3")
+	view, err := NewStateReader(db, history).ViewAt(t.Context(), 2)
+	require.NoError(t, err)
+	defer view.Close()
+	require.Equal(t, uint64(2), view.GetNonce(addr))
+	require.Zero(t, view.GetStorage(addr, key))
+	require.Equal(t, uint64(1), view.GetNonce(common.Address{1}))
+}
+
+// advancingArchive publishes the change in block 4 just after a search through block 3.
+type advancingArchive struct {
+	*stateArchive
+	advance func()
+}
+
+func (a *advancingArchive) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
+	account, head, err := a.stateArchive.AccountAt(ctx, addr, block)
+	if a.reads == 1 {
+		a.advance()
+	}
+	return account, head, err
+}
+
+func TestArchiveMissRechecksAnAdvancingTip(t *testing.T) {
+	db := newHeadOnlyStateDB(t)
+	history := &advancingArchive{stateArchive: &stateArchive{newest: 3, err: archive.ErrUnchanged}}
+	db.TrackArchiveTip(history.LatestBlock)
+	require.NoError(t, db.CommitStateChanges(4, evmBlock(2, 4)))
+	history.advance = func() {
+		history.newest = 4
+		history.err = nil
+		history.accounts = map[uint64]gigatypes.Account{2: {Nonce: 2, CodeHash: gigatypes.EmptyCodeHash}}
+		require.NoError(t, db.CommitStateChanges(5, evmBlock(5, 5)))
+	}
+	nonce, err := NewStateReader(db, history).NonceAt(t.Context(), common.Address{2}, 2)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), nonce)
+	require.Equal(t, 2, history.reads)
+}

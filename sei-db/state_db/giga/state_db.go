@@ -26,6 +26,8 @@ var _ gigatypes.StateDB = (*StateDB)(nil)
 // StateDB commits each block to every store it owns, serves current-block reads from the live state DB, and serves
 // past heights from the historical state DB.
 type StateDB struct {
+	tail *archiveTail
+
 	// The state WAL a committed block is written to.
 	wal statewal.StateWAL
 
@@ -182,6 +184,10 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 		return fmt.Errorf("submit block %d to the BUD hasher: %w", blockNum, err)
 	}
 
+	// Publish the undo record before readers can see the new live height.
+	if s.tail != nil {
+		s.tail.record(blockNum, changes)
+	}
 	s.commitPhases.SetPhase("commit_sc")
 	if err := s.liveStateDB.CommitStateChanges(blockNum, mutations); err != nil {
 		return fmt.Errorf("commit block %d to live state DB: %w", blockNum, err)

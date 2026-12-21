@@ -194,6 +194,9 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		return nil, fmt.Errorf("open the state DB: %w", err)
 	}
 	defer closeOnFailure(&retErr, "state DB", stateDB.Close)
+	if archiveReader != nil {
+		stateDB.TrackArchiveTip(archiveReader.LatestBlock)
+	}
 	height := uint64(stateDB.LiveStateDB().Version()) //nolint:gosec // live state DB versions are never negative
 	timer.SetPhase("repair_state_changes_data_lake")
 	if err := dataLake.RepairStateChanges(ctx, stateDB.WAL(), height); err != nil {
