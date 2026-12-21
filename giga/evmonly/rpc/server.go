@@ -272,10 +272,19 @@ func (h *requestHead) load(ctx context.Context) (int64, error) {
 	}
 	// Block lookups at the head read the receipt store, which indexes a block apart from its state
 	// commit. Each dispatch waits under its own deadline, so one cut short leaves the others waiting.
-	if _, err := h.backend.EvmBlockNumber().Wait(ctx, func(indexed int64) bool { return indexed >= height }); err != nil {
+	if err := h.awaitIndexed(ctx, height); err != nil {
 		return 0, err
 	}
 	return height, nil
+}
+
+// awaitIndexed waits until the receipt store has indexed block height, failing when ctx ends first,
+// and records how long it waited.
+func (h *requestHead) awaitIndexed(ctx context.Context, height int64) error {
+	start := time.Now()
+	_, err := h.backend.EvmBlockNumber().Wait(ctx, func(indexed int64) bool { return indexed >= height })
+	headMetrics.receiptWait.Record(ctx, time.Since(start).Seconds())
+	return err
 }
 
 // hold returns the height of the state the request holds, holding the most recently committed state
@@ -287,7 +296,9 @@ func (h *requestHead) hold() (int64, error) {
 		return 0, errRequestEnded
 	}
 	if !h.held {
-		h.height, h.release = h.backend.EvmHoldState()
+		var release func()
+		h.height, release = h.backend.EvmHoldState()
+		h.release = headMetrics.holds.track(release)
 		h.held = true
 	}
 	return h.height, nil
