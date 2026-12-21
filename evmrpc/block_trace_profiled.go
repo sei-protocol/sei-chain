@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"runtime"
 	"strings"
 	"sync"
@@ -124,7 +125,7 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 	results []*tracers.TxTraceResult,
 ) ([]*tracers.TxTraceResult, error) {
 	txs := block.Transactions()
-	traceOne := func(i int, tx *gethtypes.Transaction) {
+	traceOne := func(i int, tx *gethtypes.Transaction) error {
 		msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 		txctx := &tracers.Context{
 			BlockHash:   blockHash,
@@ -138,6 +139,7 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 		} else {
 			results[i] = &tracers.TxTraceResult{TxHash: tx.Hash(), Result: res}
 		}
+		return err
 	}
 
 	if len(metadata) == 0 {
@@ -145,7 +147,7 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			traceOne(i, tx)
+			_ = traceOne(i, tx)
 		}
 		return results, nil
 	}
@@ -155,8 +157,10 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 		}
 		if md.ShouldIncludeInTraceResult {
 			i := md.IdxInEthBlock
-			traceOne(i, txs[i])
-			if results[i] != nil && results[i].Error != "" {
+			// Discard the partial changes of a transaction whose trace failed, unless it
+			// ended: later transactions rely on the changes of one that executed or ended
+			// as a failed transaction, such as the nonce of its sender.
+			if err := traceOne(i, txs[i]); err != nil && !errors.As(err, new(profiledEndedTxError)) {
 				statedb.RevertToSnapshot(0)
 			}
 			continue
@@ -226,14 +230,23 @@ func (api *DebugAPI) profiledTraceBlockParallel(
 	advanceState := func(i int, tx *gethtypes.Transaction) error {
 		msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 		statedb.SetTxContext(tx.Hash(), i, uint32(i+1)) //nolint:gosec
-		if err := api.backend.PrepareTxNoFlush(statedb, tx); err != nil {
+		preTx, err := api.backend.PrepareTxNoFlush(statedb, tx)
+		if err != nil {
 			return err
 		}
 		if _, err := core.ApplyMessage(evm, msg, core.NewGasPool(msg.GasLimit)); err != nil {
 			txctx := &tracers.Context{BlockHash: blockHash, BlockNumber: block.Number(), TxIndex: i, TxHash: tx.Hash()}
-			if _, ended := tracers.EndFailedTx(nil, statedb, tx, msg, txctx, err); !ended {
+			ends, charged, chargedErr := api.failedTxCharged(ctx, statedb, msg, txctx, err)
+			if chargedErr != nil {
+				return chargedErr
+			}
+			if !ends {
 				return err
 			}
+			if !charged {
+				discardTx(statedb, preTx)
+			}
+			tracers.EndFailedTx(nil, statedb, tx, msg, txctx, err, charged)
 		}
 		statedb.Finalise(evm.GetRules())
 		return nil
@@ -343,6 +356,7 @@ func (api *DebugAPI) profiledTraceTx(
 	)
 
 	startingNonce := statedb.GetNonce(message.From)
+	var ended bool
 	defer func() {
 		if r := recover(); r != nil {
 			value, returnErr = profiledErrorTrace(fmt.Errorf("%s", r), tx, message, txctx, vmctx, config)
@@ -351,23 +365,16 @@ func (api *DebugAPI) profiledTraceTx(
 		if nonce == startingNonce {
 			statedb.SetNonce(message.From, nonce+1, gethtracing.NonceChangeUnspecified)
 		}
+		if ended && returnErr != nil {
+			returnErr = profiledEndedTxError{returnErr}
+		}
 	}()
 
 	if config == nil {
 		config = &tracers.TraceConfig{}
 	}
-	if config.Tracer == nil {
-		logger := traceLogger.NewStructLogger(config.Config)
-		tracer = &tracers.Tracer{
-			Hooks:     logger.Hooks(),
-			GetResult: logger.GetResult,
-			Stop:      logger.Stop,
-		}
-	} else {
-		tracer, err = tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig, api.backend.ChainConfigAtHeight(vmctx.BlockNumber.Int64()))
-		if err != nil {
-			return nil, err
-		}
+	if tracer, err = api.newProfiledTracer(config, txctx, vmctx.BlockNumber); err != nil {
+		return nil, err
 	}
 	tracingStateDB := gethstate.NewHookedState(statedb, tracer.Hooks)
 	tracerMtx = &sync.Mutex{}
@@ -396,10 +403,13 @@ func (api *DebugAPI) profiledTraceTx(
 	defer cancel()
 
 	statedb.SetTxContext(txctx.TxHash, txctx.TxIndex, uint32(txctx.TxIndex+1)) //nolint:gosec
-	var prepareTxErr error
+	var (
+		prepareTxErr error
+		preTx        int // snapshot of the state before tx
+	)
 	prepareStart := time.Now()
 	if noFlush {
-		prepareTxErr = api.backend.PrepareTxNoFlush(statedb, tx)
+		preTx, prepareTxErr = api.backend.PrepareTxNoFlush(statedb, tx)
 	} else {
 		prepareTxErr = api.backend.PrepareTx(statedb, tx)
 	}
@@ -415,13 +425,42 @@ func (api *DebugAPI) profiledTraceTx(
 		phaseDurations.ExecutionNanos = time.Since(executionStart).Nanoseconds()
 	}
 	if err != nil {
-		gasUsed, ended := tracers.EndFailedTx(tracer.Hooks, tracingStateDB, tx, message, txctx, err)
-		if !ended {
+		ends, charged, chargedErr := api.failedTxCharged(ctx, statedb, message, txctx, err)
+		if chargedErr != nil {
+			return nil, chargedErr
+		}
+		if !ends {
 			return profiledErrorTrace(err, tx, message, txctx, vmctx, config)
 		}
+		if !charged {
+			// The chain discarded the changes made before the failure, those of the ante
+			// handler that PrepareTx replays among them, and the tracer saw the transaction
+			// start on them: a new tracer reports it from the state before it.
+			fresh, freshErr := api.newProfiledTracer(config, txctx, vmctx.BlockNumber)
+			if freshErr != nil {
+				return nil, freshErr
+			}
+			discardTx(statedb, preTx)
+			tracingStateDB = gethstate.NewHookedState(statedb, fresh.Hooks)
+			if fresh.OnTxStart != nil {
+				fresh.OnTxStart(evm.GetVMContext(), tx, message.From)
+			}
+			tracerMtx.Lock()
+			if errors.Is(deadlineCtx.Err(), context.DeadlineExceeded) {
+				fresh.Stop(errors.New("execution timeout"))
+			}
+			tracer = fresh
+			tracerMtx.Unlock()
+		}
+		gasUsed, _ := tracers.EndFailedTx(tracer.Hooks, tracingStateDB, tx, message, txctx, err, charged)
+		ended = true
 		if frame, frameErr := tracers.ErrorFrame(err, tx, message, txctx, config, gasUsed); frame != nil || frameErr != nil {
 			return frame, frameErr
 		}
+	} else {
+		// The transaction executed, so the state holds it whether or not the tracer
+		// returns its result.
+		ended = true
 	}
 	resultStart := time.Now()
 	tracerMtx.Lock()
@@ -444,4 +483,49 @@ func profiledErrorTrace(err error, tx *gethtypes.Transaction, message *core.Mess
 		return json.RawMessage(`{}`), nil
 	}
 	return nil, fmt.Errorf("tracing failed: %w", err)
+}
+
+// profiledEndedTxError is the error of a trace that failed after its transaction ended,
+// whether it executed or ended as a failed transaction. The state holds the transaction
+// in full.
+type profiledEndedTxError struct {
+	error
+}
+
+func (e profiledEndedTxError) Unwrap() error {
+	return e.error
+}
+
+// newProfiledTracer creates the tracer that config describes for the transaction of
+// txctx, in block number. The default tracer is the struct logger.
+func (api *DebugAPI) newProfiledTracer(config *tracers.TraceConfig, txctx *tracers.Context, number *big.Int) (*tracers.Tracer, error) {
+	if config.Tracer == nil {
+		logger := traceLogger.NewStructLogger(config.Config)
+		return &tracers.Tracer{
+			Hooks:     logger.Hooks(),
+			GetResult: logger.GetResult,
+			Stop:      logger.Stop,
+		}, nil
+	}
+	return tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig, api.backend.ChainConfigAtHeight(number.Int64()))
+}
+
+// failedTxCharged reports whether a block transaction whose state transition failed
+// with txErr before execution ends as a failed transaction, and if so whether the chain
+// charged it. If it did not, the caller discards the changes made since the start of
+// the transaction before ending it, as the chain discarded them.
+func (api *DebugAPI) failedTxCharged(ctx context.Context, statedb vm.StateDB, message *core.Message, txctx *tracers.Context, txErr error) (ends, charged bool, err error) {
+	if !tracers.EndsAsFailedTx(statedb, message, txctx) {
+		return false, false, nil
+	}
+	charged, err = api.backend.FailedTxCharged(ctx, txctx.TxHash, txErr)
+	return err == nil, charged, err
+}
+
+// discardTx reverts statedb to preTx, the snapshot of the state before a transaction,
+// and starts a new layer for the changes that follow: the parallel block trace takes
+// copies of statedb that keep reading the layers below.
+func discardTx(statedb vm.StateDB, preTx int) {
+	statedb.RevertToSnapshot(preTx)
+	statedb.Snapshot()
 }

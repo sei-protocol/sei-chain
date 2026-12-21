@@ -9,7 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/sei-protocol/sei-chain/app"
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -149,6 +151,81 @@ func TestTraceTxFailingBeforeExecution(t *testing.T) {
 			})
 		})
 	}
+}
+
+// unassociatedMnemonic is the mnemonic of an account whose EVM address is not associated
+// with its Sei address.
+var unassociatedMnemonic = "test test test test test test test test test test test junk"
+
+// balanceReaderAddr holds code that stores the balance of the account of
+// unassociatedMnemonic.
+var balanceReaderAddr = common.HexToAddress("0x00000000000000000000000000000000000b0001")
+
+// unassociatedInitializer funds the account of mnemonic at both of its Sei addresses and
+// leaves its EVM address unassociated: at the one derived from its public key, and at
+// the one cast from its EVM address, whose funds associating the account moves to the
+// former. It deploys code at balanceReaderAddr that stores the balance of the account.
+func unassociatedInitializer(mnemonic string) func(ctx sdk.Context, a *app.App) {
+	return func(ctx sdk.Context, a *app.App) {
+		evmAddr := getAddrWithMnemonic(mnemonic)
+		fundSeiAddr(ctx, a, getSeiAddrWithMnemonic(mnemonic))
+		fundSeiAddr(ctx, a, sdk.AccAddress(evmAddr[:]))
+		// PUSH20 evmAddr BALANCE PUSH1 0 SSTORE STOP
+		code := append(append([]byte{0x73}, evmAddr.Bytes()...), 0x31, 0x60, 0x00, 0x55, 0x00)
+		a.EvmKeeper.SetCode(ctx, balanceReaderAddr, code)
+	}
+}
+
+// TestTraceFailedFeeCheckOfUnassociatedSender traces a block whose first transaction, the
+// first of a sender whose EVM address is not associated, fails its fee check, and whose
+// next transaction reads the balance of that sender. The ante handler associates the
+// sender before it checks the fee, which moves the funds of its cast address to its Sei
+// address, but the chain discards the association along with the failed fee check and
+// only bumps the nonce. So does every trace: the failed transaction leaves the balance of
+// its sender as it was, and the next transaction reads the balance of the unassociated
+// sender.
+func TestTraceFailedFeeCheckOfUnassociatedSender(t *testing.T) {
+	sender := getAddrWithMnemonic(unassociatedMnemonic)
+	recipient := common.HexToAddress("0x00000000000000000000000000000000000a0001")
+	failed := &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: big.NewInt(999999999), Gas: 21000, To: &recipient, Value: big.NewInt(2000), ChainID: chainId}
+	read := &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: big.NewInt(1000000000), Gas: 100000, To: &balanceReaderAddr, ChainID: chainId}
+	failedTx := signTxWithMnemonic(failed, unassociatedMnemonic)
+	readTx := signTxWithMnemonic(read, mnemonic1)
+	blocks := [][][]byte{{encodeEvmTx(failed, failedTx), encodeEvmTx(read, readTx)}}
+	initializers := []func(sdk.Context, *app.App){mnemonicInitializer(mnemonic1), unassociatedInitializer(unassociatedMnemonic)}
+
+	SetupTestServer(t, blocks, initializers...).Run(func(port int) {
+		receipt := sendRequestWithNamespace("eth", port, "getTransactionReceipt", failedTx.Hash().Hex())["result"].(map[string]interface{})
+		require.Equal(t, "0x0", receipt["status"])
+		require.Equal(t, "0x0", receipt["gasUsed"])
+		readReceipt := sendRequestWithNamespace("eth", port, "getTransactionReceipt", readTx.Hash().Hex())["result"].(map[string]interface{})
+		require.Equal(t, "0x1", readReceipt["status"])
+
+		// The next transaction read the balance the sender had before the block.
+		balance := sendRequestWithNamespace("eth", port, "getBalance", sender.Hex(), "0x1")["result"].(string)
+		stored := sendRequestWithNamespace("eth", port, "getStorageAt", balanceReaderAddr.Hex(), "0x0", "0x2")["result"].(string)
+		require.Equal(t, hexutil.MustDecodeBig(balance), new(big.Int).SetBytes(common.FromHex(stored)))
+
+		for name, config := range failedTxTracers {
+			requireBlockTraceMatchesTxTraces(t, port, name, config, failedTx, readTx)
+		}
+
+		config := failedTxTracers["prestateTracer diffMode"]
+		diff := sendRequestWithNamespace("debug", port, "traceTransaction", failedTx.Hash().Hex(), config)["result"].(map[string]interface{})
+		senderKey := strings.ToLower(sender.Hex())
+		pre := diff["pre"].(map[string]interface{})[senderKey].(map[string]interface{})
+		post := diff["post"].(map[string]interface{})[senderKey].(map[string]interface{})
+		require.Equal(t, balance, pre["balance"])
+		require.Nil(t, post["balance"])
+		require.Equal(t, float64(1), post["nonce"])
+		profile := sendRequestWithNamespace("debug", port, "traceTransactionProfile", failedTx.Hash().Hex(), config)["result"].(map[string]interface{})
+		require.Equal(t, diff, profile["trace"])
+	})
+
+	parallelized := func(cfg *evmrpcconfig.Config) { cfg.EnableParallelizedBlockTrace = true }
+	SetupTestServerWithConfig(t, parallelized, blocks, initializers...).Run(func(port int) {
+		requireBlockTraceMatchesTxTraces(t, port, "parallelized structLogger", failedTxTracers["structLogger"], failedTx, readTx)
+	})
 }
 
 // TestTraceBlockTxResultFails traces a block of two transactions of one sender with a

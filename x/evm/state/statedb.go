@@ -127,14 +127,15 @@ func (s *DBImpl) CleanupForTracer() {
 // ResetForTracer resets in-memory state for a new transaction without flushing
 // the CacheMultiStore hierarchy. This is safe for concurrent use when copies of
 // this statedb are being read from other goroutines, since it never calls
-// CacheMultiStore.Write() on any shared store layer.
-func (s *DBImpl) ResetForTracer() {
+// CacheMultiStore.Write() on any shared store layer. It returns the snapshot of
+// the state before the transaction.
+func (s *DBImpl) ResetForTracer() int {
 	feeCollector, _ := s.k.GetFeeCollectorAddress(s.Ctx())
 	s.coinbaseEvmAddress = feeCollector
 	s.tempState = NewTemporaryState()
 	s.journal = []journalEntry{}
 	clear(s.codeCache)
-	s.Snapshot()
+	return s.Snapshot()
 }
 
 func (s *DBImpl) Finalize() (surplus sdk.Int, err error) {
