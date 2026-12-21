@@ -66,9 +66,10 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	gotReceipt, err := txs.GetTransactionReceipt(t.Context(), tx.Hash())
 	require.NoError(t, err)
 	require.Equal(t, 1, store.reads)
-	require.Equal(t, hexutil.Uint64(index), gotReceipt["transactionIndex"])
-	require.Equal(t, hexutil.Uint64(ethtypes.ReceiptStatusFailed), gotReceipt["status"])
-	require.Equal(t, hexutil.Uint64(0), gotReceipt["gasUsed"])
+	decoded := decodeReceipt(t, gotReceipt)
+	require.Equal(t, uint(index), decoded.TransactionIndex)
+	require.Equal(t, ethtypes.ReceiptStatusFailed, decoded.Status)
+	require.Zero(t, decoded.GasUsed)
 
 	store.reads = 0
 	gotTx, err := txs.GetTransactionByHash(t.Context(), tx.Hash())

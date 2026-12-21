@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"testing"
@@ -46,11 +47,21 @@ func (s *floorReceiptStore) EarliestVersion() int64 {
 	return floor
 }
 
-// receiptTxHashes returns the transactionHash of each encoded receipt, in order.
-func receiptTxHashes(receipts []map[string]any) []common.Hash {
+// decodeBlockReceipts splits an eth_getBlockReceipts result into its encoded receipts.
+func decodeBlockReceipts(t *testing.T, encoded json.RawMessage) []json.RawMessage {
+	t.Helper()
+	var receipts []json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &receipts))
+	return receipts
+}
+
+// receiptTxHashes returns the transactionHash of each receipt of an eth_getBlockReceipts result, in order.
+func receiptTxHashes(t *testing.T, encoded json.RawMessage) []common.Hash {
+	t.Helper()
+	receipts := decodeBlockReceipts(t, encoded)
 	hashes := make([]common.Hash, len(receipts))
 	for i, r := range receipts {
-		hashes[i] = r["transactionHash"].(common.Hash)
+		hashes[i] = decodeReceipt(t, r).TxHash
 	}
 	return hashes
 }
@@ -142,7 +153,7 @@ func TestGetBlockReceipts(t *testing.T) {
 				return
 			}
 			require.NotNil(t, got)
-			require.Equal(t, tc.want, receiptTxHashes(got))
+			require.Equal(t, tc.want, receiptTxHashes(t, got))
 		})
 	}
 }
@@ -166,7 +177,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 		name        string
 		records     []receipttypes.ReceiptRecord
 		want        []common.Hash
-		wantIndexes []hexutil.Uint64
+		wantIndexes []uint
 	}{
 		{
 			name: "every transaction has a receipt",
@@ -175,7 +186,7 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 				receiptRecordAt(t, receipt2, 9, 1, 21_000),
 			},
 			want:        []common.Hash{tx1.Hash(), tx2.Hash()},
-			wantIndexes: []hexutil.Uint64{0, 1},
+			wantIndexes: []uint{0, 1},
 		},
 		{
 			name: "replay keeps its receipt at the earlier block",
@@ -184,13 +195,13 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 				receiptRecordAt(t, receipt2, 3, 7, 21_000),
 			},
 			want:        []common.Hash{tx1.Hash()},
-			wantIndexes: []hexutil.Uint64{0},
+			wantIndexes: []uint{0},
 		},
 		{
 			name:        "rejected transaction has no receipt",
 			records:     []receipttypes.ReceiptRecord{receiptRecordAt(t, receipt2, 9, 1, 21_000)},
 			want:        []common.Hash{tx2.Hash()},
-			wantIndexes: []hexutil.Uint64{1},
+			wantIndexes: []uint{1},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,12 +216,12 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 			backend.store = memory
 			got, err := (&blockAPI{backend: backend}).GetBlockReceipts(t.Context(), ethrpc.BlockNumberOrHashWithNumber(9))
 			require.NoError(t, err)
-			require.Equal(t, tc.want, receiptTxHashes(got))
-			for i, r := range got {
-				require.Equal(t, tc.wantIndexes[i], r["transactionIndex"])
+			require.Equal(t, tc.want, receiptTxHashes(t, got))
+			for i, r := range decodeBlockReceipts(t, got) {
+				require.Equal(t, tc.wantIndexes[i], decodeReceipt(t, r).TransactionIndex)
 				byHash, err := (&txAPI{backend: backend}).GetTransactionReceipt(t.Context(), tc.want[i])
 				require.NoError(t, err)
-				require.Equal(t, byHash, r)
+				require.Equal(t, string(byHash), string(r))
 			}
 		})
 	}

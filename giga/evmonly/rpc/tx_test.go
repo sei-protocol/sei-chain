@@ -619,8 +619,9 @@ func TestGetTransactionReceiptIncludesContractAddress(t *testing.T) {
 
 	// Verify: contract address is set.
 	require.NoError(t, err)
-	require.Equal(t, &created, got["contractAddress"])
-	require.Empty(t, got["logs"])
+	decoded := decodeReceipt(t, got)
+	require.Equal(t, created, decoded.ContractAddress)
+	require.Empty(t, decoded.Logs)
 }
 
 func TestGetRawTransactionByHash(t *testing.T) {
