@@ -38,6 +38,7 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	executionmetrics "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -946,10 +947,13 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	parentHash, parentKnown := a.startBlock(height, blockHash)
 	executor.WarmAccounts(ctx, req.Txs)
-	prepared, err := executor.PrepareDecodedBlock(ctx,
+	prepared, dropped, err := executor.PrepareDecodedBlock(ctx,
 		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
+	}
+	if len(dropped) > 0 {
+		reportForkRuleDrops(height, dropped)
 	}
 	prepared.TxsOrdered = req.TxsOrdered
 	if parentKnown {
@@ -991,6 +995,18 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		return abevm.FinalizeBlockResp{GasUsed: result.GasUsed}, nil
 	}
 	panic("unreachable")
+}
+
+// reportForkRuleDrops logs the transactions of the block at height that the fork rules of the block
+// do not admit, and counts them. Each index counts in the transactions that the parser kept.
+func reportForkRuleDrops(height int64, dropped []abevm.DroppedTx) {
+	first := dropped[0]
+	logger.Warn("Dropped transactions that the fork rules of the block do not admit",
+		"height", height,
+		"count", len(dropped),
+		"first_parsed_index", first.Index,
+		"first_err", first.Err)
+	executionmetrics.DroppedTxsForkRule.Add(int64(len(dropped)))
 }
 
 // beginBlock checks height is the next block to finalize and returns the

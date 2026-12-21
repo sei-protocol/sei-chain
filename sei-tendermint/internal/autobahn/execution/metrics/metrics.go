@@ -26,3 +26,7 @@ var HeadBlockTimestamp = Global.headBlockTimestampSecondsAt()
 // DroppedTxsParse counts the transactions of committed blocks that the executor drops because they
 // do not parse.
 var DroppedTxsParse = Global.droppedTxsAt("parse")
+
+// DroppedTxsForkRule counts the transactions of committed blocks that the app drops because the fork
+// rules of their block do not admit them.
+var DroppedTxsForkRule = Global.droppedTxsAt("fork_rule")
