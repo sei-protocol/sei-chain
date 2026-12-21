@@ -789,6 +789,7 @@ func (db *Database) pruneInBackground() {
 		}
 		blockNumber := db.pruneBelow.Load()
 		if err := db.pruneHistoryBelow(blockNumber); err != nil {
+			otelMetrics.pruneFailures.Add(context.Background(), 1)
 			logger.Error("failed to prune undo history", "below", blockNumber, "err", err)
 		}
 	}

@@ -3047,6 +3047,27 @@
                     },
                     "refId": "A"
                   }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "PBFA97CFB590B2093"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum(increase(pebble_undo_prune_failures_total[15m]))",
+                        "legendFormat": "undo prune failures",
+                        "range": true
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
                 }
               ],
               "queryOptions": {},
@@ -3056,7 +3077,7 @@
           "description": "",
           "id": 145,
           "links": [],
-          "title": "Prune Cycles (15m)",
+          "title": "Prune Cycles & Failures (15m)",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",

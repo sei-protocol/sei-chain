@@ -30,6 +30,7 @@ var (
 		applyRecords   metric.Int64Histogram
 		exciseLatency  metric.Float64Histogram
 		bucketsExcised metric.Int64Counter
+		pruneFailures  metric.Int64Counter
 	}{
 		getLatency: must(meter.Float64Histogram(
 			"pebble_undo_get_latency",
@@ -65,6 +66,11 @@ var (
 			"pebble_undo_buckets_excised",
 			metric.WithDescription("Buckets removed by Excise"),
 			metric.WithUnit("{bucket}"),
+		)),
+		pruneFailures: must(meter.Int64Counter(
+			"pebble_undo_prune_failures",
+			metric.WithDescription("Background prune passes that failed to drop the history below the pruning height"),
+			metric.WithUnit("{count}"),
 		)),
 	}
 )
