@@ -386,6 +386,7 @@ func TestGetBlockByNumberEndToEnd(t *testing.T) {
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
+	backend.blockNumber = func() uint64 { return 9 }
 	backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 		return block, nil
 	}
@@ -718,6 +719,7 @@ func TestGetBlockTransactionCountEndToEnd(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	block, _, _, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
 	backend := &testBackend{
+		blockNumber: func() uint64 { return 9 },
 		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			return block, nil
 		},
@@ -984,6 +986,7 @@ func TestGetTransactionByBlockAndIndexEndToEnd(t *testing.T) {
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
+	backend.blockNumber = func() uint64 { return 9 }
 	backend.blockByHash = func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 		if common.BytesToHash(req.Hash) != blockHash {
 			return nil, nil

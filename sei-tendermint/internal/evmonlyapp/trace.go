@@ -8,7 +8,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -27,10 +26,9 @@ func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.Stat
 	return evmonly.EVMBlockContext(a.traceBlockContext(number, block), state), nil
 }
 
-// EvmStateAt returns the committed state after height, or the latest committed state for
-// rpc.LatestBlockNumber. The caller must close the returned handle.
+// EvmStateAt returns the committed state after height. The caller must close the returned handle.
 func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height int64) (*abevm.StateHandle, error) {
-	open := func() (gigatypes.EVMStateView, error) { return a.traceView(ctx, height) }
+	open := func() (gigatypes.EVMStateView, error) { return a.evmStateAt(ctx, height) }
 	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
 		return executor.ViewState(view), nil
 	})
@@ -89,15 +87,6 @@ func (a *evmOnlyApplication) openTraceState(
 		return nil, err
 	}
 	return abevm.NewStateHandle(stateDB, view.Close), nil
-}
-
-// traceView opens the committed EVM state after height, or the latest committed state when height is
-// rpc.LatestBlockNumber.
-func (a *evmOnlyApplication) traceView(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
-	if height == rpc.LatestBlockNumber.Int64() {
-		return a.openSettledView(), nil
-	}
-	return a.evmStateAt(ctx, height)
 }
 
 // loadedExecutor returns the executor, which exists once the chain is initialized. action names the

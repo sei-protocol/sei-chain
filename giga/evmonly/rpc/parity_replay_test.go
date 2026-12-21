@@ -184,6 +184,12 @@ func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
+// EvmHoldState holds nothing, since the replayed state of every block stays readable, and returns the
+// receipt head.
+func (b *replayBackend) EvmHoldState() (int64, func()) {
+	return b.EvmBlockNumber().Load(), func() {}
+}
+
 func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	view, err := b.stateAt(height)
 	if err != nil {
@@ -222,12 +228,23 @@ func (b *replayBackend) EvmCall(ctx context.Context, msg *core.Message, _ abevm.
 	return b.executor.Call(ctx, b.tip, msg)
 }
 
-func (*replayBackend) EvmCallAt(context.Context, *core.Message, abevm.BlockRef, abevm.CallOverrides) (*core.ExecutionResult, error) {
-	return nil, errNotReplayed
+func (b *replayBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+	if !b.isTip(block) {
+		return nil, errNotReplayed
+	}
+	return b.EvmCall(ctx, msg, overrides)
 }
 
-func (*replayBackend) EvmEstimateGasAt(context.Context, *core.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
-	return 0, nil, errNotReplayed
+func (b *replayBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+	if !b.isTip(block) {
+		return 0, nil, errNotReplayed
+	}
+	return b.EvmEstimateGas(ctx, msg, gasCap, overrides)
+}
+
+// isTip reports whether block is the replay's last, the only block it keeps an execution context for.
+func (b *replayBackend) isTip(block abevm.BlockRef) bool {
+	return uint64(block.Height) == b.tip.Number
 }
 
 func (b *replayBackend) EvmChainConfig() *params.ChainConfig {
@@ -276,16 +293,22 @@ func (b *replayBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*c
 	return b.executor.EstimateGasAfterCalls(ctx, b.tip, calls, msg, gasCap)
 }
 
-func (*replayBackend) EvmEstimateGasAfterCallsAt(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
-	return 0, nil, errNotReplayed
+func (b *replayBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+	if !b.isTip(block) {
+		return 0, nil, errNotReplayed
+	}
+	return b.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 }
 
 func (b *replayBackend) EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return b.executor.CreateAccessList(ctx, b.tip, msg)
 }
 
-func (*replayBackend) EvmCreateAccessListAt(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	return nil, nil, errNotReplayed
+func (b *replayBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+	if !b.isTip(block) {
+		return nil, nil, errNotReplayed
+	}
+	return b.EvmCreateAccessList(ctx, msg)
 }
 
 func (b *replayBackend) EvmGasLimit() uint64 {
