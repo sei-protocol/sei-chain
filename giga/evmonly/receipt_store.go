@@ -2,6 +2,7 @@ package evmonly
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -170,6 +171,9 @@ func (s *MemoryReceiptStore) SetReceipts(
 ) error {
 	if err := receiptContextError(ctx); err != nil {
 		return err
+	}
+	if blockNumber == 0 {
+		return errors.New("receipt block number must be at least 1")
 	}
 	indexed, err := receipthash.NewIndexedReceipts(blockNumber, receipts)
 	if err != nil {

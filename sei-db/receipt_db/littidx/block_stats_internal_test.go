@@ -122,3 +122,11 @@ func TestLittSetReceiptsRejectsABaseFeeThatDoesNotFit(t *testing.T) {
 	baseFee := new(big.Int).Lsh(big.NewInt(1), 256)
 	require.Error(t, s.SetReceipts(newTestCtxAtHeight(1), 1, baseFee, nil))
 }
+
+func TestLittSetReceiptsRejectsBlockZero(t *testing.T) {
+	s, cleanup := setupLittCtxStore(t)
+	defer cleanup()
+
+	require.ErrorContains(t, s.SetReceipts(newTestCtxAtHeight(0), 0, nil, nil), "must be at least 1")
+	require.Equal(t, uint64(0), s.LatestVersion())
+}

@@ -55,6 +55,19 @@ func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
 	require.Equal(t, stats, statsAfter)
 }
 
+func TestMemoryReceiptStoreRefusesBlockZero(t *testing.T) {
+	store := NewMemoryReceiptStore()
+	receipt := memoryTestReceipt(t, 1, 21_000)
+	ctx := newReceiptContext(t.Context(), 0)
+
+	err := store.SetReceipts(ctx, 0, nil, []receipthash.HashableReceipt{receipt})
+	require.ErrorContains(t, err, "must be at least 1")
+	require.Equal(t, uint64(0), store.LatestVersion())
+	refused, err := store.GetReceipt(ctx, receipt.TxHash())
+	require.NoError(t, err)
+	require.False(t, refused.IsPresent())
+}
+
 // A transaction the store already holds is refused, in a later block or twice in one block, and the store is left as
 // it was.
 func TestMemoryReceiptStoreRefusesATransactionItAlreadyHolds(t *testing.T) {

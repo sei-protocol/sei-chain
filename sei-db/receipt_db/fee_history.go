@@ -22,7 +22,9 @@ func BlockStatsRange(ctx sdk.Context, store GigaReceiptStore, from, to uint64, p
 		switch {
 		case errors.Is(err, ErrNotFound):
 			continue
-		case errors.Is(err, ErrBlockStatsNotSupported), err == nil && !coversRewardPercentiles(stats, percentiles):
+		// Rewards cached without a base fee were computed against zero, not against fallback.
+		case errors.Is(err, ErrBlockStatsNotSupported),
+			err == nil && (stats.BaseFee == nil || !coversRewardPercentiles(stats, percentiles)):
 			stats, err = recomputeBlockStats(store, n, percentiles, stats.BaseFee, fallback)
 		}
 		if err != nil {

@@ -468,6 +468,9 @@ func (s *littReceiptStore) SetReceipts(
 	baseFee *big.Int,
 	receipts []receipthash.HashableReceipt,
 ) error {
+	if blockNumber == 0 {
+		return errors.New("receipt block number must be at least 1")
+	}
 	if err := checkBlockBaseFee(baseFee); err != nil {
 		return err
 	}

@@ -24,7 +24,7 @@ type GigaReceiptStore interface {
 	// Head observes the highest block whose receipts are queryable.
 	Head() tmutils.AtomicRecv[uint64]
 
-	// EarliestVersion returns the lowest block whose receipts are retained, or 0 when nothing has been pruned.
+	// EarliestVersion returns the lowest block whose receipts are retained, or 0 when the store holds none.
 	EarliestVersion() uint64
 
 	// GetBlockTxHashes returns a block's transaction hashes in stored order. A stored empty
@@ -38,10 +38,10 @@ type GigaReceiptStore interface {
 	// apply the write in the background; LatestVersion() reports when it lands.
 	//
 	// Every block must be written, one that produced no receipts included; an implementation may refuse a
-	// write that skips a block, or a second write of the same block.
+	// write that skips a block, a second write of the same block, or one holding a transaction it already holds.
 	SetReceipts(
 		ctx sdk.Context,
-		// The block that holds the receipts.
+		// The block that holds the receipts, at least 1.
 		blockNumber uint64,
 		// The base fee the block ran at, recorded as its BlockStats.BaseFee. Nil records none.
 		baseFee *big.Int,

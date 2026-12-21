@@ -947,6 +947,25 @@ func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 	require.Equal(t, big.NewInt(400), result.BaseFee[0].ToInt())
 }
 
+// A block written without a base fee rewards its receipts above the fallback base fee, even at a cached percentile.
+func TestFeeHistoryRewardsAnUnrecordedBaseFeeBlockAboveTheFallback(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	txs := storeRewardedBlock(t, store, 1,
+		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
+	backend := testInfoBackend(1000, 1)
+	backend.baseFee = func() *big.Int { return big.NewInt(400) }
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		return &abevm.EvmBlock{Txs: txs}, nil
+	}
+	api := &infoAPI{backend: withStore(backend, store)}
+
+	// 50 is in receiptmetrics.DefaultRewardPercentiles, so the block's stats cache it.
+	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{50})
+	require.NoError(t, err)
+	require.Equal(t, []*big.Int{big.NewInt(599)}, toBigInts(result.Reward[0]))
+	require.Equal(t, big.NewInt(400), result.BaseFee[0].ToInt())
+}
+
 // TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached guards the coverage rule: a miss on
 // one percentile recomputes the whole row from receipts, not a mix of cached and guessed values.
 func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
