@@ -54,10 +54,20 @@ func TxConstraintsFetcherFromStore(store Store) mempool.TxConstraintsFetcher {
 
 func TxConstraintsForState(state State) mempool.TxConstraints {
 	return mempool.TxConstraints{
-		MaxDataBytes: types.MaxDataBytesNoEvidence(
+		MaxDataBytes: types.MaxDataBytesNoEvidenceForCommit(
 			state.ConsensusParams.Block.MaxBytes,
-			state.Validators.Size(),
+			maxLastCommitBytes(state),
 		),
 		MaxGas: state.ConsensusParams.Block.MaxGas,
 	}
+}
+
+// maxLastCommitBytes returns the maximum size of the last commit of the next
+// block: signed by the last validators, or by the current ones at the first height.
+func maxLastCommitBytes(state State) int64 {
+	n := types.MaxCommitBytesForValidators(state.Validators)
+	if state.LastValidators != nil {
+		n = max(n, types.MaxCommitBytesForValidators(state.LastValidators))
+	}
+	return n
 }

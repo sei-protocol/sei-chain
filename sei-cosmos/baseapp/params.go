@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 )
@@ -92,6 +93,11 @@ func ValidateValidatorParams(i interface{}) error {
 
 	if len(v.PubKeyTypes) == 0 {
 		return errors.New("validator allowed pubkey types must not be empty")
+	}
+	for _, keyType := range v.PubKeyTypes {
+		if _, ok := tmtypes.ABCIPubKeyTypesToNames[keyType]; !ok {
+			return fmt.Errorf("validator allowed pubkey type %q is not a known consensus key type", keyType)
+		}
 	}
 
 	return nil

@@ -327,10 +327,18 @@ func BlockFromProto(bp *tmproto.Block) (*Block, error) {
 //
 // XXX: Panics on negative result.
 func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
+	return MaxDataBytesForCommit(maxBytes, evidenceBytes, MaxCommitBytes(valsCount))
+}
+
+// MaxDataBytesForCommit returns the maximum size of block's data, given the
+// maximum size of its last commit.
+//
+// XXX: Panics on negative result.
+func MaxDataBytesForCommit(maxBytes, evidenceBytes, commitBytes int64) int64 {
 	maxDataBytes := maxBytes -
 		MaxOverheadForBlock -
 		MaxHeaderBytes -
-		MaxCommitBytes(valsCount) -
+		commitBytes -
 		evidenceBytes
 
 	if maxDataBytes < 0 {
@@ -350,10 +358,18 @@ func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
 //
 // XXX: Panics on negative result.
 func MaxDataBytesNoEvidence(maxBytes int64, valsCount int) int64 {
+	return MaxDataBytesNoEvidenceForCommit(maxBytes, MaxCommitBytes(valsCount))
+}
+
+// MaxDataBytesNoEvidenceForCommit returns the maximum size of block's data when
+// evidence count is unknown, given the maximum size of its last commit.
+//
+// XXX: Panics on negative result.
+func MaxDataBytesNoEvidenceForCommit(maxBytes, commitBytes int64) int64 {
 	maxDataBytes := maxBytes -
 		MaxOverheadForBlock -
 		MaxHeaderBytes -
-		MaxCommitBytes(valsCount)
+		commitBytes
 
 	if maxDataBytes < 0 {
 		panic(fmt.Sprintf(
@@ -672,10 +688,41 @@ type CommitSig struct {
 	Signature        utils.Option[crypto.Sig] `json:"signature"`
 }
 
+// MaxCommitBytes returns the maximum size of a commit by valCount ed25519 validators.
 func MaxCommitBytes(valCount int) int64 {
-	// From the repeated commit sig field
-	var protoEncodingOverhead int64 = 2
-	return MaxCommitOverheadBytes + ((MaxCommitSigBytes + protoEncodingOverhead) * int64(valCount))
+	return MaxCommitOverheadBytes + maxEncodedCommitSigBytes(crypto.KeyTypeEd25519)*int64(valCount)
+}
+
+// MaxCommitBytesForValidators returns the maximum size of a commit by vals,
+// summing each validator's own signature size.
+func MaxCommitBytesForValidators(vals *ValidatorSet) int64 {
+	n := MaxCommitOverheadBytes
+	if vals == nil {
+		return n
+	}
+	for _, v := range vals.Validators {
+		n += maxEncodedCommitSigBytes(v.PubKey.Type())
+	}
+	return n
+}
+
+// maxEncodedCommitSigBytes returns the maximum size of one commit sig by a
+// keyType validator, including its tag and length prefix in the commit.
+func maxEncodedCommitSigBytes(keyType string) int64 {
+	sigSize := int64(crypto.SignatureSize(keyType))
+	ed25519SigSize := int64(crypto.SignatureSize(crypto.KeyTypeEd25519))
+	sigBytes := MaxCommitSigBytes - ed25519SigSize + sigSize + varintSize(sigSize) - varintSize(ed25519SigSize)
+	return 1 + varintSize(sigBytes) + sigBytes
+}
+
+// varintSize returns the size of n as a protobuf varint.
+func varintSize(n int64) int64 {
+	size := int64(1)
+	for n >= 0x80 {
+		n >>= 7
+		size++
+	}
+	return size
 }
 
 // NewCommitSigAbsent returns new CommitSig with BlockIDFlagAbsent. Other
