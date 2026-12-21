@@ -26,6 +26,7 @@ import (
 	"github.com/sei-protocol/seilog"
 	"golang.org/x/net/netutil"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
@@ -111,7 +112,7 @@ type Backend interface {
 
 	// GetBlockReceipts returns a block's receipts in execution order. A block that executed no
 	// transactions returns Some(empty); a block whose receipts are not held returns None.
-	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipthash.IndexedReceipt], error)
 	// BlockBloom returns the union of the block's log blooms.
 	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
 	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when

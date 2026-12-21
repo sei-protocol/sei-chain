@@ -71,7 +71,7 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 		want = append(want, block)
 		got, err := s.GetReceipt(ctx, crashRecord(block).TxHash)
 		require.NoErrorf(t, err, "block %d", block)
-		require.Equal(t, block, got.BlockNumber)
+		require.Equal(t, block, got.OrPanic("stored receipt").BlockNumber)
 		_, err = s.GetBlockStats(ctx, block)
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
@@ -90,7 +90,7 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 		records, ok := found.Get()
 		require.Truef(t, ok, "block %d must be stored", block)
 		require.Lenf(t, records, 1, "block %d must hold its receipt once", block)
-		require.Equal(t, crashRecord(block).TxHash, records[0].TxHash)
+		require.Equal(t, crashRecord(block).TxHash, records[0].Receipt.TxHash())
 	}
 }
 
@@ -153,7 +153,7 @@ func TestRecoveryRollsTheIndexBackBelowTheRetentionFloor(t *testing.T) {
 	requireReceiptVersion(t, s, 6)
 	got, err := s.GetReceipt(ctx, crashRecord(6).TxHash)
 	require.NoError(t, err)
-	require.Equal(t, uint64(6), got.BlockNumber)
+	require.Equal(t, uint64(6), got.OrPanic("stored receipt").BlockNumber)
 }
 
 // PruneAfter rolls the index back to the litt head even when highestBlockToKeep is above both heads.

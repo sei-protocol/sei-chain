@@ -17,6 +17,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -362,11 +363,17 @@ func (b *replayBackend) EvmNonceAt(address common.Address, height int64) (uint64
 	return view.GetNonce(storeAddress(address)), nil
 }
 
-func (b *replayBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+func (b *replayBackend) GetReceipt(
+	ctx context.Context,
+	txHash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	return b.receipts.GetReceipt(receiptContext(ctx), txHash)
 }
 
-func (b *replayBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (b *replayBackend) GetBlockReceipts(
+	_ context.Context,
+	blockNumber uint64,
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	return b.receipts.GetBlockReceipts(blockNumber)
 }
 

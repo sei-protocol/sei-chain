@@ -123,12 +123,11 @@ func TestOfflinePruneAfter(t *testing.T) {
 
 	for block := uint64(1); block <= count; block++ {
 		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
+		require.NoErrorf(t, err, "block %d", block)
 		if block <= keepThrough {
-			require.NoErrorf(t, err, "block %d should survive", block)
-			require.Equal(t, block, r.BlockNumber)
+			require.Equal(t, block, r.OrPanic("surviving receipt").BlockNumber)
 		} else {
-			require.ErrorIsf(t, err, receiptdb.ErrNotFound,
-				"block %d should have been rolled back", block)
+			require.Falsef(t, r.IsPresent(), "block %d should have been rolled back", block)
 		}
 	}
 
@@ -193,7 +192,7 @@ func TestOfflinePruneAfterNoOp(t *testing.T) {
 	for block := uint64(1); block <= count; block++ {
 		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoError(t, err)
-		require.Equal(t, block, r.BlockNumber)
+		require.Equal(t, block, r.OrPanic("stored receipt").BlockNumber)
 	}
 }
 
@@ -232,7 +231,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 	writeLitBlock(t, store, ctx, 4, litReceipt(4, 0, addr, topic))
 	r, err := store.GetReceipt(ctx, litTxHash(4, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(4), r.BlockNumber)
+	require.Equal(t, uint64(4), r.OrPanic("stored receipt").BlockNumber)
 }
 
 // TestOfflinePruneAfterToZero verifies that PruneAfter to block 0 empties the store, retention floor
@@ -276,7 +275,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 	writeLitBlock(t, store, ctx, 1, litReceipt(1, 0, addr, topic))
 	r, err := store.GetReceipt(ctx, litTxHash(1, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), r.BlockNumber)
+	require.Equal(t, uint64(1), r.OrPanic("stored receipt").BlockNumber)
 }
 
 // TestOfflinePruneAfterOnAFreshStore verifies that PruneAfter on a directory that holds no store creates
@@ -320,7 +319,7 @@ func TestOfflinePruneAfterRefusesBelowOldestReceipt(t *testing.T) {
 	for block := uint64(lowest); block <= highest; block++ {
 		r, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d should still be readable", block)
-		require.Equal(t, block, r.BlockNumber)
+		require.Equal(t, block, r.OrPanic("stored receipt").BlockNumber)
 	}
 
 	logs, err := store.FilterLogs(ctx, 1, highest, filters.FilterCriteria{Addresses: []common.Address{addr}}, nil)
@@ -356,5 +355,5 @@ func TestOfflinePruneAfterBelowFirstWrittenBlock(t *testing.T) {
 	writeLitBlock(t, store, ctx, lowest, litReceipt(lowest, 0, addr, topic))
 	r, err := store.GetReceipt(ctx, litTxHash(lowest, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(lowest), r.BlockNumber)
+	require.Equal(t, uint64(lowest), r.OrPanic("stored receipt").BlockNumber)
 }

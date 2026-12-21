@@ -418,8 +418,9 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 			if err != nil {
 				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
 			}
-			records := found.Or(nil)
-			return receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed, receiptmetrics.LogsBloom(records), nil
+			receipts := found.Or(nil)
+			gasUsed := receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed
+			return gasUsed, receiptmetrics.LogsBloom(receipts), nil
 		case err != nil:
 			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
 		}
