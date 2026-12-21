@@ -25,7 +25,6 @@ import (
 	tmcmd "github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands"
 	tmconfig "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/tmhash"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/privval"
 	tmstate "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/state"
@@ -165,7 +164,7 @@ func setupTendermintStateDB(t *testing.T, tempDir string, height int64) *tmconfi
 
 	// Create a simple validator set for testing
 	// We need at least one validator for rollback to work
-	valPrivKey := ed25519.GenerateSecretKey()
+	valPrivKey := crypto.GenerateEd25519PrivKey()
 	valPubKey := valPrivKey.Public()
 	validator := &tmtypes.Validator{
 		Address:          valPubKey.Address(),

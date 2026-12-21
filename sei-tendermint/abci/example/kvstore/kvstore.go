@@ -388,7 +388,7 @@ func (app *Application) execValidatorTx(tx []byte) *types.ExecTxResult {
 			Log:  fmt.Sprintf("can't decode ed25519 key: %v", err),
 		}
 	}
-	return app.updateValidator(types.ValidatorUpdate{PubKey: crypto.PubKeyToProto(key), Power: power})
+	return app.updateValidator(types.ValidatorUpdate{PubKey: crypto.PubKeyToProto(crypto.PubKeyFromEd25519(key)), Power: power})
 }
 
 // add, update, or remove a validator

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmrand "github.com/sei-protocol/sei-chain/sei-tendermint/libs/rand"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -387,7 +386,7 @@ func TestEvidenceVectors(t *testing.T) {
 	// Votes for duplicateEvidence
 	val := NewMockPV()
 	// WARNING: this key has to be stable, otherwise hashes break.
-	val.PrivKey = ed25519.TestSecretKey([]byte("it's a secret"))
+	val.PrivKey = crypto.TestEd25519PrivKey([]byte("it's a secret"))
 	blockID := makeBlockID(crypto.Checksum([]byte("blockhash")).Bytes(), MaxBlockPartsCount, crypto.Checksum([]byte("partshash")).Bytes())
 	blockID2 := makeBlockID(crypto.Checksum([]byte("blockhash2")).Bytes(), MaxBlockPartsCount, crypto.Checksum([]byte("partshash")).Bytes())
 	const chainID = "mychain"

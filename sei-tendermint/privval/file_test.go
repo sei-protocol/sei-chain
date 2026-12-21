@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmjson "github.com/sei-protocol/sei-chain/sei-tendermint/libs/json"
 	tmrand "github.com/sei-protocol/sei-chain/sei-tendermint/libs/rand"
 	tmtime "github.com/sei-protocol/sei-chain/sei-tendermint/libs/time"
@@ -108,7 +107,7 @@ func TestUnmarshalValidatorState(t *testing.T) {
 
 func TestUnmarshalValidatorKey(t *testing.T) {
 	// create some fixed values
-	privKey := ed25519.GenerateSecretKey()
+	privKey := crypto.GenerateEd25519PrivKey()
 	pubKey := privKey.Public()
 	addr := pubKey.Address()
 	pubB64 := base64.StdEncoding.EncodeToString(pubKey.Bytes())

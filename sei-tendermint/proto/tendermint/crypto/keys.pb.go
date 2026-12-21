@@ -28,6 +28,10 @@ const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 type PublicKey struct {
 	// Types that are valid to be assigned to Sum:
 	//	*PublicKey_Ed25519
+	//	*PublicKey_MlDsa_44
+	//	*PublicKey_MlDsa_65
+	//	*PublicKey_MlDsa_87
+	//	*PublicKey_SlhDsaSha2_128S
 	Sum isPublicKey_Sum `protobuf_oneof:"sum"`
 }
 
@@ -75,8 +79,24 @@ type isPublicKey_Sum interface {
 type PublicKey_Ed25519 struct {
 	Ed25519 []byte `protobuf:"bytes,1,opt,name=ed25519,proto3,oneof" json:"ed25519,omitempty"`
 }
+type PublicKey_MlDsa_44 struct {
+	MlDsa_44 []byte `protobuf:"bytes,7,opt,name=ml_dsa_44,json=mlDsa44,proto3,oneof" json:"ml_dsa_44,omitempty"`
+}
+type PublicKey_MlDsa_65 struct {
+	MlDsa_65 []byte `protobuf:"bytes,8,opt,name=ml_dsa_65,json=mlDsa65,proto3,oneof" json:"ml_dsa_65,omitempty"`
+}
+type PublicKey_MlDsa_87 struct {
+	MlDsa_87 []byte `protobuf:"bytes,9,opt,name=ml_dsa_87,json=mlDsa87,proto3,oneof" json:"ml_dsa_87,omitempty"`
+}
+type PublicKey_SlhDsaSha2_128S struct {
+	SlhDsaSha2_128S []byte `protobuf:"bytes,16,opt,name=slh_dsa_sha2_128s,json=slhDsaSha2128s,proto3,oneof" json:"slh_dsa_sha2_128s,omitempty"`
+}
 
-func (*PublicKey_Ed25519) isPublicKey_Sum() {}
+func (*PublicKey_Ed25519) isPublicKey_Sum()         {}
+func (*PublicKey_MlDsa_44) isPublicKey_Sum()        {}
+func (*PublicKey_MlDsa_65) isPublicKey_Sum()        {}
+func (*PublicKey_MlDsa_87) isPublicKey_Sum()        {}
+func (*PublicKey_SlhDsaSha2_128S) isPublicKey_Sum() {}
 
 func (m *PublicKey) GetSum() isPublicKey_Sum {
 	if m != nil {
@@ -92,10 +112,42 @@ func (m *PublicKey) GetEd25519() []byte {
 	return nil
 }
 
+func (m *PublicKey) GetMlDsa_44() []byte {
+	if x, ok := m.GetSum().(*PublicKey_MlDsa_44); ok {
+		return x.MlDsa_44
+	}
+	return nil
+}
+
+func (m *PublicKey) GetMlDsa_65() []byte {
+	if x, ok := m.GetSum().(*PublicKey_MlDsa_65); ok {
+		return x.MlDsa_65
+	}
+	return nil
+}
+
+func (m *PublicKey) GetMlDsa_87() []byte {
+	if x, ok := m.GetSum().(*PublicKey_MlDsa_87); ok {
+		return x.MlDsa_87
+	}
+	return nil
+}
+
+func (m *PublicKey) GetSlhDsaSha2_128S() []byte {
+	if x, ok := m.GetSum().(*PublicKey_SlhDsaSha2_128S); ok {
+		return x.SlhDsaSha2_128S
+	}
+	return nil
+}
+
 // XXX_OneofWrappers is for the internal use of the proto package.
 func (*PublicKey) XXX_OneofWrappers() []interface{} {
 	return []interface{}{
 		(*PublicKey_Ed25519)(nil),
+		(*PublicKey_MlDsa_44)(nil),
+		(*PublicKey_MlDsa_65)(nil),
+		(*PublicKey_MlDsa_87)(nil),
+		(*PublicKey_SlhDsaSha2_128S)(nil),
 	}
 }
 
@@ -106,21 +158,31 @@ func init() {
 func init() { proto.RegisterFile("tendermint/crypto/keys.proto", fileDescriptor_cb048658b234868c) }
 
 var fileDescriptor_cb048658b234868c = []byte{
-	// 222 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xe2, 0x92, 0x29, 0x49, 0xcd, 0x4b,
-	0x49, 0x2d, 0xca, 0xcd, 0xcc, 0x2b, 0xd1, 0x4f, 0x2e, 0xaa, 0x2c, 0x28, 0xc9, 0xd7, 0xcf, 0x4e,
-	0xad, 0x2c, 0xd6, 0x2b, 0x28, 0xca, 0x2f, 0xc9, 0x17, 0x12, 0x44, 0xc8, 0xea, 0x41, 0x64, 0xa5,
-	0x44, 0xd2, 0xf3, 0xd3, 0xf3, 0xc1, 0xb2, 0xfa, 0x20, 0x16, 0x44, 0xa1, 0x52, 0x04, 0x17, 0x67,
-	0x40, 0x69, 0x52, 0x4e, 0x66, 0xb2, 0x77, 0x6a, 0xa5, 0x90, 0x14, 0x17, 0x7b, 0x6a, 0x8a, 0x91,
-	0xa9, 0xa9, 0xa1, 0xa5, 0x04, 0xa3, 0x02, 0xa3, 0x06, 0x8f, 0x07, 0x43, 0x10, 0x4c, 0xc0, 0x8a,
-	0xe3, 0xc5, 0x02, 0x79, 0xc6, 0x17, 0x0b, 0xe5, 0x19, 0x9d, 0x58, 0xb9, 0x98, 0x8b, 0x4b, 0x73,
-	0xbd, 0x58, 0x38, 0x98, 0x04, 0x98, 0xbd, 0x58, 0x38, 0x98, 0x05, 0x58, 0x82, 0x38, 0x8b, 0x53,
-	0x93, 0x0b, 0x8c, 0x4c, 0xcd, 0xb2, 0x0d, 0x83, 0xd8, 0x8b, 0x8b, 0xc0, 0x1a, 0x9c, 0x92, 0x4e,
-	0x3c, 0x92, 0x63, 0xbc, 0xf0, 0x48, 0x8e, 0xf1, 0xc1, 0x23, 0x39, 0xc6, 0x09, 0x8f, 0xe5, 0x18,
-	0x2e, 0x3c, 0x96, 0x63, 0xb8, 0xf1, 0x58, 0x8e, 0x21, 0xca, 0x23, 0x3d, 0xb3, 0x24, 0xa3, 0x34,
-	0x49, 0x2f, 0x39, 0x3f, 0x57, 0xbf, 0x38, 0x35, 0x53, 0x17, 0xec, 0x92, 0xe4, 0xfc, 0x1c, 0x30,
-	0x27, 0x39, 0x23, 0x31, 0x33, 0x0f, 0xcc, 0x42, 0xf2, 0x20, 0xc4, 0xd9, 0x18, 0x3e, 0x4e, 0x62,
-	0x03, 0x4b, 0x18, 0x03, 0x06, 0x00, 0x14, 0x21, 0xf4, 0xf3, 0x0d, 0x01, 0x00, 0x00,
+	// 380 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x6c, 0x92, 0xbf, 0xee, 0x9a, 0x50,
+	0x14, 0xc7, 0xa1, 0x60, 0x81, 0x9b, 0xa6, 0x41, 0xd2, 0x34, 0xc4, 0x18, 0x6c, 0x3a, 0x35, 0x69,
+	0x2a, 0xe1, 0x0a, 0x88, 0x1d, 0x8d, 0x83, 0xa1, 0x4b, 0x43, 0xb7, 0x2e, 0x86, 0x3f, 0x57, 0x21,
+	0x82, 0x10, 0x0e, 0x0e, 0xbe, 0x45, 0x1f, 0xa1, 0x7d, 0x9b, 0x8e, 0x8e, 0x1d, 0x1b, 0x1d, 0xea,
+	0x63, 0x34, 0x5c, 0x6b, 0x7f, 0x28, 0x6c, 0xe7, 0x7e, 0x3e, 0xe7, 0xe4, 0xdc, 0x93, 0x7c, 0xd1,
+	0xb0, 0x22, 0xbb, 0x88, 0x94, 0x59, 0xb2, 0xab, 0xf4, 0xb0, 0x3c, 0x14, 0x55, 0xae, 0x6f, 0xc9,
+	0x01, 0xc6, 0x45, 0x99, 0x57, 0xb9, 0xd2, 0x7f, 0xb2, 0xe3, 0xab, 0x1d, 0xbc, 0xda, 0xe4, 0x9b,
+	0x9c, 0x5a, 0xbd, 0xae, 0xae, 0x8d, 0x6f, 0xff, 0x70, 0x48, 0xfa, 0xbc, 0x0f, 0xd2, 0x24, 0xfc,
+	0x44, 0x0e, 0xca, 0x00, 0x09, 0x24, 0xc2, 0x96, 0x65, 0xcc, 0x54, 0xf6, 0x0d, 0xfb, 0xee, 0xc5,
+	0x92, 0xf1, 0x6e, 0x40, 0x19, 0x22, 0x29, 0x4b, 0x57, 0x11, 0xf8, 0x2b, 0xd3, 0x54, 0x85, 0x9b,
+	0xcd, 0xd2, 0x05, 0xf8, 0xa6, 0xd9, 0xb0, 0xb6, 0xa5, 0x8a, 0x77, 0xd6, 0xb6, 0x1a, 0xd6, 0x99,
+	0xaa, 0xd2, 0x9d, 0x75, 0xa6, 0xca, 0x7b, 0xd4, 0x87, 0x34, 0xa6, 0x1a, 0x62, 0x1f, 0xaf, 0x0c,
+	0xec, 0x80, 0x2a, 0xff, 0xeb, 0x7a, 0x09, 0x69, 0xbc, 0x00, 0xff, 0x4b, 0xec, 0xe3, 0x9a, 0x7f,
+	0x14, 0x2f, 0xdf, 0x47, 0xec, 0xe5, 0xc7, 0x88, 0x9d, 0xf7, 0x10, 0x07, 0xfb, 0xcc, 0xe5, 0xc5,
+	0x67, 0x32, 0xe7, 0xf2, 0x22, 0x27, 0xf3, 0x2e, 0x2f, 0x22, 0x59, 0x76, 0x79, 0xb1, 0x2f, 0xbf,
+	0x76, 0x79, 0x91, 0x97, 0x05, 0x4f, 0x02, 0x12, 0x16, 0xd8, 0xb2, 0xb7, 0x86, 0x27, 0x40, 0x49,
+	0x2f, 0xf1, 0x94, 0xc6, 0xb6, 0x2d, 0xa9, 0xd7, 0xad, 0x5b, 0x6c, 0x86, 0x5b, 0x0c, 0x5b, 0xf6,
+	0xba, 0x63, 0x16, 0x3a, 0x66, 0xc1, 0x6b, 0x5d, 0xb4, 0x7e, 0x44, 0x33, 0xdc, 0x81, 0x1e, 0x07,
+	0xe9, 0xce, 0x16, 0x82, 0x8e, 0xaf, 0x81, 0xd7, 0x23, 0x91, 0x69, 0x3a, 0x1e, 0x22, 0x61, 0x2d,
+	0x8a, 0x89, 0x63, 0xfe, 0xaf, 0x2d, 0x6c, 0xcc, 0x83, 0x9f, 0x27, 0x8d, 0x3d, 0x9e, 0x34, 0xf6,
+	0xf7, 0x49, 0x63, 0xbf, 0x9d, 0x35, 0xe6, 0x78, 0xd6, 0x98, 0x5f, 0x67, 0x8d, 0xf9, 0xba, 0xdc,
+	0x24, 0x55, 0xbc, 0x0f, 0xc6, 0x61, 0x9e, 0xe9, 0x40, 0x92, 0x0f, 0x34, 0x19, 0x61, 0x9e, 0xd2,
+	0x47, 0x18, 0xfb, 0xc9, 0x8e, 0x56, 0x8d, 0xc0, 0x5d, 0x63, 0xd4, 0x4a, 0x60, 0xf0, 0x9c, 0x8a,
+	0xc9, 0xdf, 0x01, 0x00, 0xe6, 0x41, 0xa0, 0x3a, 0x9d, 0x02, 0x00, 0x00,
 }
 
 func (this *PublicKey) Compare(that interface{}) int {
@@ -159,6 +221,14 @@ func (this *PublicKey) Compare(that interface{}) int {
 		switch this.Sum.(type) {
 		case *PublicKey_Ed25519:
 			thisType = 0
+		case *PublicKey_MlDsa_44:
+			thisType = 1
+		case *PublicKey_MlDsa_65:
+			thisType = 2
+		case *PublicKey_MlDsa_87:
+			thisType = 3
+		case *PublicKey_SlhDsaSha2_128S:
+			thisType = 4
 		default:
 			panic(fmt.Sprintf("compare: unexpected type %T in oneof", this.Sum))
 		}
@@ -166,6 +236,14 @@ func (this *PublicKey) Compare(that interface{}) int {
 		switch that1.Sum.(type) {
 		case *PublicKey_Ed25519:
 			that1Type = 0
+		case *PublicKey_MlDsa_44:
+			that1Type = 1
+		case *PublicKey_MlDsa_65:
+			that1Type = 2
+		case *PublicKey_MlDsa_87:
+			that1Type = 3
+		case *PublicKey_SlhDsaSha2_128S:
+			that1Type = 4
 		default:
 			panic(fmt.Sprintf("compare: unexpected type %T in oneof", that1.Sum))
 		}
@@ -207,6 +285,126 @@ func (this *PublicKey_Ed25519) Compare(that interface{}) int {
 		return -1
 	}
 	if c := bytes.Compare(this.Ed25519, that1.Ed25519); c != 0 {
+		return c
+	}
+	return 0
+}
+func (this *PublicKey_MlDsa_44) Compare(that interface{}) int {
+	if that == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	}
+
+	that1, ok := that.(*PublicKey_MlDsa_44)
+	if !ok {
+		that2, ok := that.(PublicKey_MlDsa_44)
+		if ok {
+			that1 = &that2
+		} else {
+			return 1
+		}
+	}
+	if that1 == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	} else if this == nil {
+		return -1
+	}
+	if c := bytes.Compare(this.MlDsa_44, that1.MlDsa_44); c != 0 {
+		return c
+	}
+	return 0
+}
+func (this *PublicKey_MlDsa_65) Compare(that interface{}) int {
+	if that == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	}
+
+	that1, ok := that.(*PublicKey_MlDsa_65)
+	if !ok {
+		that2, ok := that.(PublicKey_MlDsa_65)
+		if ok {
+			that1 = &that2
+		} else {
+			return 1
+		}
+	}
+	if that1 == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	} else if this == nil {
+		return -1
+	}
+	if c := bytes.Compare(this.MlDsa_65, that1.MlDsa_65); c != 0 {
+		return c
+	}
+	return 0
+}
+func (this *PublicKey_MlDsa_87) Compare(that interface{}) int {
+	if that == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	}
+
+	that1, ok := that.(*PublicKey_MlDsa_87)
+	if !ok {
+		that2, ok := that.(PublicKey_MlDsa_87)
+		if ok {
+			that1 = &that2
+		} else {
+			return 1
+		}
+	}
+	if that1 == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	} else if this == nil {
+		return -1
+	}
+	if c := bytes.Compare(this.MlDsa_87, that1.MlDsa_87); c != 0 {
+		return c
+	}
+	return 0
+}
+func (this *PublicKey_SlhDsaSha2_128S) Compare(that interface{}) int {
+	if that == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	}
+
+	that1, ok := that.(*PublicKey_SlhDsaSha2_128S)
+	if !ok {
+		that2, ok := that.(PublicKey_SlhDsaSha2_128S)
+		if ok {
+			that1 = &that2
+		} else {
+			return 1
+		}
+	}
+	if that1 == nil {
+		if this == nil {
+			return 0
+		}
+		return 1
+	} else if this == nil {
+		return -1
+	}
+	if c := bytes.Compare(this.SlhDsaSha2_128S, that1.SlhDsaSha2_128S); c != 0 {
 		return c
 	}
 	return 0
@@ -265,6 +463,102 @@ func (this *PublicKey_Ed25519) Equal(that interface{}) bool {
 	}
 	return true
 }
+func (this *PublicKey_MlDsa_44) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*PublicKey_MlDsa_44)
+	if !ok {
+		that2, ok := that.(PublicKey_MlDsa_44)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if !bytes.Equal(this.MlDsa_44, that1.MlDsa_44) {
+		return false
+	}
+	return true
+}
+func (this *PublicKey_MlDsa_65) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*PublicKey_MlDsa_65)
+	if !ok {
+		that2, ok := that.(PublicKey_MlDsa_65)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if !bytes.Equal(this.MlDsa_65, that1.MlDsa_65) {
+		return false
+	}
+	return true
+}
+func (this *PublicKey_MlDsa_87) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*PublicKey_MlDsa_87)
+	if !ok {
+		that2, ok := that.(PublicKey_MlDsa_87)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if !bytes.Equal(this.MlDsa_87, that1.MlDsa_87) {
+		return false
+	}
+	return true
+}
+func (this *PublicKey_SlhDsaSha2_128S) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*PublicKey_SlhDsaSha2_128S)
+	if !ok {
+		that2, ok := that.(PublicKey_SlhDsaSha2_128S)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if !bytes.Equal(this.SlhDsaSha2_128S, that1.SlhDsaSha2_128S) {
+		return false
+	}
+	return true
+}
 func (m *PublicKey) Marshal() (dAtA []byte, err error) {
 	size := m.Size()
 	dAtA = make([]byte, size)
@@ -313,6 +607,72 @@ func (m *PublicKey_Ed25519) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	}
 	return len(dAtA) - i, nil
 }
+func (m *PublicKey_MlDsa_44) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *PublicKey_MlDsa_44) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.MlDsa_44 != nil {
+		i -= len(m.MlDsa_44)
+		copy(dAtA[i:], m.MlDsa_44)
+		i = encodeVarintKeys(dAtA, i, uint64(len(m.MlDsa_44)))
+		i--
+		dAtA[i] = 0x3a
+	}
+	return len(dAtA) - i, nil
+}
+func (m *PublicKey_MlDsa_65) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *PublicKey_MlDsa_65) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.MlDsa_65 != nil {
+		i -= len(m.MlDsa_65)
+		copy(dAtA[i:], m.MlDsa_65)
+		i = encodeVarintKeys(dAtA, i, uint64(len(m.MlDsa_65)))
+		i--
+		dAtA[i] = 0x42
+	}
+	return len(dAtA) - i, nil
+}
+func (m *PublicKey_MlDsa_87) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *PublicKey_MlDsa_87) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.MlDsa_87 != nil {
+		i -= len(m.MlDsa_87)
+		copy(dAtA[i:], m.MlDsa_87)
+		i = encodeVarintKeys(dAtA, i, uint64(len(m.MlDsa_87)))
+		i--
+		dAtA[i] = 0x4a
+	}
+	return len(dAtA) - i, nil
+}
+func (m *PublicKey_SlhDsaSha2_128S) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *PublicKey_SlhDsaSha2_128S) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	if m.SlhDsaSha2_128S != nil {
+		i -= len(m.SlhDsaSha2_128S)
+		copy(dAtA[i:], m.SlhDsaSha2_128S)
+		i = encodeVarintKeys(dAtA, i, uint64(len(m.SlhDsaSha2_128S)))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x82
+	}
+	return len(dAtA) - i, nil
+}
 func encodeVarintKeys(dAtA []byte, offset int, v uint64) int {
 	offset -= sovKeys(v)
 	base := offset
@@ -345,6 +705,54 @@ func (m *PublicKey_Ed25519) Size() (n int) {
 	if m.Ed25519 != nil {
 		l = len(m.Ed25519)
 		n += 1 + l + sovKeys(uint64(l))
+	}
+	return n
+}
+func (m *PublicKey_MlDsa_44) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.MlDsa_44 != nil {
+		l = len(m.MlDsa_44)
+		n += 1 + l + sovKeys(uint64(l))
+	}
+	return n
+}
+func (m *PublicKey_MlDsa_65) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.MlDsa_65 != nil {
+		l = len(m.MlDsa_65)
+		n += 1 + l + sovKeys(uint64(l))
+	}
+	return n
+}
+func (m *PublicKey_MlDsa_87) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.MlDsa_87 != nil {
+		l = len(m.MlDsa_87)
+		n += 1 + l + sovKeys(uint64(l))
+	}
+	return n
+}
+func (m *PublicKey_SlhDsaSha2_128S) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.SlhDsaSha2_128S != nil {
+		l = len(m.SlhDsaSha2_128S)
+		n += 2 + l + sovKeys(uint64(l))
 	}
 	return n
 }
@@ -416,6 +824,138 @@ func (m *PublicKey) Unmarshal(dAtA []byte) error {
 			v := make([]byte, postIndex-iNdEx)
 			copy(v, dAtA[iNdEx:postIndex])
 			m.Sum = &PublicKey_Ed25519{v}
+			iNdEx = postIndex
+		case 7:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MlDsa_44", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowKeys
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthKeys
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthKeys
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			v := make([]byte, postIndex-iNdEx)
+			copy(v, dAtA[iNdEx:postIndex])
+			m.Sum = &PublicKey_MlDsa_44{v}
+			iNdEx = postIndex
+		case 8:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MlDsa_65", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowKeys
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthKeys
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthKeys
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			v := make([]byte, postIndex-iNdEx)
+			copy(v, dAtA[iNdEx:postIndex])
+			m.Sum = &PublicKey_MlDsa_65{v}
+			iNdEx = postIndex
+		case 9:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MlDsa_87", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowKeys
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthKeys
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthKeys
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			v := make([]byte, postIndex-iNdEx)
+			copy(v, dAtA[iNdEx:postIndex])
+			m.Sum = &PublicKey_MlDsa_87{v}
+			iNdEx = postIndex
+		case 16:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SlhDsaSha2_128S", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowKeys
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthKeys
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthKeys
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			v := make([]byte, postIndex-iNdEx)
+			copy(v, dAtA[iNdEx:postIndex])
+			m.Sum = &PublicKey_SlhDsaSha2_128S{v}
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

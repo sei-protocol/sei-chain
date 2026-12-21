@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmrand "github.com/sei-protocol/sei-chain/sei-tendermint/libs/rand"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	cryptoproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/crypto"
@@ -63,7 +62,7 @@ func getSignerTestCases(ctx context.Context, t *testing.T) []signerTestCase {
 	return testCases
 }
 
-var testKey = ed25519.TestSecretKey([]byte("test"))
+var testKey = crypto.TestEd25519PrivKey([]byte("test"))
 
 func TestSignerClose(t *testing.T) {
 	t.Cleanup(leaktest.Check(t))

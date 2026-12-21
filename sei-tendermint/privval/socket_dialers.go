@@ -5,7 +5,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmnet "github.com/sei-protocol/sei-chain/sei-tendermint/libs/net"
 )
 
@@ -19,7 +19,7 @@ type SocketDialer func() (net.Conn, error)
 
 // DialTCPFn dials the given tcp addr, using the given timeoutReadWrite and
 // privKey for the authenticated encryption handshake.
-func DialTCPFn(addr string, timeoutReadWrite time.Duration, privKey crypto.PrivKey) SocketDialer {
+func DialTCPFn(addr string, timeoutReadWrite time.Duration, privKey ed25519.SecretKey) SocketDialer {
 	return func() (net.Conn, error) {
 		conn, err := tmnet.Connect(addr)
 		if err == nil {

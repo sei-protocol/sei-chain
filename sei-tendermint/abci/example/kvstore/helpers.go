@@ -24,7 +24,7 @@ func RandVals(cnt int) []types.ValidatorUpdate {
 			panic(err)
 		}
 		res[i] = types.ValidatorUpdate{
-			PubKey: crypto.PubKeyToProto(pubKey),
+			PubKey: crypto.PubKeyToProto(crypto.PubKeyFromEd25519(pubKey)),
 			Power:  int64(power),
 		}
 	}

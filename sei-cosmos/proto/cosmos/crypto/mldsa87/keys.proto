@@ -1,0 +1,14 @@
+syntax = "proto3";
+package cosmos.crypto.mldsa87;
+
+import "gogoproto/gogo.proto";
+
+option go_package = "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/mldsa87";
+
+// PubKey is an ML-DSA-87 (FIPS 204) validator consensus public key.
+// It is only valid as a Tendermint consensus key, not as an account key.
+message PubKey {
+  option (gogoproto.goproto_stringer) = false;
+
+  bytes key = 1;
+}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/cosmos/go-bip39"
 	cfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
-	tmed25519 "github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmos "github.com/sei-protocol/sei-chain/sei-tendermint/libs/os"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/privval"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -62,6 +62,19 @@ func InitializeNodeValidatorFiles(config *cfg.Config) (nodeID string, valPubKey 
 // InitializeNodeValidatorFiles creates private validator and p2p configuration files using the given mnemonic.
 // If no valid mnemonic is given, a random one will be used instead.
 func InitializeNodeValidatorFilesFromMnemonic(config *cfg.Config, mnemonic string) (nodeID string, valPubKey cryptotypes.PubKey, err error) {
+	return InitializeNodeValidatorFilesWithKeyType(config, mnemonic, "")
+}
+
+// InitializeNodeValidatorFilesWithKeyType creates private validator and p2p
+// configuration files, generating a keyType consensus key. An empty keyType
+// means ed25519; an empty mnemonic means a random key.
+func InitializeNodeValidatorFilesWithKeyType(config *cfg.Config, mnemonic, keyType string) (nodeID string, valPubKey cryptotypes.PubKey, err error) {
+	if keyType == "" {
+		keyType = tmcrypto.KeyTypeEd25519
+	}
+	if tmcrypto.SignatureSize(keyType) == 0 {
+		return "", nil, fmt.Errorf("unsupported consensus key type %q", keyType)
+	}
 	if len(mnemonic) > 0 && !bip39.IsMnemonicValid(mnemonic) {
 		return "", nil, fmt.Errorf("invalid mnemonic")
 	}
@@ -85,10 +98,12 @@ func InitializeNodeValidatorFilesFromMnemonic(config *cfg.Config, mnemonic strin
 
 	var filePV *privval.FilePV
 	if len(mnemonic) == 0 {
-		filePV, _ = privval.LoadOrGenFilePV(pvKeyFile, pvStateFile)
+		filePV, err = privval.LoadOrGenFilePVWithKeyType(pvKeyFile, pvStateFile, keyType)
+		if err != nil {
+			return "", nil, err
+		}
 	} else {
-		privKey := tmed25519.TestSecretKey([]byte(mnemonic))
-		filePV = privval.NewFilePV(privKey, pvKeyFile, pvStateFile)
+		filePV = privval.NewFilePV(tmcrypto.TestPrivKey(keyType, []byte(mnemonic)), pvKeyFile, pvStateFile)
 	}
 
 	tmValPubKey, err := filePV.GetPubKey(context.Background())

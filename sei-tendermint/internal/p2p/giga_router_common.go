@@ -888,7 +888,7 @@ func committeeValidators(committee *atypes.Committee) ([]*types.Validator, error
 		if !ok {
 			return nil, fmt.Errorf("committee member %v: weight %d does not fit int64", lane.Validator, committee.Weight(lane.Validator))
 		}
-		vs = append(vs, types.NewValidator(lane.Validator.ED25519(), power))
+		vs = append(vs, types.NewValidator(crypto.PubKeyFromEd25519(lane.Validator.ED25519()), power))
 	}
 	sort.Sort(types.ValidatorsByVotingPower(vs))
 	return vs, nil

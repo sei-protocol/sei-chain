@@ -25,19 +25,23 @@ type Tagged interface {
 	TypeTag() string
 }
 
-// registry records the mapping from type tags to value types.
+// registry records the mapping from type tags to value types, and the decoder
+// for tags registered with MustRegisterDecoder.
 var registry = struct {
-	types map[string]reflect.Type
-}{types: make(map[string]reflect.Type)}
+	types    map[string]reflect.Type
+	decoders map[string]func(json.RawMessage) (reflect.Value, error)
+}{
+	types:    make(map[string]reflect.Type),
+	decoders: make(map[string]func(json.RawMessage) (reflect.Value, error)),
+}
 
-// register adds v to the type registry. It reports an error if the tag
-// returned by v is already registered.
-func register(v Tagged) error {
-	tag := v.TypeTag()
-	if t, ok := registry.types[tag]; ok {
-		return fmt.Errorf("type tag %q already registered to %v", tag, t)
+// register adds tag for values of type t. It reports an error if tag is
+// already registered.
+func register(tag string, t reflect.Type) error {
+	if prev, ok := registry.types[tag]; ok {
+		return fmt.Errorf("type tag %q already registered to %v", tag, prev)
 	}
-	registry.types[tag] = reflect.TypeOf(v)
+	registry.types[tag] = t
 	return nil
 }
 
@@ -45,8 +49,21 @@ func register(v Tagged) error {
 // by v is already registered. This function is meant for use during program
 // initialization.
 func MustRegister(v Tagged) {
-	if err := register(v); err != nil {
+	if err := register(v.TypeTag(), reflect.TypeOf(v)); err != nil {
 		panic(err)
+	}
+}
+
+// MustRegisterDecoder registers tag for values of type T, decoded from the
+// wrapped JSON value by decode. Use it when one Go type carries several tags.
+// It will panic if tag is already registered.
+func MustRegisterDecoder[T any](tag string, decode func(json.RawMessage) (T, error)) {
+	if err := register(tag, reflect.TypeFor[T]()); err != nil {
+		panic(err)
+	}
+	registry.decoders[tag] = func(data json.RawMessage) (reflect.Value, error) {
+		v, err := decode(data)
+		return reflect.ValueOf(v), err
 	}
 }
 
@@ -106,6 +123,14 @@ func Unmarshal(data []byte, v any) error {
 		// ok: registered type is a pointer to a value assignable to the target
 	} else {
 		return fmt.Errorf("type %v is not assignable to %v", typ, baseType)
+	}
+	if decode, ok := registry.decoders[w.Type]; ok {
+		obj, err := decode(w.Value)
+		if err != nil {
+			return fmt.Errorf("decoding wrapped value: %w", err)
+		}
+		target.Elem().Set(obj)
+		return nil
 	}
 	obj := reflect.New(typ) // we need a pointer to unmarshal
 	if err := json.Unmarshal(w.Value, obj.Interface()); err != nil {

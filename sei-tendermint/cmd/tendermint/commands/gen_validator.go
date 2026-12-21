@@ -35,7 +35,7 @@ func MakeGenValidatorCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&keyType, "key", types.ABCIPubKeyTypeEd25519,
-		"Key type to generate privval file with (ed25519 only)")
+		"Key type to generate privval file with: ed25519, ml_dsa_44, ml_dsa_65, ml_dsa_87 or slh_dsa_sha2_128s")
 
 	return cmd
 }

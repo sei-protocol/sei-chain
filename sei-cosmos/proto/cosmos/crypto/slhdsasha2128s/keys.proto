@@ -1,0 +1,14 @@
+syntax = "proto3";
+package cosmos.crypto.slhdsasha2128s;
+
+import "gogoproto/gogo.proto";
+
+option go_package = "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/slhdsasha2128s";
+
+// PubKey is an SLH-DSA-SHA2-128s (FIPS 205) validator consensus public key.
+// It is only valid as a Tendermint consensus key, not as an account key.
+message PubKey {
+  option (gogoproto.goproto_stringer) = false;
+
+  bytes key = 1;
+}
