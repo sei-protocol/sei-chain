@@ -218,7 +218,7 @@ func (env *testEnv) road(i int) atypes.RoadHeight {
 
 // waitExecuted waits until executor has committed road n.
 func waitExecuted(ctx context.Context, executor *Executor, n atypes.RoadHeight) error {
-	_, err := executor.ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool { return w.Latest().Height >= n })
+	_, err := executor.executed.Subscribe().Wait(ctx, func(w executedBlocks) bool { return w.latest().height >= n })
 	return err
 }
 
@@ -341,7 +341,7 @@ func TestNewPublishesTheAppTipAsExecuted(t *testing.T) {
 	env := newTestEnv(t, rng, 1)
 	tip := env.road(0)
 	executor := env.executor(newRecordingApp(env.events, int64(tip)))
-	require.Equal(t, atypes.ExecutedBlock{Height: tip}, executor.ExecutedBlocks().Load().Latest())
+	require.Equal(t, executedBlock{height: tip}, executor.executed.Load().latest())
 }
 
 // TestRunReplaysStoredBlocksAfterRestart verifies that a restarted app executes
@@ -422,7 +422,44 @@ func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	})
 	require.ErrorIs(t, err, errFinalizeFailed)
 	require.Equal(t, before+testGasPerBlock, gasUsedTotal(t), "only the finalized block is counted")
-	require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
+	require.Equal(t, env.road(0), executor.executed.Load().latest().height)
+}
+
+func headBlockTimestamp(t *testing.T) int64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, metrics.HeadBlockTimestamp.Write(&m))
+	return int64(m.GetGauge().GetValue())
+}
+
+// TestInitAppPublishesTheTipTimestamp verifies that a restarted app's head block timestamp is its
+// committed tip's, before any block executes.
+func TestInitAppPublishesTheTipTimestamp(t *testing.T) {
+	rng := utils.TestRng()
+	env := newTestEnv(t, rng, 3)
+	require.NoError(t, env.write(t.Context(), 0, 3, true))
+	metrics.HeadBlockTimestamp.Set(0)
+
+	_, err := env.executor(newRecordingApp(env.events, int64(env.road(1)))).initApp(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, env.blocks[1].Header().Timestamp().Unix(), headBlockTimestamp(t))
+}
+
+// TestRunPublishesTheHeadBlockTimestamp verifies that the head block timestamp is the newest
+// executed block's.
+func TestRunPublishesTheHeadBlockTimestamp(t *testing.T) {
+	rng := utils.TestRng()
+	env := newTestEnv(t, rng, 2)
+	require.NoError(t, env.write(t.Context(), 0, 2, true))
+	executor := env.executor(newRecordingApp(env.events, 0))
+	metrics.HeadBlockTimestamp.Set(0)
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
+		return waitExecuted(ctx, executor, env.road(1))
+	}))
+	require.Equal(t, env.blocks[1].Header().Timestamp().Unix(), headBlockTimestamp(t))
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {
@@ -489,11 +526,11 @@ func TestRunPublishesExecutedBlocksInRoadOrder(t *testing.T) {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
 		return waitExecuted(ctx, executor, env.road(3))
 	}))
-	executed := executor.ExecutedBlocks().Load()
+	executed := executor.executed.Load()
 	for i := range 4 {
-		block, ok := executed.Get(env.road(i))
+		block, ok := executed.get(env.road(i))
 		require.True(t, ok)
-		require.Equal(t, env.road(i), block.Height)
+		require.Equal(t, env.road(i), block.height)
 	}
-	require.Equal(t, env.road(3), executed.Latest().Height)
+	require.Equal(t, env.road(3), executed.latest().height)
 }

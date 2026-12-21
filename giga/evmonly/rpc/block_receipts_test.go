@@ -12,6 +12,8 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -20,7 +22,6 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // floorReceiptStore is a real store whose retention floor reads as floors in turn, repeating the
@@ -30,9 +31,9 @@ type floorReceiptStore struct {
 	floors []int64
 }
 
-func (s *floorReceiptStore) GetBlockReceipts(height uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (s *floorReceiptStore) GetBlockReceipts(height uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	if utils.Clamp[int64](height) < s.floors[0] {
-		return utils.None[[]receipttypes.ReceiptRecord](), nil
+		return utils.None[[]receipthash.IndexedReceipt](), nil
 	}
 	return s.GigaReceiptStore.GetBlockReceipts(height)
 }
@@ -151,13 +152,8 @@ func TestGetBlockReceipts(t *testing.T) {
 // lists only receipts stored at that block: a replayed transaction keeps its
 // earlier receipt and a rejected one has none.
 func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
-	tx1, raw1 := testSignedTransaction(t)
-	tx2, raw2 := secondSignedTransaction(t)
-	receiptAt := func(hash common.Hash, blockNumber uint64, index uint32) receipttypes.ReceiptRecord {
-		return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
-			TxHashHex: hash.Hex(), BlockNumber: blockNumber, TransactionIndex: index, GasUsed: 21_000, CumulativeGasUsed: 21_000,
-		}}
-	}
+	tx1, raw1, receipt1 := builtTransaction(t, receipttest.NewDummyReceiptBuilder(0))
+	tx2, raw2, receipt2 := builtTransaction(t, receipttest.NewDummyReceiptBuilder(1))
 	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
 		Hash:   blockHash,
@@ -173,20 +169,26 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 		wantIndexes []hexutil.Uint64
 	}{
 		{
-			name:        "every transaction has a receipt",
-			records:     []receipttypes.ReceiptRecord{receiptAt(tx1.Hash(), 9, 0), receiptAt(tx2.Hash(), 9, 1)},
+			name: "every transaction has a receipt",
+			records: []receipttypes.ReceiptRecord{
+				receiptRecordAt(t, receipt1, 9, 0, 21_000),
+				receiptRecordAt(t, receipt2, 9, 1, 21_000),
+			},
 			want:        []common.Hash{tx1.Hash(), tx2.Hash()},
 			wantIndexes: []hexutil.Uint64{0, 1},
 		},
 		{
-			name:        "replay keeps its receipt at the earlier block",
-			records:     []receipttypes.ReceiptRecord{receiptAt(tx1.Hash(), 9, 0), receiptAt(tx2.Hash(), 3, 7)},
+			name: "replay keeps its receipt at the earlier block",
+			records: []receipttypes.ReceiptRecord{
+				receiptRecordAt(t, receipt1, 9, 0, 21_000),
+				receiptRecordAt(t, receipt2, 3, 7, 21_000),
+			},
 			want:        []common.Hash{tx1.Hash()},
 			wantIndexes: []hexutil.Uint64{0},
 		},
 		{
 			name:        "rejected transaction has no receipt",
-			records:     []receipttypes.ReceiptRecord{receiptAt(tx2.Hash(), 9, 1)},
+			records:     []receipttypes.ReceiptRecord{receiptRecordAt(t, receipt2, 9, 1, 21_000)},
 			want:        []common.Hash{tx2.Hash()},
 			wantIndexes: []hexutil.Uint64{1},
 		},
@@ -232,8 +234,8 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		{
 			name: "block read error",
 			store: stubBlockReceiptsStore{GigaReceiptStore: memory,
-				blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-					return utils.None[[]receipttypes.ReceiptRecord](), blockReadErr
+				blockReceipts: func(uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
+					return utils.None[[]receipthash.IndexedReceipt](), blockReadErr
 				}},
 			wantErr: blockReadErr,
 		},

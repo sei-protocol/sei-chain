@@ -182,6 +182,11 @@ func (app *MockApp) EvmCode(common.Address) []byte { return nil }
 // EvmStorage returns zero for every storage slot.
 func (app *MockApp) EvmStorage(common.Address, common.Hash) common.Hash { return common.Hash{} }
 
+// EvmHoldState holds nothing, since this app keeps no EVM state, and returns the block head.
+func (app *MockApp) EvmHoldState() (int64, func()) {
+	return app.EvmBlockNumber().Load(), func() {}
+}
+
 func (app *MockApp) EvmBalanceAt(common.Address, int64) (uint256.Int, error) {
 	return uint256.Int{}, errMockAppNoExecution
 }

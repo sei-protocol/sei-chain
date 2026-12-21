@@ -2,7 +2,6 @@ package receiptsim
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -77,14 +76,15 @@ func (c *transactionReceiptClient) readRandomReceipt() error {
 	block, index := c.chooseTransaction()
 	hash := syntheticTxHash(c.rand, block, index)
 	start := time.Now()
-	receipt, err := c.store.GetReceipt(c.queryCtx, hash)
+	found, err := c.store.GetReceipt(c.queryCtx, hash)
 	latency := time.Since(start)
-	if err != nil && !errors.Is(err, receiptdb.ErrNotFound) {
+	if err != nil {
 		return fmt.Errorf("GetReceipt of transaction %d of block %d: %w", index, block, err)
 	}
 	c.stats.RecordQuery(latency)
 
-	if err != nil {
+	receipt, ok := found.Get()
+	if !ok {
 		c.stats.RecordError(fmt.Errorf("GetReceipt: transaction %d of block %d not found", index, block))
 	} else if receipt.BlockNumber != block || int(receipt.TransactionIndex) != index {
 		c.stats.RecordError(fmt.Errorf(

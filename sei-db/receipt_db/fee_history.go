@@ -54,13 +54,7 @@ func recomputeBlockStats(store GigaReceiptStore, number uint64, percentiles []fl
 	if baseFee == nil {
 		baseFee = fallback
 	}
-	records := found.Or(nil)
-	for i := range records {
-		if price := records[i].Receipt.EffectiveGasPrice; price != 0 {
-			records[i].Reward = receiptmetrics.PriorityFee(new(big.Int).SetUint64(price), baseFee)
-		}
-	}
-	stats := receiptmetrics.ComputeBlockStats(records, percentiles)
+	stats := receiptmetrics.ComputeIndexedBlockStats(found.Or(nil), baseFee, percentiles)
 	stats.BaseFee = baseFee
 	return stats, nil
 }

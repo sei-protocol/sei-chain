@@ -107,7 +107,7 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 		want = append(want, block)
 		got, err := store.GetReceipt(ctx, litTxHash(block, 0))
 		require.NoErrorf(t, err, "block %d", block)
-		require.Equal(t, block, got.BlockNumber)
+		require.Equal(t, block, got.OrPanic("stored receipt").BlockNumber)
 		_, err = store.GetBlockStats(ctx, block)
 		require.NoErrorf(t, err, "block %d's stats", block)
 	}
@@ -127,7 +127,7 @@ func requireEveryReceiptOnce(t *testing.T, store receiptdb.GigaReceiptStore, ctx
 		records, ok := found.Get()
 		require.Truef(t, ok, "block %d must be stored", block)
 		require.Lenf(t, records, 1, "block %d must hold its receipt once", block)
-		require.Equal(t, litTxHash(block, 0), records[0].TxHash)
+		require.Equal(t, litTxHash(block, 0), records[0].Receipt.TxHash())
 	}
 }
 

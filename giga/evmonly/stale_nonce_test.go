@@ -1,7 +1,6 @@
 package evmonly
 
 import (
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	"fmt"
@@ -71,14 +70,16 @@ func TestExecutorStaleNoncesDoNotAbortBlock(t *testing.T) {
 			wantBalance := new(big.Int).Sub(initialBalance, big.NewInt(42_000*testGasPriceWei+2))
 			require.Equal(t, wantBalance, new(big.Int).SetBytes(view.GetBalance(sender).Bytes()))
 			view.Close()
-			_, err = receipts.GetReceipt(newReceiptContext(t.Context(), 1), decodeTx(t, stale).Hash())
-			require.ErrorIs(t, err, receiptdb.ErrNotFound)
-			firstHash := decodeTx(t, first).Hash()
-			original, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), firstHash)
+			staleHash := decodeTx(t, stale).Hash()
+			staleReceipt, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), staleHash)
 			require.NoError(t, err)
-			require.Equal(t, uint32(ethtypes.ReceiptStatusSuccessful), original.Status)
-			require.Equal(t, uint64(21_000), original.GasUsed)
-			require.Empty(t, original.VmError)
+			require.False(t, staleReceipt.IsPresent())
+			firstHash := decodeTx(t, first).Hash()
+			found, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), firstHash)
+			require.NoError(t, err)
+			original := found.OrPanic("original receipt")
+			require.True(t, original.Receipt.Succeeded())
+			require.Equal(t, uint64(21_000), original.Receipt.GasUsed())
 			require.Equal(t, uint32(0), original.TransactionIndex)
 
 			// A replay must preserve the receipt of the original execution.
@@ -90,7 +91,7 @@ func TestExecutorStaleNoncesDoNotAbortBlock(t *testing.T) {
 			require.Zero(t, replayed.GasUsed)
 			latest, err := receipts.GetReceipt(newReceiptContext(t.Context(), 2), firstHash)
 			require.NoError(t, err)
-			require.Equal(t, original, latest)
+			require.Equal(t, original, latest.OrPanic("latest receipt"))
 		})
 	}
 }

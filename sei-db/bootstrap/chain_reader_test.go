@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -656,7 +657,7 @@ func TestTransactionByHashRefusesUndecodableBytes(t *testing.T) {
 	raw := []byte("not-an-rlp-tx")
 	hash := crypto.Keccak256Hash(raw)
 	writeBlock(t, blocks, 1, raw)
-	storeReceipts(t, receipts, 1, &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1})
+	storeReceipts(t, receipts, 1, &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1, From: testSender.Hex()})
 
 	_, err := bootstrap.NewChainReader(blocks, receipts, nil).TransactionByHash(t.Context(), hash)
 	require.ErrorContains(t, err, "decode transaction at block 1 index 0")
@@ -669,11 +670,13 @@ func TestTransactionReceiptReturnsTheReceiptAsItsSourceHoldsIt(t *testing.T) {
 	require.NoError(t, err)
 	want, err := f.receipts.GetReceipt(sdk.Context{}.WithContext(t.Context()), f.held.Hash())
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(&receipttypes.Receipt{Receipt: want, BlockHash: f.blockHash()}), found)
+	require.Equal(t,
+		utils.Some(&receipttypes.Receipt{Receipt: want.OrPanic("held receipt"), BlockHash: f.blockHash()}),
+		found)
 
 	found, err = f.reader.TransactionReceipt(t.Context(), f.pruned.Hash())
 	require.NoError(t, err)
-	archived := bootstrap.StoreReceipt(f.archive.receipts[f.pruned.Hash()])
+	archived := archivedReceipt(t, f.archive.receipts[f.pruned.Hash()])
 	require.Equal(t, utils.Some(&receipttypes.Receipt{Receipt: archived, BlockHash: archivedBlockHash}), found)
 }
 
@@ -694,7 +697,7 @@ func TestGetBlockReceiptsReadsTheReceiptStoreBeforeTheArchive(t *testing.T) {
 
 	found, err := reader.GetBlockReceipts(t.Context(), 3)
 	require.NoError(t, err)
-	require.Equal(t, []common.Hash{transfer(3).Hash()}, recordHashes(found.OrPanic("block 3")))
+	require.Equal(t, []common.Hash{transfer(3).Hash()}, receiptHashes(found.OrPanic("block 3")))
 	require.Zero(t, history.reads)
 }
 
@@ -703,8 +706,8 @@ func TestGetBlockReceiptsReadsTheArchiveForTheBlocksTheReceiptStoreDoesNotHold(t
 
 	found, err := reader.GetBlockReceipts(t.Context(), 1)
 	require.NoError(t, err)
-	archived := history.receipts[transfer(1).Hash()]
-	require.Equal(t, utils.Some([]receipttypes.ReceiptRecord{{TxHash: transfer(1).Hash(), Receipt: bootstrap.StoreReceipt(archived)}}), found)
+	archived := archivedReceipt(t, history.receipts[transfer(1).Hash()])
+	require.Equal(t, utils.Some([]receipthash.IndexedReceipt{archived}), found)
 
 	found, err = reader.GetBlockReceipts(t.Context(), 2)
 	require.NoError(t, err)
@@ -731,13 +734,21 @@ func TestGetBlockReceiptsReportsArchiveFailures(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled, "a cancelled request reports its own error")
 }
 
-// recordHashes returns the transaction hashes of records.
-func recordHashes(records []receipttypes.ReceiptRecord) []common.Hash {
-	hashes := make([]common.Hash, len(records))
-	for i, record := range records {
-		hashes[i] = record.TxHash
+// receiptHashes returns the transaction hashes of receipts.
+func receiptHashes(receipts []receipthash.IndexedReceipt) []common.Hash {
+	hashes := make([]common.Hash, len(receipts))
+	for i := range receipts {
+		hashes[i] = receipts[i].Receipt.TxHash()
 	}
 	return hashes
+}
+
+// archivedReceipt returns ConvertArchivedReceipt() of tx, failing the test on an error.
+func archivedReceipt(t *testing.T, tx *archive.Tx) receipthash.IndexedReceipt {
+	t.Helper()
+	receipt, err := bootstrap.ConvertArchivedReceipt(tx)
+	require.NoError(t, err)
+	return receipt
 }
 
 var (
@@ -755,7 +766,9 @@ func emittingReceipt(number uint64, addresses ...common.Address) *evmtypes.Recei
 	for i, address := range addresses {
 		logs[i] = &evmtypes.Log{Address: address.Hex(), Index: uint32(i)} //nolint:gosec // small
 	}
-	return &evmtypes.Receipt{TxHashHex: transfer(number).Hash().Hex(), BlockNumber: number, Logs: logs}
+	return &evmtypes.Receipt{
+		TxHashHex: transfer(number).Hash().Hex(), BlockNumber: number, From: testSender.Hex(), Logs: logs,
+	}
 }
 
 // archivedLog returns the log at index of block number the archive holds, emitted by address.

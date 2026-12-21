@@ -12,6 +12,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -22,7 +23,6 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // ChainReader serves the blocks, transactions, receipts and logs of the blocks this node has executed: from its
@@ -42,7 +42,10 @@ func NewChainReader(blocks *blockstore.Store, receipts receiptdb.GigaReceiptStor
 
 // GetBlockReceipts returns the receipts of an executed block in execution order. A block that executed no
 // transactions returns Some(empty); one neither this node nor the archive holds returns None.
-func (r *ChainReader) GetBlockReceipts(ctx context.Context, blockNumber uint64) (tmutils.Option[[]receipttypes.ReceiptRecord], error) {
+func (r *ChainReader) GetBlockReceipts(
+	ctx context.Context,
+	blockNumber uint64,
+) (tmutils.Option[[]receipthash.IndexedReceipt], error) {
 	found, err := r.receipts.GetBlockReceipts(blockNumber)
 	if err != nil || found.IsPresent() || r.archive == nil || !r.executed(blockNumber) {
 		return found, err
@@ -50,15 +53,19 @@ func (r *ChainReader) GetBlockReceipts(ctx context.Context, blockNumber uint64) 
 	txs, err := r.archive.BlockReceipts(ctx, blockNumber)
 	switch {
 	case errors.Is(err, archive.ErrNotFound):
-		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
+		return tmutils.None[[]receipthash.IndexedReceipt](), nil
 	case err != nil:
-		return tmutils.None[[]receipttypes.ReceiptRecord](), archiveError(ctx, err, fmt.Sprintf("read the receipts of block %d from the archive", blockNumber))
+		message := fmt.Sprintf("read the receipts of block %d from the archive", blockNumber)
+		return tmutils.None[[]receipthash.IndexedReceipt](), archiveError(ctx, err, message)
 	}
-	records := make([]receipttypes.ReceiptRecord, len(txs))
+	receipts := make([]receipthash.IndexedReceipt, len(txs))
 	for i, tx := range txs {
-		records[i] = receipttypes.ReceiptRecord{TxHash: tx.Receipt.TxHash, Receipt: storeReceipt(tx)}
+		if receipts[i], err = convertArchivedReceipt(tx); err != nil {
+			return tmutils.None[[]receipthash.IndexedReceipt](),
+				fmt.Errorf("convert an archived receipt of block %d: %w", blockNumber, err)
+		}
 	}
-	return tmutils.Some(records), nil
+	return tmutils.Some(receipts), nil
 }
 
 // BlockBloom returns the union of the block's log blooms.
@@ -124,21 +131,21 @@ func (r *ChainReader) ReceiptHead() tmutils.AtomicRecv[int64] { return r.receipt
 // TransactionByHash returns the transaction with hash and its place in the chain. It returns None when no executed
 // block holds it.
 func (r *ChainReader) TransactionByHash(ctx context.Context, hash common.Hash) (tmutils.Option[*receipttypes.Transaction], error) {
-	stored, err := r.storedReceipt(ctx, hash)
+	stored, err := r.receipts.GetReceipt(receiptContext(ctx), hash)
 	if err != nil {
-		return tmutils.None[*receipttypes.Transaction](), err
+		return tmutils.None[*receipttypes.Transaction](), fmt.Errorf("read transaction receipt: %w", err)
 	}
 	if receipt, ok := stored.Get(); ok {
-		return r.storedTransaction(ctx, receipt)
+		return r.storedTransaction(ctx, &receipt)
 	}
 	return r.archivedTransaction(ctx, hash)
 }
 
 // TransactionReceipt returns the receipt of the transaction with hash. It returns None when TransactionByHash does.
 func (r *ChainReader) TransactionReceipt(ctx context.Context, hash common.Hash) (tmutils.Option[*receipttypes.Receipt], error) {
-	stored, err := r.storedReceipt(ctx, hash)
+	stored, err := r.receipts.GetReceipt(receiptContext(ctx), hash)
 	if err != nil {
-		return tmutils.None[*receipttypes.Receipt](), err
+		return tmutils.None[*receipttypes.Receipt](), fmt.Errorf("read transaction receipt: %w", err)
 	}
 	if receipt, ok := stored.Get(); ok {
 		return r.finalizedReceipt(ctx, receipt)
@@ -146,23 +153,12 @@ func (r *ChainReader) TransactionReceipt(ctx context.Context, hash common.Hash) 
 	return r.archivedReceipt(ctx, hash)
 }
 
-// storedReceipt returns the receipt store's receipt for hash, or None when it holds none.
-func (r *ChainReader) storedReceipt(ctx context.Context, hash common.Hash) (tmutils.Option[*evmtypes.Receipt], error) {
-	receipt, err := r.receipts.GetReceipt(receiptContext(ctx), hash)
-	switch {
-	case errors.Is(err, receiptdb.ErrNotFound):
-		return tmutils.None[*evmtypes.Receipt](), nil
-	case err != nil:
-		return tmutils.None[*evmtypes.Receipt](), fmt.Errorf("read transaction receipt: %w", err)
-	case receipt == nil:
-		return tmutils.None[*evmtypes.Receipt](), errors.New("receipt store returned a nil receipt")
-	}
-	return tmutils.Some(receipt), nil
-}
-
 // finalizedReceipt returns receipt with the hash of its block, or None when no executed block holds it.
-func (r *ChainReader) finalizedReceipt(ctx context.Context, receipt *evmtypes.Receipt) (tmutils.Option[*receipttypes.Receipt], error) {
-	found, err := r.receiptBlock(ctx, receipt)
+func (r *ChainReader) finalizedReceipt(
+	ctx context.Context,
+	receipt receipthash.IndexedReceipt,
+) (tmutils.Option[*receipttypes.Receipt], error) {
+	found, err := r.receiptBlock(ctx, &receipt)
 	block, ok := found.Get()
 	if err != nil || !ok {
 		return tmutils.None[*receipttypes.Receipt](), err
@@ -171,7 +167,10 @@ func (r *ChainReader) finalizedReceipt(ctx context.Context, receipt *evmtypes.Re
 }
 
 // storedTransaction returns receipt's transaction as its block holds it, or None when that block is not executed.
-func (r *ChainReader) storedTransaction(ctx context.Context, receipt *evmtypes.Receipt) (tmutils.Option[*receipttypes.Transaction], error) {
+func (r *ChainReader) storedTransaction(
+	ctx context.Context,
+	receipt *receipthash.IndexedReceipt,
+) (tmutils.Option[*receipttypes.Transaction], error) {
 	found, err := r.receiptBlock(ctx, receipt)
 	block, ok := found.Get()
 	if err != nil || !ok {
@@ -183,7 +182,7 @@ func (r *ChainReader) storedTransaction(ctx context.Context, receipt *evmtypes.R
 	}
 	return tmutils.Some(&receipttypes.Transaction{
 		Tx:          tx,
-		Sender:      common.HexToAddress(receipt.From),
+		Sender:      receipt.Receipt.From(),
 		Index:       receipt.TransactionIndex,
 		BlockNumber: receipt.BlockNumber,
 		BlockHash:   block.Hash,
@@ -192,7 +191,10 @@ func (r *ChainReader) storedTransaction(ctx context.Context, receipt *evmtypes.R
 }
 
 // receiptBlock returns the block holding receipt's transaction, or None when that block is not executed.
-func (r *ChainReader) receiptBlock(ctx context.Context, receipt *evmtypes.Receipt) (tmutils.Option[*abevm.EvmBlock], error) {
+func (r *ChainReader) receiptBlock(
+	ctx context.Context,
+	receipt *receipthash.IndexedReceipt,
+) (tmutils.Option[*abevm.EvmBlock], error) {
 	height, ok := tmutils.SafeCast[int64](receipt.BlockNumber)
 	if !ok {
 		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("receipt block number %d exceeds int64", receipt.BlockNumber)
@@ -205,7 +207,7 @@ func (r *ChainReader) receiptBlock(ctx context.Context, receipt *evmtypes.Receip
 }
 
 // blockTransaction decodes receipt's transaction from block, the block that holds it.
-func blockTransaction(block *abevm.EvmBlock, receipt *evmtypes.Receipt) (*ethtypes.Transaction, error) {
+func blockTransaction(block *abevm.EvmBlock, receipt *receipthash.IndexedReceipt) (*ethtypes.Transaction, error) {
 	index := receipt.TransactionIndex
 	if int(index) >= len(block.Txs) {
 		return nil, fmt.Errorf("receipt transaction index %d exceeds block %d transaction count %d",
@@ -233,7 +235,12 @@ func (r *ChainReader) archivedReceipt(ctx context.Context, hash common.Hash) (tm
 	case !r.executed(tx.Receipt.BlockNumber.Uint64()):
 		return tmutils.None[*receipttypes.Receipt](), nil
 	}
-	return tmutils.Some(&receipttypes.Receipt{Receipt: storeReceipt(tx), BlockHash: tx.Receipt.BlockHash}), nil
+	receipt, err := convertArchivedReceipt(tx)
+	if err != nil {
+		return tmutils.None[*receipttypes.Receipt](),
+			fmt.Errorf("convert the archived receipt of tx %s: %w", hash, err)
+	}
+	return tmutils.Some(&receipttypes.Receipt{Receipt: receipt, BlockHash: tx.Receipt.BlockHash}), nil
 }
 
 // archivedTransaction returns the archive's transaction for hash, or None when there is no archive, or the archive
@@ -262,34 +269,29 @@ func (r *ChainReader) archivedTransaction(ctx context.Context, hash common.Hash)
 	}), nil
 }
 
-// storeReceipt returns the receipt of tx, as read from the archive, in the form the receipt store keeps it.
-func storeReceipt(tx *archive.Tx) *evmtypes.Receipt {
+// convertArchivedReceipt returns the receipt of tx, as read from the archive, in the form the receipt store returns
+// it. A receipt without logs has a first log index of 0, as one receipt does not tell how many logs precede it.
+func convertArchivedReceipt(tx *archive.Tx) (receipthash.IndexedReceipt, error) {
 	r := tx.Receipt
-	stored := &evmtypes.Receipt{
-		TxType:            uint32(r.Type),
-		CumulativeGasUsed: r.CumulativeGasUsed,
-		TxHashHex:         r.TxHash.Hex(),
-		GasUsed:           r.GasUsed,
-		BlockNumber:       r.BlockNumber.Uint64(),
-		TransactionIndex:  tmutils.Clamp[uint32](r.TransactionIndex),
-		Status:            tmutils.Clamp[uint32](r.Status),
-		From:              tx.Sender.Hex(),
-		LogsBloom:         append([]byte(nil), r.Bloom[:]...),
+	to := tmutils.None[common.Address]()
+	if address := tx.Tx.To(); address != nil {
+		to = tmutils.Some(*address)
 	}
+	hashable, err := receipthash.ConvertEthReceiptToHashableReceipt(r, tx.Sender, to)
+	if err != nil {
+		return receipthash.IndexedReceipt{}, fmt.Errorf("convert the receipt of tx %s: %w", r.TxHash, err)
+	}
+	var firstLogIndex uint32
 	if len(r.Logs) > 0 {
-		// A stored receipt without logs reads back with nil logs.
-		stored.Logs = evmtypes.NewLogsFromEth(r.Logs)
+		firstLogIndex = tmutils.Clamp[uint32](r.Logs[0].Index)
 	}
-	if r.EffectiveGasPrice != nil {
-		stored.EffectiveGasPrice = r.EffectiveGasPrice.Uint64()
-	}
-	if to := tx.Tx.To(); to != nil {
-		stored.To = to.Hex()
-	}
-	if r.ContractAddress != (common.Address{}) {
-		stored.ContractAddress = r.ContractAddress.Hex()
-	}
-	return stored
+	return receipthash.NewIndexedReceipt(
+		hashable,
+		r.BlockNumber.Uint64(),
+		tmutils.Clamp[uint32](r.TransactionIndex),
+		r.CumulativeGasUsed,
+		firstLogIndex,
+	), nil
 }
 
 // BlockByNumber returns the executed block at height, or the head block when height is None. A block above the head

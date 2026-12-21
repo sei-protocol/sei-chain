@@ -18,8 +18,11 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/ethclient"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -58,7 +61,7 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
-	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block, tx1, tx2, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
 	records := heldReceipts(t, prepared, 7)
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(6))
@@ -76,6 +79,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		require.Equal(t, uint64(43_500), header.GasUsed)
 		require.Equal(t, uint64(35_000_000), header.GasLimit)
 		require.Equal(t, uint64(1_700_000_000), header.Time)
+		require.Equal(t, ethtypes.DeriveSha(ethtypes.Transactions{tx1, tx2}, trie.NewStackTrie(nil)), header.TxHash)
 	case err := <-sub.Err():
 		t.Fatalf("subscription failed: %v", err)
 	}
@@ -252,10 +256,15 @@ func TestSubscriptionLogCriteria(t *testing.T) {
 	}
 }
 
-// heldReceipts returns the receipts store holds for block height.
+// heldReceipts returns records that write again the receipts store holds for block height.
 func heldReceipts(t *testing.T, store receiptdb.GigaReceiptStore, height uint64) []receipttypes.ReceiptRecord {
 	t.Helper()
 	found, err := store.GetBlockReceipts(height)
 	require.NoError(t, err)
-	return found.OrPanic("held block")
+	held := found.OrPanic("held block")
+	receipts := make([]receipthash.HashableReceipt, len(held))
+	for i := range held {
+		receipts[i] = held[i].Receipt
+	}
+	return receipttest.NewReceiptRecords(t, height, receipts)
 }

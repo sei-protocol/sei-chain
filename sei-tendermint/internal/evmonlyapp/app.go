@@ -77,6 +77,8 @@ type evmOnlyApplication struct {
 	// settleFailureLogged is set once a committed-state reader has logged a
 	// failed commit; the failure is latched, so it is logged once.
 	settleFailureLogged atomic.Bool
+	// held are the committed states EvmHoldState holds for reading at their heights.
+	held heldStates
 	// finalizePhases times FinalizeBlock's stages around the executor. It is a
 	// field so each application instance has its own last-phase clock.
 	// FinalizeBlock is serialized by executor, so one timer is enough per app.
@@ -577,10 +579,23 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
+// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its height
+// until release is called, and returns that height.
+func (a *evmOnlyApplication) EvmHoldState() (height int64, release func()) {
+	// The commit in flight is not waited for, so the held state is the newest one already committed.
+	return a.held.hold(a.storage.StateDB().OpenView())
+}
+
+// stateReader returns the reader of the committed EVM state, which reads a state this application
+// holds from its held view.
+func (a *evmOnlyApplication) stateReader() *bootstrap.StateReader {
+	return a.storage.StateReader().WithHeld(a.held.open)
+}
+
 // evmStateAt opens the committed EVM state after height, as bootstrap.StateReader's ViewAt does.
 func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
 	a.settle()
-	return a.storage.StateReader().ViewAt(ctx, height)
+	return a.stateReader().ViewAt(ctx, height)
 }
 
 // blockStartView opens the committed EVM state block number executed against, as bootstrap.StateReader's
@@ -591,33 +606,33 @@ func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (
 		// Replay applies the genesis allocation and protocol accounts to empty state.
 		return stateview.Empty(number - 1), nil
 	}
-	return a.storage.StateReader().BlockStartView(ctx, number)
+	return a.stateReader().BlockStartView(ctx, number)
 }
 
 // EvmNonceAt returns address's nonce in the committed EVM state after height.
 func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (uint64, error) {
 	a.settle()
-	return a.storage.StateReader().NonceAt(context.Background(), address, height)
+	return a.stateReader().NonceAt(context.Background(), address, height)
 }
 
 // EvmBalanceAt returns address's balance in the committed EVM state after height.
 func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	a.settle()
-	return a.storage.StateReader().BalanceAt(context.Background(), address, height)
+	return a.stateReader().BalanceAt(context.Background(), address, height)
 }
 
 // EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when the account
 // held none.
 func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
 	a.settle()
-	return a.storage.StateReader().CodeAt(context.Background(), address, height)
+	return a.stateReader().CodeAt(context.Background(), address, height)
 }
 
 // EvmStorageAt returns the value at key in address's storage in the committed EVM state after height, or the zero
 // hash when the slot was unset.
 func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
 	a.settle()
-	return a.storage.StateReader().StorageAt(context.Background(), address, key, height)
+	return a.stateReader().StorageAt(context.Background(), address, key, height)
 }
 
 // EvmMinGasPrice returns the minimum effective gas price this application admits a transaction

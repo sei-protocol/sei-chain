@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
@@ -14,7 +15,10 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -22,9 +26,9 @@ import (
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // testRequestBodyBytes is the request size limit the handler runs under in tests. Unlike the other
@@ -40,22 +44,16 @@ var noRPCLimits = gigaconfig.RPCConfig{
 type testBackend struct {
 	blockNumberUpdates func() utils.AtomicRecv[int64]
 	waitForEvmBlock    func(context.Context, int64) (*abevm.EvmBlock, error)
-	balance            func(common.Address) uint256.Int
 	baseFee            func() *big.Int
 	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
 	blockByHash        func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error)
 	blockNumber        func() uint64
 	insertTx           func(context.Context, abevm.RawTx) (common.Hash, error)
-	call               func(context.Context, *core.Message) (*core.ExecutionResult, error)
 	chainConfig        func() *params.ChainConfig
 	chainID            func() uint64
-	code               func(common.Address) ([]byte, error)
-	estimateGas        func(context.Context, *core.Message, uint64) (uint64, []byte, error)
 	gasLimit           func() uint64
 	minGasPrice        func() *big.Int
 	nextBaseFee        func() *big.Int
-	storage            func(common.Address, common.Hash) (common.Hash, error)
-	transactionCount   func(common.Address) uint64
 	pendingNonce       func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
@@ -63,6 +61,11 @@ type testBackend struct {
 	peerCount int
 	// highestFinalizedBlock is the height HighestFinalizedBlock reports.
 	highestFinalizedBlock int64
+	// epoch is what Epoch reports; nil reports an epoch with the default parameters.
+	epoch *atypes.Epoch
+
+	// holdState answers EvmHoldState; unset, it holds nothing and returns the block head.
+	holdState func() (int64, func())
 
 	balanceAt          func(common.Address, int64) (uint256.Int, error)
 	codeAt             func(common.Address, int64) ([]byte, error)
@@ -74,9 +77,7 @@ type testBackend struct {
 
 	callAt                  func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error)
 	estimateGasAt           func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
-	estimateGasAfterCalls   func(context.Context, []*core.Message, *core.Message, uint64) (uint64, []byte, error)
 	estimateGasAfterCallsAt func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error)
-	createAccessList        func(context.Context, *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error)
 	createAccessListAt      func(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error)
 
 	blockContext  func(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error)
@@ -93,22 +94,65 @@ func receiptContext(ctx context.Context) sdk.Context {
 	return sdk.Context{}.WithContext(ctx)
 }
 
+// storeReceipts writes receipts to store as block height, indexed in the given order.
+func storeReceipts(
+	t *testing.T,
+	store receiptdb.GigaReceiptStore,
+	height uint64,
+	receipts ...receipthash.HashableReceipt,
+) {
+	t.Helper()
+	records := receipttest.NewReceiptRecords(t, height, receipts)
+	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), records))
+}
+
+// builtTransaction returns the signed transaction builder builds, its encoding, and its receipt.
+func builtTransaction(
+	t *testing.T,
+	builder receipttest.DummyReceiptBuilder,
+) (*ethtypes.Transaction, abevm.RawTx, receipthash.HashableReceipt) {
+	t.Helper()
+	tx, receipt := builder.Build(t)
+	raw, err := tx.MarshalBinary()
+	require.NoError(t, err)
+	return tx, raw, receipt
+}
+
+// receiptRecordAt returns receipt as a record at txIndex in block blockNumber, its logs numbered from 0.
+func receiptRecordAt(
+	t *testing.T,
+	receipt receipthash.HashableReceipt,
+	blockNumber uint64,
+	txIndex uint32,
+	cumulativeGasUsed uint64,
+) receipttypes.ReceiptRecord {
+	t.Helper()
+	indexed := receipthash.NewIndexedReceipt(receipt, blockNumber, txIndex, cumulativeGasUsed, 0)
+	return receipttest.NewReceiptRecord(t, &indexed)
+}
+
 // withStore sets backend's store and returns backend, for a one-line API construction.
 func withStore(backend *testBackend, store receiptdb.GigaReceiptStore) *testBackend {
 	backend.store = store
 	return backend
 }
 
-func (b *testBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+func (b *testBackend) GetReceipt(
+	ctx context.Context,
+	txHash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	if b.store == nil {
-		return nil, receiptdb.ErrNotConfigured
+		return utils.None[receipthash.IndexedReceipt](), receiptdb.ErrNotConfigured
 	}
 	return b.store.GetReceipt(receiptContext(ctx), txHash)
 }
 
-func (b *testBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (b *testBackend) GetBlockReceipts(
+	_ context.Context,
+	blockNumber uint64,
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	if b.store == nil {
-		return utils.None[[]receipttypes.ReceiptRecord](), receiptdb.ErrNotConfigured
+		return utils.None[[]receipthash.IndexedReceipt](), receiptdb.ErrNotConfigured
 	}
 	return b.store.GetBlockReceipts(blockNumber)
 }
@@ -178,7 +222,7 @@ func (b *testBackend) TransactionReceipt(ctx context.Context, hash common.Hash) 
 // receiptStoreBackend is a test backend that serves its transactions from a receipt store and its blocks.
 type receiptStoreBackend interface {
 	Backend
-	GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error)
+	GetReceipt(ctx context.Context, txHash common.Hash) (utils.Option[receipthash.IndexedReceipt], error)
 }
 
 // storedTransaction returns hash's transaction from backend's receipt store and blocks, as a node without an
@@ -198,7 +242,7 @@ func storedTransaction(ctx context.Context, backend receiptStoreBackend, hash co
 	}
 	return utils.Some(&receipttypes.Transaction{
 		Tx:          tx,
-		Sender:      common.HexToAddress(stored.From),
+		Sender:      stored.Receipt.From(),
 		Index:       stored.TransactionIndex,
 		BlockNumber: stored.BlockNumber,
 		BlockHash:   block.Hash,
@@ -213,20 +257,24 @@ func storedTransactionReceipt(ctx context.Context, backend receiptStoreBackend, 
 	if err != nil || stored == nil {
 		return utils.None[*receipttypes.Receipt](), err
 	}
-	return utils.Some(&receipttypes.Receipt{Receipt: stored, BlockHash: block.Hash}), nil
+	return utils.Some(&receipttypes.Receipt{Receipt: *stored, BlockHash: block.Hash}), nil
 }
 
 // lookupFinalizedTx returns hash's stored receipt and the finalized block holding it, or a nil receipt when hash is
 // unknown or its block is not yet finalized.
-func lookupFinalizedTx(ctx context.Context, backend receiptStoreBackend, hash common.Hash) (*evmtypes.Receipt, *abevm.EvmBlock, error) {
-	stored, err := backend.GetReceipt(ctx, hash)
-	switch {
-	case errors.Is(err, receiptdb.ErrNotFound):
-		return nil, nil, nil
-	case err != nil:
+func lookupFinalizedTx(
+	ctx context.Context,
+	backend receiptStoreBackend,
+	hash common.Hash,
+) (*receipthash.IndexedReceipt, *abevm.EvmBlock, error) {
+	found, err := backend.GetReceipt(ctx, hash)
+	if err != nil {
 		return nil, nil, fmt.Errorf("read transaction receipt: %w", err)
-	case stored == nil:
-		return nil, nil, errors.New("receipt store returned a nil receipt")
+	}
+	stored, ok := found.Get()
+	switch {
+	case !ok:
+		return nil, nil, nil
 	case stored.BlockNumber > math.MaxInt64:
 		return nil, nil, fmt.Errorf("receipt block number %d exceeds int64", stored.BlockNumber)
 	}
@@ -239,7 +287,7 @@ func lookupFinalizedTx(ctx context.Context, backend receiptStoreBackend, hash co
 	case block == nil:
 		return nil, nil, nil
 	}
-	return stored, block, nil
+	return &stored, block, nil
 }
 
 func (b *testBackend) EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error) {
@@ -280,8 +328,11 @@ func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.Ev
 	return utils.Some(block), nil
 }
 
-func (b *testBackend) EvmBalance(address common.Address) uint256.Int {
-	return b.balance(address)
+func (b *testBackend) EvmHoldState() (int64, func()) {
+	if b.holdState != nil {
+		return b.holdState()
+	}
+	return b.EvmBlockNumber().Load(), func() {}
 }
 
 func (b *testBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
@@ -344,13 +395,21 @@ func (b *testBackend) HighestFinalizedBlock() int64 {
 	return b.highestFinalizedBlock
 }
 
-func (b *testBackend) PeerCount() int {
-	return b.peerCount
+func (b *testBackend) Epoch() *atypes.Epoch {
+	if b.epoch == nil {
+		return testEpoch(atypes.DefaultEpochParams())
+	}
+	return b.epoch
 }
 
-func (b *testBackend) EvmCall(ctx context.Context, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
-	b.gotOverrides = overrides
-	return b.call(ctx, msg)
+// testEpoch returns the first epoch of a one-validator committee, with params.
+func testEpoch(params *atypes.EpochParams) *atypes.Epoch {
+	committee, _ := atypes.GenCommittee(utils.TestRng(), 1)
+	return atypes.NewEpoch(0, 0, committee, params)
+}
+
+func (b *testBackend) PeerCount() int {
+	return b.peerCount
 }
 
 func (b *testBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
@@ -382,31 +441,13 @@ func (b *testBackend) EvmChainID() uint64 {
 	return b.chainID()
 }
 
-func (b *testBackend) EvmEstimateGas(ctx context.Context, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error) {
-	b.gotOverrides = overrides
-	return b.estimateGas(ctx, msg, gasCap)
-}
-
-func (b *testBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error) {
-	b.gotOverrides = overrides
-	return b.estimateGasAfterCalls(ctx, calls, msg, gasCap)
-}
-
 func (b *testBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	b.gotOverrides = overrides
 	return b.estimateGasAfterCallsAt(ctx, calls, msg, gasCap, block)
 }
 
-func (b *testBackend) EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	return b.createAccessList(ctx, msg)
-}
-
 func (b *testBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return b.createAccessListAt(ctx, msg, block)
-}
-
-func (b *testBackend) EvmCode(address common.Address) ([]byte, error) {
-	return b.code(address)
 }
 
 func (b *testBackend) EvmGasLimit() uint64 {
@@ -417,14 +458,6 @@ func (b *testBackend) EvmMinGasPrice() *big.Int {
 	return b.minGasPrice()
 }
 
-func (b *testBackend) EvmStorage(address common.Address, key common.Hash) (common.Hash, error) {
-	return b.storage(address, key)
-}
-
-func (b *testBackend) EvmTransactionCount(address common.Address) uint64 {
-	return b.transactionCount(address)
-}
-
 func (b *testBackend) EvmPendingNonce(ctx context.Context, address common.Address) (uint64, error) {
 	if b.pendingNonce == nil {
 		return 0, abevm.ErrPendingNonceUnavailable
@@ -432,14 +465,16 @@ func (b *testBackend) EvmPendingNonce(ctx context.Context, address common.Addres
 	return b.pendingNonce(ctx, address)
 }
 
-// stubReceiptStore overrides GetReceipt on an otherwise real store so tests can
-// inject a store error or a nil receipt without ErrNotFound.
+// stubReceiptStore overrides GetReceipt on an otherwise real store so tests can inject a store error.
 type stubReceiptStore struct {
 	receiptdb.GigaReceiptStore
-	get func(sdk.Context, common.Hash) (*evmtypes.Receipt, error)
+	get func(sdk.Context, common.Hash) (utils.Option[receipthash.IndexedReceipt], error)
 }
 
-func (s stubReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
+func (s stubReceiptStore) GetReceipt(
+	ctx sdk.Context,
+	hash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	return s.get(ctx, hash)
 }
 
@@ -461,11 +496,11 @@ func (s stubBlockStatsStore) GetBlockStats(ctx sdk.Context, blockNumber uint64) 
 // the one-block read.
 type stubBlockReceiptsStore struct {
 	receiptdb.GigaReceiptStore
-	blockReceipts func(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	blockReceipts func(blockNumber uint64) (utils.Option[[]receipthash.IndexedReceipt], error)
 }
 
 func (s stubBlockReceiptsStore) GetBlockReceipts(
 	blockNumber uint64,
-) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	return s.blockReceipts(blockNumber)
 }

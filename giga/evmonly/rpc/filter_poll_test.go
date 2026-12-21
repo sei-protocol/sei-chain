@@ -15,16 +15,14 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // pollFixture is a filterAPI over filterFixtureStore whose committed head the test moves.
@@ -63,13 +61,10 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 // index writes one contract A log with topic X at height.
 func (fx *pollFixture) index(t *testing.T, height uint64) {
 	t.Helper()
-	hash := filterTxHash(height, 0)
-	require.NoError(t, fx.store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash: hash,
-		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: []*evmtypes.Log{
-			{Address: filterContractA.Hex(), Topics: []string{filterTopicX.Hex()}},
-		}},
-	}}))
+	storeReceipts(t, fx.store, height, filterReceipt(t, height, 0, receipttest.DummyLog{
+		Address: filterContractA,
+		Topics:  []common.Hash{filterTopicX},
+	}))
 	require.NoError(t, fx.store.SetLatestVersion(int64(height))) //nolint:gosec // test heights are small
 }
 
@@ -287,14 +282,11 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			for height, count := range tc.logCounts {
-				logs := make([]*evmtypes.Log, count)
+				logs := make([]receipttest.DummyLog, count)
 				for i := range logs {
-					logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
+					logs[i] = receipttest.DummyLog{Address: filterContractA}
 				}
-				hash := filterTxHash(height, 0)
-				require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-					TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: logs},
-				}}))
+				storeReceipts(t, store, height, filterReceipt(t, height, 0, logs...))
 			}
 			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
 			api := &filterAPI{backend: withStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}

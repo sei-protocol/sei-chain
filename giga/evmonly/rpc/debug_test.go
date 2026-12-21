@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
@@ -154,9 +156,6 @@ func newTraceChain(t *testing.T) *traceChain {
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			ref := chain.blockRef(2)
-			if height == ethrpc.LatestBlockNumber.Int64() {
-				height = int64(chain.backend.blockNumber()) //nolint:gosec // G115: a test height fits in int64.
-			}
 			switch height {
 			case 0, 1:
 				// Block 1 is empty, so it left the state block 0 did.
@@ -242,7 +241,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 			case 0:
 				view := genesis.OpenView()
 				return executor.ViewState(view), view.Close, nil
-			case 1, ethrpc.LatestBlockNumber.Int64():
+			case 1:
 				return replay(ctx, chain.blockRef(1), chain.blocks[1].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
@@ -584,22 +583,28 @@ func TestDebugTraceCall(t *testing.T) {
 		})
 	}
 
-	t.Run("latest reads the newest state once a newer block commits, before its receipts are indexed", func(t *testing.T) {
-		// Like a validator after block 4 commits, the node holds no state by height, only the newest,
-		// while latest still names block 3, whose receipts are still being written.
+	t.Run("latest reads the state its request holds, on a node keeping no state by height", func(t *testing.T) {
+		// Like a validator after block 4 commits, the node keeps no state by height: block 3's is
+		// readable only while a request holds it.
 		chain.blocks[3] = traceResultBlock(3, nil)
 		chain.backend.blockNumber = func() uint64 { return 3 }
+		var held atomic.Bool
+		chain.backend.holdState = func() (int64, func()) {
+			held.Store(true)
+			return 3, func() { held.Store(false) }
+		}
 		stateAt := chain.backend.stateAt
 		chain.backend.stateAt = func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			if height != ethrpc.LatestBlockNumber.Int64() {
+			if height != 3 || !held.Load() {
 				return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 			}
-			// Block 3 is empty, so the newest state is the one block 2 left.
+			// Block 3 is empty, so its state is the one block 2 left.
 			return stateAt(ctx, 2)
 		}
 		defer func() {
 			delete(chain.blocks, 3)
 			chain.backend.blockNumber = func() uint64 { return 2 }
+			chain.backend.holdState = nil
 			chain.backend.stateAt = stateAt
 		}()
 		config := map[string]any{"tracer": "prestateTracer"}
@@ -607,8 +612,7 @@ func TestDebugTraceCall(t *testing.T) {
 		var got map[common.Address]prestateAccount
 		require.NoError(t, client.CallContext(t.Context(), &got, "debug_traceCall", transfer, "latest", config))
 		require.Equal(t, uint64(2), got[chain.sender].Nonce)
-		// A numbered block still reads the state after it, which this node no longer holds.
-		require.Error(t, client.CallContext(t.Context(), &got, "debug_traceCall", transfer, "0x3", config))
+		require.Eventually(t, func() bool { return !held.Load() }, time.Second, time.Millisecond, "the request released the state")
 	})
 
 	t.Run("overrides apply", func(t *testing.T) {
@@ -790,11 +794,10 @@ func TestDebugRawDataIsNotSupported(t *testing.T) {
 // A failed block read reaches the caller instead of "transaction not found".
 func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
-	hash := common.HexToHash("0x01")
+	tx, receipt := receipttest.NewDummyReceiptBuilder(0).Build(t)
+	hash := tx.Hash()
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
-		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
-	}))
+	storeReceipts(t, store, 9, receipt)
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, errBlockDown
 	}}

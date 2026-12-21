@@ -16,18 +16,26 @@ import (
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// StateReader serves the EVM state after a committed block: from this node's state DB, and from the archive the
-// blocks this node no longer holds.
+// StateReader serves the EVM state after a committed block: from a view held of it, this node's state DB, and from
+// the archive the blocks this node no longer holds.
 type StateReader struct {
 	stateDB *giga.StateDB
 	// archive is nil when no archive is configured.
 	archive archive.ArchivalReader
+	// held opens a view held of the state after a height, reporting false when none is; nil holds none.
+	held func(height int64) (gigatypes.StateView, bool)
 }
 
 // NewStateReader returns a reader of the EVM state from stateDB, that reads from archiveReader the blocks stateDB no
 // longer holds. archiveReader is nil when no archive is configured.
 func NewStateReader(stateDB *giga.StateDB, archiveReader archive.ArchivalReader) *StateReader {
 	return &StateReader{stateDB: stateDB, archive: archiveReader}
+}
+
+// WithHeld returns a reader like r that reads the state after a height from the view held opens of it, when held
+// holds one.
+func (r *StateReader) WithHeld(held func(height int64) (gigatypes.StateView, bool)) *StateReader {
+	return &StateReader{stateDB: r.stateDB, archive: r.archive, held: held}
 }
 
 // ViewAt opens the local or archived state after height, or returns abevm.ErrPruned.
@@ -93,6 +101,11 @@ func (r *StateReader) StorageAt(ctx context.Context, address common.Address, key
 // localViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
 // longer holds height.
 func (r *StateReader) localViewAt(height int64) (gigatypes.StateView, error) {
+	if r.held != nil {
+		if view, ok := r.held(height); ok {
+			return view, nil
+		}
+	}
 	// The newest block is read from the live state DB, since the historical state DB applies blocks behind it.
 	view := r.stateDB.OpenView()
 	if view.GetBlockHeight() == height {

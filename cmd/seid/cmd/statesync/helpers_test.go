@@ -37,7 +37,7 @@ const (
 )
 
 // testEVMAlloc is the evm_alloc the test chain starts with.
-var testEVMAlloc = map[common.Address]tmcfg.EVMGenesisAccount{{0xf1}: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1)))}}
+var testEVMAlloc = map[common.Address]tmtypes.EVMGenesisAccount{{0xf1}: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1)))}}
 
 var errStopped = errors.New("stopped by the test")
 
@@ -61,7 +61,11 @@ func freshHome(t *testing.T) target {
 		chainID:    testChainID,
 		evmChainID: testEVMChainID,
 		mode:       tmcfg.ModeFull,
-		genDoc:     &tmtypes.GenesisDoc{ChainID: testChainID, InitialHeight: 1},
+		genDoc: &tmtypes.GenesisDoc{
+			ChainID:       testChainID,
+			InitialHeight: 1,
+			Autobahn:      utils.Some(tmtypes.AutobahnParams{EVMAlloc: testEVMAlloc}),
+		},
 	}
 }
 
@@ -129,7 +133,7 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	registryPairs := []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}
 	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(p.store.Version() + 1)
 	_, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
-	_, allocKey, allocValue := node.EVMOnlyGenesisAllocRowForTesting(&tmcfg.AutobahnFileConfig{EVMAlloc: testEVMAlloc}, 1)
+	_, allocKey, allocValue := node.EVMOnlyGenesisAllocRowForTesting(testEVMAlloc, 1)
 	evmOnlyPairs := []*proto.KVPair{{Key: cursorKey, Value: cursorValue}, {Key: chainIDKey, Value: chainIDValue}, {Key: allocKey, Value: allocValue}}
 	require.NoError(t, p.store.ApplyChangeSets(p.store.Version()+1, []*proto.NamedChangeSet{
 		{Name: "evm", Changeset: proto.ChangeSet{Pairs: evmPairs}},
