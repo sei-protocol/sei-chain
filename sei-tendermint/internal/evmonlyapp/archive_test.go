@@ -33,10 +33,8 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestMain(m *testing.M) { os.Exit(clickhouse.RunTests(m)) }
@@ -610,30 +608,26 @@ var localKinds = []localKind{
 }
 
 // recordsOf returns the receipts the node writes for block: one per transaction, with the logs it emitted.
-func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
-	var records []receipttypes.ReceiptRecord
-	for j, tx := range block.Txs {
-		bloom := ethtypes.CreateBloom(tx.Receipt)
-		stored := &evmtypes.Receipt{
-			TxHashHex:        tx.Tx.Hash().Hex(),
-			BlockNumber:      block.Number,
-			TransactionIndex: uint32(j), //nolint:gosec // a small test index
-			Status:           1,
-			From:             tx.Sender.Hex(),
-			LogsBloom:        bloom[:],
-		}
+func recordsOf(t *testing.T, block *archive.ExecutedBlock) []receipthash.HashableReceipt {
+	t.Helper()
+	receipts := make([]receipthash.HashableReceipt, 0, len(block.Txs))
+	for _, tx := range block.Txs {
+		logs := make([]receipthash.HashableLog, 0, len(tx.Receipt.Logs))
 		for _, lg := range tx.Receipt.Logs {
-			topics := make([]string, len(lg.Topics))
-			for k, topic := range lg.Topics {
-				topics[k] = topic.Hex()
-			}
-			stored.Logs = append(stored.Logs, &evmtypes.Log{
-				Address: lg.Address.Hex(), Topics: topics, Data: lg.Data, Index: uint32(lg.Index), //nolint:gosec // small test index
-			})
+			log, err := receipthash.NewHashableLog(lg.Address, lg.Topics, lg.Data)
+			require.NoError(t, err)
+			logs = append(logs, log)
 		}
-		records = append(records, receipttypes.ReceiptRecord{TxHash: tx.Tx.Hash(), Receipt: stored})
+		to := utils.None[common.Address]()
+		if recipient := tx.Tx.To(); recipient != nil {
+			to = utils.Some(*recipient)
+		}
+		receipt, err := receipthash.NewHashableReceipt(true, tx.Tx.Hash(), 0, tx.Tx.Type(), tx.Sender, to,
+			utils.None[common.Address](), big.NewInt(0), logs)
+		require.NoError(t, err)
+		receipts = append(receipts, receipt)
 	}
-	return records
+	return receipts
 }
 
 // openMemory returns the reference in-memory store holding blocks.
@@ -641,7 +635,7 @@ func openMemory(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRece
 	store := evmonly.NewMemoryReceiptStore()
 	ctx := sdk.Context{}.WithContext(t.Context())
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx, recordsOf(&blocks[i])))
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
 	}
 	return store
 }
@@ -658,7 +652,7 @@ func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRec
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(blocks[i].Number)), recordsOf(&blocks[i]))) //nolint:gosec // small test heights
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
 	}
 	require.NoError(t, store.Flush())
 	return store

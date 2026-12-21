@@ -7,7 +7,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
@@ -127,32 +126,25 @@ func TestBlockReadsOpenNoLittIterator(t *testing.T) {
 	s, _ := setupLittCtxStore(t)
 	defer func() { require.NoError(t, s.Close()) }()
 	addr, topic := common.HexToAddress("0x1"), common.Hash{2}
-	firstHash, first := littCtxTestReceipt(7, 0, addr, topic, 1)
-	lastHash, last := littCtxTestReceipt(7, 1, addr, topic, 2)
-	// last's logs follow first's one log in the block's numbering.
-	last.Logs[0].Index, last.Logs[1].Index = 1, 2
-	// Handed over out of order: both reads follow the receipts' transaction indexes.
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(7), []receipttypes.ReceiptRecord{
-		{TxHash: lastHash, Receipt: last},
-		{TxHash: firstHash, Receipt: first},
-	}))
+	first := littCtxTestReceipt(t, 7, 0, addr, topic, 1)
+	last := littCtxTestReceipt(t, 7, 1, addr, topic, 2)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(7), 7, nil, []receipthash.HashableReceipt{first, last}))
 	require.NoError(t, s.Flush())
 	reader := readerOver(s, iteratorRefusingTable{Table: s.receipts})
 
 	hashes, err := reader.GetBlockTxHashes(7)
 	require.NoError(t, err)
-	require.Equal(t, []common.Hash{firstHash, lastHash}, hashes.OrPanic("stored block"))
+	require.Equal(t, []common.Hash{first.TxHash(), last.TxHash()}, hashes.OrPanic("stored block"))
 
 	found, err := reader.GetBlockReceipts(7)
 	require.NoError(t, err)
-	require.Equal(t, []receipthash.IndexedReceipt{IndexedReceiptOf(t, first), IndexedReceiptOf(t, last)},
-		found.OrPanic("stored block"))
+	require.Equal(t, indexTestBlock(t, 7, first, last), found.OrPanic("stored block"))
 }
 
 func TestBlockReadsEmptyBlock(t *testing.T) {
 	s, _ := setupLittCtxStore(t)
 	defer func() { require.NoError(t, s.Close()) }()
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(5), nil))
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(5), 5, nil, nil))
 	require.NoError(t, s.Flush())
 
 	hashes, err := s.GetBlockTxHashes(5)
@@ -169,15 +161,16 @@ func TestBlockReadsReturnNoneOutsideTheRetainedRange(t *testing.T) {
 	defer func() { require.NoError(t, s.Close()) }()
 	addr, topic := common.HexToAddress("0x1"), common.Hash{2}
 	for block := uint64(1); block <= 3; block++ {
-		hash, rcpt := littCtxTestReceipt(block, 0, addr, topic, 1)
-		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block),
-			[]receipttypes.ReceiptRecord{{TxHash: hash, Receipt: rcpt}}))
+		rcpt := littCtxTestReceipt(t, block, 0, addr, topic, 1)
+		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block,
+			nil,
+			[]receipthash.HashableReceipt{rcpt}))
 	}
 	require.NoError(t, s.Flush())
 	require.NoError(t, s.pruneBlocksBelow(2))
 
 	for _, block := range []uint64{1, 4} {
-		hashes, err := s.GetBlockTxHashes(int64(block)) //nolint:gosec // small test heights
+		hashes, err := s.GetBlockTxHashes(block)
 		require.NoError(t, err)
 		require.False(t, hashes.IsPresent(), "block %d", block)
 		found, err := s.GetBlockReceipts(block)
@@ -195,9 +188,10 @@ func TestBlockReadsReturnNoneForAnAbsentBlock(t *testing.T) {
 	s, _ := setupLittCtxStore(t)
 	defer func() { require.NoError(t, s.Close()) }()
 	addr, topic := common.HexToAddress("0x1"), common.Hash{2}
-	hash, rcpt := littCtxTestReceipt(1, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1),
-		[]receipttypes.ReceiptRecord{{TxHash: hash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, 1, 0, addr, topic, 1)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), 1,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 	require.NoError(t, s.Flush())
 	reader := readerOver(s, absentValuesTable{Table: s.receipts})
 

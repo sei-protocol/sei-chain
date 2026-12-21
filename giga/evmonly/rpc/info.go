@@ -38,7 +38,7 @@ const (
 type infoAPI struct {
 	backend Backend
 	// startingBlock is the indexed head when the server started.
-	startingBlock int64
+	startingBlock uint64
 	// headSeen records when Syncing first saw the node's live servable head.
 	headSeen headSighting
 }
@@ -110,7 +110,7 @@ func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 		return false, nil
 	}
 	return &syncProgress{
-		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
+		StartingBlock: hexutil.Uint64(api.startingBlock),
 		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
 		HighestBlock:  utils.Clamp[hexutil.Uint64](max(live.head, live.finalized)),
 	}, nil
@@ -143,7 +143,8 @@ func (o headObservation) lag(params *atypes.EpochParams) utils.Option[time.Durat
 
 // observeLiveHead returns the node's live servable head as of now.
 func (api *infoAPI) observeLiveHead(ctx context.Context) (headObservation, error) {
-	head, finalized, observedAt := api.backend.EvmBlockNumber().Load(), api.backend.HighestFinalizedBlock(), time.Now()
+	head := utils.Clamp[int64](api.backend.EvmBlockNumber().Load())
+	finalized, observedAt := api.backend.HighestFinalizedBlock(), time.Now()
 	produced, err := headBlockTime(ctx, api.backend, head)
 	if err != nil {
 		return headObservation{}, err
@@ -341,7 +342,7 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	start := max(end-blockCount+1, earliestHeight(ctx, api.backend))
 	// A historical request also needs the next committed block's base fee.
 	last := end
-	if end < api.backend.LatestReceiptVersion() {
+	if end < utils.Clamp[int64](api.backend.LatestReceiptVersion()) {
 		last++
 	}
 	rows, err := api.backend.BlockStatsRange(ctx, utils.Clamp[uint64](start), utils.Clamp[uint64](last), rewardPercentiles, api.backend.EvmBaseFee())

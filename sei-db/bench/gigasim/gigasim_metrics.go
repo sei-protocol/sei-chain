@@ -13,8 +13,9 @@ import (
 // gigasimMeterName is the OTel meter every gigasim instrument is created on.
 const gigasimMeterName = "gigasim"
 
-// The stores write volume is attributed to, as the store label on gigasim_store_bytes_written_total.
-// Each names the directory the store occupies under the data directory.
+// The stores gigasim monitors, each named for the directory it occupies under the data directory. Every store
+// but storeReceiptDB also labels gigasim_store_bytes_written_total; the receipt store's write volume is
+// litt_bytes_written.
 const (
 	storeBlockDB     = "block_db"
 	storeReceiptDB   = "receipt_db"

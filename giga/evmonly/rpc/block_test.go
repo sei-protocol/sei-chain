@@ -33,7 +33,6 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // secondSignedTransaction returns a transaction distinct from
@@ -119,11 +118,6 @@ func TestBlockHeightOverflow(t *testing.T) {
 
 	tx, err := api.rpcTransaction(t.Context(), block, 0, 1, nil, nil)
 	require.Nil(t, tx)
-	require.EqualError(t, err, wantErr)
-
-	gasUsed, logsBloom, err := blockTotals(t.Context(), api.backend, block)
-	require.Zero(t, gasUsed)
-	require.Zero(t, logsBloom)
 	require.EqualError(t, err, wantErr)
 
 	fields := headerFields(block, &ethtypes.Header{Time: 1}, 0, ethtypes.Bloom{})
@@ -262,30 +256,8 @@ func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime t
 	require.NoError(t, err)
 
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{
-			TxHash: tx1.Hash(),
-			Receipt: &evmtypes.Receipt{
-				TxHashHex:         tx1.Hash().Hex(),
-				BlockNumber:       uint64(height), //nolint:gosec // G115: test height is positive.
-				TransactionIndex:  0,
-				From:              sender1.Hex(),
-				GasUsed:           21_000,
-				CumulativeGasUsed: 21_000,
-			},
-		},
-		{
-			TxHash: tx2.Hash(),
-			Receipt: &evmtypes.Receipt{
-				TxHashHex:         tx2.Hash().Hex(),
-				BlockNumber:       uint64(height), //nolint:gosec // G115: test height is positive.
-				TransactionIndex:  1,
-				From:              sender2.Hex(),
-				GasUsed:           22_500,
-				CumulativeGasUsed: 43_500,
-			},
-		},
-	}))
+	//nolint:gosec // G115: test height is positive.
+	storeReceipts(t, store, uint64(height), txReceipt(t, tx1, sender1, 21_000), txReceipt(t, tx2, sender2, 22_500))
 
 	block := &abevm.EvmBlock{
 		Hash:   blockHash,
@@ -932,10 +904,7 @@ func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing
 	oneTxBlock := &abevm.EvmBlock{Hash: blockHash, Height: 9, Time: blockTime, Txs: []abevm.RawTx{raw}}
 
 	replayStore := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, replayStore.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash:  tx.Hash(),
-		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 3, TransactionIndex: 7, From: sender.Hex()},
-	}}))
+	storeReceipts(t, replayStore, 3, txReceipt(t, tx, sender, 21_000))
 
 	for _, tc := range []struct {
 		name  string
@@ -1122,7 +1091,9 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 		case subscribed <- struct{}{}:
 		default:
 		}
-		if _, err := receipts.Head().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+		target := utils.Clamp[uint64](height)
+		_, err := receipts.Head().Wait(ctx, func(latest uint64) bool { return latest >= target })
+		if err != nil {
 			return nil, err
 		}
 		return loadBackendBlock(ctx, backend, utils.Some(height))
@@ -1141,7 +1112,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	require.NoError(t, err)
 	defer sub.Unsubscribe()
 	<-subscribed
-	require.NoError(t, receipts.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(head), nil))
+	storeReceipts(t, receipts, uint64(head))
 
 	mixHashes := map[common.Hash]int64{}
 	for number := int64(1); number <= head; number++ {
@@ -1183,7 +1154,6 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	builder2.GasUsed = 22_500
 	builder2.Logs = []receipttest.DummyLog{{Address: contract2, Topics: []common.Hash{topic}}}
 	_, raw2, receipt2 := builtTransaction(t, builder2)
-	records := receipttest.NewReceiptRecords(t, 9, []receipthash.HashableReceipt{receipt1, receipt2})
 	receiptBloom := func(address common.Address) ethtypes.Bloom {
 		return ethtypes.CreateBloom(&ethtypes.Receipt{Logs: []*ethtypes.Log{{Address: address, Topics: []common.Hash{topic}}}})
 	}
@@ -1208,7 +1178,7 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(8))
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+	storeReceipts(t, store, 9, receipt1, receipt2)
 	select {
 	case header := <-headers:
 		require.Equal(t, want, header.Bloom)

@@ -4,7 +4,6 @@ package receipttest
 import (
 	"crypto/ecdsa"
 	"math/big"
-	"slices"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -13,9 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // DummyChainID is the chain a NewDummyReceiptBuilder() transaction is signed for.
@@ -159,72 +156,4 @@ func (b DummyReceiptBuilder) txData(t testing.TB) ethtypes.TxData {
 	}
 	require.FailNow(t, "unsupported transaction type", "type %d", b.TxType)
 	return nil
-}
-
-// NewReceiptRecords returns a block's receipts as the records SetReceipts() takes, each carrying the transaction
-// index, cumulative gas used, log indexes and bloom its place in the block gives it, and no reward. It fails the test
-// if the block does not index, or a receipt's effective gas price does not fit in a uint64.
-func NewReceiptRecords(
-	t testing.TB,
-	// The block that holds the receipts.
-	blockNumber uint64,
-	// The block's receipts, in block order.
-	receipts []receipthash.HashableReceipt,
-) []receipttypes.ReceiptRecord {
-	t.Helper()
-	indexed, err := receipthash.NewIndexedReceipts(blockNumber, receipts)
-	require.NoError(t, err, "index block %d", blockNumber)
-	records := make([]receipttypes.ReceiptRecord, len(indexed))
-	for i := range indexed {
-		records[i] = NewReceiptRecord(t, &indexed[i])
-	}
-	return records
-}
-
-// NewReceiptRecord returns receipt as the record SetReceipts() takes, at the place in its block receipt gives it, and
-// with no reward. It fails the test if the receipt's effective gas price does not fit in a uint64.
-func NewReceiptRecord(t testing.TB, receipt *receipthash.IndexedReceipt) receipttypes.ReceiptRecord {
-	t.Helper()
-	return receipttypes.ReceiptRecord{
-		TxHash:  receipt.Receipt.TxHash(),
-		Receipt: convertToReceiptProto(t, receipt),
-	}
-}
-
-// convertToReceiptProto returns receipt as the receipt proto the executor writes.
-func convertToReceiptProto(t testing.TB, receipt *receipthash.IndexedReceipt) *evmtypes.Receipt {
-	t.Helper()
-	effectiveGasPrice := receipt.Receipt.EffectiveGasPrice()
-	require.True(t, effectiveGasPrice.IsUint64(), "receipt of tx %s has effective gas price %s, wider than 64 bits",
-		receipt.Receipt.TxHash(), effectiveGasPrice)
-	var status uint32
-	if receipt.Receipt.Succeeded() {
-		status = 1
-	}
-	proto := &evmtypes.Receipt{
-		TxType:            uint32(receipt.Receipt.TxType()),
-		CumulativeGasUsed: receipt.CumulativeGasUsed,
-		TxHashHex:         receipt.Receipt.TxHash().Hex(),
-		GasUsed:           receipt.Receipt.GasUsed(),
-		EffectiveGasPrice: effectiveGasPrice.Uint64(),
-		BlockNumber:       receipt.BlockNumber,
-		TransactionIndex:  receipt.TransactionIndex,
-		Status:            status,
-		From:              receipt.Receipt.From().Hex(),
-		LogsBloom:         receipt.LogsBloom.Bytes(),
-	}
-	if to, ok := receipt.Receipt.To().Get(); ok {
-		proto.To = to.Hex()
-	}
-	if contractAddress, ok := receipt.Receipt.ContractAddress().Get(); ok {
-		proto.ContractAddress = contractAddress.Hex()
-	}
-	if logs := receipthash.ConvertToEthLogs(receipt); len(logs) > 0 {
-		proto.Logs = evmtypes.NewLogsFromEth(logs)
-		for _, log := range proto.Logs {
-			// The data is shared with receipt, which a test writing the record must not reach.
-			log.Data = slices.Clone(log.Data)
-		}
-	}
-	return proto
 }

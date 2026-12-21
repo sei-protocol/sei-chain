@@ -188,7 +188,7 @@ func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 // EvmHoldState holds nothing, since the replayed state of every block stays readable, and returns the
 // receipt head.
 func (b *replayBackend) EvmHoldState() (int64, func()) {
-	return b.EvmBlockNumber().Load(), func() {}
+	return utils.Clamp[int64](b.EvmBlockNumber().Load()), func() {}
 }
 
 func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
@@ -217,7 +217,7 @@ func (b *replayBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abe
 	return loadBackendBlock(ctx, b, utils.Some(height))
 }
 
-func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	return b.receipts.Head()
 }
 
@@ -336,7 +336,7 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 
 // HighestFinalizedBlock is the replayed head, the last block the replay holds.
 func (b *replayBackend) HighestFinalizedBlock() int64 {
-	return b.receipts.Head().Load()
+	return utils.Clamp[int64](b.receipts.Head().Load())
 }
 
 // Epoch is an epoch with the default parameters, as the replay runs on no consensus.
@@ -398,9 +398,9 @@ func (b *replayBackend) TransactionReceipt(ctx context.Context, hash common.Hash
 	return storedTransactionReceipt(ctx, b, hash)
 }
 
-func (b *replayBackend) LatestReceiptVersion() int64 { return b.receipts.LatestVersion() }
+func (b *replayBackend) LatestReceiptVersion() uint64 { return b.receipts.LatestVersion() }
 
-func (b *replayBackend) ReceiptHead() utils.AtomicRecv[int64] { return b.receipts.Head() }
+func (b *replayBackend) ReceiptHead() utils.AtomicRecv[uint64] { return b.receipts.Head() }
 
 func (b *replayBackend) FilterLogs(
 	ctx context.Context,

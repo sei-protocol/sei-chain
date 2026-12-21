@@ -97,8 +97,8 @@ func (c *transactionReceiptClient) readRandomReceipt() error {
 // chooseTransaction returns a block chosen uniformly from the most recent lookbackBlocks retained blocks, and a
 // transaction index chosen uniformly within it.
 func (c *transactionReceiptClient) chooseTransaction() (uint64, int) {
-	head := uint64(c.store.LatestVersion())             //nolint:gosec // G115 - non-negative
-	lowest := max(uint64(c.store.EarliestVersion()), 1) //nolint:gosec // G115 - non-negative
+	head := c.store.LatestVersion()
+	lowest := max(c.store.EarliestVersion(), 1)
 	if head >= c.lookbackBlocks {
 		lowest = max(lowest, head-c.lookbackBlocks+1)
 	}

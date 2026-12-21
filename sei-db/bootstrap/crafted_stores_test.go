@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -24,7 +23,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -34,7 +32,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	autobahn "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var _ gigatypes.StateView = emptyStateView{}
@@ -210,19 +207,10 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 	ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
 	for block := uint64(1); block <= through; block++ {
 		txHash := common.BigToHash(new(big.Int).SetUint64(block))
-		records := []receipttypes.ReceiptRecord{{
-			TxHash: txHash,
-			Receipt: &evmtypes.Receipt{
-				TxHashHex:         txHash.Hex(),
-				BlockNumber:       block,
-				GasUsed:           21000,
-				CumulativeGasUsed: 21000,
-				From:              common.HexToAddress("0x5e5de4").Hex(),
-				LogsBloom:         make([]byte, ethtypes.BloomByteLength),
-			},
-		}}
-		//nolint:gosec // small test heights
-		require.NoError(t, receiptDB.SetReceipts(ctx.WithBlockHeight(int64(block)), records))
+		receipt, err := receipthash.NewHashableReceipt(true, txHash, 21000, 0, common.HexToAddress("0x5e5de4"),
+			utils.None[common.Address](), utils.None[common.Address](), big.NewInt(0), nil)
+		require.NoError(t, err)
+		require.NoError(t, receiptDB.SetReceipts(ctx, block, nil, []receipthash.HashableReceipt{receipt}))
 	}
 }
 

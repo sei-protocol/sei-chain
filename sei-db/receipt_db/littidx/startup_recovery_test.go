@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -17,7 +18,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	autobahn "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -89,11 +89,12 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.
 		height := int64(block) //nolint:gosec // small test heights
 		require.NoError(t, manager.StateDB().CommitStateChanges(height, nonceChange(block)))
 		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), block, nil))
-		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx.WithBlockHeight(height),
-			[]receipttypes.ReceiptRecord{litReceipt(block, 0, startupAddr, startupTopic)}))
+		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx, block,
+			nil,
+			[]receipthash.HashableReceipt{litReceipt(t, block, 0, startupAddr, startupTopic)}))
 	}
 	require.Eventually(t, func() bool {
-		return manager.ReceiptDB().LatestVersion() == int64(through) //nolint:gosec // small test heights
+		return manager.ReceiptDB().LatestVersion() == through
 	}, 5*time.Second, time.Millisecond)
 	require.NoError(t, reportMissingBlockHashes(manager))
 }
@@ -164,7 +165,7 @@ func TestStartupRecoveryRollsBackToTheLowerReceiptHead(t *testing.T) {
 			blockHead, err := manager.BlockStore().GetLatestBlock()
 			require.NoError(t, err)
 			require.Equal(t, uint64(6), blockHead, "recovery never cuts the block store")
-			require.Equal(t, int64(4), manager.ReceiptDB().LatestVersion())
+			require.Equal(t, uint64(4), manager.ReceiptDB().LatestVersion())
 			require.Equal(t, int64(4), manager.StateDB().LiveStateDB().Version(),
 				"state must follow the receipt store back")
 

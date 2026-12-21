@@ -162,7 +162,7 @@ func legacyReceiptProto() *evmtypes.Receipt {
 // requireLegacyReceipt requires got to be the receipt legacyReceiptProto() holds.
 func requireLegacyReceipt(t *testing.T, got receipthash.IndexedReceipt) {
 	t.Helper()
-	want, err := receipthash.ConvertToHashableReceipt(legacyReceiptProto())
+	want, err := convertToHashableReceipt(legacyReceiptProto())
 	require.NoError(t, err)
 	require.Equal(t, receipthash.IndexedReceipt{
 		Receipt:           want,

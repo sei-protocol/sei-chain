@@ -16,9 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -28,17 +26,17 @@ import (
 // last, and which holds no block below the floor it reports next, as a store pruned to it does.
 type floorReceiptStore struct {
 	receiptdb.GigaReceiptStore
-	floors []int64
+	floors []uint64
 }
 
 func (s *floorReceiptStore) GetBlockReceipts(height uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
-	if utils.Clamp[int64](height) < s.floors[0] {
+	if height < s.floors[0] {
 		return utils.None[[]receipthash.IndexedReceipt](), nil
 	}
 	return s.GigaReceiptStore.GetBlockReceipts(height)
 }
 
-func (s *floorReceiptStore) EarliestVersion() int64 {
+func (s *floorReceiptStore) EarliestVersion() uint64 {
 	floor := s.floors[0]
 	if len(s.floors) > 1 {
 		s.floors = s.floors[1:]
@@ -59,7 +57,7 @@ func TestGetBlockReceipts(t *testing.T) {
 	blockHash := common.HexToHash("0xabcd")
 	twoTxBlock, tx1, tx2, store := multiTxBlock(t, 9, blockHash, time.Unix(1_700_000_000, 0))
 	emptyBlock := &abevm.EvmBlock{Hash: blockHash, Height: 4, Time: time.Unix(1_700_000_000, 0)}
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(4), []receipttypes.ReceiptRecord{}))
+	storeReceipts(t, store, 4)
 
 	unindexedBlock := &abevm.EvmBlock{Hash: blockHash, Height: 10, Time: time.Unix(1_700_000_000, 0)}
 
@@ -76,7 +74,7 @@ func TestGetBlockReceipts(t *testing.T) {
 		name       string
 		arg        ethrpc.BlockNumberOrHash
 		head       uint64
-		floors     []int64
+		floors     []uint64
 		wantHeight *coretypes.Int64
 		block      *abevm.EvmBlock
 		blockErr   error
@@ -97,13 +95,22 @@ func TestGetBlockReceipts(t *testing.T) {
 		{name: "hash not yet indexed", arg: byHash, block: unindexedBlock},
 		{name: "future height", arg: byNumber(100), wantHeight: heightOf(100)},
 		// earliest and 0x0 resolve to the earliest block the receipt store retains.
-		{name: "earliest", arg: byNumber(ethrpc.EarliestBlockNumber), floors: []int64{9}, wantHeight: heightOf(9), block: twoTxBlock, want: both},
-		{name: "0x0", arg: byNumber(0), floors: []int64{9}, wantHeight: heightOf(9), block: twoTxBlock, want: both},
+		{
+			name: "earliest", arg: byNumber(ethrpc.EarliestBlockNumber), floors: []uint64{9},
+			wantHeight: heightOf(9), block: twoTxBlock, want: both,
+		},
+		{
+			name: "0x0", arg: byNumber(0), floors: []uint64{9},
+			wantHeight: heightOf(9), block: twoTxBlock, want: both,
+		},
 		{name: "nil block", arg: byNumber(9), wantHeight: heightOf(9)},
 		{name: "unknown hash", arg: byHash},
 		// A pruned height or receipts, a missing block selector, and any other backend failure are errors.
 		{name: "pruned height", arg: byNumber(1), wantHeight: heightOf(1), blockErr: abevm.ErrPruned, wantErr: abevm.ErrPruned},
-		{name: "pruned receipts", arg: byNumber(9), floors: []int64{10}, wantHeight: heightOf(9), block: twoTxBlock, wantErr: errBlockReceiptsPruned},
+		{
+			name: "pruned receipts", arg: byNumber(9), floors: []uint64{10},
+			wantHeight: heightOf(9), block: twoTxBlock, wantErr: errBlockReceiptsPruned,
+		},
 		{name: "neither number nor hash", wantErr: errBlockReceiptsNoBlock},
 		{name: "unexpected backend error by number", arg: byNumber(9), wantHeight: heightOf(9), blockErr: backendErr, wantErr: backendErr},
 		{name: "unexpected backend error by hash", arg: byHash, blockErr: backendErr, wantErr: backendErr},
@@ -163,39 +170,41 @@ func TestGetBlockReceiptsMatchesGetTransactionReceipt(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name        string
-		records     []receipttypes.ReceiptRecord
+		name string
+		// The receipts of block 3, written before block 9.
+		block3      []receipthash.HashableReceipt
+		block9      []receipthash.HashableReceipt
 		want        []common.Hash
 		wantIndexes []hexutil.Uint64
 	}{
 		{
-			name: "every transaction has a receipt",
-			records: []receipttypes.ReceiptRecord{
-				receiptRecordAt(t, receipt1, 9, 0, 21_000),
-				receiptRecordAt(t, receipt2, 9, 1, 21_000),
-			},
+			name:        "every transaction has a receipt",
+			block9:      []receipthash.HashableReceipt{receipt1, receipt2},
 			want:        []common.Hash{tx1.Hash(), tx2.Hash()},
 			wantIndexes: []hexutil.Uint64{0, 1},
 		},
 		{
-			name: "replay keeps its receipt at the earlier block",
-			records: []receipttypes.ReceiptRecord{
-				receiptRecordAt(t, receipt1, 9, 0, 21_000),
-				receiptRecordAt(t, receipt2, 3, 7, 21_000),
-			},
+			name:        "replay keeps its receipt at the earlier block",
+			block3:      []receipthash.HashableReceipt{receipt2},
+			block9:      []receipthash.HashableReceipt{receipt1},
 			want:        []common.Hash{tx1.Hash()},
 			wantIndexes: []hexutil.Uint64{0},
 		},
 		{
+			// The surviving receipt is the block's first, as the executor indexes receipts after
+			// dropping rejected attempts.
 			name:        "rejected transaction has no receipt",
-			records:     []receipttypes.ReceiptRecord{receiptRecordAt(t, receipt2, 9, 1, 21_000)},
+			block9:      []receipthash.HashableReceipt{receipt2},
 			want:        []common.Hash{tx2.Hash()},
-			wantIndexes: []hexutil.Uint64{1},
+			wantIndexes: []hexutil.Uint64{0},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			memory := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, memory.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), tc.records))
+			if tc.block3 != nil {
+				storeReceipts(t, memory, 3, tc.block3...)
+			}
+			storeReceipts(t, memory, 9, tc.block9...)
 			backend := &testBackend{
 				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 					return block, nil
@@ -241,7 +250,7 @@ func TestGetBlockReceiptsSurfacesStoreErrors(t *testing.T) {
 		},
 		{
 			name:    "receipts pruned during the read",
-			store:   &floorReceiptStore{GigaReceiptStore: memory, floors: []int64{0, 10}},
+			store:   &floorReceiptStore{GigaReceiptStore: memory, floors: []uint64{0, 10}},
 			wantErr: errBlockReceiptsPruned,
 		},
 	} {

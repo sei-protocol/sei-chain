@@ -123,10 +123,10 @@ func (r *ChainReader) BlockStatsRange(ctx context.Context, from, to uint64, perc
 }
 
 // LatestReceiptVersion is the highest block whose receipts are queryable.
-func (r *ChainReader) LatestReceiptVersion() int64 { return r.receipts.LatestVersion() }
+func (r *ChainReader) LatestReceiptVersion() uint64 { return r.receipts.LatestVersion() }
 
 // ReceiptHead observes the highest block whose receipts are queryable.
-func (r *ChainReader) ReceiptHead() tmutils.AtomicRecv[int64] { return r.receipts.Head() }
+func (r *ChainReader) ReceiptHead() tmutils.AtomicRecv[uint64] { return r.receipts.Head() }
 
 // TransactionByHash returns the transaction with hash and its place in the chain. It returns None when no executed
 // block holds it.
@@ -297,7 +297,7 @@ func convertArchivedReceipt(tx *archive.Tx) (receipthash.IndexedReceipt, error) 
 // BlockByNumber returns the executed block at height, or the head block when height is None. A block above the head
 // returns None; a non-positive height, and one neither this node nor the archive holds, fail with abevm.ErrPruned.
 func (r *ChainReader) BlockByNumber(ctx context.Context, height tmutils.Option[int64]) (tmutils.Option[*abevm.EvmBlock], error) {
-	head := r.head()
+	head := tmutils.Clamp[int64](r.head())
 	number := height.Or(head)
 	if number > head || (!height.IsPresent() && number <= 0) {
 		return tmutils.None[*abevm.EvmBlock](), nil
@@ -327,7 +327,8 @@ func (r *ChainReader) EvmWaitForBlock(ctx context.Context, height int64) (*abevm
 	if height < 0 {
 		return nil, abevm.ErrPruned
 	}
-	if _, err := r.receipts.Head().Wait(ctx, func(head int64) bool { return head >= height }); err != nil {
+	target := uint64(height) //nolint:gosec // non-negative above
+	if _, err := r.receipts.Head().Wait(ctx, func(head uint64) bool { return head >= target }); err != nil {
 		return nil, err
 	}
 	found, err := r.BlockByNumber(ctx, tmutils.Some(height))
@@ -384,10 +385,10 @@ func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.Ev
 	if !ok {
 		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("invalid block height %d", header.Height())
 	}
-	if height > r.head() {
+	if uint64(header.Height()) > r.head() {
 		return tmutils.None[*abevm.EvmBlock](), nil
 	}
-	found, err := r.receipts.GetBlockTxHashes(height)
+	found, err := r.receipts.GetBlockTxHashes(uint64(header.Height()))
 	if err != nil {
 		return tmutils.None[*abevm.EvmBlock](), err
 	}
@@ -556,16 +557,16 @@ func (r *ChainReader) archivedLogs(
 
 // retentionFloor returns the lowest block the receipt store holds, or 0 when it has pruned none.
 func (r *ChainReader) retentionFloor() uint64 {
-	return tmutils.Clamp[uint64](r.receipts.EarliestVersion())
+	return r.receipts.EarliestVersion()
 }
 
 // head returns the highest block this node has executed and indexed the receipts of.
-func (r *ChainReader) head() int64 { return r.receipts.Head().Load() }
+func (r *ChainReader) head() uint64 { return r.receipts.Head().Load() }
 
 // executed reports whether block number is at or below the head.
 func (r *ChainReader) executed(number uint64) bool {
 	// The archive can hold blocks above the head, which a restarted node has yet to execute again.
-	return number <= tmutils.Clamp[uint64](r.head())
+	return number <= r.head()
 }
 
 // receiptContext returns ctx as the receipt store reads it.

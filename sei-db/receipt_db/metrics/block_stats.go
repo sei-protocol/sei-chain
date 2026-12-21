@@ -35,18 +35,6 @@ type rewardEntry struct {
 	gasUsed uint64
 }
 
-// ComputeBlockStats aggregates one block's receipts into TotalGasUsed, TxCount, and a
-// gas-weighted reward-percentile walk over records with a non-nil Reward.
-func ComputeBlockStats(records []receipttypes.ReceiptRecord, percentiles []float64) receipttypes.BlockStats {
-	b := BlockStatsBuilder{entries: make([]rewardEntry, 0, len(records))}
-	for _, r := range records {
-		if r.Receipt != nil {
-			b.Add(r.Receipt.GasUsed, r.Reward)
-		}
-	}
-	return b.Stats(percentiles)
-}
-
 // ComputeIndexedBlockStats aggregates one block's receipts into TotalGasUsed, TxCount, and a gas-weighted
 // reward-percentile walk, where each receipt with a nonzero effective gas price rewards its PriorityFee() above
 // baseFee.

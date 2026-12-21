@@ -12,7 +12,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
@@ -126,13 +125,14 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	}
 	if receiptStore := e.receiptStore; receiptStore != nil {
 		e.blockPhases.SetPhase(phaseEncodeReceipts)
-		records, err := e.receiptRecordsParallel(ctx, finalized)
+		receipts, err := e.convertBlockReceiptsParallel(ctx, finalized)
 		if err != nil {
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
 		e.blockPhases.SetPhase(phaseWriteReceipts)
-		receiptCtx := receiptdb.WithBlockBaseFee(newReceiptContext(ctx, blockNumber), req.Context.BaseFee)
-		if err := receiptStore.SetReceipts(receiptCtx, records); err != nil {
+		receiptCtx := newReceiptContext(ctx, blockNumber)
+		err = receiptStore.SetReceipts(receiptCtx, req.Context.Number, req.Context.BaseFee, receipts)
+		if err != nil {
 			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 		}
 	}

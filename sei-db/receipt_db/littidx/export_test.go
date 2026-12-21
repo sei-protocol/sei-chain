@@ -4,12 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"testing"
-
-	"github.com/stretchr/testify/require"
-
-	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
@@ -17,19 +11,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 )
-
-// IndexedReceiptOf returns the receipt the store reads back for receipt, a receipt proto it was given to write.
-func IndexedReceiptOf(t *testing.T, receipt *evmtypes.Receipt) receipthash.IndexedReceipt {
-	t.Helper()
-	hashable, err := receipthash.ConvertToHashableReceipt(receipt)
-	require.NoError(t, err)
-	var firstLogIndex uint32
-	if len(receipt.Logs) > 0 {
-		firstLogIndex = receipt.Logs[0].Index
-	}
-	return receipthash.NewIndexedReceipt(hashable, receipt.BlockNumber, receipt.TransactionIndex,
-		receipt.CumulativeGasUsed, firstLogIndex)
-}
 
 // PruneLittIdx runs a synchronous prune on a littidx store, removing every
 // block below cutoff. Test-only hook so prune behavior can be asserted without

@@ -17,7 +17,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -43,9 +42,8 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	tx, raw, receipt := builtTransaction(t, builder)
 	const index = 99
 	store := &countingReceiptStore{GigaReceiptStore: evmonly.NewMemoryReceiptStore()}
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		receiptRecordAt(t, receipt, 9, index, 42_000),
-	}))
+	// Stale receipts ahead of it, which use no gas, put the receipt at index 99.
+	storeReceipts(t, store, 9, append(fillerReceipts(t, index, 0), receipt)...)
 	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
 		Hash:   blockHash,
@@ -79,8 +77,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	store.reads = 0
 	gotBlock, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
-	// Block gas comes from the stored block stats, which count the stale
-	// transaction's zero gas rather than its cumulative total.
+	// Block gas comes from the stored block stats, without reading receipts.
 	require.Zero(t, store.reads)
 	require.Len(t, gotBlock["transactions"], index+1)
 	require.Equal(t, hexutil.Uint64(0), gotBlock["gasUsed"])
@@ -104,10 +101,8 @@ func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
 	builder := receipttest.NewDummyReceiptBuilder(0)
 	builder.EffectiveGasPrice = big.NewInt(7)
 	_, raw, receipt := builtTransaction(t, builder)
-	record := receiptRecordAt(t, receipt, 9, 0, 21_000)
-	record.Reward = big.NewInt(7)
 	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, memory.SetReceipts(receiptContext(t.Context()), []receipttypes.ReceiptRecord{record}))
+	storeReceipts(t, memory, 9, receipt)
 	// Block 10 replays the transaction twice and has no receipts of its own.
 	require.NoError(t, memory.SetLatestVersion(10))
 	store := &statslessCountingStore{GigaReceiptStore: memory}

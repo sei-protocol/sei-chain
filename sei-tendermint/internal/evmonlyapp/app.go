@@ -360,11 +360,11 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 }
 
 // EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	if store := a.storage.ReceiptDB(); store != nil {
 		return store.Head()
 	}
-	head := utils.NewAtomicSend[int64](0)
+	head := utils.NewAtomicSend[uint64](0)
 	return head.Subscribe()
 }
 

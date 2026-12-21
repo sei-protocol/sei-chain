@@ -24,7 +24,7 @@ type Application interface {
 	EpochRegistry() (*atypes.EpochRegistry, error)
 	LastBlockHeight() int64
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[int64]
+	EvmBlockNumber() utils.AtomicRecv[uint64]
 	InitChain(InitConfig) error
 	RestoreBlockTime(time.Time)
 
