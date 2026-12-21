@@ -1,62 +1,89 @@
 package receipthash
 
 import (
+	"fmt"
+	"math/big"
 	"math/rand"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 func TestProofsRecomputeReceiptHash(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
 	for count := 0; count <= 17; count++ {
-		receipts := randomReceipts(rng, count)
-		receiptHash := receiptHashOf(t, receipts)
+		receipts := randomHashableReceipts(rng, count)
+		t.Run(fmt.Sprintf("count %d", count), func(t *testing.T) {
+			requireProofsRecomputeReceiptHash(t, receipts)
+		})
+	}
+}
 
-		for i, receipt := range receipts {
-			proof, err := BuildReceiptProof(receipts, i)
-			require.NoError(t, err, "count %d receipt %d", count, i)
-			proofHash, err := proof.ComputeReceiptHash()
-			require.NoError(t, err, "count %d receipt %d", count, i)
-			require.Equal(t, receiptHash, proofHash, "count %d receipt %d", count, i)
-			require.Equal(t, receipt.TxHash, proof.TxHash())
-			require.Equal(t, uint64(receipt.TransactionIndex), proof.BlockIndex())
-			require.Equal(t, uint8(receipt.Status), proof.Status())
-			require.Equal(t, receipt.GasUsed, proof.GasUsed())
-			require.Equal(t, uint64(len(receipt.Logs)), proof.LogCount())
-			require.Equal(t, uint64(i), proof.Index())
+// requireProofsRecomputeReceiptHash requires the proof of every receipt and log of a block to recompute the block's
+// receipt hash, and to report the fields it proves.
+func requireProofsRecomputeReceiptHash(t *testing.T, receipts []HashableReceipt) {
+	t.Helper()
 
-			for j, log := range receipt.Logs {
-				logProof, err := BuildLogProof(receipts, i, j)
-				require.NoError(t, err, "count %d receipt %d log %d", count, i, j)
-				logProofHash, err := logProof.ComputeReceiptHash()
-				require.NoError(t, err, "count %d receipt %d log %d", count, i, j)
-				require.Equal(t, receiptHash, logProofHash, "count %d receipt %d log %d", count, i, j)
-				require.Equal(t, log.Address, logProof.Address())
-				require.Equal(t, log.Topics, logProof.Topics())
-				require.Equal(t, log.Data, logProof.Data())
-				require.Equal(t, uint64(j), logProof.LogIndex())
-				require.Equal(t, receipt.TxHash, logProof.TxHash())
-				require.Equal(t, uint64(receipt.TransactionIndex), logProof.BlockIndex())
-			}
+	receiptHash := ComputeReceiptHash(receipts)
+	for i, receipt := range receipts {
+		proof, err := BuildReceiptProof(receipts, i)
+		require.NoError(t, err, "receipt %d", i)
+		proofHash, err := proof.ComputeReceiptHash()
+		require.NoError(t, err, "receipt %d", i)
+		require.Equal(t, receiptHash, proofHash, "receipt %d", i)
+		require.Equal(t, receipt.txHash, proof.TxHash())
+		require.Equal(t, receipt.succeeded, proof.Succeeded())
+		require.Equal(t, receipt.gasUsed, proof.GasUsed())
+		require.Equal(t, uint64(len(receipt.logs)), proof.LogCount())
+		require.Equal(t, uint64(i), proof.Index()) //nolint:gosec // G115 - a slice index is never negative
+
+		for j, log := range receipt.logs {
+			logProof, err := BuildLogProof(receipts, i, j)
+			require.NoError(t, err, "receipt %d log %d", i, j)
+			logProofHash, err := logProof.ComputeReceiptHash()
+			require.NoError(t, err, "receipt %d log %d", i, j)
+			require.Equal(t, receiptHash, logProofHash, "receipt %d log %d", i, j)
+			require.Equal(t, log.address, logProof.Address())
+			require.Equal(t, log.topics, logProof.Topics())
+			require.Equal(t, log.data, logProof.Data())
+			require.Equal(t, uint64(j), logProof.LogIndex()) //nolint:gosec // G115 - a slice index
+			require.Equal(t, receipt.txHash, logProof.TxHash())
+			require.Equal(t, uint64(i), logProof.ReceiptIndex()) //nolint:gosec // G115 - a slice index
 		}
 	}
 }
 
+// receiptMutations change one field of the receipt a proof holds.
+var receiptMutations = map[string]func(receipt *HashableReceipt){
+	"status":   func(receipt *HashableReceipt) { receipt.succeeded = !receipt.succeeded },
+	"tx hash":  func(receipt *HashableReceipt) { receipt.txHash[0] ^= 0x01 },
+	"gas used": func(receipt *HashableReceipt) { receipt.gasUsed++ },
+	"tx type":  func(receipt *HashableReceipt) { receipt.txType++ },
+	"from":     func(receipt *HashableReceipt) { receipt.from[0] ^= 0x01 },
+	"to":       func(receipt *HashableReceipt) { receipt.to = utils.None[common.Address]() },
+	"contract address": func(receipt *HashableReceipt) {
+		receipt.contractAddress = utils.Some(common.Address{})
+	},
+	"effective gas price": func(receipt *HashableReceipt) {
+		receipt.effectiveGasPrice = new(big.Int).Add(receipt.effectiveGasPrice, big.NewInt(1))
+	},
+}
+
 func TestReceiptProofCommitsToEveryField(t *testing.T) {
-	receipts := specReceipts()
-	receiptHash := receiptHashOf(t, receipts)
+	receipts := specHashableReceipts()
+	receiptHash := ComputeReceiptHash(receipts)
 
 	mutations := map[string]func(proof *ReceiptProof){
-		"status":      func(proof *ReceiptProof) { proof.fields.status ^= 1 },
-		"tx hash":     func(proof *ReceiptProof) { proof.fields.txHash[0] ^= 0x01 },
-		"block index": func(proof *ReceiptProof) { proof.fields.blockIndex++ },
-		"gas used":    func(proof *ReceiptProof) { proof.fields.gasUsed++ },
-		"log count":   func(proof *ReceiptProof) { proof.fields.logCount++ },
-		"logs root":   func(proof *ReceiptProof) { proof.logsRoot[0] ^= 0x01 },
-		"index":       func(proof *ReceiptProof) { proof.index = 1 },
-		"sibling":     func(proof *ReceiptProof) { proof.siblings[0][0] ^= 0x01 },
+		"log count": func(proof *ReceiptProof) { proof.logCount++ },
+		"logs root": func(proof *ReceiptProof) { proof.logsRoot[0] ^= 0x01 },
+		"index":     func(proof *ReceiptProof) { proof.index = 1 },
+		"sibling":   func(proof *ReceiptProof) { proof.siblings[0][0] ^= 0x01 },
+	}
+	for name, mutate := range receiptMutations {
+		mutations[name] = func(proof *ReceiptProof) { mutate(&proof.receipt) }
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -73,8 +100,8 @@ func TestReceiptProofCommitsToEveryField(t *testing.T) {
 }
 
 func TestLogProofCommitsToEveryField(t *testing.T) {
-	receipts := specReceipts()
-	receiptHash := receiptHashOf(t, receipts)
+	receipts := specHashableReceipts()
+	receiptHash := ComputeReceiptHash(receipts)
 
 	mutations := map[string]func(proof *LogProof){
 		"address":          func(proof *LogProof) { proof.address[0] ^= 0x01 },
@@ -83,12 +110,11 @@ func TestLogProofCommitsToEveryField(t *testing.T) {
 		"data":             func(proof *LogProof) { proof.data[0] ^= 0x01 },
 		"log index":        func(proof *LogProof) { proof.logIndex = 1 },
 		"log sibling":      func(proof *LogProof) { proof.logSiblings[0][0] ^= 0x01 },
-		"status":           func(proof *LogProof) { proof.receiptFields.status ^= 1 },
-		"tx hash":          func(proof *LogProof) { proof.receiptFields.txHash[0] ^= 0x01 },
-		"block index":      func(proof *LogProof) { proof.receiptFields.blockIndex++ },
-		"gas used":         func(proof *LogProof) { proof.receiptFields.gasUsed++ },
 		"receipt index":    func(proof *LogProof) { proof.receiptIndex = 1 },
 		"receipt sibling":  func(proof *LogProof) { proof.receiptSiblings[0][0] ^= 0x01 },
+	}
+	for name, mutate := range receiptMutations {
+		mutations[name] = func(proof *LogProof) { mutate(&proof.receipt) }
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -105,28 +131,19 @@ func TestLogProofCommitsToEveryField(t *testing.T) {
 }
 
 func TestBuildProofsRejectOutOfRangeIndices(t *testing.T) {
-	receipts := specReceipts()
+	receipts := specHashableReceipts()
 	for _, index := range []int{-1, len(receipts)} {
 		_, err := BuildReceiptProof(receipts, index)
 		require.Error(t, err, "receipt %d", index)
 		_, err = BuildLogProof(receipts, index, 0)
 		require.Error(t, err, "receipt %d", index)
 	}
-	for _, logIndex := range []int{-1, len(receipts[0].Logs)} {
+	for _, logIndex := range []int{-1, len(receipts[0].logs)} {
 		_, err := BuildLogProof(receipts, 0, logIndex)
 		require.Error(t, err, "log %d", logIndex)
 	}
 	_, err := BuildLogProof(receipts, 1, 0)
 	require.Error(t, err, "receipt without logs")
-}
-
-func TestBuildProofsRejectInvalidReceipts(t *testing.T) {
-	receipts := specReceipts()
-	receipts[1].Status = 2
-	_, err := BuildReceiptProof(receipts, 0)
-	require.Error(t, err)
-	_, err = BuildLogProof(receipts, 0, 0)
-	require.Error(t, err)
 }
 
 func TestZeroProofsDoNotPanic(t *testing.T) {

@@ -123,23 +123,26 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if receiptStore := e.receiptStore; receiptStore != nil {
+	if e.receiptStore != nil || e.receiptHasher != nil {
 		e.blockPhases.SetPhase(phaseEncodeReceipts)
 		receipts, err := e.convertBlockReceiptsParallel(ctx, finalized)
 		if err != nil {
 			return nil, fmt.Errorf("encode receipts for block %d: %w", req.Context.Number, err)
 		}
-		e.blockPhases.SetPhase(phaseWriteReceipts)
-		receiptCtx := newReceiptContext(ctx, blockNumber)
-		err = receiptStore.SetReceipts(receiptCtx, req.Context.Number, req.Context.BaseFee, receipts)
-		if err != nil {
-			return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
+		if receiptStore := e.receiptStore; receiptStore != nil {
+			e.blockPhases.SetPhase(phaseWriteReceipts)
+			receiptCtx := newReceiptContext(ctx, blockNumber)
+			err = receiptStore.SetReceipts(receiptCtx, req.Context.Number, req.Context.BaseFee, receipts)
+			if err != nil {
+				return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
+			}
 		}
-	}
-	if receiptHasher := e.receiptHasher; receiptHasher != nil {
-		e.blockPhases.SetPhase(phaseSubmitReceiptHash)
-		if err := receiptHasher.Submit(ctx, req.Context.Number, finalized.receipts); err != nil {
-			return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w", req.Context.Number, err)
+		if receiptHasher := e.receiptHasher; receiptHasher != nil {
+			e.blockPhases.SetPhase(phaseSubmitReceiptHash)
+			if err := receiptHasher.Submit(ctx, req.Context.Number, receipts); err != nil {
+				return nil, fmt.Errorf("submit receipts to be hashed for block %d: %w",
+					req.Context.Number, err)
+			}
 		}
 	}
 	// One commit is in flight at a time, so the previous one lands before this block starts its

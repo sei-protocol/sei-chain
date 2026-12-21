@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/sei-protocol/seilog"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -46,7 +45,7 @@ type receiptHashRequest struct {
 	blockHeight uint64
 
 	// The block's receipts, as passed to ComputeReceiptHash().
-	receipts []*ethtypes.Receipt
+	receipts []HashableReceipt
 }
 
 // Sent by Flush().
@@ -85,15 +84,14 @@ func NewReceiptHasher(
 	return h, nil
 }
 
-// Submit queues a block's receipts to be hashed, blocking while the queue is full. Receipts that
-// ComputeReceiptHash() rejects stop the hasher once they are hashed rather than failing this call. Errors if the
-// hasher has stopped, or if ctx is done first.
+// Submit queues a block's receipts to be hashed, blocking while the queue is full. Errors if the hasher has stopped,
+// or if ctx is done first.
 func (h *ReceiptHasher) Submit(
 	ctx context.Context,
 	// The height of the block whose receipts these are.
 	blockHeight uint64,
 	// The block's receipts, as passed to ComputeReceiptHash(). Must not be mutated after the call.
-	receipts []*ethtypes.Receipt,
+	receipts []HashableReceipt,
 ) error {
 	request := receiptHashRequest{blockHeight: blockHeight, receipts: receipts}
 	if err := h.enqueue(ctx, request); err != nil {
@@ -196,10 +194,7 @@ func (h *ReceiptHasher) fail(err error) {
 
 // Computes the receipt hash of one block and reports it.
 func (h *ReceiptHasher) hashAndReport(request receiptHashRequest) error {
-	receiptHash, err := ComputeReceiptHash(request.receipts)
-	if err != nil {
-		return fmt.Errorf("failed to hash the receipts of block %d: %w", request.blockHeight, err)
-	}
+	receiptHash := ComputeReceiptHash(request.receipts)
 	if err := h.report(h.ctx, request.blockHeight, receiptHash); err != nil {
 		return fmt.Errorf("failed to report the receipt hash of block %d: %w", request.blockHeight, err)
 	}
