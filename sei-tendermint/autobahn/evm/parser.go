@@ -56,15 +56,16 @@ func (s *Signer) ForgetTxs(txs []EvmTx) {
 	}
 }
 
-// ParseTx parses a replay-protected transaction and returns its verified sender.
+// ParseTx parses a replay-protected transaction and returns its verified sender. Its errors are
+// marked with ErrTxRejected.
 func (s *Signer) ParseTx(raw RawTx) (EvmTxRaw, error) {
 	raw = append(RawTx(nil), raw...)
 	tx := new(ethtypes.Transaction)
 	if err := tx.UnmarshalBinary(raw); err != nil {
-		return EvmTxRaw{}, err
+		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	if err := s.Admits(tx); err != nil {
-		return EvmTxRaw{}, err
+		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	hash := tx.Hash()
 	if cached, ok := s.cache.Get(); ok {
@@ -76,7 +77,7 @@ func (s *Signer) ParseTx(raw RawTx) (EvmTxRaw, error) {
 	}
 	sender, err := ethtypes.Sender(s.signer, tx)
 	if err != nil {
-		return EvmTxRaw{}, err
+		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	return EvmTxRaw{tx: tx, sender: sender, raw: raw}, nil
 }
@@ -147,7 +148,8 @@ func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 	return resolved, nil
 }
 
-// Admits checks replay protection, chain ID, transaction-type support, and fee widths.
+// Admits checks replay protection, chain ID, transaction-type support, and that the fees and cost
+// fit in 256 bits.
 func (s *Signer) Admits(tx *ethtypes.Transaction) error {
 	if !tx.Protected() {
 		return errors.New("unprotected Ethereum transaction")
@@ -165,6 +167,10 @@ func (s *Signer) Admits(tx *ethtypes.Transaction) error {
 	}
 	if tipCap := tx.GasTipCap(); tipCap.BitLen() > 256 {
 		return fmt.Errorf("%w: bit length: %d", core.ErrTipVeryHigh, tipCap.BitLen())
+	}
+	// No balance covers a cost beyond 256 bits, so execution would refuse the transaction anyway.
+	if cost := tx.Cost(); cost.BitLen() > 256 {
+		return fmt.Errorf("%w: required balance exceeds 256 bits", core.ErrInsufficientFunds)
 	}
 	// SignatureValues checks transaction-type support before inspecting the signature.
 	// A zero signature probes support without recovering the sender.

@@ -374,7 +374,7 @@ func CmdQueryERC1155Payload() *cobra.Command {
 func CmdQueryPointer() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pointer [type] [pointee]",
-		Short: "get pointer address of the specified type (one of [NATIVE, CW20, CW721, CW1155, ERC20, ERC721, ERC1155]) and pointee",
+		Short: "get pointer address of the specified type (NATIVE) and pointee",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			clientCtx, err := client.GetClientQueryContext(cmd)
@@ -403,7 +403,7 @@ func CmdQueryPointer() *cobra.Command {
 func CmdQueryPointerVersion() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pointer-version [type]",
-		Short: "Query for the current pointer version and stored code ID (if applicable)",
+		Short: "Query for the current pointer version of the specified type (NATIVE)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			clientCtx, err := client.GetClientQueryContext(cmd)
@@ -432,7 +432,7 @@ func CmdQueryPointerVersion() *cobra.Command {
 func CmdQueryPointee() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pointee [type] [pointer]",
-		Short: "Get pointee address of the specified type (one of [NATIVE, CW20, CW721, ERC20, ERC721]) and pointer",
+		Short: "Get pointee address of the specified type (NATIVE) and pointer",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			clientCtx, err := client.GetClientQueryContext(cmd)

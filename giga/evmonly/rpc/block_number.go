@@ -1,13 +1,15 @@
 package rpc
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	genesistypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/genesis"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // blockNumberKind is what a requested block number names.
@@ -31,7 +33,7 @@ func classifyBlockNumber(number ethrpc.BlockNumber) (blockNumberKind, error) {
 		return earliestBlock, nil
 	}
 	if number < 0 {
-		return 0, &invalidParamsError{error: fmt.Errorf("%w: %d", errBlockTagUnsupported, number)}
+		return 0, rpcerr.InvalidParams(fmt.Errorf("%w: %d", errBlockTagUnsupported, number))
 	}
 	return heightBlock, nil
 }
@@ -43,7 +45,7 @@ func classifyFilterBound(bound *big.Int) (blockNumberKind, error) {
 		return headBlock, nil
 	}
 	if !bound.IsInt64() {
-		return 0, &invalidParamsError{error: fmt.Errorf("filter block number %s exceeds int64", bound)}
+		return 0, rpcerr.InvalidParams(fmt.Errorf("filter block number %s exceeds int64", bound))
 	}
 	return classifyBlockNumber(ethrpc.BlockNumber(bound.Int64()))
 }
@@ -53,12 +55,8 @@ func firstBlockHeight(backend Backend) int64 {
 	return max(backend.GenesisInitialHeight(), genesistypes.DefaultGenesisInitialHeight)
 }
 
-// earliestRetainedHeight returns the lowest block height store retains, never below the chain's
+// earliestHeight returns the lowest block whose receipts and logs are held, never below the chain's
 // first block.
-func earliestRetainedHeight(backend Backend, store receiptdb.GigaReceiptStore) int64 {
-	first := firstBlockHeight(backend)
-	if store == nil {
-		return first
-	}
-	return max(first, store.EarliestVersion())
+func earliestHeight(ctx context.Context, backend Backend) int64 {
+	return max(firstBlockHeight(backend), utils.Clamp[int64](backend.EarliestBlock(ctx)))
 }

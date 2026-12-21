@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
@@ -28,8 +29,14 @@ type AppHashDataLake struct {
 }
 
 // NewAppHashDataLake opens the app hashes data lake store in the configured bucket.
-func NewAppHashDataLake(ctx context.Context, config cdkdatalake.DataLakeConfig) (*AppHashDataLake, error) {
-	lake, err := cdkdatalake.NewCDKDataLake(ctx, AppHashesStoreName, false, config)
+func NewAppHashDataLake(
+	ctx context.Context,
+	config cdkdatalake.DataLakeConfig,
+	// Compresses and decompresses the store's values. Must stay open until Close() returns. When None, the store
+	// runs a single-worker pool of its own.
+	pool utils.Option[threading.Pool],
+) (*AppHashDataLake, error) {
+	lake, err := cdkdatalake.NewCDKDataLake(ctx, AppHashesStoreName, false, config, pool)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", AppHashesStoreName, err)
 	}

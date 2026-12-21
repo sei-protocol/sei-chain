@@ -5,15 +5,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// openTestStateChangesDataLake opens a state changes data lake in the configured bucket.
-func openTestStateChangesDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *statelake.StateChangesDataLake {
+// openTestStateChangesDataLake opens a data lake that stores only state changes, in the configured bucket.
+func openTestStateChangesDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *datalake.GigaDataLake {
 	t.Helper()
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config)
+	lakeConfig := datalake.DefaultGigaDataLakeConfig()
+	lakeConfig.StateChangeConfig = config
+	lake, err := datalake.NewGigaDataLake(t.Context(), lakeConfig, 0, 0, 0)
 	require.NoError(t, err)
 	return lake
 }
@@ -28,7 +33,8 @@ func TestCommitStateChangesReachesTheStateChangesDataLake(t *testing.T) {
 	require.NoError(t, stateDB.CommitStateChanges(2, changeset("b", "2")))
 	require.NoError(t, lake.Close())
 
-	store, err := cdkdatalake.NewCDKDataLake(t.Context(), statelake.StateChangesStoreName, false, config)
+	store, err := cdkdatalake.NewCDKDataLake(
+		t.Context(), statelake.StateChangesStoreName, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, store.Close()) }()
 	require.Equal(t, uint64(3), store.GetDurableWatermark())
@@ -51,15 +57,4 @@ func TestCommitStateChangesStopsWhenTheStateChangesDataLakeWriteFails(t *testing
 
 	require.Error(t, stateDB.CommitStateChanges(1, changeset("key", "value")))
 	require.Zero(t, liveStateDB.Version(), "the live state DB must not commit a block the data lake refused")
-}
-
-// The collector keeps the state WAL's blocks the data lake could still lose only if it is handed the data lake.
-func TestStateChangesDataLakeIsReportedOnlyWhenItIsSet(t *testing.T) {
-	without, _, _ := newTestStateDBWithDataLake(t, nil)
-	require.Nil(t, without.StateChangesDataLake())
-
-	lake := openTestStateChangesDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
-	t.Cleanup(func() { require.NoError(t, lake.Close()) })
-	with, _, _ := newTestStateDBWithDataLake(t, lake)
-	require.Same(t, lake, with.StateChangesDataLake())
 }

@@ -14,9 +14,6 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 
-	"go.opentelemetry.io/otel/attribute"
-	otelmetric "go.opentelemetry.io/otel/metric"
-
 	"github.com/sei-protocol/sei-chain/precompiles/solo"
 	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
@@ -38,38 +35,6 @@ func (k *Keeper) HandleInternalEVMCall(ctx sdk.Context, req *types.MsgInternalEV
 		return nil, err
 	}
 	ret, err := k.CallEVM(ctx, k.GetEVMAddressOrDefault(ctx, senderAddr), to, req.Value, req.Data)
-	if err != nil {
-		return nil, err
-	}
-	return &sdk.Result{Data: ret}, nil
-}
-
-func (k *Keeper) HandleInternalEVMDelegateCall(ctx sdk.Context, req *types.MsgInternalEVMDelegateCall) (*sdk.Result, error) {
-	var to *common.Address
-	if req.To != "" {
-		addr := common.HexToAddress(req.To)
-		to = &addr
-	} else {
-		return nil, errors.New("cannot use a CosmWasm contract to delegate-create an EVM contract")
-	}
-	addr, _, exists := k.GetPointerInfo(ctx, types.PointerReverseRegistryKey(common.BytesToAddress([]byte(req.FromContract))))
-	if !exists || common.BytesToAddress(addr).Cmp(*to) != 0 {
-		return nil, errors.New("only pointer contract can make delegatecalls")
-	}
-	zeroInt := sdk.ZeroInt()
-	senderAddr, err := sdk.AccAddressFromBech32(req.Sender)
-	if err != nil {
-		return nil, err
-	}
-	// delegatecall caller must be associated; otherwise any state change on EVM contract will be lost
-	// after they asssociate.
-	senderEvmAddr, found := k.GetEVMAddress(ctx, senderAddr)
-	if !found {
-		err := types.NewAssociationMissingErr(req.Sender)
-		evmKeeperMetrics.associationError.Add(ctx.Context(), 1, otelmetric.WithAttributes(attribute.String("scenario", "evm_handle_internal_evm_delegate_call"), attribute.String("type", err.AddressType())))
-		return nil, err
-	}
-	ret, err := k.CallEVM(ctx, senderEvmAddr, to, &zeroInt, req.Data)
 	if err != nil {
 		return nil, err
 	}

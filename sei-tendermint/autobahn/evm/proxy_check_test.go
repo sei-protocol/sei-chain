@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -55,6 +56,24 @@ func TestEVMCheckTx(t *testing.T) {
 func TestParseTxRejectsMalformedInput(t *testing.T) {
 	_, err := newTestSigner(1, 0).ParseTx([]byte{1})
 	require.Error(t, err)
+}
+
+func TestParseTxMarksRefusalsRejected(t *testing.T) {
+	key := utils.OrPanic1(crypto.GenerateKey())
+	unprotected := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{}), ethtypes.HomesteadSigner{}, key))
+	wrongChain := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(2)}), ethtypes.LatestSignerForChainID(big.NewInt(2)), key))
+	for name, raw := range map[string]RawTx{
+		"malformed":         {1},
+		"unprotected":       utils.OrPanic1(unprotected.MarshalBinary()),
+		"blob":              utils.OrPanic1(ethtypes.NewTx(&ethtypes.BlobTx{ChainID: uint256.NewInt(1)}).MarshalBinary()),
+		"wrong chain":       utils.OrPanic1(wrongChain.MarshalBinary()),
+		"invalid signature": utils.OrPanic1(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(1)}).MarshalBinary()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newTestSigner(1, 0).ParseTx(raw)
+			require.ErrorIs(t, err, ErrTxRejected)
+		})
+	}
 }
 
 func signedProxyTestTx(nonce uint64) *ethtypes.Transaction {
@@ -207,4 +226,13 @@ func BenchmarkParseTxs(b *testing.B) {
 
 func newTestSigner(chainID uint64, workers int) *Signer {
 	return NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+}
+
+func TestEpochRegistryRejectsARegistryOfAnotherChain(t *testing.T) {
+	rng := utils.TestRng()
+	weights := map[types.PublicKey]uint64{types.GenSecretKey(rng).Public(): 1}
+	registry := utils.OrPanic1(types.GenesisRegistry(types.TestChainID, weights, 1, types.DefaultEpochParams()))
+	app := NewProxy(epochSnapshotApp{snapshot: func() *types.EpochRegistry { return registry }, chainID: types.OtherTestChainID})
+	_, err := app.EpochRegistry()
+	require.ErrorIs(t, err, types.ErrWrongChainID{Got: types.TestChainID, Want: types.OtherTestChainID})
 }

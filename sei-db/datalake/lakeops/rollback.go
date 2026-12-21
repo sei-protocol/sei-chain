@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -63,7 +65,8 @@ func PlanStoreRollback(
 func RollBackStore(ctx context.Context, config cdkdatalake.DataLakeConfig, plan RollbackPlan) error {
 	if !plan.RemovesAnything() {
 		// Opening the store as its writer finishes an interrupted rollback, as when a node opens the store.
-		lake, err := cdkdatalake.NewCDKDataLake(ctx, plan.StoreName, plan.GapsAllowed, config)
+		lake, err := cdkdatalake.NewCDKDataLake(
+			ctx, plan.StoreName, plan.GapsAllowed, config, utils.None[threading.Pool]())
 		if err != nil {
 			return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
 		}

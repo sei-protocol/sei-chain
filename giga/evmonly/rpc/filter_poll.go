@@ -11,8 +11,8 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/sei-protocol/sei-chain/evmrpc"
-
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -31,12 +31,16 @@ func (api *filterAPI) NewFilter(ctx context.Context, crit filters.FilterCriteria
 // NewBlockFilter installs a filter whose polls return the hashes of the blocks committed since
 // the previous poll, and returns its ID.
 func (api *filterAPI) NewBlockFilter(ctx context.Context) (ethrpc.ID, error) {
-	return api.filters.add(&pollFilter{cursor: utils.Clamp[uint64](committedHead(ctx, api.backend)) + 1})
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return "", err
+	}
+	return api.filters.add(&pollFilter{cursor: utils.Clamp[uint64](head) + 1})
 }
 
 // NewPendingTransactionFilter returns the regular RPC's not-supported error.
 func (api *filterAPI) NewPendingTransactionFilter(context.Context, *bool) (ethrpc.ID, error) {
-	return "", &evmrpc.ErrEVMNotSupported{Msg: "eth_newPendingTransactionFilter is not supported on Sei EVM RPC"}
+	return "", rpcerr.MethodNotSupported(errors.New("eth_newPendingTransactionFilter is not supported on Sei EVM RPC"))
 }
 
 // GetFilterChanges returns what filter id matched since its previous poll: block hashes for a
@@ -70,7 +74,7 @@ func (api *filterAPI) GetFilterLogs(ctx context.Context, id ethrpc.ID) ([]*ethty
 		return nil, err
 	}
 	if f.crit == nil {
-		return nil, errFilterNotFound
+		return nil, rpcerr.ResourceNotFound(errFilterNotFound)
 	}
 	return api.GetLogs(ctx, *f.crit)
 }
@@ -98,7 +102,10 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 	if crit.BlockHash != nil {
 		return crit, 0, nil
 	}
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
+	earliest, latest, err := indexedRange(ctx, api.backend)
+	if err != nil {
+		return crit, 0, err
+	}
 	start := latest + 1
 	switch fromKind {
 	case headBlock:
@@ -109,7 +116,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 	case heightBlock:
 		start = crit.FromBlock.Uint64()
 		if start < earliest {
-			return crit, 0, fmt.Errorf("%w: fromBlock %d; earliest available block is %d", errLogRangePruned, start, earliest)
+			return crit, 0, prunedError(receiptdb.ErrLogRangePruned, start, earliest)
 		}
 	}
 	switch toKind {
@@ -121,7 +128,7 @@ func (api *filterAPI) pollStart(ctx context.Context, crit filters.FilterCriteria
 		crit.ToBlock = new(big.Int).SetUint64(earliest)
 	}
 	if to := crit.ToBlock.Uint64(); to < start {
-		return crit, 0, &invalidParamsError{error: fmt.Errorf("toBlock %d is before the filter's start block %d", to, start)}
+		return crit, 0, rpcerr.InvalidParams(fmt.Errorf("toBlock %d is before the filter's start block %d", to, start))
 	}
 	return crit, start, nil
 }
@@ -147,7 +154,11 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 		}
 		return logs, cursor + 1, nil
 	}
-	earliest, latest := indexedRange(ctx, api.backend, api.store)
+	initial := cursor
+	earliest, latest, err := indexedRange(ctx, api.backend)
+	if err != nil {
+		return nil, cursor, err
+	}
 	if cursor < earliest {
 		// Pruned blocks cannot be served on a later poll either, so the filter moves on. A filter
 		// from block 0 asked for whatever the node has, so only one that lost blocks is told.
@@ -163,10 +174,10 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 	logs, end, err := api.logsWithBackoff(ctx, crit, from, to)
 	var oversized *oversizedBlockError
 	if errors.As(err, &oversized) {
-		return nil, oversized.height + 1, err
+		return nil, oversized.height + 1, rpcerr.LimitExceeded(err)
 	}
 	if err != nil {
-		return nil, cursor, err
+		return nil, initial, err
 	}
 	return logs, end + 1, nil
 }
@@ -176,12 +187,16 @@ func (api *filterAPI) pollLogs(ctx context.Context, crit filters.FilterCriteria,
 // than maxBlockFilterHashes blocks. A failed lookup returns cursor, so the next poll returns the
 // same blocks.
 func (api *filterAPI) pollBlockHashes(ctx context.Context, cursor uint64) ([]common.Hash, uint64, error) {
-	latest := utils.Clamp[uint64](committedHead(ctx, api.backend))
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, cursor, err
+	}
+	latest := utils.Clamp[uint64](head)
 	if cursor > latest {
 		return []common.Hash{}, cursor, nil
 	}
 	if api.maxBlockFilterHashes > 0 && latest-cursor+1 > api.maxBlockFilterHashes {
-		return nil, cursor, fmt.Errorf("%w: it was not polled for more than %d blocks", errFilterNotFound, api.maxBlockFilterHashes)
+		return nil, cursor, rpcerr.ResourceNotFound(fmt.Errorf("%w: it was not polled for more than %d blocks", errFilterNotFound, api.maxBlockFilterHashes))
 	}
 	hashes := make([]common.Hash, 0, latest-cursor+1)
 	for height := cursor; height <= latest; height++ {
@@ -249,7 +264,7 @@ func prunedLogsError(crit filters.FilterCriteria, cursor, earliest uint64) error
 	if crit.ToBlock != nil {
 		last = min(last, crit.ToBlock.Uint64())
 	}
-	return fmt.Errorf("%w: logs of blocks %d to %d were pruned before the filter read them", errLogRangePruned, cursor, last)
+	return rpcerr.ResourceUnavailable(fmt.Errorf("%w: logs of blocks %d to %d were pruned before the filter read them", receiptdb.ErrLogRangePruned, cursor, last))
 }
 
 // exceedsLogCaps reports whether err is a query failing on the log count or byte caps.

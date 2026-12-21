@@ -13,6 +13,7 @@ func init() {
 	prometheus.MustRegister(
 		Global.timeouts,
 		Global.timeoutVotes,
+		Global.viewsSkipped,
 		Global.commits,
 		Global.votesIngested,
 		Global.viewNumber,
@@ -27,25 +28,31 @@ func newMetrics() *metrics {
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
 			Name:      "timeouts",
-			Help:      "TimeoutQCs formed locally or applied from the network, labeled by leader address.",
+			Help:      "TimeoutQCs formed locally or applied from the network, labeled by the leader's Ed25519 validator address.",
 		}, []string{"leader"}),
 		timeoutVotes: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
 			Name:      "timeout_votes",
-			Help:      "Timeout votes this replica cast, labeled by leader address and local phase.",
+			Help:      "Timeout votes this replica cast, labeled by the leader's Ed25519 validator address and local phase.",
 		}, []string{"leader", "phase"}),
+		viewsSkipped: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "views_skipped",
+			Help:      "Views for which this replica skipped waiting for the leader, labeled by the leader's Ed25519 validator address.",
+		}, []string{"leader"}),
 		commits: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
 			Name:      "commits",
-			Help:      "CommitQCs admitted by avail, labeled by the committed view's leader address.",
+			Help:      "CommitQCs admitted by avail, labeled by the Ed25519 validator address of the committed view's leader.",
 		}, []string{"leader"}),
 		votesIngested: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
 			Name:      "votes_ingested",
-			Help:      "Votes the aggregator accepted (new for that replica, or a strictly later view), labeled by vote type and signer address.",
+			Help:      "Votes the phase vote collector accepted (the signer's first vote or a vote for a strictly later view), labeled by vote type and signer address.",
 		}, []string{"type", "validator"}),
 		viewNumber: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
 			Namespace: MetricsNamespace,
@@ -75,6 +82,10 @@ func (m *metrics) timeoutsAt(leader string) *tmprometheus.CounterInt {
 
 func (m *metrics) timeoutVotesAt(leader string, phase string) *tmprometheus.CounterInt {
 	return m.timeoutVotes.WithLabelValues(leader, phase)
+}
+
+func (m *metrics) viewsSkippedAt(leader string) *tmprometheus.CounterInt {
+	return m.viewsSkipped.WithLabelValues(leader)
 }
 
 func (m *metrics) commitsAt(leader string) *tmprometheus.CounterInt {

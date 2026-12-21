@@ -12,14 +12,12 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 type estimateAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
-	blocks  *blockAPI
 	limits  overrideLimits
 	// maxCalls caps the calls one eth_estimateGasAfterCalls request may apply; zero disables the
 	// cap.
@@ -44,7 +42,7 @@ func (api *estimateAPI) EstimateGas(ctx context.Context, args export.Transaction
 // order.
 func (api *estimateAPI) EstimateGasAfterCalls(ctx context.Context, args export.TransactionArgs, calls []export.TransactionArgs, block *ethrpc.BlockNumberOrHash, stateOverrides *export.StateOverride) (hexutil.Uint64, error) {
 	if api.maxCalls > 0 && len(calls) > api.maxCalls {
-		return 0, fmt.Errorf("eth_estimateGasAfterCalls: too many calls (%d > %d)", len(calls), api.maxCalls)
+		return 0, rpcerr.LimitExceeded(fmt.Errorf("eth_estimateGasAfterCalls: too many calls (%d > %d)", len(calls), api.maxCalls))
 	}
 	overrides, err := api.limits.callOverrides(stateOverrides, nil)
 	if err != nil {
@@ -66,11 +64,16 @@ func (api *estimateAPI) estimateAfterCalls(
 	if block != nil {
 		selector = *block
 	}
-	height, latest, err := stateHeight(ctx, api.backend, api.store, selector)
+	height, err := stateHeight(ctx, api.backend, selector)
 	if err != nil {
 		return 0, err
 	}
-	baseFee := overrides.BaseFee(api.backend.EvmBaseFee())
+	executionBlock, err := executionBlockAt(ctx, api.backend, height)
+	if err != nil {
+		return 0, err
+	}
+	// Every message is priced at the base fee it executes under.
+	baseFee := overrides.BaseFee(executionBlock.BaseFee)
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	gasCap := callGasCap(api.backend.EvmChainConfig())
 	callMsgs := make([]*core.Message, len(calls))
@@ -90,10 +93,10 @@ func (api *estimateAPI) estimateAfterCalls(
 	}
 	msg := args.ToMessage(baseFee, true)
 
-	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, height, latest, overrides)
+	estimate, revert, err := api.estimate(ctx, callMsgs, msg, gasCap, executionBlock, overrides)
 	if err != nil {
 		if errors.Is(err, vm.ErrExecutionReverted) {
-			return 0, newRevertError(revert)
+			return 0, rpcerr.ExecutionReverted(revert)
 		}
 		return 0, err
 	}
@@ -101,18 +104,8 @@ func (api *estimateAPI) estimateAfterCalls(
 }
 
 // estimate searches msg's gas up to gasCap with overrides and then calls applied, against the
-// latest committed state, or else against the state after the block at height.
-func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, height int64, latest bool, overrides abevm.CallOverrides) (uint64, []byte, error) {
-	if latest {
-		if len(calls) == 0 {
-			return api.backend.EvmEstimateGas(ctx, msg, gasCap, overrides)
-		}
-		return api.backend.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
-	}
-	block, err := api.blocks.executionBlockAt(ctx, height)
-	if err != nil {
-		return 0, nil, err
-	}
+// state after block.
+func (api *estimateAPI) estimate(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
 	if len(calls) == 0 {
 		return api.backend.EvmEstimateGasAt(ctx, msg, gasCap, block, overrides)
 	}

@@ -7,6 +7,7 @@ import (
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -27,21 +28,29 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 		return nil, err
 	}
 	height := uint64(block.Height)
-	if _, latest := indexedRange(ctx, api.backend, api.store); height > latest {
-		return nil, nil
-	}
-	records, err := storedBlockReceiptRecords(api.store, height)
+	_, latest, err := indexedRange(ctx, api.backend)
 	if err != nil {
 		return nil, err
 	}
-	// Checked after the read, so a retention floor that rose during it is caught too.
-	if earliest, _ := indexedRange(ctx, api.backend, api.store); height < earliest {
-		return nil, fmt.Errorf("%w: block %d; earliest available block is %d", errBlockReceiptsPruned, height, earliest)
+	if height > latest {
+		return nil, nil
+	}
+	found, err := api.backend.GetBlockReceipts(ctx, height)
+	if err != nil {
+		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
+	}
+	stored, ok := found.Get()
+	if !ok {
+		earliest, _, err := indexedRange(ctx, api.backend)
+		if err != nil {
+			return nil, err
+		}
+		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
 	blockHash := block.Hash
-	receipts := make([]map[string]any, len(records))
-	for i, record := range records {
-		receipts[i] = encodeReceipt(record.TxHash, record.Receipt, blockHash)
+	receipts := make([]map[string]any, len(stored))
+	for i := range stored {
+		receipts[i] = encodeReceipt(&stored[i], blockHash)
 	}
 	return receipts, nil
 }
@@ -51,19 +60,22 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 // are indexed rather than the committed head.
 func (api *blockAPI) resolveReceiptsBlock(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (*abevm.EvmBlock, error) {
 	if hash, ok := blockNrOrHash.Hash(); ok {
-		return api.resolveBlockByHash(ctx, hash)
+		return resolveBlockByHash(ctx, api.backend, hash)
 	}
 	number, ok := blockNrOrHash.Number()
 	if !ok {
-		return nil, &invalidParamsError{error: errBlockReceiptsNoBlock}
+		return nil, rpcerr.InvalidParams(errBlockReceiptsNoBlock)
 	}
 	kind, err := classifyBlockNumber(number)
 	if err != nil {
 		return nil, err
 	}
 	if kind == headBlock {
-		_, latest := indexedRange(ctx, api.backend, api.store)
-		return api.fetchBlock(ctx, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
+		_, latest, err := indexedRange(ctx, api.backend)
+		if err != nil {
+			return nil, err
+		}
+		return fetchBlock(ctx, api.backend, utils.Some(int64(latest))) //nolint:gosec // G115: an indexed height fits in int64.
 	}
 	return api.resolveBlockByNumber(ctx, number)
 }

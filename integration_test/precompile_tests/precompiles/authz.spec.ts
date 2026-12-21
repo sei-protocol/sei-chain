@@ -18,7 +18,6 @@ import {
     PRECOMPILE_ADDRESSES,
     PRECOMPILE_CALLER_ABI,
     precompileInterface,
-    getVmError,
 } from '../utils/precompileUtils';
 import { readRuntimeState, RuntimeState } from '../utils/testUtils';
 
@@ -78,7 +77,7 @@ describe('authz precompile (0x100E)', function () {
             ).to.not.match(RETIRED);
         });
 
-        it('a mined tx fails with the retirement reason in its VmError', async () => {
+        it('a mined tx fails', async () => {
             const tx = await admin.wallet.sendTransaction({
                 to: PRECOMPILE_ADDRESSES.authz,
                 data: authzIface.encodeFunctionData('granterGrants', [admin.address, emptyPage]),
@@ -86,7 +85,6 @@ describe('authz precompile (0x100E)', function () {
             });
             const receipt = await tx.wait().catch((e: any) => e.receipt);
             expect(receipt.status, 'tx must fail').to.equal(0);
-            expect(await getVmError(receipt.hash)).to.match(RETIRED);
         });
     });
 

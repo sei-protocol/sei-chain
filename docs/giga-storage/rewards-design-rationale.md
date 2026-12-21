@@ -413,17 +413,28 @@ EndBlock runs gov, then distribution, then staking:
 - **Distribution comes before staking,** so an epoch is settled before staking
   applies the changes of its end and moves the bonded set.
 
-Staking is wired into the app from the autobahn config (`evm_staking`).
-Distribution is not wired yet. Wiring it means:
+Both are wired into the app from the autobahn config: staking from
+`evm_staking`, and distribution from `evm_distribution`, which requires
+`evm_staking`. With both set:
 
-- registering it beside staking;
-- giving staking distribution's hooks;
-- writing its params and release schedule at genesis.
+- distribution is registered beside staking;
+- staking runs distribution's hooks, then gov's;
+- distribution's BeginBlock writes its params and release schedule at the
+  start of the chain's first block, ahead of staking's genesis. That is V2's
+  BeginBlock order (upgrade, distribution, staking), and it means the hooks
+  keep records of the genesis validators from the start.
 
-The hooks must be attached from the first block, since that is where the
-genesis validators are created. The natural place for distribution's genesis
-writes is its own BeginBlock, ahead of staking's, which is V2's BeginBlock
-order (upgrade, distribution, staking).
+Distribution only starts at a chain's first block. Its hooks, its EndBlock and
+its calls all do nothing until its params are written. A gov param change
+cannot write them first: it is refused for distribution until genesis has
+written them. So a chain that began without `evm_distribution` runs staking
+as before, even on a node that sets it.
+
+Starting rewards on a chain whose staking is already running is not supported
+yet. It needs records for every existing validator and delegation, created at
+the starting height, since only the hooks create them. It also needs a rule for
+the fees the fee collector holds by then, which the first settlement would
+otherwise pay out as one epoch's tips.
 
 ---
 

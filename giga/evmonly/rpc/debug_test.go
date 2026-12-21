@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,17 +25,15 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/evmrpc"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 const (
@@ -51,8 +50,8 @@ var (
 )
 
 // traceChain is a two-block chain served to the debug API: block 1 is empty, and block 2 holds two
-// transfers from one sender around two spent-nonce transactions the block rejected: a duplicate,
-// which stored no receipt, and one with a new hash, which stored a receipt that used no gas.
+// transfers from one sender around a spent-nonce transaction the block rejected, which stored a receipt that used
+// no gas.
 type traceChain struct {
 	sender   common.Address
 	blocks   map[int64]*abevm.EvmBlock
@@ -67,7 +66,6 @@ type traceChain struct {
 func newTraceChain(t *testing.T) *traceChain {
 	t.Helper()
 	first, rawFirst := testSignedTransactionWithNonce(t, 0)
-	_, rawDuplicate := testSignedTransactionWithNonce(t, 0)
 	stale, rawStale := dynamicFeeTransfer(t, 0)
 	second, rawSecond := dynamicFeeTransfer(t, 1)
 	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(traceChainID)), first)
@@ -76,26 +74,18 @@ func newTraceChain(t *testing.T) *traceChain {
 		sender: sender,
 		blocks: map[int64]*abevm.EvmBlock{
 			1: traceResultBlock(1, nil),
-			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawDuplicate, rawStale, rawSecond}),
+			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawStale, rawSecond}),
 		},
 		executed: []*ethtypes.Transaction{first, second},
 		rejected: stale,
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	stored := func(tx *ethtypes.Transaction, index uint32, gasUsed uint64) receipttypes.ReceiptRecord {
-		return receipttypes.ReceiptRecord{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
-			TxHashHex:        tx.Hash().Hex(),
-			BlockNumber:      2,
-			TransactionIndex: index,
-			From:             sender.Hex(),
-			GasUsed:          gasUsed,
-		}}
-	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), nil))
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
-		stored(first, 0, traceTransfer), stored(stale, 2, 0), stored(second, 3, traceTransfer),
-	}))
+	storeReceipts(t, chain.store, 1)
+	storeReceipts(t, chain.store, 2,
+		txReceipt(t, first, sender, traceTransfer),
+		txReceipt(t, stale, sender, 0),
+		txReceipt(t, second, sender, traceTransfer),
+	)
 
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
@@ -121,6 +111,7 @@ func newTraceChain(t *testing.T) *traceChain {
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
+		store: chain.store,
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(2)
 			if req.Height != nil {
@@ -153,9 +144,6 @@ func newTraceChain(t *testing.T) *traceChain {
 		},
 		stateAt: func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
 			ref := chain.blockRef(2)
-			if height == ethrpc.LatestBlockNumber.Int64() {
-				height = int64(chain.backend.blockNumber()) //nolint:gosec // G115: a test height fits in int64.
-			}
 			switch height {
 			case 0, 1:
 				// Block 1 is empty, so it left the state block 0 did.
@@ -184,13 +172,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		executed: []*ethtypes.Transaction{tx},
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
-		TxHash: tx.Hash(),
-		Receipt: &evmtypes.Receipt{
-			TxHashHex: tx.Hash().Hex(), BlockNumber: 1, From: sender.Hex(), GasUsed: traceTransfer,
-		},
-	}}))
+	storeReceipts(t, chain.store, 1, txReceipt(t, tx, sender, traceTransfer))
 
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
@@ -210,6 +192,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		return stateDB, view.Close, err
 	}
 	chain.backend = &testBackend{
+		store: chain.store,
 		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			height := int64(1)
 			if req.Height != nil {
@@ -240,7 +223,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 			case 0:
 				view := genesis.OpenView()
 				return executor.ViewState(view), view.Close, nil
-			case 1, ethrpc.LatestBlockNumber.Int64():
+			case 1:
 				return replay(ctx, chain.blockRef(1), chain.blocks[1].Txs)
 			}
 			return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
@@ -298,7 +281,7 @@ func (c *traceChain) blockRef(height int64) abevm.BlockRef {
 // client serves the chain's debug API with limits and returns a client for it.
 func (c *traceChain) client(t *testing.T, limits gigaconfig.RPCConfig) *ethrpc.Client {
 	t.Helper()
-	handler, err := newHandler(c.backend, c.store, limits)
+	handler, err := newHandler(c.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -376,16 +359,14 @@ func TestDebugTraceTransaction(t *testing.T) {
 		config   *tracers.TraceConfig
 		wantCode int
 	}{
-		{name: "unknown transaction", hash: common.HexToHash("0xdead"), wantCode: -32602},
-		{name: "transaction the block rejected", hash: chain.rejected.Hash(), wantCode: -32602},
-		{name: "JavaScript tracer", hash: second.Hash(), config: tracer("{result: function() { return 1 }}"), wantCode: -32602},
+		{name: "unknown transaction", hash: common.HexToHash("0xdead"), wantCode: rpcerr.CodeResourceNotFound},
+		{name: "transaction the block rejected", hash: chain.rejected.Hash(), wantCode: rpcerr.CodeInvalidParams},
+		{name: "JavaScript tracer", hash: second.Hash(), config: tracer("{result: function() { return 1 }}"), wantCode: rpcerr.CodeInvalidParams},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got json.RawMessage
 			err := client.CallContext(t.Context(), &got, "debug_traceTransaction", tc.hash, tc.config)
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, err, &rpcErr)
-			require.Equal(t, tc.wantCode, rpcErr.ErrorCode())
+			requireErrorCode(t, err, tc.wantCode)
 		})
 	}
 }
@@ -457,6 +438,7 @@ func TestDebugTraceBlock(t *testing.T) {
 		var none json.RawMessage
 		err := client.CallContext(t.Context(), &none, "debug_traceBlockByNumber", ethrpc.BlockNumber(1), tracer("callTracer"))
 		require.ErrorContains(t, err, errBlockNotFound.Error(), "a block before the chain's first")
+		requireErrorCode(t, err, rpcerr.CodeResourceNotFound)
 	})
 
 	t.Run("block whose receipts are not indexed", func(t *testing.T) {
@@ -466,6 +448,7 @@ func TestDebugTraceBlock(t *testing.T) {
 		var got json.RawMessage
 		err := client.CallContext(t.Context(), &got, "debug_traceBlockByNumber", ethrpc.BlockNumber(3), tracer("callTracer"))
 		require.ErrorContains(t, err, errTraceBlockNotIndexed.Error())
+		requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
 	})
 
 	// A block trace runs each transaction on the state it executed against, as a transaction trace
@@ -536,7 +519,9 @@ func TestDebugTraceRefusesAStateThatFailedARead(t *testing.T) {
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			var got json.RawMessage
-			require.Error(t, client.CallContext(t.Context(), &got, tc.method, tc.params...))
+			err := client.CallContext(t.Context(), &got, tc.method, tc.params...)
+			requireErrorCode(t, err, rpcerr.CodeServerError)
+			require.Empty(t, got)
 		})
 	}
 }
@@ -580,22 +565,28 @@ func TestDebugTraceCall(t *testing.T) {
 		})
 	}
 
-	t.Run("latest reads the newest state once a newer block commits, before its receipts are indexed", func(t *testing.T) {
-		// Like a validator after block 4 commits, the node holds no state by height, only the newest,
-		// while latest still names block 3, whose receipts are still being written.
+	t.Run("latest reads the state its request holds, on a node keeping no state by height", func(t *testing.T) {
+		// Like a validator after block 4 commits, the node keeps no state by height: block 3's is
+		// readable only while a request holds it.
 		chain.blocks[3] = traceResultBlock(3, nil)
 		chain.backend.blockNumber = func() uint64 { return 3 }
+		var held atomic.Bool
+		chain.backend.holdState = func() (int64, func()) {
+			held.Store(true)
+			return 3, func() { held.Store(false) }
+		}
 		stateAt := chain.backend.stateAt
 		chain.backend.stateAt = func(ctx context.Context, height int64) (vm.SeiStateDB, func(), error) {
-			if height != ethrpc.LatestBlockNumber.Int64() {
+			if height != 3 || !held.Load() {
 				return nil, nil, fmt.Errorf("the EVM state after block %d is not held by this node", height)
 			}
-			// Block 3 is empty, so the newest state is the one block 2 left.
+			// Block 3 is empty, so its state is the one block 2 left.
 			return stateAt(ctx, 2)
 		}
 		defer func() {
 			delete(chain.blocks, 3)
 			chain.backend.blockNumber = func() uint64 { return 2 }
+			chain.backend.holdState = nil
 			chain.backend.stateAt = stateAt
 		}()
 		config := map[string]any{"tracer": "prestateTracer"}
@@ -603,8 +594,7 @@ func TestDebugTraceCall(t *testing.T) {
 		var got map[common.Address]prestateAccount
 		require.NoError(t, client.CallContext(t.Context(), &got, "debug_traceCall", transfer, "latest", config))
 		require.Equal(t, uint64(2), got[chain.sender].Nonce)
-		// A numbered block still reads the state after it, which this node no longer holds.
-		require.Error(t, client.CallContext(t.Context(), &got, "debug_traceCall", transfer, "0x3", config))
+		require.Eventually(t, func() bool { return !held.Load() }, time.Second, time.Millisecond, "the request released the state")
 	})
 
 	t.Run("overrides apply", func(t *testing.T) {
@@ -626,9 +616,7 @@ func TestDebugTraceCall(t *testing.T) {
 		var got json.RawMessage
 		err := limited.CallContext(t.Context(), &got, "debug_traceCall", transfer, "latest", config)
 		require.ErrorContains(t, err, errStateOverrideTooManyAccounts.Error())
-		var rpcErr ethrpc.Error
-		require.ErrorAs(t, err, &rpcErr)
-		require.Equal(t, -32602, rpcErr.ErrorCode())
+		requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 	})
 }
 
@@ -637,18 +625,19 @@ func utilsPtr[T any](v T) *T {
 }
 
 func TestDebugTraceConcurrencyLimit(t *testing.T) {
-	api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxConcurrentTraceCalls: 1})
+	api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxConcurrentTraceCalls: 1})
 
 	_, done, err := api.beginTrace(t.Context())
 	require.NoError(t, err)
 	_, _, err = api.beginTrace(t.Context())
 	require.ErrorIs(t, err, errTraceBusy)
+	requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 	done()
 	_, done, err = api.beginTrace(t.Context())
 	require.NoError(t, err)
 	done()
 
-	unlimited := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{})
+	unlimited := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{})
 	for range 3 {
 		_, _, err := unlimited.beginTrace(t.Context())
 		require.NoError(t, err)
@@ -665,7 +654,7 @@ func TestDebugTraceTimeout(t *testing.T) {
 		{name: "zero disables the timeout", timeout: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{TraceTimeout: tc.timeout})
+			api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{TraceTimeout: tc.timeout})
 			ctx, done, err := api.beginTrace(t.Context())
 			require.NoError(t, err)
 			defer done()
@@ -675,7 +664,7 @@ func TestDebugTraceTimeout(t *testing.T) {
 	}
 
 	// An expired trace reports the deadline, not whatever partial result it returned.
-	api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{TraceTimeout: time.Minute})
+	api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{TraceTimeout: time.Minute})
 	ctx, cancel := context.WithCancel(t.Context())
 	result, err := api.trace(ctx, nil, func(context.Context, *tracers.TraceConfig) (any, error) {
 		cancel()
@@ -743,7 +732,7 @@ func TestPrepareTraceConfigCapsTheStructLogger(t *testing.T) {
 		{name: "zero cap leaves the limit", config: &tracers.TraceConfig{Config: &tracerlogger.Config{Limit: 7}}, wantLimit: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxTraceStructLogBytes: tc.maxBytes})
+			api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxTraceStructLogBytes: tc.maxBytes})
 			require.NoError(t, api.prepareTraceConfig(tc.config))
 			require.Equal(t, tc.wantLimit, tc.config.Limit)
 		})
@@ -751,13 +740,13 @@ func TestPrepareTraceConfigCapsTheStructLogger(t *testing.T) {
 
 	// A named tracer keeps no struct log, so its config is left alone.
 	config := tracer("callTracer")
-	api := newDebugAPI(&testBackend{}, evmonly.NewMemoryReceiptStore(), gigaconfig.RPCConfig{MaxTraceStructLogBytes: capBytes})
+	api := newDebugAPI(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), gigaconfig.RPCConfig{MaxTraceStructLogBytes: capBytes})
 	require.NoError(t, api.prepareTraceConfig(config))
 	require.Nil(t, config.Config)
 }
 
 func TestDebugRawDataIsNotSupported(t *testing.T) {
-	handler, err := newHandler(&testBackend{}, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(&testBackend{}, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -778,9 +767,7 @@ func TestDebugRawDataIsNotSupported(t *testing.T) {
 		t.Run(tc.method, func(t *testing.T) {
 			var got any
 			err := client.CallContext(t.Context(), &got, tc.method, tc.param)
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, err, &rpcErr)
-			require.Equal(t, evmrpc.ErrCodeEVMNotSupported, rpcErr.ErrorCode())
+			requireErrorCode(t, err, rpcerr.CodeMethodNotSupported)
 			require.Equal(t, tc.method+" is not supported on Sei EVM RPC", err.Error())
 		})
 	}
@@ -789,15 +776,14 @@ func TestDebugRawDataIsNotSupported(t *testing.T) {
 // A failed block read reaches the caller instead of "transaction not found".
 func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
-	hash := common.HexToHash("0x01")
+	tx, receipt := receipttest.NewDummyReceiptBuilder(0).Build(t)
+	hash := tx.Hash()
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
-		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
-	}))
+	storeReceipts(t, store, 9, receipt)
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, errBlockDown
 	}}
-	api := newDebugAPI(backend, store, gigaconfig.RPCConfig{})
+	api := newDebugAPI(withStore(backend, store), gigaconfig.RPCConfig{})
 
 	_, err := api.TraceTransaction(t.Context(), hash, nil)
 	require.ErrorIs(t, err, errBlockDown)

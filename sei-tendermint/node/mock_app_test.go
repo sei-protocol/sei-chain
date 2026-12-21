@@ -42,7 +42,7 @@ func TestMockAppFinalizeBlockBumpsNoncesAndUsesGasWanted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), app.EvmNonce(addr))
 	require.Equal(t, uint64(52_000), res.GasUsed)
-	require.Equal(t, int64(3), app.EvmBlockNumber().Load())
+	require.Equal(t, uint64(3), app.EvmBlockNumber().Load())
 
 	decoded := utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(tx2))
 	_, checkErr := app.CheckTx(decoded.EvmTx())
@@ -263,7 +263,7 @@ func TestMockAppCommitAdvancesTheEpochRegistry(t *testing.T) {
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = length
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	epochs, err := evmonlyapp.OpenEpochRegistry(storage, 1, abevm.CommitteeWeights{key.Public(): 1}, epochParams)
+	epochs, err := evmonlyapp.OpenEpochRegistry(storage, atypes.ChainID(mockAppFixtureEVMChainID), 1, abevm.CommitteeWeights{key.Public(): 1}, epochParams)
 	require.NoError(t, err)
 
 	app := NewMockApp(mockAppFixture{})

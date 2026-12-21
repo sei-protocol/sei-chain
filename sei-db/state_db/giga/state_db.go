@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/sei-protocol/seilog"
 	"go.opentelemetry.io/otel"
@@ -13,7 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/stateview"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/lthash"
@@ -39,8 +38,8 @@ type StateDB struct {
 	// The historical state DB, nil when it is disabled.
 	historicalStateDB gigatypes.HistoricalStateStore
 
-	// The state changes data lake a committed block is written to, nil when state changes are not stored.
-	stateChangesDataLake *statelake.StateChangesDataLake
+	// The data lake a committed block's state changes are written to. Not owned by the StateDB.
+	dataLake *datalake.GigaDataLake
 
 	// The checkpoint schedule the live state DB takes its snapshot boundaries from.
 	checkpointer *controller.CheckpointScheduler
@@ -59,134 +58,39 @@ const commitPhaseTimerName = "giga_state_commit"
 // gigaMeterName is the OTel meter this package's instruments are created on.
 const gigaMeterName = "seidb_giga"
 
-// NewStateDB assembles a StateDB over stores that are already open, so that it commits the block after the WAL's
-// head. It errors unless the live state DB stands at that head, then replays the WAL blocks the historical state DB
-// lacks into it and attaches it to the live state DB's current block.
-//
-// The returned StateDB owns every store it is given and closes them on Close(). A failed call leaves them with the
-// caller.
+// NewStateDB returns a StateDB over stores that are already open and recovered, so that it commits the block after
+// the live state DB's version. It owns every store it is given and closes them on Close(), except the data lake.
 func NewStateDB(
-	// Opened with no WAL of its own.
+	// Opened with no WAL of its own, and caught up to the head of wal.
 	liveStateDB gigatypes.LiveStateStore,
-	// Nil when the historical state DB is disabled.
+	// Caught up to liveStateDB, and given a view of its current block unless liveStateDB is empty. Nil when the
+	// historical state DB is disabled.
 	historicalStateDB gigatypes.HistoricalStateStore,
 	wal statewal.StateWAL,
 	// The schedule liveStateDB takes its snapshot boundaries from, already set on it.
 	checkpointer *controller.CheckpointScheduler,
 	// The hasher each committed block's mutations are submitted to.
 	budHasher bud.BUDHasher,
-	// Empty, or ending at the block the live state DB stands at. Nil when state changes are not stored.
-	stateChangesDataLake *statelake.StateChangesDataLake,
-) (*StateDB, error) {
-	if err := requireLiveStateDBAtTheWALHead(liveStateDB, wal); err != nil {
-		return nil, err
-	}
-	if err := catchUpHistoricalStateDB(liveStateDB, historicalStateDB, wal); err != nil {
-		return nil, err
-	}
-	if err := resumeHistoricalStateDBOverHeldState(liveStateDB, historicalStateDB); err != nil {
-		return nil, err
-	}
+	// Receives each committed block's state changes. Its state changes store must be empty or end at the block the
+	// live state DB stands at.
+	dataLake *datalake.GigaDataLake,
+) *StateDB {
 	s := &StateDB{
-		wal:                  wal,
-		budHasher:            budHasher,
-		liveStateDB:          liveStateDB,
-		historicalStateDB:    historicalStateDB,
-		stateChangesDataLake: stateChangesDataLake,
-		checkpointer:         checkpointer,
+		wal:               wal,
+		budHasher:         budHasher,
+		liveStateDB:       liveStateDB,
+		historicalStateDB: historicalStateDB,
+		dataLake:          dataLake,
+		checkpointer:      checkpointer,
 		commitPhases: metrics.NewPhaseTimerFactory(otel.Meter(gigaMeterName), commitPhaseTimerName).
 			RecordLatencies().Build(),
 	}
 	s.closed = utils.MustClose(s, "giga state DB")
-	return s, nil
+	return s
 }
 
-// requireLiveStateDBAtTheWALHead errors unless liveStateDB stands at the head of a WAL that holds blocks.
-func requireLiveStateDBAtTheWALHead(liveStateDB gigatypes.LiveStateStore, wal statewal.StateWAL) error {
-	stored, _, last, err := wal.GetStoredRange()
-	if err != nil {
-		return fmt.Errorf("read state WAL range: %w", err)
-	}
-	if !stored {
-		return nil
-	}
-	//nolint:gosec // live state DB versions are never negative
-	if version := uint64(liveStateDB.Version()); version != last {
-		return fmt.Errorf("the live state DB is at %d but the state WAL ends at %d; roll the live state DB "+
-			"back to align them", version, last)
-	}
-	return nil
-}
-
-// catchUpHistoricalStateDB replays the WAL's blocks after historicalStateDB's latest block, up to liveStateDB's
-// version, into historicalStateDB. It skips a historical state DB that is disabled, empty, not behind, or behind
-// further than the WAL reaches.
-func catchUpHistoricalStateDB(
-	liveStateDB gigatypes.LiveStateStore,
-	historicalStateDB gigatypes.HistoricalStateStore,
-	wal statewal.StateWAL,
-) error {
-	if historicalStateDB == nil {
-		return nil
-	}
-	latest, target := historicalStateDB.GetLatestVersion(), liveStateDB.Version()
-	if latest == 0 || latest >= target {
-		return nil
-	}
-	stored, first, _, err := wal.GetStoredRange()
-	if err != nil {
-		return fmt.Errorf("read state WAL range: %w", err)
-	}
-	from, to := uint64(latest)+1, uint64(target) //nolint:gosec // versions are never negative
-	if !stored || first > from {
-		return nil
-	}
-	start := time.Now()
-	it, err := wal.Iterator(from, to)
-	if err != nil {
-		return fmt.Errorf("state WAL iterator [%d,%d]: %w", from, to, err)
-	}
-	defer func() { _ = it.Close() }()
-	for {
-		hasNext, err := it.Next()
-		if err != nil {
-			return fmt.Errorf("iterate state WAL: %w", err)
-		}
-		if !hasNext {
-			break
-		}
-		block, mutations := it.Entry()
-		if err := historicalStateDB.ReplayBlock(int64(block), mutations); err != nil { //nolint:gosec // block heights fit in an int64
-			return fmt.Errorf("replay block %d into the historical state DB: %w", block, err)
-		}
-	}
-	logger.Info("Replayed the state WAL into the historical state DB",
-		"from", from, "to", to, "elapsed", time.Since(start).Truncate(time.Millisecond))
-	return nil
-}
-
-// resumeHistoricalStateDBOverHeldState resumes historicalStateDB when liveStateDB holds a block. Over an empty
-// live state DB it refuses a historical state DB that holds blocks, and otherwise leaves it for the first commit
-// to resume.
-//
-// An empty live state DB may still be seeded to a later height, and seeding waits for it to flush, which a view
-// the historical state DB held over the empty store would block forever.
-func resumeHistoricalStateDBOverHeldState(
-	liveStateDB gigatypes.LiveStateStore,
-	historicalStateDB gigatypes.HistoricalStateStore,
-) error {
-	if liveStateDB.Version() != 0 {
-		return resumeHistoricalStateDB(liveStateDB, historicalStateDB)
-	}
-	if historicalStateDB != nil && historicalStateDB.GetLatestVersion() > 0 {
-		return fmt.Errorf("resume the historical state DB: it holds blocks up to %d, but the live state DB is "+
-			"empty", historicalStateDB.GetLatestVersion())
-	}
-	return nil
-}
-
-// resumeHistoricalStateDB binds historicalStateDB to liveStateDB's current block, unless it is disabled or
-// already bound.
+// resumeHistoricalStateDB gives historicalStateDB a view of liveStateDB's current block, unless it is disabled or
+// already has one.
 func resumeHistoricalStateDB(
 	liveStateDB gigatypes.LiveStateStore,
 	historicalStateDB gigatypes.HistoricalStateStore,
@@ -224,12 +128,6 @@ func (s *StateDB) Close() error {
 	if err := s.wal.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close state WAL: %w", err))
 	}
-	if s.stateChangesDataLake != nil {
-		timer.SetPhase("state_changes_data_lake")
-		if err := s.stateChangesDataLake.Close(); err != nil {
-			errs = errors.Join(errs, fmt.Errorf("close the state changes data lake: %w", err))
-		}
-	}
 	timer.Log("Closed the state DB")
 	return errs
 }
@@ -246,11 +144,6 @@ func (s *StateDB) WAL() statewal.StateWAL { return s.wal }
 // CheckpointScheduler returns the schedule the live state DB takes its snapshot boundaries from.
 func (s *StateDB) CheckpointScheduler() *controller.CheckpointScheduler { return s.checkpointer }
 
-// StateChangesDataLake returns the state changes data lake, or nil when state changes are not stored.
-func (s *StateDB) StateChangesDataLake() *statelake.StateChangesDataLake {
-	return s.stateChangesDataLake
-}
-
 // CommitStateChanges writes a block's state changes to every store the StateDB owns, and submits them to the BUD
 // hasher. The historical state DB may apply the block after the call returns. Commits must be made one at a time.
 // Returns an error if writing this block or an earlier one has failed.
@@ -260,7 +153,7 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 		// future that the WAL has no way to recognize as a mistake.
 		return fmt.Errorf("commit block %d: block number must not be negative", blockNum)
 	}
-	// Before the live state DB moves past the block the historical state DB resumes on.
+	// Before the live state DB commits this block, while its view is still of the block before it.
 	if err := resumeHistoricalStateDB(s.liveStateDB, s.historicalStateDB); err != nil {
 		return fmt.Errorf("commit block %d: %w", blockNum, err)
 	}
@@ -279,11 +172,9 @@ func (s *StateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateCha
 		return fmt.Errorf("write block %d to state WAL: %w", blockNum, err)
 	}
 
-	if s.stateChangesDataLake != nil {
-		s.commitPhases.SetPhase("write_state_changes_data_lake")
-		if err := s.stateChangesDataLake.Write(context.Background(), uint64(blockNum), mutations); err != nil {
-			return fmt.Errorf("write block %d to the state changes data lake: %w", blockNum, err)
-		}
+	s.commitPhases.SetPhase("write_state_changes_data_lake")
+	if err := s.dataLake.WriteStateChanges(context.Background(), uint64(blockNum), mutations); err != nil {
+		return fmt.Errorf("write block %d to the state changes data lake: %w", blockNum, err)
 	}
 
 	s.commitPhases.SetPhase("submit_bud_hash")

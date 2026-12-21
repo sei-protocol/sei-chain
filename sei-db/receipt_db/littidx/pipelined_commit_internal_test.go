@@ -7,8 +7,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 )
 
 // heldIndex is the store's log index with each batch commit held until release closes.
@@ -54,18 +54,16 @@ func TestPipelinedWriteRefusesTheBlockInFlight(t *testing.T) {
 	index := &heldIndex{KeyValueDB: s.index, entered: make(chan struct{}, 2), release: make(chan struct{})}
 	s.index = index
 
-	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	_, err := s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	err := s.writeReceipts(2, nil, []receipthash.HashableReceipt{littCtxTestReceipt(t, 2, 0, addr, topic, 1)})
 	require.NoError(t, err)
 	<-index.entered
 
-	txHash, rcpt = littCtxTestReceipt(2, 1, addr, topic, 1)
-	_, err = s.writeReceipts(2, nil, []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	err = s.writeReceipts(2, nil, []receipthash.HashableReceipt{littCtxTestReceipt(t, 2, 1, addr, topic, 1)})
 	require.ErrorContains(t, err, "receipt block 2 was already written")
 
 	close(index.release)
 	require.NoError(t, s.Close())
-	require.Equal(t, int64(2), s.LatestVersion())
+	require.Equal(t, uint64(2), s.LatestVersion())
 }
 
 // TestPipelinedCommitFailureHoldsTheHead covers a background index commit that fails: the next block is
@@ -92,13 +90,14 @@ func TestPipelinedCommitFailureHoldsTheHead(t *testing.T) {
 	require.Eventually(t, func() bool { return s.writeFailure() != nil }, 5*time.Second, time.Millisecond)
 
 	index.failing.Store(false)
-	txHash, rcpt := littCtxTestReceipt(3, 0, addr, topic, 1)
-	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(3),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}), errIndexCommit)
+	rcpt := littCtxTestReceipt(t, 3, 0, addr, topic, 1)
+	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(3), 3,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}), errIndexCommit)
 	require.ErrorIs(t, s.Close(), errIndexCommit)
-	require.Equal(t, int64(1), s.LatestVersion())
+	require.Equal(t, uint64(1), s.LatestVersion())
 
-	require.Equal(t, int64(1), openPipelinedStore(t, dir).LatestVersion())
+	require.Equal(t, uint64(1), openPipelinedStore(t, dir).LatestVersion())
 }
 
 // Flush returns only once every write queued before it has landed, its index commit included, so the
@@ -117,5 +116,5 @@ func TestFlushWaitsForEveryQueuedWrite(t *testing.T) {
 	close(index.release)
 
 	require.NoError(t, s.Flush())
-	require.Equal(t, int64(2), s.LatestVersion())
+	require.Equal(t, uint64(2), s.LatestVersion())
 }

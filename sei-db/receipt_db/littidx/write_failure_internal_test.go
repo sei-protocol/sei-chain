@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -78,7 +78,7 @@ func TestWriteFailureHoldsTheHeadAgainstAQueuedBlock(t *testing.T) {
 
 	// Close drains, so the writer has decided about block 3 by the time this returns.
 	require.ErrorIs(t, s.Close(), errIndexCommit)
-	require.Equal(t, int64(1), s.LatestVersion(),
+	require.Equal(t, uint64(1), s.LatestVersion(),
 		"the head must not move past a block whose receipts were never written")
 }
 
@@ -103,9 +103,10 @@ func TestWriteFailureLatches(t *testing.T) {
 	writeOneReceipt(t, s, 1, addr, topic)
 	require.Eventually(t, func() bool { return s.writeFailure() != nil }, 5*time.Second, time.Millisecond)
 
-	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(2),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}),
+	rcpt := littCtxTestReceipt(t, 2, 0, addr, topic, 1)
+	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}),
 		errIndexCommit, "a commit after a failed write must be refused rather than queued")
 	require.ErrorIs(t, s.writeFailure(), errIndexCommit, "reading the failure must not consume it")
 	require.ErrorIs(t, s.Close(), errIndexCommit, "Close must report it too")
@@ -134,15 +135,17 @@ func TestInlineWriteFailureRefusesTheNextBlock(t *testing.T) {
 	writeOneReceipt(t, s, 1, addr, topic)
 
 	index.failing.Store(true)
-	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(2),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}), errIndexCommit)
+	rcpt := littCtxTestReceipt(t, 2, 0, addr, topic, 1)
+	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}), errIndexCommit)
 
 	index.failing.Store(false)
-	txHash, rcpt = littCtxTestReceipt(3, 0, addr, topic, 1)
-	require.ErrorContains(t, s.SetReceipts(newTestCtxAtHeight(3),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}), "skips block 2")
-	require.Equal(t, int64(1), s.LatestVersion())
+	rcpt = littCtxTestReceipt(t, 3, 0, addr, topic, 1)
+	require.ErrorContains(t, s.SetReceipts(newTestCtxAtHeight(3), 3,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}), "skips block 2")
+	require.Equal(t, uint64(1), s.LatestVersion())
 }
 
 // TestWriteAfterCloseIsRefused covers a commit arriving after shutdown, which the writer is no
@@ -151,8 +154,8 @@ func TestWriteAfterCloseIsRefused(t *testing.T) {
 	s, _ := setupLittCtxStore(t)
 	require.NoError(t, s.Close())
 
-	txHash, rcpt := littCtxTestReceipt(1, 0, common.HexToAddress("0xfa31"), common.HexToHash("0xfa32"), 1)
-	err := s.SetReceipts(newTestCtxAtHeight(1), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+	rcpt := littCtxTestReceipt(t, 1, 0, common.HexToAddress("0xfa31"), common.HexToHash("0xfa32"), 1)
+	err := s.SetReceipts(newTestCtxAtHeight(1), 1, nil, []receipthash.HashableReceipt{rcpt})
 	require.ErrorIs(t, err, ErrStoreClosed)
 }
 
@@ -164,13 +167,13 @@ func TestWriteAfterCloseIsRefusedWithAFullQueue(t *testing.T) {
 
 	// Leftovers with no writer behind them: the send has nowhere to go and nobody to take it.
 	for len(s.writes) < cap(s.writes) {
-		s.writes <- receiptWrite{height: 1}
+		s.writes <- receiptWrite{blockNumber: 1}
 	}
 
-	txHash, rcpt := littCtxTestReceipt(1, 0, common.HexToAddress("0xfa41"), common.HexToHash("0xfa42"), 1)
+	rcpt := littCtxTestReceipt(t, 1, 0, common.HexToAddress("0xfa41"), common.HexToHash("0xfa42"), 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- s.SetReceipts(newTestCtxAtHeight(1), []receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+		done <- s.SetReceipts(newTestCtxAtHeight(1), 1, nil, []receipthash.HashableReceipt{rcpt})
 	}()
 	select {
 	case err := <-done:
@@ -188,14 +191,15 @@ func TestWriteRacingCloseIsEitherAppliedOrRefused(t *testing.T) {
 
 		addr := common.HexToAddress("0xfa51")
 		topic := common.HexToHash("0xfa52")
-		txHash, rcpt := littCtxTestReceipt(1, 0, addr, topic, 1)
+		rcpt := littCtxTestReceipt(t, 1, 0, addr, topic, 1)
 
 		started := make(chan struct{})
 		result := make(chan error, 1)
 		go func() {
 			close(started)
-			result <- s.SetReceipts(newTestCtxAtHeight(1),
-				[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}})
+			result <- s.SetReceipts(newTestCtxAtHeight(1), 1,
+				nil,
+				[]receipthash.HashableReceipt{rcpt})
 		}()
 		<-started
 		require.NoError(t, s.Close())
@@ -205,14 +209,15 @@ func TestWriteRacingCloseIsEitherAppliedOrRefused(t *testing.T) {
 			continue
 		}
 		// Accepted, so the writer must have applied it before Close let the writer go.
-		require.Equal(t, int64(1), s.LatestVersion(),
+		require.Equal(t, uint64(1), s.LatestVersion(),
 			"attempt %d: a write that reported success must have been applied", attempt)
 	}
 }
 
 func writeOneReceipt(t *testing.T, s *littReceiptStore, block uint64, addr common.Address, topic common.Hash) {
 	t.Helper()
-	txHash, rcpt := littCtxTestReceipt(block, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, block, 0, addr, topic, 1)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 }

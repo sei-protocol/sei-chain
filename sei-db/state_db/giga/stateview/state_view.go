@@ -23,6 +23,21 @@ func New(raw gigatypes.RawStateView) gigatypes.StateView {
 	return &stateView{RawStateView: raw}
 }
 
+// Empty returns a view with no stored keys at height.
+func Empty(height int64) gigatypes.StateView {
+	return New(emptyView(height))
+}
+
+type emptyView int64
+
+func (v emptyView) GetBlockHeight() int64 { return int64(v) }
+
+func (emptyView) GetRaw([]byte) ([]byte, bool) { return nil, false }
+
+func (emptyView) BatchGetRaw([][]byte) map[string][]byte { return map[string][]byte{} }
+
+func (emptyView) Close() {}
+
 func (v *stateView) Get(module string, key []byte) ([]byte, bool) {
 	if module != keys.EVMStoreKey {
 		return v.miscValue(module, key)

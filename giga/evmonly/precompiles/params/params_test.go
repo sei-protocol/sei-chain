@@ -91,6 +91,14 @@ func TestKeys(t *testing.T) {
 		{"evm", "KeyBaseFeeLag", KindInt, "uint32"},
 		{"distribution", "withdrawaddrenabled", KindBool, "bool"},
 		{"distribution", "daoaddress", KindAddress, "address"},
+		{"autobahn", "epoch_length", KindInt, "uint64"},
+		{"autobahn", "view_timeout", KindDuration, "uint64"},
+		{"autobahn", "road_interval", KindDuration, "uint64"},
+		{"autobahn", "lane_range_cap", KindInt, "uint64"},
+		{"autobahn", "lane_buffer_cap", KindInt, "uint64"},
+		{"autobahn", "max_gas", KindInt, "uint64"},
+		{"autobahn", "max_gas_wanted", KindInt, "uint64"},
+		{"autobahn", "max_txs", KindInt, "uint64"},
 	}, Keys())
 }
 
@@ -482,6 +490,18 @@ func TestApplyChangesDistributionParams(t *testing.T) {
 	tooWide := common.BigToHash(new(big.Int).Lsh(big.NewInt(1), 160)).Bytes()
 	require.ErrorIs(t, Apply(state, []Change{{"distribution", "daoaddress", tooWide}}), errInvalidValue)
 	require.Equal(t, want, ReadDistribution(state), "a rejected change writes nothing")
+}
+
+func TestDistributionParamsChangeOnlyOnceWritten(t *testing.T) {
+	state := newMemState()
+	dao := common.BytesToHash(testDistribution.DAOAddress.Bytes()).Bytes()
+	changes := []Change{{"distribution", "daoaddress", dao}}
+	require.ErrorIs(t, Check(state, changes), errNotWritten)
+	require.ErrorIs(t, Apply(state, changes), errNotWritten)
+	require.False(t, HasDistribution(state), "a param change does not write distribution's params first")
+
+	require.NoError(t, WriteDistribution(state, testDistribution))
+	require.NoError(t, Apply(state, changes))
 }
 
 func TestApplyTurnsCreateValidatorOnAndOff(t *testing.T) {

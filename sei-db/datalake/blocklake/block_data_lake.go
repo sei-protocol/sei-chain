@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -18,6 +20,8 @@ const (
 	BlocksStoreName = "blocks"
 	AppQCsStoreName = "app_qcs"
 )
+
+var _ controllertypes.PrunableStore = (*BlockDataLake)(nil)
 
 // BlockDataLake writes the block and AppQC records of a block store to a data lake, in a store each keyed by road
 // height. Each of the two data lake stores is optional: writes to one that is off do nothing.
@@ -35,19 +39,31 @@ type BlockDataLake struct {
 	appQCs datalaketypes.DataLake
 }
 
+// DefaultBlocksDataLakeConfig returns the default configuration of the blocks data lake store.
+func DefaultBlocksDataLakeConfig() cdkdatalake.DataLakeConfig {
+	config := cdkdatalake.DefaultDataLakeConfig()
+	// About twice the largest Road block consensus allows: up to 100 lanes, each advancing by up to 10 lane blocks
+	// of up to 2,048,000 transaction bytes.
+	config.MaxValueSize = 4 << 30 // 4 GiB
+	return config
+}
+
 // NewBlockDataLake opens each enabled one of the blocks data lake store and the AppQCs data lake store, in its
 // configured bucket. At least one of the two configs must be enabled.
 func NewBlockDataLake(
 	ctx context.Context,
 	blocks cdkdatalake.DataLakeConfig,
 	appQCs cdkdatalake.DataLakeConfig,
+	// Compresses and decompresses the records of both stores. Must stay open until Close() returns. When None, each
+	// store runs a single-worker pool of its own.
+	pool utils.Option[threading.Pool],
 ) (*BlockDataLake, error) {
 	if !blocks.Enabled && !appQCs.Enabled {
 		return nil, errors.New("neither blocks nor AppQCs are stored")
 	}
 	lake := &BlockDataLake{}
 	if blocks.Enabled {
-		store, err := cdkdatalake.NewCDKDataLake(ctx, BlocksStoreName, false, blocks)
+		store, err := cdkdatalake.NewCDKDataLake(ctx, BlocksStoreName, false, blocks, pool)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", BlocksStoreName, err)
 		}
@@ -55,7 +71,7 @@ func NewBlockDataLake(
 		lake.blocks = store
 	}
 	if appQCs.Enabled {
-		store, err := cdkdatalake.NewCDKDataLake(ctx, AppQCsStoreName, false, appQCs)
+		store, err := cdkdatalake.NewCDKDataLake(ctx, AppQCsStoreName, false, appQCs, pool)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", AppQCsStoreName, errors.Join(err, lake.Close()))
 		}
@@ -209,4 +225,31 @@ func (l *BlockDataLake) Close() error {
 		return fmt.Errorf("close block data lake: %w", err)
 	}
 	return nil
+}
+
+// SetPruningHeight does nothing: the block data lake is never pruned.
+func (l *BlockDataLake) SetPruningHeight(uint64) error {
+	return nil
+}
+
+// Returns the highest crash durable block minus rollbackWindow, or 0 when no block is crash durable or rollbackWindow
+// reaches back to block 0.
+func (l *BlockDataLake) GetRollbackFloor(rollbackWindow uint64) uint64 {
+	// Measured against the highest crash durable block rather than the highest written, so the floor stays below
+	// every block this data lake could still lose to a crash, and the block store keeps those blocks to backfill
+	// it.
+	head, err := l.GetLatestBlock()
+	if err != nil || head <= rollbackWindow {
+		return 0
+	}
+	return head - rollbackWindow
+}
+
+// Returns the highest block whose records in every enabled store are crash durable, or 0 when there is none.
+func (l *BlockDataLake) GetLatestBlock() (uint64, error) {
+	durableWatermark := l.DurableWatermark()
+	if durableWatermark == 0 {
+		return 0, nil
+	}
+	return uint64(durableWatermark) - 1, nil
 }

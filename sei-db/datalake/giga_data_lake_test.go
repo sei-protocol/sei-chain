@@ -1,7 +1,11 @@
 package datalake
 
 import (
+	"errors"
+	"fmt"
 	"testing"
+
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 
 	"github.com/stretchr/testify/require"
 
@@ -49,7 +53,7 @@ func requireStoreRange(
 	next types.RoadHeight,
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -61,7 +65,7 @@ func requireStoreRange(
 // requireEmptyStore checks that the named data lake store, in the configured bucket, holds nothing.
 func requireEmptyStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	_, ok := lake.GetFirstKey()
@@ -80,9 +84,37 @@ func writeRoads(t *testing.T, rng utils.Rng, store *blockstore.Store, from, to t
 	require.NoError(t, store.Flush())
 }
 
+// openTestGigaDataLake opens a data lake over store as the storage manager does: its blocks and AppQCs stores roll
+// back to the block store's next road block numbers, or to initialHeight while the block store is empty, and are
+// then repaired from the block store.
+func openTestGigaDataLake(
+	t *testing.T,
+	config GigaDataLakeConfig,
+	store *blockstore.Store,
+	// The chain's initial height.
+	initialHeight types.RoadHeight,
+) (*GigaDataLake, error) {
+	t.Helper()
+	nextBlock, nextAppQC := initialHeight, initialHeight
+	if status, ok := store.Status().Get(); ok {
+		nextBlock, nextAppQC = status.NextBlock, status.NextAppQC
+	}
+	lake, err := NewGigaDataLake(t.Context(), config, nextBlock, nextAppQC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open the data lake: %w", err)
+	}
+	if err := lake.RepairBlocks(t.Context(), store); err != nil {
+		return nil, fmt.Errorf("repair the block data lake: %w", errors.Join(err, lake.Close()))
+	}
+	return lake, nil
+}
+
 // blockConfigs returns a config storing blocks and AppQCs, both in the configured bucket.
 func blockConfigs(config cdkdatalake.DataLakeConfig) GigaDataLakeConfig {
-	return GigaDataLakeConfig{BlockConfig: config, AppQCConfig: config}
+	gigaConfig := DefaultGigaDataLakeConfig()
+	gigaConfig.BlockConfig = config
+	gigaConfig.AppQCConfig = config
+	return gigaConfig
 }
 
 // requireRecords checks that the bucket config names holds exactly the block and AppQC records of roads [first,
@@ -108,7 +140,7 @@ func requireStoreRecords(
 	first, next types.RoadHeight,
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -128,22 +160,23 @@ func requireStoreRecords(
 // requireNoStore checks that the configured bucket holds no data lake store with the given name.
 func requireNoStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string) {
 	t.Helper()
-	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config)
+	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.False(t, found, name)
 }
 
 func TestADisabledGigaDataLakeOpensNothing(t *testing.T) {
-	lake, err := NewGigaDataLake(t.Context(), GigaDataLakeConfig{}, blockstore.NewTestStore(t), nil, 1, 0)
+	config := DefaultGigaDataLakeConfig()
+	lake, err := openTestGigaDataLake(t, config, blockstore.NewTestStore(t), 1)
 	require.NoError(t, err)
-	require.False(t, lake.blockDataLakeEnabled)
+	require.Nil(t, lake.blockDataLake)
 	require.NoError(t, lake.Close())
 }
 
 func TestTheGigaDataLakeRefusesABucketItCannotOpen(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	config.BucketURL = "unknown://bucket"
-	_, err := NewGigaDataLake(t.Context(), blockConfigs(config), blockstore.NewTestStore(t), nil, 1, 0)
+	_, err := openTestGigaDataLake(t, blockConfigs(config), blockstore.NewTestStore(t), 1)
 	require.Error(t, err)
 }
 
@@ -153,7 +186,7 @@ func TestWritesEveryRecordTheBlockStoreHoldsAndWrites(t *testing.T) {
 	writeRoads(t, rng, store, 1, 4)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 4, 8)
 	require.NoError(t, lake.Close())
@@ -167,7 +200,7 @@ func TestStartsAtTheLowestRetainedRoad(t *testing.T) {
 	require.NoError(t, store.PruneBefore(5))
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 8, 9)
 	require.NoError(t, lake.Close())
@@ -179,7 +212,7 @@ func TestResumesAfterARestart(t *testing.T) {
 	dir := t.TempDir()
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	store := openBlockStore(t, dir)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 1, 4)
 	require.NoError(t, lake.Close())
@@ -188,7 +221,7 @@ func TestResumesAfterARestart(t *testing.T) {
 	store = openBlockStore(t, dir)
 	defer func() { require.NoError(t, store.Close()) }()
 	writeRoads(t, rng, store, 4, 8)
-	lake, err = NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err = openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 8, 9)
 	require.NoError(t, lake.Close())
@@ -200,7 +233,7 @@ func TestRefusesToOpenWhenARecordItLacksWasPruned(t *testing.T) {
 	dir := t.TempDir()
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	store := openBlockStore(t, dir)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 1, 4)
 	require.NoError(t, lake.Close())
@@ -210,7 +243,7 @@ func TestRefusesToOpenWhenARecordItLacksWasPruned(t *testing.T) {
 	defer func() { require.NoError(t, store.Close()) }()
 	writeRoads(t, rng, store, 4, 10)
 	require.NoError(t, store.PruneBefore(7))
-	_, err = NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	_, err = openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.ErrorContains(t, err, "would be missing from the data lake")
 }
 
@@ -218,14 +251,14 @@ func TestRollsTheStoresBackToTheBlockStore(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	ahead := blockstore.NewTestStore(t)
 	writeRoads(t, utils.TestRng(), ahead, 1, 9)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), ahead, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), ahead, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 
 	rng := utils.TestRng()
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, rng, store, 1, 6)
-	lake, err = NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err = openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 6, 7)
 	require.NoError(t, lake.Close())
@@ -237,7 +270,7 @@ func TestRollsTheAppQCsBackToTheBlockStoresAppQCs(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	ahead := blockstore.NewTestStore(t)
 	writeRoads(t, utils.TestRng(), ahead, 1, 9)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), ahead, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), ahead, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 
@@ -245,7 +278,7 @@ func TestRollsTheAppQCsBackToTheBlockStoresAppQCs(t *testing.T) {
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, rng, store, 1, 6)
 	writeBlocks(t, rng, store, 6, 9)
-	lake, err = NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err = openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 	requireStoreRange(t, config, blocklake.BlocksStoreName, 1, 9)
@@ -259,7 +292,7 @@ func TestKeepsAppQCsBehindTheBlocks(t *testing.T) {
 	writeBlocks(t, rng, store, 6, 9)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), store, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 	requireStoreRecords(t, config, blocklake.BlocksStoreName, store.ReadBlockRecord, 1, 9)
@@ -271,12 +304,12 @@ func TestAnEmptyBlockStoreRollsTheStoresBackToTheInitialHeight(t *testing.T) {
 	rng := utils.TestRng()
 	full := blockstore.NewTestStore(t)
 	writeRoads(t, rng, full, 1, 4)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), full, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), full, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 
 	empty := blockstore.NewTestStore(t)
-	lake, err = NewGigaDataLake(t.Context(), blockConfigs(config), empty, nil, 1, 0)
+	lake, err = openTestGigaDataLake(t, blockConfigs(config), empty, 1)
 	require.NoError(t, err)
 	require.NoError(t, empty.WriteBlock(t.Context(), genRoadBlock(rng, 1)))
 	require.NoError(t, lake.Close())
@@ -289,12 +322,12 @@ func TestAnEmptyBlockStoreContinuesTheStoresAtTheInitialHeight(t *testing.T) {
 	rng := utils.TestRng()
 	full := blockstore.NewTestStore(t)
 	writeRoads(t, rng, full, 1, 6)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), full, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), full, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 
 	empty := blockstore.NewTestStore(t)
-	lake, err = NewGigaDataLake(t.Context(), blockConfigs(config), empty, nil, 6, 0)
+	lake, err = openTestGigaDataLake(t, blockConfigs(config), empty, 6)
 	require.NoError(t, err)
 	require.NoError(t, empty.WriteBlock(t.Context(), genRoadBlock(rng, 6)))
 	require.NoError(t, lake.Close())
@@ -307,12 +340,12 @@ func TestAnEmptyBlockStoreMustStartAtTheInitialHeight(t *testing.T) {
 	rng := utils.TestRng()
 	full := blockstore.NewTestStore(t)
 	writeRoads(t, rng, full, 1, 6)
-	lake, err := NewGigaDataLake(t.Context(), blockConfigs(config), full, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), full, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 
 	empty := blockstore.NewTestStore(t)
-	lake, err = NewGigaDataLake(t.Context(), blockConfigs(config), empty, nil, 6, 0)
+	lake, err = openTestGigaDataLake(t, blockConfigs(config), empty, 6)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	require.ErrorContains(t, empty.WriteBlock(t.Context(), genRoadBlock(rng, 9)), "gap")
@@ -324,7 +357,9 @@ func TestWritesOnlyTheStoresThatAreOn(t *testing.T) {
 	writeRoads(t, rng, store, 1, 4)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 
-	lake, err := NewGigaDataLake(t.Context(), GigaDataLakeConfig{BlockConfig: config}, store, nil, 1, 0)
+	gigaConfig := DefaultGigaDataLakeConfig()
+	gigaConfig.BlockConfig = config
+	lake, err := openTestGigaDataLake(t, gigaConfig, store, 1)
 	require.NoError(t, err)
 	writeRoads(t, rng, store, 4, 6)
 	require.NoError(t, lake.Close())
@@ -338,13 +373,29 @@ func TestWritesEachStoreToItsOwnBucket(t *testing.T) {
 	writeRoads(t, rng, store, 1, 4)
 	blocksConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	appQCsConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	config := GigaDataLakeConfig{BlockConfig: blocksConfig, AppQCConfig: appQCsConfig}
+	config := DefaultGigaDataLakeConfig()
+	config.BlockConfig = blocksConfig
+	config.AppQCConfig = appQCsConfig
 
-	lake, err := NewGigaDataLake(t.Context(), config, store, nil, 1, 0)
+	lake, err := openTestGigaDataLake(t, config, store, 1)
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 	requireStoreRecords(t, blocksConfig, blocklake.BlocksStoreName, store.ReadBlockRecord, 1, 4)
 	requireStoreRecords(t, appQCsConfig, blocklake.AppQCsStoreName, store.ReadAppQCRecord, 1, 4)
 	requireNoStore(t, blocksConfig, blocklake.AppQCsStoreName)
 	requireNoStore(t, appQCsConfig, blocklake.BlocksStoreName)
+}
+
+// The collector keeps the block store's records the data lake could still lose only if it is handed the data lake.
+func TestTheBlockDataLakeIsReportedOnlyWhenItIsOn(t *testing.T) {
+	without, err := NewGigaDataLake(t.Context(), DefaultGigaDataLakeConfig(), 0, 0, 0)
+	require.NoError(t, err)
+	require.Nil(t, without.BlockDataLake())
+	require.NoError(t, without.Close())
+
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	with, err := NewGigaDataLake(t.Context(), blockConfigs(config), 1, 1, 0)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, with.Close()) }()
+	require.Same(t, with.blockDataLake, with.BlockDataLake())
 }

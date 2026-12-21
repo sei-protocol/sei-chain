@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
@@ -33,7 +34,7 @@ func TestSendRawTransaction(t *testing.T) {
 			return returnedHash, nil
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -76,7 +77,7 @@ func TestSendRawTransactionWrongChainID(t *testing.T) {
 			return common.Hash{}, err
 		},
 	}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -98,9 +99,7 @@ func TestSendRawTransactionWrongChainID(t *testing.T) {
 		var hash common.Hash
 		err = client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", hexutil.Bytes(raw))
 		require.EqualError(t, err, "invalid chain-id")
-		var rpcErr ethrpc.Error
-		require.ErrorAs(t, err, &rpcErr)
-		require.Equal(t, -32000, rpcErr.ErrorCode())
+		requireErrorCode(t, err, rpcerr.CodeTransactionRejected)
 	}
 }
 
@@ -145,6 +144,21 @@ func testSignedTransactionWithNonce(t *testing.T, nonce uint64) (*ethtypes.Trans
 	return tx, raw
 }
 
+// testSenderlessTransaction returns a transaction signed for chain 999, whose sender does not recover against the
+// test chain config.
+func testSenderlessTransaction(t *testing.T) (*ethtypes.Transaction, abevm.RawTx) {
+	t.Helper()
+	key, err := crypto.HexToECDSA("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	tx := ethtypes.NewTx(&ethtypes.LegacyTx{GasPrice: big.NewInt(1_000_000_000), Gas: 21_000, To: &to, Value: big.NewInt(1)})
+	tx, err = ethtypes.SignTx(tx, ethtypes.NewEIP155Signer(big.NewInt(999)), key)
+	require.NoError(t, err)
+	raw, err := tx.MarshalBinary()
+	require.NoError(t, err)
+	return tx, raw
+}
+
 func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	started := make(chan struct{}, 2)
@@ -164,7 +178,7 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 1
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), limits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	httpServer := httptest.NewServer(handler)
@@ -192,9 +206,7 @@ func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 		}
 		require.NoError(t, client.BatchCallContext(t.Context(), batch))
 		for _, elem := range batch {
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, elem.Error, &rpcErr)
-			require.Equal(t, -32005, rpcErr.ErrorCode())
+			requireErrorCode(t, elem.Error, rpcerr.CodeLimitExceeded)
 		}
 	}
 	unblock()
@@ -252,7 +264,7 @@ func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 	}
 	limits := noRPCLimits
 	limits.MaxConcurrentSendCalls = 0
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), limits)
 	require.NoError(t, err)
 	defer handler.Stop()
 	httpServer := httptest.NewServer(handler)
@@ -269,9 +281,7 @@ func TestZeroSendConcurrencyDisablesSubmission(t *testing.T) {
 		for _, input := range []hexutil.Bytes{hexutil.Bytes(raw), {1}} {
 			var hash common.Hash
 			err := client.CallContext(t.Context(), &hash, "eth_sendRawTransaction", input)
-			var rpcErr ethrpc.Error
-			require.ErrorAs(t, err, &rpcErr)
-			require.Equal(t, -32005, rpcErr.ErrorCode())
+			requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 		}
 	}
 	require.Zero(t, broadcasts.Load())

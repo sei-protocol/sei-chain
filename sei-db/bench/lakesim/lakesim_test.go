@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
@@ -45,7 +48,8 @@ func runLakesim(t *testing.T, config *LakesimConfig) {
 func requireLaneBounds(t *testing.T, config *LakesimConfig, firstKey uint64, nextKey uint64) {
 	ctx := context.Background()
 	for i := range config.Lanes {
-		lake, err := cdkdatalake.NewCDKDataLake(ctx, fmt.Sprintf("lane%d", i), false, config.DataLakeConfig())
+		lake, err := cdkdatalake.NewCDKDataLake(
+			ctx, fmt.Sprintf("lane%d", i), false, config.DataLakeConfig(), utils.None[threading.Pool]())
 		require.NoError(t, err)
 		require.Equal(t, nextKey, lake.GetDurableWatermark(), "lane %d", i)
 		first, ok := lake.GetFirstKey()

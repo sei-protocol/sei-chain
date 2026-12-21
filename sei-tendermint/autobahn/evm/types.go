@@ -81,6 +81,8 @@ type CheckTxResp struct {
 	GasEstimated uint64
 	// CommittedNonce is the sender's nonce in the admission snapshot.
 	CommittedNonce uint64
+	// SenderBalance is the sender's balance in the admission snapshot.
+	SenderBalance uint256.Int
 }
 
 // BlockRef contains the execution context of a historical EVM block.
@@ -119,6 +121,12 @@ func (tx EvmTx) GasFeeCap() uint256.Int {
 	return *uint256.MustFromBig(tx.tx.GasFeeCap())
 }
 
+// Cost returns the transaction's gas limit at its fee cap plus its value.
+func (tx EvmTx) Cost() uint256.Int {
+	// Signer checks that the cost fits in 256 bits.
+	return *uint256.MustFromBig(tx.tx.Cost())
+}
+
 // Transaction returns the underlying Ethereum transaction for read-only use.
 func (tx EvmTx) Transaction() *ethtypes.Transaction { return tx.tx }
 
@@ -142,6 +150,13 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        []RawTx
+	Execution  utils.Option[BlockExecution]
+}
+
+// BlockExecution holds the execution results available with a finalized block.
+type BlockExecution struct {
+	BaseFee *big.Int
+	GasUsed uint64
 }
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.

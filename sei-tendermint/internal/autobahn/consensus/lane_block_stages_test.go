@@ -20,7 +20,7 @@ func TestLaneBlockStagesFollowTheCurrentProposal(t *testing.T) {
 	parent := types.GenLaneBlockHeaderHash(rng)
 	var tip *types.LaneBlockHeader
 	for n := range types.LaneHeight(2) {
-		tip = types.NewLaneBlock(lane, n, parent, types.GenPayload(rng)).Header()
+		tip = types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenPayload(rng)).Header()
 		parent = tip.Hash()
 	}
 	var votes []*types.Signed[*types.LaneVote]
@@ -61,7 +61,7 @@ func TestLaneBlockStagesPartitionThePositionsPastTheCommittedTip(t *testing.T) {
 	parent := types.GenLaneBlockHeaderHash(rng)
 	var tip *types.LaneBlockHeader
 	for n := range types.LaneHeight(4) {
-		tip = types.NewLaneBlock(lane, n, parent, types.GenPayload(rng)).Header()
+		tip = types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenPayload(rng)).Header()
 		parent = tip.Hash()
 	}
 	var votes []*types.Signed[*types.LaneVote]

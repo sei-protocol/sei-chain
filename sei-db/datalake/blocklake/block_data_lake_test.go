@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/stretchr/testify/require"
 
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
@@ -16,7 +18,7 @@ import (
 // test finishes.
 func openTestDataLake(t *testing.T, config cdkdatalake.DataLakeConfig) *BlockDataLake {
 	t.Helper()
-	lake, err := NewBlockDataLake(t.Context(), config, config)
+	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -101,7 +103,7 @@ func TestDurableWatermarkIsTheLowerOfTheTwoStores(t *testing.T) {
 
 func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), config, config)
+	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	for road := types.RoadHeight(1); road < 4; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
@@ -115,13 +117,14 @@ func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
 }
 
 func TestRefusesToStoreNeitherBlocksNorAppQCs(t *testing.T) {
-	_, err := NewBlockDataLake(t.Context(), cdkdatalake.DataLakeConfig{}, cdkdatalake.DataLakeConfig{})
+	_, err := NewBlockDataLake(
+		t.Context(), cdkdatalake.DataLakeConfig{}, cdkdatalake.DataLakeConfig{}, utils.None[threading.Pool]())
 	require.Error(t, err)
 }
 
 func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), config, cdkdatalake.DataLakeConfig{})
+	lake, err := NewBlockDataLake(t.Context(), config, cdkdatalake.DataLakeConfig{}, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.True(t, lake.StoresBlocks())
@@ -139,7 +142,7 @@ func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
 
 func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), cdkdatalake.DataLakeConfig{}, config)
+	lake, err := NewBlockDataLake(t.Context(), cdkdatalake.DataLakeConfig{}, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.False(t, lake.StoresBlocks())
@@ -158,7 +161,7 @@ func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
 func TestStoresBlocksAndAppQCsInTheirOwnBuckets(t *testing.T) {
 	blocksConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	appQCsConfig := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), blocksConfig, appQCsConfig)
+	lake, err := NewBlockDataLake(t.Context(), blocksConfig, appQCsConfig, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.NoError(t, lake.WriteBlock(t.Context(), 1, testRecord("block", 1)))
@@ -175,7 +178,7 @@ func TestStoresBlocksAndAppQCsInTheirOwnBuckets(t *testing.T) {
 // bucket, then closes it.
 func writeTestRoads(t *testing.T, config cdkdatalake.DataLakeConfig, next types.RoadHeight) {
 	t.Helper()
-	lake, err := NewBlockDataLake(t.Context(), config, config)
+	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	for road := types.RoadHeight(1); road < next; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
@@ -220,7 +223,50 @@ func TestRollBackBlockDataLakeLeavesAMissingStoreAlone(t *testing.T) {
 // requireNoStore checks that the configured bucket holds no data lake store with the given name.
 func requireNoStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string) {
 	t.Helper()
-	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config)
+	_, found, err := cdkdatalake.OpenReadOnlyDataLake(t.Context(), name, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.False(t, found, name)
+}
+
+func TestTheBlockRollbackFloorTrailsTheHighestDurableBlockByTheRollbackWindow(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	require.Zero(t, lake.GetRollbackFloor(0))
+
+	for block := types.RoadHeight(3); block < 10; block++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), block, testRecord("block", block)))
+		require.NoError(t, lake.WriteAppQC(t.Context(), block, testRecord("AppQC", block)))
+	}
+	require.NoError(t, lake.Flush(t.Context()))
+	for window, want := range map[uint64]uint64{0: 9, 4: 5, 9: 0, 1_000: 0} {
+		require.Equal(t, want, lake.GetRollbackFloor(window), "rollback window %d", window)
+	}
+}
+
+func TestTheBlockDataLakesLatestBlockIsTheHighestBlockDurableInEveryStore(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	latest, err := lake.GetLatestBlock()
+	require.NoError(t, err)
+	require.Zero(t, latest)
+
+	for block := types.RoadHeight(1); block < 6; block++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), block, testRecord("block", block)))
+	}
+	for block := types.RoadHeight(1); block < 4; block++ {
+		require.NoError(t, lake.WriteAppQC(t.Context(), block, testRecord("AppQC", block)))
+	}
+	require.NoError(t, lake.Flush(t.Context()))
+	latest, err = lake.GetLatestBlock()
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), latest)
+}
+
+func TestPruningTheBlockDataLakeKeepsEveryBlock(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	for block := types.RoadHeight(1); block < 10; block++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), block, testRecord("block", block)))
+	}
+	require.NoError(t, lake.Flush(t.Context()))
+
+	require.NoError(t, lake.SetPruningHeight(100))
+	requireStored(t, lake.blocks, "block", 1, 10)
 }

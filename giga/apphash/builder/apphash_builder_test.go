@@ -93,7 +93,7 @@ func openBuilderWithConfig(ctx context.Context, config AppHashBuilderConfig) (*S
 		return nil, fmt.Errorf("failed to open hash vault: %w", err)
 	}
 	// No data lake store is enabled, so the data lake writes nothing.
-	dataLake, err := datalake.NewGigaDataLake(ctx, datalake.GigaDataLakeConfig{}, nil, hashVault, 0, 0)
+	dataLake, err := datalake.NewGigaDataLake(ctx, datalake.GigaDataLakeConfig{}, 0, 0, 0)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to open data lake: %w", err), hashVault.Close())
 	}

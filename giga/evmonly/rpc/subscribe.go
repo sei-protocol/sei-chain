@@ -9,13 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
-
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 type subscribeAPI struct {
 	backend Backend
-	store   receiptdb.GigaReceiptStore
 	logs    *filterAPI
 	limits  *subscriptionLimiter
 }
@@ -48,7 +46,7 @@ func (api *subscribeAPI) Logs(ctx context.Context, crit *filters.FilterCriteria)
 		// The stream ends on eth_unsubscribe, when the connection drops, or once a bounded query
 		// is delivered, and its slot frees with it.
 		defer api.limits.releaseLogs(connection)
-		api.streamLogs(context.WithoutCancel(ctx), notifier, rpcSub, criteria, cursor)
+		api.streamLogs(streamContext(ctx), notifier, rpcSub, criteria, cursor)
 	}()
 	return rpcSub, nil
 }
@@ -89,9 +87,9 @@ func (api *subscribeAPI) streamLogs(
 	}()
 	ctx, cancel := subscriptionContext(ctx, rpcSub.Err())
 	defer cancel()
-	head := api.store.Head()
+	head := api.backend.ReceiptHead()
 	for {
-		if _, err := head.Wait(ctx, func(latest int64) bool { return latest >= 0 && uint64(latest) >= cursor }); err != nil {
+		if _, err := head.Wait(ctx, func(latest uint64) bool { return latest >= cursor }); err != nil {
 			return
 		}
 		logs, next, err := api.logs.pollLogs(ctx, crit, cursor)
@@ -114,6 +112,12 @@ func (api *subscribeAPI) streamLogs(
 		}
 		cursor = next
 	}
+}
+
+// streamContext returns the context a subscription stream started from the dispatch under ctx runs
+// under: ctx's values, without its cancellation or its pinned head.
+func streamContext(ctx context.Context) context.Context {
+	return unpinned(context.WithoutCancel(ctx))
 }
 
 // subscriptionContext returns a context derived from ctx that is cancelled once subErr closes,
@@ -164,11 +168,11 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	}()
 	// The cursor is taken before the stream goroutine starts so a block committed
 	// in between is not skipped.
-	last := max(api.store.Head().Load(), firstBlockHeight(api.backend)-1)
+	last := max(utils.Clamp[int64](api.backend.ReceiptHead().Load()), firstBlockHeight(api.backend)-1)
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
 	go func() {
-		if err := api.streamHeads(context.WithoutCancel(ctx), notifier, rpcSub, last); err != nil {
+		if err := api.streamHeads(streamContext(ctx), notifier, rpcSub, last); err != nil {
 			logger.Error("newHeads: stream failed; closing connection", "subscription", rpcSub.ID, "err", err)
 			client.Close()
 		}
@@ -210,9 +214,9 @@ func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	gasUsed, logsBloom, err := blockTotals(ctx, api.store, block)
+	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, api.store, block, gasUsed, logsBloom)
+	return encodeHeader(ctx, api.backend, block, gasUsed, logsBloom)
 }

@@ -3,6 +3,8 @@ package blockstore
 import (
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -59,7 +61,7 @@ func requireLakeRecords(
 	read func(types.RoadHeight) (utils.Option[[]byte], error),
 ) {
 	t.Helper()
-	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config)
+	lake, err := cdkdatalake.NewCDKDataLake(t.Context(), name, false, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	firstKey, ok := lake.GetFirstKey()
@@ -81,7 +83,7 @@ func TestWritesEachRecordToTheBlockDataLakeOnceSet(t *testing.T) {
 	writeBatch(t, store, batches[0])
 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	store.SetBlockDataLake(lake)
 	for _, b := range batches[1:] {
@@ -103,7 +105,7 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.NoError(t, lake.Close())
 	store.SetBlockDataLake(lake)
@@ -112,29 +114,4 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	stored, err := store.ReadBlockRecord(batches[0].first)
 	require.NoError(t, err)
 	require.True(t, stored.IsPresent(), "the record is in the store")
-}
-
-func TestPruningKeepsRecordsTheBlockDataLakeHasNotMadeDurable(t *testing.T) {
-	rng := utils.TestRng()
-	store := newTestStore(t)
-	committee, keys := buildCommittee()
-	batches := generateBatches(committee, keys)
-	for _, b := range batches[:3] {
-		writeBatch(t, store, b)
-	}
-	writeAppData(t, store, rng, keys, batches[:3])
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, lake.Close()) }()
-	store.SetBlockDataLake(lake)
-
-	require.NoError(t, store.PruneBefore(batches[2].first))
-	require.Equal(t, batches[0].first, store.First(), "the data lake holds none of the records yet")
-
-	writeBatch(t, store, batches[3])
-	writeAppData(t, store, rng, keys, batches[3:])
-	require.NoError(t, lake.Flush(t.Context()))
-	require.NoError(t, store.PruneBefore(batches[3].first))
-	require.Equal(t, batches[3].first, store.First())
 }

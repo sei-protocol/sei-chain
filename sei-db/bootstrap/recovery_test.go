@@ -54,7 +54,8 @@ func writeBlockReceipts(t *testing.T, manager *GigaStorageManager, height int64)
 	}
 	storeKey := storetypes.NewKVStoreKey("evm")
 	ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
-	require.NoError(t, receiptDB.SetReceipts(ctx.WithBlockHeight(height), nil))
+	//nolint:gosec // G115: test heights are positive.
+	require.NoError(t, receiptDB.SetReceipts(ctx, uint64(height), nil, nil))
 }
 
 // historicalStateDB returns the manager's historical state DB.
@@ -259,7 +260,7 @@ func TestAnEmptyBlockStoreStillAlignsTheOtherStores(t *testing.T) {
 	manager := startManager(t, cfg)
 
 	require.Equal(t, int64(2), manager.StateDB().LiveStateDB().Version())
-	require.Equal(t, int64(2), manager.ReceiptDB().LatestVersion())
+	require.Equal(t, uint64(2), manager.ReceiptDB().LatestVersion())
 	commitBlock(t, manager, 3, evmBlock(3, 3))
 }
 
@@ -276,7 +277,7 @@ func TestAnEmptyWALAlignsTheOtherStoresOnTheLiveStateDB(t *testing.T) {
 	manager := startManager(t, cfg)
 
 	require.Equal(t, int64(3), manager.StateDB().LiveStateDB().Version())
-	require.Equal(t, int64(3), manager.ReceiptDB().LatestVersion())
+	require.Equal(t, uint64(3), manager.ReceiptDB().LatestVersion())
 	commitBlock(t, manager, 4, evmBlock(4, 4))
 }
 

@@ -7,13 +7,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/abci/example/kvstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/test/factory"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/light/provider"
 	lighthttp "github.com/sei-protocol/sei-chain/sei-tendermint/light/provider/http"
 	rpcclient "github.com/sei-protocol/sei-chain/sei-tendermint/rpc/client"
 	rpchttp "github.com/sei-protocol/sei-chain/sei-tendermint/rpc/client/http"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	rpctest "github.com/sei-protocol/sei-chain/sei-tendermint/rpc/test"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -111,4 +113,45 @@ func TestProvider(t *testing.T) {
 	if !errors.Is(err, provider.ErrConnectionClosed) && !errors.Is(err, context.Canceled) {
 		assert.Fail(t, "Incorrect error", "wanted connection closed or context canceled, got %v", err)
 	}
+}
+
+// validatorPagesClient is an RPC client that returns header for each Commit call and
+// pages[i-1] for a Validators call on page i.
+type validatorPagesClient struct {
+	rpcclient.RemoteClient
+	header *types.Header
+	pages  [][]*types.Validator
+}
+
+func (c *validatorPagesClient) Commit(context.Context, *int64) (*coretypes.ResultCommit, error) {
+	return &coretypes.ResultCommit{SignedHeader: types.SignedHeader{Header: c.header}}, nil
+}
+
+func (c *validatorPagesClient) Validators(_ context.Context, _ *int64, page, _ *int) (*coretypes.ResultValidators, error) {
+	total := 0
+	for _, p := range c.pages {
+		total += len(p)
+	}
+	vals := c.pages[*page-1]
+	return &coretypes.ResultValidators{Validators: vals, Count: len(vals), Total: total}, nil
+}
+
+func TestLightBlockRejectsDuplicateAddressAcrossPages(t *testing.T) {
+	// The copy sits on a later page, after another validator, and has another proposer priority,
+	// so a check that compares only adjacent entries or only equal priorities does not catch it.
+	val, _ := types.RandValidator(false, 10)
+	other, _ := types.RandValidator(false, 10)
+	dup := val.Copy()
+	dup.ProposerPriority++
+	client := &validatorPagesClient{
+		header: factory.MakeHeader(&types.Header{Height: 1}),
+		pages:  [][]*types.Validator{{val, other}, {dup}},
+	}
+	p := lighthttp.NewWithClient(factory.DefaultTestChainID, client)
+
+	lb, err := p.LightBlock(t.Context(), 1)
+	_, isBadLightBlock := errors.AsType[provider.ErrBadLightBlock](err)
+	require.True(t, isBadLightBlock)
+	require.ErrorIs(t, err, types.ErrDuplicateValidatorAddress)
+	require.Nil(t, lb)
 }

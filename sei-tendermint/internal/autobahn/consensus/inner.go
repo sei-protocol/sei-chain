@@ -41,12 +41,11 @@
 //
 // # PersistentStateDir Configuration
 //
-// At config level, PersistentStateDir is an Option[string]. NewState creates a persister when
-// it is Some(path). When None, no persister is created (persistence
-// disabled - DANGEROUS, may lead to SLASHING if the node restarts and double-votes;
-// only use for testing). When Some(path), the path must already exist and be
-// writable (verified by writing a temp file at startup); returns error otherwise.
-// TODO: surface the None warning in CLI --help (e.g. stream command or config docs).
+// PersistentStateDir is an Option[string]. NewState creates a persister when it is Some(path),
+// and the path must already exist and be writable (verified by writing a temp file at startup);
+// otherwise NewState returns an error. None disables persistence, which may lead to SLASHING if
+// the node restarts and double-votes. Only unit tests pass None; node config always requires a
+// persistent_state_dir.
 //
 // # Recovery Behavior
 //
@@ -154,8 +153,8 @@ func newInner(
 // state. Specs that do not advance the view are ignored, which covers the
 // tipless spec published before the first CommitQC.
 func (s *State) pushSpec(ctx context.Context, spec types.ConsensusSpec) error {
-	specViewHeight := spec.Height()
-	if specViewHeight <= s.innerRecv.Load().spec.Height() {
+	height := spec.Height()
+	if height <= s.innerRecv.Load().spec.Height() {
 		return nil
 	}
 	if err := s.cfg.SpecLimiter(ctx, spec); err != nil {
@@ -163,13 +162,12 @@ func (s *State) pushSpec(ctx context.Context, spec types.ConsensusSpec) error {
 	}
 
 	for iSend := range s.inner.Lock() {
-		i := iSend.Load()
-		if specViewHeight <= i.spec.Height() {
+		if height <= iSend.Load().spec.Height() {
 			return nil
 		}
 		// CommitQC advances to new index; clear all state for new view.
 		iSend.Store(inner{
-			persistedInner: persistedInner{Height: spec.Height()},
+			persistedInner: persistedInner{Height: height},
 			spec:           spec,
 		})
 	}
@@ -178,11 +176,6 @@ func (s *State) pushSpec(ctx context.Context, spec types.ConsensusSpec) error {
 
 func (s *State) waitForView(ctx context.Context, view types.View) (types.ViewSpec, error) {
 	return s.myView.Wait(ctx, func(v types.ViewSpec) bool { return !v.View().Less(view) })
-}
-
-// waitForEpoch waits until myView's epoch index is at least idx.
-func (s *State) waitForEpoch(ctx context.Context, idx types.EpochIndex) (types.ViewSpec, error) {
-	return s.myView.Wait(ctx, func(v types.ViewSpec) bool { return v.Epoch.EpochIndex() >= idx })
 }
 
 func (s *State) pushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
@@ -213,7 +206,7 @@ func (s *State) pushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 		applied = true
 	}
 	if applied {
-		meters.Timeouts.WithLabelValues(leader.ED25519().Address().String()).Add(1)
+		meters.TimeoutsInc(leader)
 	}
 	return nil
 }
@@ -297,13 +290,13 @@ func (s *State) voteTimeout(ctx context.Context, view types.View) error {
 		}
 		phase = i.timeoutPhase()
 		leader = i.spec.Epoch.Committee().Leader(view)
-		v := types.NewFullTimeoutVote(s.cfg.Key, view, pqc)
+		v := types.NewFullTimeoutVote(i.spec.Epoch.Committee().ChainID(), s.cfg.Key, view, pqc)
 		i.TimeoutVote = utils.Some(v)
 		isend.Store(i)
 		voted = true
 	}
 	if voted {
-		meters.TimeoutVotes.WithLabelValues(leader.ED25519().Address().String(), phase).Add(1)
+		meters.TimeoutVotesInc(leader, phase)
 	}
 	return nil
 }

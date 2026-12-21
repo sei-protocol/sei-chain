@@ -26,6 +26,7 @@ type GigaPrunableStores struct {
 	ReceiptStore         controllertypes.PrunableStore
 	BlockStore           controllertypes.PrunableStore
 	HashVault            controllertypes.PrunableStore
+	BlockDataLake        controllertypes.PrunableStore
 	StateChangesDataLake controllertypes.PrunableStore
 	AppHashDataLake      controllertypes.PrunableStore
 }
@@ -99,7 +100,7 @@ func (s *StorageGarbageCollector) run() {
 func (g GigaPrunableStores) runnableStores() []controllertypes.PrunableStore {
 	all := []controllertypes.PrunableStore{
 		g.LiveStateStore, g.StateWAL, g.HistoricalStateStore, g.ReceiptStore, g.BlockStore, g.HashVault,
-		g.StateChangesDataLake, g.AppHashDataLake,
+		g.BlockDataLake, g.StateChangesDataLake, g.AppHashDataLake,
 	}
 	return slices.DeleteFunc(all, func(store controllertypes.PrunableStore) bool { return store == nil })
 }

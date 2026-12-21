@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 )
 
 // logsSubscriptionFixture serves a pollFixture over WebSocket.
@@ -31,7 +32,7 @@ func newLogsSubscriptionFixture(t *testing.T, limits gigaconfig.RPCConfig) *logs
 	}
 	backend := fx.api.backend.(*testBackend)
 	backend.blockNumberUpdates = fx.store.Head
-	handler, err := newHandler(backend, fx.store, limits)
+	handler, err := newHandler(backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(websocketHandler(handler))
@@ -145,7 +146,7 @@ func TestLogsSubscriptionRefusals(t *testing.T) {
 		want    string
 	}{
 		{name: "logs cap", want: errLogsSubscriptionLimit.Error()},
-		{name: "pruned fromBlock", crit: ethereum.FilterQuery{FromBlock: big.NewInt(5)}, pruneTo: 7, want: errLogRangePruned.Error()},
+		{name: "pruned fromBlock", crit: ethereum.FilterQuery{FromBlock: big.NewInt(5)}, pruneTo: 7, want: receiptdb.ErrLogRangePruned.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := noRPCLimits
@@ -198,7 +199,7 @@ func TestLogsSubscriptionFreesItsSlotWhenItsStreamEnds(t *testing.T) {
 
 func TestLogsSubscriptionRejectedOverPlainHTTP(t *testing.T) {
 	fx := newPollFixture(t)
-	handler, err := newHandler(fx.api.backend, fx.store, noRPCLimits)
+	handler, err := newHandler(fx.api.backend, noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -220,7 +221,7 @@ func TestLogsErrorNotificationNamesASkippedBlock(t *testing.T) {
 	}{
 		{name: "oversized block", err: &oversizedBlockError{height: 12, err: errLogRangeTooWide},
 			want: logsErrorNotification{Error: (&oversizedBlockError{height: 12, err: errLogRangeTooWide}).Error(), BlockNumber: &skipped}},
-		{name: "other failure", err: errLogRangePruned, want: logsErrorNotification{Error: errLogRangePruned.Error()}},
+		{name: "other failure", err: receiptdb.ErrLogRangePruned, want: logsErrorNotification{Error: receiptdb.ErrLogRangePruned.Error()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, newLogsErrorNotification(tc.err))

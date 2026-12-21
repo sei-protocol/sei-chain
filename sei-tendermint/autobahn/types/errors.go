@@ -21,5 +21,8 @@ var ErrPruned = errors.New("pruned: below retention watermark")
 // ErrQCBlocksMismatch indicates inconsistent RoadBlock metadata, hash, or lane blocks.
 var ErrQCBlocksMismatch = errors.New("QC blocks do not match headers")
 
+// ErrNotALane indicates a lane that the committee does not have.
+var ErrNotALane = errors.New("not a lane")
+
 // ErrParentMismatch indicates a road block header that does not follow the road block before it.
 var ErrParentMismatch = errors.New("road block parent mismatch")

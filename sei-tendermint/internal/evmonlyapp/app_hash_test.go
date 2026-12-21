@@ -1,6 +1,8 @@
 package evmonlyapp
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"math/big"
 	"testing"
@@ -82,4 +84,130 @@ func TestHashEVMOnlyResultCoversTheBaseFee(t *testing.T) {
 	}
 
 	require.NotEqual(t, hashAt(100_000_000_000), hashAt(100_000_000_001))
+}
+
+func hashEVMOnlyResultReference(
+	prev common.Hash,
+	height uint64,
+	blockHash common.Hash,
+	baseFee *uint256.Int,
+	result *evmonly.BlockResult,
+) (common.Hash, error) {
+	h := sha256.New()
+	writeU64 := func(v uint64) {
+		var b [8]byte
+		binary.BigEndian.PutUint64(b[:], v)
+		_, _ = h.Write(b[:])
+	}
+	_, _ = h.Write(prev[:])
+	writeU64(height)
+	_, _ = h.Write(blockHash[:])
+	bf := baseFee.Bytes32()
+	_, _ = h.Write(bf[:])
+	writeU64(result.GasUsed)
+	changesets, err := evmonly.EncodeMemoryStoreChangeSet(result.ChangeSet)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	for _, cs := range changesets {
+		writeU64(uint64(len(cs.Name)))
+		_, _ = h.Write([]byte(cs.Name))
+		for _, pair := range cs.Changeset.Pairs {
+			writeU64(uint64(len(pair.Key)))
+			_, _ = h.Write(pair.Key)
+			if pair.Delete {
+				_, _ = h.Write([]byte{1})
+			} else {
+				_, _ = h.Write([]byte{0})
+			}
+			writeU64(uint64(len(pair.Value)))
+			_, _ = h.Write(pair.Value)
+		}
+	}
+	return common.BytesToHash(h.Sum(nil)), nil
+}
+
+func TestHashEVMOnlyResultMatchesEncodedChangeSet(t *testing.T) {
+	prev := common.HexToHash("0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20")
+	blockHash := common.HexToHash("0xf0e0d0c0b0a090807060504030201000ffeeddccbbaa99887766554433221100")
+	baseFee := uint256.NewInt(100_000_000_000)
+
+	largeCode := make([]byte, evmOnlyHashBufferSize+128)
+	for i := range largeCode {
+		largeCode[i] = byte(i%251 + 1)
+	}
+	withLargeCode := evmOnlyHashFixture(128)
+	withLargeCode.ChangeSet.Accounts = append(withLargeCode.ChangeSet.Accounts, evmonly.AccountChange{
+		Address: common.HexToAddress("0x000000000000000000000000000000000000cafe"),
+		Account: evmonly.AccountState{Code: largeCode},
+	})
+
+	for _, tc := range []struct {
+		name   string
+		result *evmonly.BlockResult
+	}{
+		{name: "empty", result: &evmonly.BlockResult{}},
+		{name: "mixed_256", result: evmOnlyHashFixture(256)},
+		{name: "large_code_exceeding_buffer", result: withLargeCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := hashEVMOnlyResult(prev, 4_321, blockHash, baseFee, tc.result)
+			require.NoError(t, err)
+			want, err := hashEVMOnlyResultReference(prev, 4_321, blockHash, baseFee, tc.result)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+
+	t.Run("invalid_balance", func(t *testing.T) {
+		bad := &evmonly.BlockResult{
+			ChangeSet: evmonly.StateChangeSet{
+				Accounts: []evmonly.AccountChange{{
+					Address: common.HexToAddress("0x01"),
+					Account: evmonly.AccountState{Balance: big.NewInt(-1)},
+				}},
+			},
+		}
+		_, err := hashEVMOnlyResult(prev, 4_321, blockHash, baseFee, bad)
+		require.Error(t, err)
+	})
+}
+
+func BenchmarkHashEVMOnlyResult(b *testing.B) {
+	prev := common.HexToHash("0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20")
+	blockHash := common.HexToHash("0xf0e0d0c0b0a090807060504030201000ffeeddccbbaa99887766554433221100")
+	baseFee := uint256.NewInt(100_000_000_000)
+	for _, pairs := range []int{20_000, 40_000} {
+		b.Run(fmt.Sprintf("pairs=%d", pairs), func(b *testing.B) {
+			result := evmOnlyHashFixture(pairs)
+
+			b.Run("encoded", func(b *testing.B) {
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					got, err := hashEVMOnlyResultReference(prev, 4_321, blockHash, baseFee, result)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if got == (common.Hash{}) {
+						b.Fatal("empty hash")
+					}
+				}
+			})
+
+			b.Run("streamed", func(b *testing.B) {
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					got, err := hashEVMOnlyResult(prev, 4_321, blockHash, baseFee, result)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if got == (common.Hash{}) {
+						b.Fatal("empty hash")
+					}
+				}
+			})
+		})
+	}
 }

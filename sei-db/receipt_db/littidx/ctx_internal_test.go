@@ -8,11 +8,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -54,26 +53,24 @@ func newTestCtxAtHeight(height uint64) sdk.Context {
 	return ctx.WithBlockHeight(int64(height)) //nolint:gosec // small test heights
 }
 
+// littCtxTestReceipt returns the receipt of transaction txIndex of block, with nLogs logs, each carrying addr and
+// topic.
 func littCtxTestReceipt(
+	t *testing.T,
 	block uint64,
 	txIndex uint32,
 	addr common.Address,
 	topic common.Hash,
 	nLogs int,
-) (common.Hash, *types.Receipt) {
+) receipthash.HashableReceipt {
+	t.Helper()
 	var txHash common.Hash
 	copy(txHash[:], fmt.Sprintf("ctxtx-%d-%d", block, txIndex))
-	logs := make([]*types.Log, nLogs)
+	logs := make([]receipthash.HashableLog, nLogs)
 	for i := range logs {
-		logIndex := uint32(i) //nolint:gosec // small test indices
-		logs[i] = &types.Log{Address: addr.Hex(), Topics: []string{topic.Hex()}, Index: logIndex}
+		logs[i] = newTestLog(t, addr, topic)
 	}
-	return txHash, &types.Receipt{
-		TxHashHex:        txHash.Hex(),
-		BlockNumber:      block,
-		TransactionIndex: txIndex,
-		Logs:             logs,
-	}
+	return newTestReceipt(t, txHash, 0, 0, logs...)
 }
 
 func TestBlockLogsReturnsCanceledContextBeforeScanning(t *testing.T) {
@@ -82,9 +79,10 @@ func TestBlockLogsReturnsCanceledContextBeforeScanning(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc1")
 	topic := common.HexToHash("0xdef1")
-	txHash, rcpt := littCtxTestReceipt(1, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, 1, 0, addr, topic, 1)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), 1,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -102,9 +100,10 @@ func TestCandidateBlockLogsReturnsCanceledContextBeforeTx(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc2")
 	topic := common.HexToHash("0xdef2")
-	txHash, rcpt := littCtxTestReceipt(2, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(2),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, 2, 0, addr, topic, 1)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 2)
 
 	groups := criteriaTagGroups(filters.FilterCriteria{Addresses: []common.Address{addr}})
@@ -131,9 +130,10 @@ func TestCandidateBlockLogsCancelsMidLoopOverLogs(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc3")
 	topic := common.HexToHash("0xdef3")
-	txHash, rcpt := littCtxTestReceipt(3, 0, addr, topic, 5)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(3),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, 3, 0, addr, topic, 5)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(3), 3,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 3)
 
 	groups := criteriaTagGroups(filters.FilterCriteria{Addresses: []common.Address{addr}})
@@ -161,9 +161,10 @@ func TestCandidateBlockLogsTripsBudgetMidLoopOverLogs(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc4")
 	topic := common.HexToHash("0xdef4")
-	txHash, rcpt := littCtxTestReceipt(4, 0, addr, topic, 2)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(4),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, 4, 0, addr, topic, 2)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(4), 4,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 4)
 
 	groups := criteriaTagGroups(filters.FilterCriteria{Addresses: []common.Address{addr}})
@@ -191,10 +192,11 @@ func TestFilterLogsByTagsPreCanceledContextReturnsEmptyFast(t *testing.T) {
 	addr := common.HexToAddress("0xabc5")
 	topic := common.HexToHash("0xdef5")
 	for block := uint64(1); block <= 5; block++ {
-		txHash, rcpt := littCtxTestReceipt(block, 0, addr, topic, 1)
-		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block),
-			[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
-		requireReceiptVersion(t, s, int64(block))
+		rcpt := littCtxTestReceipt(t, block, 0, addr, topic, 1)
+		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block,
+			nil,
+			[]receipthash.HashableReceipt{rcpt}))
+		requireReceiptVersion(t, s, block)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -216,9 +218,10 @@ func TestFilterLogsThreadsSDKContext(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc6")
 	topic := common.HexToHash("0xdef6")
-	txHash, rcpt := littCtxTestReceipt(6, 0, addr, topic, 1)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(6),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash, Receipt: rcpt}}))
+	rcpt := littCtxTestReceipt(t, 6, 0, addr, topic, 1)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(6), 6,
+		nil,
+		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 6)
 
 	crit := filters.FilterCriteria{Addresses: []common.Address{addr}}

@@ -27,3 +27,15 @@ func TestCustomEncoderRefusesTokenfactoryMessages(t *testing.T) {
 		require.Empty(t, encoded, msg)
 	}
 }
+
+// TestCustomEncoderRefusesDelegateCallEVM requires the delegate_call_evm message, which a CW
+// wrapper sends to call its ERC token on behalf of the account executing it, to be refused as
+// an unknown Sei message.
+func TestCustomEncoderRefusesDelegateCallEVM(t *testing.T) {
+	wrapper := sdk.AccAddress("cw20-wrapper-address")
+	caller := sdk.AccAddress("cw20-wrapper-caller1")
+	msg := `{"delegate_call_evm":{"to":"0x0000000000000000000000000000000000c0ffee","data":"qQWcuw=="}}`
+	encoded, err := wasmbinding.CustomEncoder(wrapper, json.RawMessage(msg), wasmvmtypes.MessageInfo{Sender: caller.String()}, wasmtypes.CodeInfo{})
+	require.Equal(t, wasmvmtypes.UnsupportedRequest{Kind: "Unknown Sei Wasm Message"}, err)
+	require.Empty(t, encoded)
+}

@@ -24,7 +24,7 @@ var errNonceTooLow = core.ErrNonceTooLow
 var errNonceTooHigh = core.ErrNonceTooHigh
 var errReplaceUnderpriced = txpool.ErrReplaceUnderpriced
 var errAlreadyKnown = txpool.ErrAlreadyKnown
-var ErrNotProducing = errors.New("not producing")
+var ErrNotProducing = abevm.ErrNotProducing
 
 type blockSpec struct {
 	gasEstimated uint64
@@ -70,10 +70,11 @@ type mempool struct {
 	inner       utils.Watch[*mempoolInner]
 }
 
-// range [first,next) of pending txs in lane + mempool
+// pendingRange is a sender's pending txs in lane + mempool: nonces [first,next) and their summed maxCost.
 type pendingRange struct {
-	first uint64
-	next  uint64
+	first        uint64
+	next         uint64
+	totalMaxCost uint256.Int
 }
 type pendingNonce struct {
 	addr  common.Address
@@ -85,6 +86,9 @@ type pendingTx struct {
 	hash   common.Hash
 	tipCap uint256.Int
 	feeCap uint256.Int
+	// maxCost is the largest cost, gas limit at fee cap plus value, among the transactions held at
+	// this nonce.
+	maxCost uint256.Int
 }
 
 // mempoolInner is the lock-protected session state. The Watch value is fixed for
@@ -117,6 +121,15 @@ func newMempool(epoch *types.Epoch, lane types.LaneID, n types.LaneHeight) *memp
 			pendingTxs:    map[pendingNonce]*pendingTx{},
 		}),
 	}
+}
+
+// setPendingRange stores addr's pending range, dropping it once empty.
+func (m *mempoolInner) setPendingRange(addr common.Address, r pendingRange) {
+	if r.first == r.next {
+		delete(m.pendingRanges, addr)
+		return
+	}
+	m.pendingRanges[addr] = r
 }
 
 func (m *mempoolInner) IsFull() bool {
@@ -165,11 +178,8 @@ func (s *State) pruneMempool(mp *mempool, n types.LaneHeight) {
 					delete(m.pendingTxs, tx.pendingNonce)
 					if r, ok := m.pendingRanges[tx.addr]; ok && r.first == tx.nonce {
 						r.first += 1
-						if r.first == r.next {
-							delete(m.pendingRanges, tx.addr)
-						} else {
-							m.pendingRanges[tx.addr] = r
-						}
+						r.totalMaxCost.Sub(&r.totalMaxCost, &tx.maxCost)
+						m.setPendingRange(tx.addr, r)
 					}
 				}
 			}
@@ -251,6 +261,9 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	defer release()
 	var mr utils.Option[pendingRange]
 	var previous utils.Option[pendingTx]
+	// IMPORTANT: first snapshot the sender's pending range THEN let CheckTx read the sender's state.
+	// Otherwise a pending tx could execute and be pruned between the read and the snapshot, and its
+	// nonce and cost would be in neither.
 	for m := range mp.inner.Lock() {
 		// Read the current range of pending txs.
 		if r, ok := m.pendingRanges[tx.Sender()]; ok {
@@ -273,6 +286,7 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 	if gasEstimated > s.epochParams().MaxGas() {
 		return errGasLimit
 	}
+	c := &candidateTx{tx: tx, pending: mr, resp: resp}
 	// If app nonce is outside of the pending range, reset the pending range (tracking has derailed).
 	r, ok := mr.Get()
 	if !ok || resp.CommittedNonce < r.first || r.next < resp.CommittedNonce {
@@ -312,17 +326,24 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		if m.closed {
 			return ErrNotProducing
 		}
-		// If prefix of the pending range was pruned, update it.
-		if oldRange, ok := m.pendingRanges[tx.Sender()]; !ok {
-			// The whole snapshotted range was pruned while waiting for capacity.
-			r.first = r.next
-		} else if oldRange.next == r.next {
-			r = oldRange
-		}
+		// Prune what the state CheckTx read rules out, even if tx is refused below.
+		prunedCost := m.pruneCommittedOrDiverged(c)
+		// Take up what pruning since the snapshot left of the range. When nothing is left, the range is
+		// empty at r.next: past the snapshotted txs, which hold their nonces even if pruned, or at the
+		// committed nonce after a reset.
+		r = utils.MapAt(m.pendingRanges, tx.Sender()).Or(pendingRange{first: r.next, next: r.next})
 		// If this tx is overriding the old one, check that old one was not pruned yet.
 		// We already checked the fee caps, and since we are serializing txs from each sender, we don't need to recheck.
 		if tx.Nonce() < r.first {
 			return errNonceTooLow
+		}
+		key := pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()}
+		var replaced utils.Option[*pendingTx]
+		if key.nonce < r.next {
+			replaced = utils.Some(m.pendingTxs[key])
+		}
+		if err := c.checkCoveredByBalance(prunedCost, replaced); err != nil {
+			return err
 		}
 
 		// An epoch change can shrink the gas limits after the unlocked fast-reject; this check and the `<=` guards below keep nextBlock within the current epoch's limits.
@@ -349,18 +370,27 @@ func (s *State) InsertTx(ctx context.Context, tx abevm.EvmTxRaw) (err error) {
 		b.gasWanted += tx.Gas()
 		b.sizeBytes += tx.Size()
 		b.txs = append(b.txs, tx.Raw())
-		key := pendingNonce{addr: tx.Sender(), nonce: tx.Nonce()}
-		if key.nonce == r.next {
-			p := &pendingTx{pendingNonce: key, hash: tx.Hash(), tipCap: tipCap, feeCap: feeCap}
+		if p, ok := replaced.Get(); ok {
+			// Replacements share the original occurrence's lifetime and are sequenced best effort.
+			// Either may execute, so p keeps the larger cost.
+			increase := c.pendingCostIncrease(replaced)
+			p.hash, p.tipCap, p.feeCap = tx.Hash(), tipCap, feeCap
+			p.maxCost.Add(&p.maxCost, &increase)
+			r.totalMaxCost.Add(&r.totalMaxCost, &increase)
+		} else {
+			p := &pendingTx{
+				pendingNonce: key,
+				hash:         tx.Hash(),
+				tipCap:       tipCap,
+				feeCap:       feeCap,
+				maxCost:      tx.Cost(),
+			}
 			m.pendingTxs[key] = p
 			r.next += 1
-			m.pendingRanges[key.addr] = r
+			r.totalMaxCost.Add(&r.totalMaxCost, &p.maxCost)
 			b.trackedTxs = append(b.trackedTxs, p)
-		} else {
-			// Replacements share the original occurrence's lifetime and are sequenced best effort.
-			p := m.pendingTxs[key]
-			p.hash, p.tipCap, p.feeCap = tx.Hash(), tipCap, feeCap
 		}
+		m.pendingRanges[key.addr] = r
 	}
 	return nil
 }
@@ -382,6 +412,8 @@ func insertTxResult(err error) string {
 		return "nonce_too_low"
 	case errors.Is(err, errNonceTooHigh):
 		return "nonce_too_high"
+	case errors.Is(err, core.ErrInsufficientFunds):
+		return "insufficient_funds"
 	case errors.Is(err, abevm.ErrTxRejected):
 		return "rejected"
 	case err != nil:

@@ -269,4 +269,6 @@ func TestGigaEnvironmentServesTheApplication(t *testing.T) {
 	})
 }
 
+// A GigaEnvironment with no Receipts answers every receipt and log read with
+// receiptdb.ErrNotConfigured, or the equivalent not-yet-indexed value, rather than panicking.
 type testStateDB struct{ vm.SeiStateDB }

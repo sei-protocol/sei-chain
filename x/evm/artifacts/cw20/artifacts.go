@@ -8,8 +8,6 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi"
 )
 
-const CurrentVersion uint16 = 2
-
 //go:embed CW20ERC20Pointer.abi
 var f embed.FS
 

@@ -56,7 +56,7 @@ chain binary embeds), so specs can never drift from the deployed interface.
 | gov (0x…1006) | `precompiles/gov.spec.ts` |
 | distribution (0x…1007) | `precompiles/distribution.spec.ts` |
 | oracle (0x…1008) | `precompiles/oracle.spec.ts` (retirement assertion) |
-| pointerview (0x…100A) | `precompiles/pointerview.spec.ts` |
+| pointerview (0x…100A) | `precompiles/pointerview.spec.ts` (retirement assertion for the CW lookups) |
 | pointer (0x…100b) | `precompiles/pointer.spec.ts` (retirement assertion) |
 | auth (0x…100D) | `precompiles/auth.spec.ts` |
 | authz (0x…100E) | `precompiles/authz.spec.ts` (retirement assertion) |
@@ -69,17 +69,18 @@ chain binary embeds), so specs can never drift from the deployed interface.
 
 Phase 3 (PLT-372) covers the v6.7 non-wasm precompiles and the post-phase-2
 methods on bank/staking/gov/distribution (query surface).
-Wasm-gated flows (wasmd, solo CW claims) stay in a later `wasm/` spec dir
+Wasm-gated flows (wasmd) stay in a later `wasm/` spec dir
 behind a live `isWasmEnabled()` check. The ibc precompile and the
 unregistered feegrant precompile (0x…1010) are out of scope.
 
 Hard-won facts encoded in these specs (read before writing a new one):
 
 - **Exact Go error strings never reach `eth_call`** — precompile errors are
-  rewritten to a bare `execution reverted` (the oracle, authz, p256 and json retirement
-  errors are the exceptions, carrying real `Error(string)` data). To assert an exact
-  string, mine a failing tx with an explicit `gasLimit` and read it back via
-  the `eth_getVMError` RPC (`expectVmError` in `utils/precompileUtils.ts`).
+  rewritten to a bare `execution reverted` (the oracle, authz, p256, json and
+  pointerview CW lookup retirement errors are the exceptions, carrying real
+  `Error(string)` data), and no RPC serves them for mined txs either. To assert
+  that a call fails, mine it with an explicit `gasLimit` and check its status
+  (`expectMinedFailure` in `utils/precompileUtils.ts`).
 - **Mining a tx auto-associates its sender**, so "unassociated caller" errors
   can only be exercised via `eth_call`/`staticCall`, never a real tx.
 - **Guard tables differ per precompile** — e.g. pointerview accepts

@@ -19,10 +19,10 @@ import (
 func gzipServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	backend := &testBackend{chainID: func() uint64 { return 713700 }}
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), noRPCLimits)
+	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
-	server := httptest.NewServer(httpHandler(backend, handler, noRPCLimits.MaxRequestBodyBytes))
+	server := httptest.NewServer(httpHandler(handler, noRPCLimits.MaxRequestBodyBytes))
 	t.Cleanup(server.Close)
 	return server
 }

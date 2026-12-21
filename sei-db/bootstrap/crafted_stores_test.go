@@ -20,9 +20,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -32,7 +32,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	autobahn "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var _ gigatypes.StateView = emptyStateView{}
@@ -101,9 +100,17 @@ func writeLedgerBlock(t *testing.T, rng utils.Rng, blockStore *blockstore.Store,
 // with a BUD hasher that discards what it is given.
 func openStandaloneStateDB(t *testing.T, cfg *config.GigaStorageConfig) *giga.StateDB {
 	t.Helper()
-	stateDB, err := openStateDB(t.Context(), cfg, bud.NewNoOpBUDHasher())
+	stateDB, err := openStateDB(t.Context(), cfg, bud.NewNoOpBUDHasher(), newEmptyDataLake(t))
 	require.NoError(t, err)
 	return stateDB
+}
+
+// newEmptyDataLake returns a data lake that stores nothing.
+func newEmptyDataLake(t *testing.T) *datalake.GigaDataLake {
+	t.Helper()
+	lake, err := datalake.NewGigaDataLake(t.Context(), datalake.GigaDataLakeConfig{}, 0, 0, 0)
+	require.NoError(t, err)
+	return lake
 }
 
 // commitStateBlocks commits evmBlock(block, block) to stateDB for blocks from through through.
@@ -200,16 +207,10 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 	ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
 	for block := uint64(1); block <= through; block++ {
 		txHash := common.BigToHash(new(big.Int).SetUint64(block))
-		records := []receipttypes.ReceiptRecord{{
-			TxHash: txHash,
-			Receipt: &evmtypes.Receipt{
-				TxHashHex:   txHash.Hex(),
-				BlockNumber: block,
-				GasUsed:     21000,
-			},
-		}}
-		//nolint:gosec // small test heights
-		require.NoError(t, receiptDB.SetReceipts(ctx.WithBlockHeight(int64(block)), records))
+		receipt, err := receipthash.NewHashableReceipt(true, txHash, 21000, 0, common.HexToAddress("0x5e5de4"),
+			utils.None[common.Address](), utils.None[common.Address](), big.NewInt(0), nil)
+		require.NoError(t, err)
+		require.NoError(t, receiptDB.SetReceipts(ctx, block, nil, []receipthash.HashableReceipt{receipt}))
 	}
 }
 
@@ -222,7 +223,7 @@ func canonicalHashes(t *testing.T, through byte) (stateHashes [][32]byte, budHas
 	disableSS(cfg)
 	budHasher, err := bud.NewStandardBUDHasher(t.Context(), bud.DefaultBUDHasherConfig(), recordBUDHash(&budHashes))
 	require.NoError(t, err)
-	stateDB, err := openStateDB(t.Context(), cfg, budHasher)
+	stateDB, err := openStateDB(t.Context(), cfg, budHasher, newEmptyDataLake(t))
 	require.NoError(t, err)
 	_, err = stateDB.RegisterHashListener(recordStateHash(&stateHashes))
 	require.NoError(t, err)

@@ -92,7 +92,7 @@ func TestReceiptLocalPrunerAdvancesFloorWithoutCollector(t *testing.T) {
 	addr := common.HexToAddress("0xabcd")
 	topic := common.HexToHash("0x1111")
 	for block := uint64(1); block <= 5; block++ {
-		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+		writeLitBlock(t, store, ctx, block, litReceipt(t, block, 0, addr, topic))
 	}
 
 	// KeepRecent 2 at head 5 keeps [4, 5], so the floor lands on 4.
@@ -113,7 +113,7 @@ func TestReceiptGCAnswersDoNotDependOnKeepRecent(t *testing.T) {
 	for _, keepRecent := range []int{0, 100_000} {
 		store, prunable, ctx := setupLittIdxForGC(t, keepRecent)
 		for block := uint64(1); block <= 10; block++ {
-			writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+			writeLitBlock(t, store, ctx, block, litReceipt(t, block, 0, addr, topic))
 		}
 		require.Equal(t, uint64(7), prunable.GetRollbackFloor(3),
 			"keepRecent %d must not change the floor (head 10 - window 3)", keepRecent)
@@ -131,14 +131,14 @@ func TestReceiptGCLatestBlock(t *testing.T) {
 
 	addr := common.HexToAddress("0xabcd")
 	topic := common.HexToHash("0x1111")
-	writeLitBlock(t, store, ctx, 1, litReceipt(1, 0, addr, topic))
-	writeLitBlock(t, store, ctx, 2, litReceipt(2, 0, addr, topic))
-	writeLitBlock(t, store, ctx, 3, litReceipt(3, 0, addr, topic))
+	writeLitBlock(t, store, ctx, 1, litReceipt(t, 1, 0, addr, topic))
+	writeLitBlock(t, store, ctx, 2, litReceipt(t, 2, 0, addr, topic))
+	writeLitBlock(t, store, ctx, 3, litReceipt(t, 3, 0, addr, topic))
 
 	latest, err = prunable.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), latest)
-	require.Equal(t, int64(3), store.LatestVersion(),
+	require.Equal(t, uint64(3), store.LatestVersion(),
 		"the head reported to the collector must agree with the store's own version")
 }
 
@@ -156,7 +156,7 @@ func TestReceiptGCRollbackFloorAndSetPruningHeight(t *testing.T) {
 	require.Equal(t, uint64(0), prunable.GetRollbackFloor(42))
 
 	for block := uint64(1); block <= 3; block++ {
-		writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+		writeLitBlock(t, store, ctx, block, litReceipt(t, block, 0, addr, topic))
 	}
 	require.Equal(t, uint64(1), prunable.GetRollbackFloor(2))
 	// A window deeper than its own head is a rollback promise reaching past genesis, so nothing here
@@ -164,17 +164,18 @@ func TestReceiptGCRollbackFloorAndSetPruningHeight(t *testing.T) {
 	require.Equal(t, uint64(0), prunable.GetRollbackFloor(1_000))
 
 	require.NoError(t, prunable.SetPruningHeight(3))
-	require.Equal(t, int64(3), store.EarliestVersion(), "SetPruningHeight must advance the retention floor")
+	require.Equal(t, uint64(3), store.EarliestVersion(), "SetPruningHeight must advance the retention floor")
 
-	_, err := store.GetReceipt(ctx, litTxHash(1, 0))
-	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a receipt below the floor must not be served")
+	pruned, err := store.GetReceipt(ctx, litTxHash(1, 0))
+	require.NoError(t, err)
+	require.False(t, pruned.IsPresent(), "a receipt below the floor must not be served")
 	kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), kept.BlockNumber)
+	require.Equal(t, uint64(3), kept.OrPanic("kept receipt").BlockNumber)
 
 	// The floor only advances: a later, lower cycle must not re-expose what was pruned.
 	require.NoError(t, prunable.SetPruningHeight(1))
-	require.Equal(t, int64(3), store.EarliestVersion())
+	require.Equal(t, uint64(3), store.EarliestVersion())
 }
 
 // SetPruningHeight carries a minimum taken across every managed store, so it can arrive above this
@@ -188,21 +189,21 @@ func TestReceiptGCSetPruningHeightAboveHead(t *testing.T) {
 		store, prunable, _ := setupLittIdxForGC(t, 0)
 
 		require.NoError(t, prunable.SetPruningHeight(1_000))
-		require.Equal(t, int64(0), store.EarliestVersion(),
+		require.Equal(t, uint64(0), store.EarliestVersion(),
 			"a floor above an empty store would have to be walked back once blocks arrive")
 	})
 
 	t.Run("lagging store is capped at its head", func(t *testing.T) {
 		store, prunable, ctx := setupLittIdxForGC(t, 0)
 		for block := uint64(1); block <= 3; block++ {
-			writeLitBlock(t, store, ctx, block, litReceipt(block, 0, addr, topic))
+			writeLitBlock(t, store, ctx, block, litReceipt(t, block, 0, addr, topic))
 		}
 
 		require.NoError(t, prunable.SetPruningHeight(1_000))
-		require.Equal(t, int64(3), store.EarliestVersion(), "the floor stops at the head, not the request")
+		require.Equal(t, uint64(3), store.EarliestVersion(), "the floor stops at the head, not the request")
 
 		kept, err := store.GetReceipt(ctx, litTxHash(3, 0))
 		require.NoError(t, err, "honoring the request literally would drop every block the store holds")
-		require.Equal(t, uint64(3), kept.BlockNumber)
+		require.Equal(t, uint64(3), kept.OrPanic("kept receipt").BlockNumber)
 	})
 }

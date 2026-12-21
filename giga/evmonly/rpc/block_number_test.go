@@ -6,6 +6,8 @@ import (
 
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 )
 
 func TestClassifyBlockNumber(t *testing.T) {
@@ -31,8 +33,7 @@ func TestClassifyBlockNumber(t *testing.T) {
 
 	t.Run("unknown tag", func(t *testing.T) {
 		_, err := classifyBlockNumber(-6)
-		var invalid *invalidParamsError
-		require.ErrorAs(t, err, &invalid)
+		requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 		require.ErrorIs(t, err, errBlockTagUnsupported)
 	})
 }
@@ -46,16 +47,17 @@ func TestClassifyFilterBound(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, earliestBlock, got)
 
-	var invalid *invalidParamsError
 	_, err = classifyFilterBound(new(big.Int).Lsh(big.NewInt(1), 70))
-	require.ErrorAs(t, err, &invalid)
+	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 	_, err = classifyFilterBound(big.NewInt(-6))
-	require.ErrorAs(t, err, &invalid)
+	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 }
 
 func TestEarliestRetainedHeight(t *testing.T) {
-	require.Equal(t, int64(1), earliestRetainedHeight(&testBackend{}, nil), "the first block of a chain whose genesis names none")
-	require.Equal(t, int64(4), earliestRetainedHeight(&testBackend{initialHeight: 4}, nil), "a chain starting later")
-	require.Equal(t, int64(4), earliestRetainedHeight(&testBackend{initialHeight: 4}, &floorReceiptStore{floors: []int64{2}}), "a floor below the first block")
-	require.Equal(t, int64(6), earliestRetainedHeight(&testBackend{initialHeight: 4}, &floorReceiptStore{floors: []int64{6}}), "a pruned store")
+	require.Equal(t, int64(1), earliestHeight(t.Context(), &testBackend{}), "the first block of a chain whose genesis names none")
+	require.Equal(t, int64(4), earliestHeight(t.Context(), &testBackend{initialHeight: 4}), "a chain starting later")
+	belowFirst := &testBackend{initialHeight: 4, store: &floorReceiptStore{floors: []uint64{2}}}
+	require.Equal(t, int64(4), earliestHeight(t.Context(), belowFirst), "a floor below the first block")
+	pruned := &testBackend{initialHeight: 4, store: &floorReceiptStore{floors: []uint64{6}}}
+	require.Equal(t, int64(6), earliestHeight(t.Context(), pruned), "a pruned store")
 }

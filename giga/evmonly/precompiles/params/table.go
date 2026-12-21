@@ -41,6 +41,7 @@ var (
 	durationKind = valueKind{kind: KindDuration, solType: "uint64", bits: 64}
 	coinsKind    = valueKind{kind: KindCoins, solType: "uint256", bits: 256}
 	intKind      = valueKind{kind: KindInt, solType: "uint256", bits: 256}
+	uint64Kind   = valueKind{kind: KindInt, solType: "uint64", bits: 64}
 	uint32Kind   = valueKind{kind: KindInt, solType: "uint32", bits: 32}
 	boolKind     = valueKind{kind: KindBool, solType: "bool", bits: 1}
 	addressKind  = valueKind{kind: KindAddress, solType: "address", bits: 160}
@@ -68,10 +69,14 @@ type subspace struct {
 	params []param
 	// check validates the subspace's params as a whole.
 	check func(values) error
+	// writtenBy is the key of a param genesis always writes nonzero, for a
+	// subspace whose params a param change may change only once genesis has
+	// written them, or "" for one a param change may write at any time.
+	writtenBy string
 }
 
 // subspaces are the declared subspaces, in ParamsStorage order.
-var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace, &distributionSubspace}
+var subspaces = []*subspace{&govSubspace, &stakingSubspace, &evmSubspace, &distributionSubspace, &autobahnSubspace}
 
 // Key is a declared param: its subspace, flat key, and the unit and Solidity
 // type of its value.
@@ -117,6 +122,12 @@ func lookupSubspace(name string) (*subspace, bool) {
 
 // mustParam returns the declared param key, panicking at package initialization
 // when it is not in the table.
+// written reports whether genesis has written ss's params, always true for a
+// subspace without writtenBy.
+func (ss *subspace) written(s wordReader) bool {
+	return ss.writtenBy == "" || ss.get(s, ss.mustParam(ss.writtenBy)).Sign() != 0
+}
+
 func (ss *subspace) mustParam(key string) param {
 	p, ok := ss.param(key)
 	if !ok {
