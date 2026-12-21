@@ -9,9 +9,11 @@ import (
 	dbm "github.com/tendermint/tm-db"
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	sm "github.com/sei-protocol/sei-chain/sei-tendermint/internal/state"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/state/mocks"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -117,4 +119,21 @@ func TestStatusEncodesFreezeState(t *testing.T) {
 	require.NoError(t, json.Unmarshal(encoded, &fields))
 	require.JSONEq(t, `"100"`, string(fields["freeze_height"]))
 	require.JSONEq(t, `true`, string(fields["frozen"]))
+}
+
+func TestStatusReportsTheValidatorKeyInTheSet(t *testing.T) {
+	env := newStatusEnv(t, statusEnvCase{initialHeight: 1})
+	vals, err := env.StateStore.LoadValidators(1)
+	require.NoError(t, err)
+	inSet := vals.Validators[0]
+	notInSet := crypto.GenerateEd25519PrivKey().Public()
+	env.PubKey = utils.Some(notInSet)
+	env.ValidatorKeys = []crypto.PubKey{notInSet, inSet.PubKey}
+
+	status, err := env.Status(t.Context())
+	require.NoError(t, err)
+	got, ok := status.ValidatorInfo.PubKey.Get()
+	require.True(t, ok)
+	require.Equal(t, inSet.PubKey, got)
+	require.Equal(t, inSet.VotingPower, status.ValidatorInfo.VotingPower)
 }

@@ -89,7 +89,9 @@ type Environment struct {
 	Router *p2p.Router
 
 	// objects
-	PubKey           utils.Option[crypto.PubKey]
+	PubKey utils.Option[crypto.PubKey]
+	// ValidatorKeys lists every key the node's validator can sign with.
+	ValidatorKeys    []crypto.PubKey
 	GenDoc           *types.GenesisDoc // cache the genesis structure
 	EventSinks       []indexer.EventSink
 	EventBus         *eventbus.EventBus // thread safe

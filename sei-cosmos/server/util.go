@@ -344,6 +344,8 @@ func AddCommands(
 	tendermintCmd.AddCommand(
 		ShowNodeIDCmd(),
 		ShowValidatorCmd(),
+		GenNextValidatorKeyCmd(),
+		PromoteNextValidatorKeyCmd(),
 		ShowAddressCmd(),
 		VersionCmd(),
 		commands.MakeGenAutobahnConfigCommand(),

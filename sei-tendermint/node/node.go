@@ -245,12 +245,16 @@ func makeNode(
 	}
 
 	pubKey := utils.None[crypto.PubKey]()
+	var validatorKeys []crypto.PubKey
 	if cfg.Mode == config.ModeValidator {
 		key, err := privValidator.GetPubKey(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("can't get pubkey: %w", err)
 		}
 		pubKey = utils.Some(key)
+		if validatorKeys, err = privValidator.GetPubKeys(ctx); err != nil {
+			return nil, fmt.Errorf("can't get pubkeys: %w", err)
+		}
 	}
 	eventLogOpt := utils.None[*eventlog.Log]()
 	if eventLog != nil {
@@ -526,6 +530,7 @@ func makeNode(
 	}
 
 	node.rpcEnv.PubKey = pubKey
+	node.rpcEnv.ValidatorKeys = validatorKeys
 
 	node.BaseService = *service.NewBaseService("Node", node)
 	node.shutdownOps = makeCloser(closers)
