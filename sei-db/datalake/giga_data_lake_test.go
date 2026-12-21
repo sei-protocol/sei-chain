@@ -386,18 +386,16 @@ func TestWritesEachStoreToItsOwnBucket(t *testing.T) {
 	requireNoStore(t, appQCsConfig, blocklake.BlocksStoreName)
 }
 
-// The collector keeps the block store's records the data lake could still lose only if the data lake reports its floor.
-func TestPrunableStoresIncludeTheBlockDataLakeOnlyWhenItIsOn(t *testing.T) {
+// The collector keeps the block store's records the data lake could still lose only if it is handed the data lake.
+func TestTheBlockDataLakeIsReportedOnlyWhenItIsOn(t *testing.T) {
 	without, err := NewGigaDataLake(t.Context(), DefaultGigaDataLakeConfig(), 0, 0, 0)
 	require.NoError(t, err)
-	require.Empty(t, without.PrunableStores())
+	require.Nil(t, without.BlockDataLake())
 	require.NoError(t, without.Close())
 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	with, err := NewGigaDataLake(t.Context(), blockConfigs(config), 1, 1, 0)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, with.Close()) }()
-	stores := with.PrunableStores()
-	require.Len(t, stores, 1)
-	require.Same(t, with.blockDataLake, stores[0])
+	require.Same(t, with.blockDataLake, with.BlockDataLake())
 }

@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -177,17 +178,9 @@ func TestUndoStateDBPrunesThroughTheCollectorInterface(t *testing.T) {
 	}
 	db.HistoricalStateDB().WaitForPendingWrites()
 
-	var pruned bool
-	for _, store := range db.PrunableStores() {
-		if store.Name() != db.HistoricalStateDB().Name() {
-			continue
-		}
-		require.True(t, store.ExternalPruning())
-		require.NoError(t, store.PruneHistory(11))
-		pruned = true
-	}
-	require.True(t, pruned, "the undo log joins the prune cycle")
-	require.Equal(t, int64(11), db.HistoricalStateDB().GetEarliestVersion())
+	require.NoError(t, db.HistoricalStateDB().SetPruningHeight(11))
+	require.Eventually(t, func() bool { return db.HistoricalStateDB().GetEarliestVersion() == 11 },
+		10*time.Second, time.Millisecond, "the undo log prunes in the background")
 
 	_, ok := db.OpenViewAt(10)
 	require.False(t, ok, "history below the cut line is no longer served")

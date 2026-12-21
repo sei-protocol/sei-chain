@@ -274,7 +274,7 @@ func TestStateHeight(t *testing.T) {
 			backend.initialHeight = tc.initialHeight
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(5))
-			require.NoError(t, store.PruneHistory(tc.pruneTo))
+			require.NoError(t, store.SetPruningHeight(tc.pruneTo))
 			backend.store = store
 			if tc.byHashErr != nil {
 				backend.blockByHash = func(context.Context, *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {

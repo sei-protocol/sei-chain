@@ -504,7 +504,7 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
 
-	require.NoError(t, local.PruneHistory(2))
+	require.NoError(t, local.SetPruningHeight(2))
 	pruned, err := local.GetReceipt(ctx, txs[0].Hash())
 	require.NoError(t, err)
 	require.False(t, pruned.IsPresent(), "the node no longer holds block 1")

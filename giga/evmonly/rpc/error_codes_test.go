@@ -67,7 +67,7 @@ func dialStore(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptSt
 func TestLogErrorCodesOnTheWire(t *testing.T) {
 	// Receipts are indexed through block 9, the head the RPC serves, and pruned below block 6.
 	store := filterFixtureStore(t)
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	limits := noRPCLimits
 	limits.MaxFilters = 2
 	client := dialStore(t, filterFixtureBackend(t, 9), store, limits)

@@ -9,7 +9,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
@@ -264,19 +263,19 @@ func (l *GigaDataLake) WriteAppHash(ctx context.Context, record *apphash.AppHash
 	return nil
 }
 
-// PrunableStores returns the opened data lake stores that can join a prune cycle.
-func (l *GigaDataLake) PrunableStores() []controllertypes.PrunableStore {
-	stores := make([]controllertypes.PrunableStore, 0, 3)
-	if l.blockDataLake != nil {
-		stores = append(stores, l.blockDataLake)
-	}
-	if l.stateChangesDataLake != nil {
-		stores = append(stores, l.stateChangesDataLake)
-	}
-	if l.appHashDataLake != nil {
-		stores = append(stores, l.appHashDataLake)
-	}
-	return stores
+// BlockDataLake returns the block data lake, or nil when neither blocks nor AppQCs are stored.
+func (l *GigaDataLake) BlockDataLake() *blocklake.BlockDataLake {
+	return l.blockDataLake
+}
+
+// StateChangesDataLake returns the state changes data lake, or nil when state changes are not stored.
+func (l *GigaDataLake) StateChangesDataLake() *statelake.StateChangesDataLake {
+	return l.stateChangesDataLake
+}
+
+// AppHashDataLake returns the app hash data lake, or nil when app hashes are not stored.
+func (l *GigaDataLake) AppHashDataLake() *apphashlake.AppHashDataLake {
+	return l.appHashDataLake
 }
 
 // Close makes every accepted write crash durable, closes the enabled data lake stores, and closes the compression

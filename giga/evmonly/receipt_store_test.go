@@ -110,7 +110,7 @@ func TestMemoryReceiptStorePrunesHistory(t *testing.T) {
 	setMemoryBlock(t, store, 3, oldReceipt)
 	setMemoryBlock(t, store, 4, newReceipt)
 
-	require.NoError(t, store.PruneHistory(4))
+	require.NoError(t, store.SetPruningHeight(4))
 	pruned, err := store.GetReceipt(newReceiptContext(t.Context(), 4), oldReceipt.TxHash())
 	require.NoError(t, err)
 	require.False(t, pruned.IsPresent())
@@ -146,11 +146,11 @@ func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported)
 }
 
-func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
+func TestMemoryReceiptStoreSetPruningHeightRemovesBlockStats(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	setMemoryBlock(t, store, 3, memoryTestReceipt(t, 1, 21_000))
 	setMemoryBlock(t, store, 4, memoryTestReceipt(t, 2, 42_000))
-	require.NoError(t, store.PruneHistory(4))
+	require.NoError(t, store.SetPruningHeight(4))
 
 	receiptCtx := newReceiptContext(t.Context(), 4)
 	_, err := store.GetBlockStats(receiptCtx, 3)
@@ -160,7 +160,7 @@ func TestMemoryReceiptStorePruneHistoryRemovesBlockStats(t *testing.T) {
 	require.Equal(t, uint64(42_000), stats.TotalGasUsed)
 }
 
-func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
+func TestMemoryReceiptStoreSetPruningHeightRemovesEmptyBlocks(t *testing.T) {
 	store := NewMemoryReceiptStore()
 	setMemoryBlock(t, store, 3)
 	setMemoryBlock(t, store, 4, memoryTestReceipt(t, 0, 21_000))
@@ -170,7 +170,7 @@ func TestMemoryReceiptStorePruneHistoryRemovesEmptyBlocks(t *testing.T) {
 	_, err = store.GetBlockStats(newReceiptContext(t.Context(), 3), 3)
 	require.NoError(t, err)
 
-	require.NoError(t, store.PruneHistory(4))
+	require.NoError(t, store.SetPruningHeight(4))
 
 	block3, err = store.GetBlockTxHashes(3)
 	require.NoError(t, err)

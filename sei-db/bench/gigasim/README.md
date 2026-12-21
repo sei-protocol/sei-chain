@@ -184,8 +184,8 @@ benchmark's own instruments are prefixed `gigasim_` and cover per-store write vo
 execution queue, the account population, on-disk size per store, block hash wait time, and a phase
 breakdown for the generator thread, the consumer thread and the executors. The stores served on the
 same endpoint publish their own: `flatkv_`, `seiwal_`, `litt_`, `pebble_` and `giga_state_commit_`, and
-the garbage collector pruning them publishes `storage_gc_`: its cut lines, each store's rollback floor,
-and how long each store took to prune.
+the garbage collector pruning them publishes `storage_gc_`: how many prune cycles
+have run, and the height the last one let every store prune below.
 
 `LittMetricsEnabled` controls the last of those for the two LittDB-backed stores, the block ledger and
 the receipt store. It is on by default and is the only source of their size and queue depth.

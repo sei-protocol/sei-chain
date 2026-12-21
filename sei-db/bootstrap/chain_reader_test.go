@@ -382,7 +382,7 @@ func TestChainReaderReportsABlockItsStoresNoLongerHold(t *testing.T) {
 		writeBlock(t, blocks, 2)
 		storeReceipts(t, receipts, 1)
 		storeReceipts(t, receipts, 2)
-		require.NoError(t, receipts.PruneHistory(2))
+		require.NoError(t, receipts.SetPruningHeight(2))
 		reader := bootstrap.NewChainReader(blocks, receipts, nil)
 
 		_, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
@@ -435,7 +435,7 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	require.Zero(t, history.reads, "held, future and non-positive heights are not read from the archive")
 
 	// The node no longer holds block 1.
-	require.NoError(t, receipts.PruneHistory(2))
+	require.NoError(t, receipts.SetPruningHeight(2))
 	want := &abevm.EvmBlock{
 		ParentHash: archived.ParentHash,
 		Hash:       hash,
@@ -899,7 +899,7 @@ func (s pruningReceiptStore) FilterLogs(
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	if err := s.PruneHistory(s.pruneTo); err != nil {
+	if err := s.SetPruningHeight(s.pruneTo); err != nil {
 		return nil, err
 	}
 	return s.MemoryReceiptStore.FilterLogs(ctx, fromBlock, toBlock, crit, budget)

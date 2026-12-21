@@ -106,7 +106,7 @@ func TestNewFilterPollStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newPollFixture(t)
 			if tc.pruneTo > 0 {
-				require.NoError(t, fx.store.PruneHistory(tc.pruneTo))
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
 			}
 			id, err := fx.api.NewFilter(t.Context(), tc.crit)
 			if tc.wantPruned {
@@ -202,7 +202,7 @@ func TestGetFilterChangesEarliestToBlockStopsAtInstallFloor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newPollFixture(t)
 			if tc.pruneTo > 0 {
-				require.NoError(t, fx.store.PruneHistory(tc.pruneTo))
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
 			}
 			wantLogs, err := fx.api.GetLogs(t.Context(), tc.crit)
 			require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestGetFilterChangesEarliestToBlockStopsAtInstallFloor(t *testing.T) {
 			require.Equal(t, logBlocks(wantLogs), logBlocks(got.([]*ethtypes.Log)))
 
 			fx.commit(t)
-			require.NoError(t, fx.store.PruneHistory(8))
+			require.NoError(t, fx.store.SetPruningHeight(8))
 			got, err = fx.api.GetFilterChanges(t.Context(), id)
 			require.NoError(t, err)
 			require.Empty(t, got)
@@ -240,7 +240,7 @@ func TestGetFilterChangesReportsPrunedBlocksOnce(t *testing.T) {
 	fx := newPollFixture(t)
 	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5)})
 	require.NoError(t, err)
-	require.NoError(t, fx.store.PruneHistory(7))
+	require.NoError(t, fx.store.SetPruningHeight(7))
 
 	_, err = fx.api.GetFilterChanges(t.Context(), id)
 	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)

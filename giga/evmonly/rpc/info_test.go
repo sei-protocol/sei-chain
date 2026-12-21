@@ -742,7 +742,7 @@ func TestFeeHistoryReportsEachBlocksBaseFee(t *testing.T) {
 func TestFeeHistorySkipsPrunedHeights(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockReceipt(t, store, 3, 10, 100)
-	require.NoError(t, store.PruneHistory(3)) // blocks 1-2 pruned; 3 is the oldest retained
+	require.NoError(t, store.SetPruningHeight(3)) // blocks 1-2 pruned; 3 is the oldest retained
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 3, ethrpc.BlockNumber(3), nil)
@@ -758,7 +758,7 @@ func TestFeeHistoryEarliestRespectsThePruneFloor(t *testing.T) {
 	for h := uint64(1); h <= 5; h++ {
 		setBlockReceipt(t, store, h, 10, 100)
 	}
-	require.NoError(t, store.PruneHistory(3)) // blocks 1-2 pruned; 3 is the oldest retained
+	require.NoError(t, store.SetPruningHeight(3)) // blocks 1-2 pruned; 3 is the oldest retained
 
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.EarliestBlockNumber, nil)
@@ -772,7 +772,7 @@ func TestFeeHistoryZeroIsEarliest(t *testing.T) {
 	for h := uint64(1); h <= 5; h++ {
 		setBlockReceipt(t, store, h, 10, 100)
 	}
-	require.NoError(t, store.PruneHistory(3))
+	require.NoError(t, store.SetPruningHeight(3))
 
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(0), nil)

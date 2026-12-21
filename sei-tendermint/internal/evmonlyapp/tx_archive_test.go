@@ -250,7 +250,7 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.Equal(t, "null", string(held.txs[last]), "a transaction neither holds")
 	require.Empty(t, held.raws[last], "a transaction neither holds")
 
-	require.NoError(t, local.PruneHistory(2))
+	require.NoError(t, local.SetPruningHeight(2))
 	for _, tx := range txs {
 		pruned, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), tx.Hash())
 		require.NoError(t, err)
@@ -323,7 +323,7 @@ func TestTracesAndCallsOfABlockOnlyTheArchiveHolds(t *testing.T) {
 	awaitArchive(t, app, 4)
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
-	require.NoError(t, local.PruneHistory(4))
+	require.NoError(t, local.SetPruningHeight(4))
 	for height := int64(1); height <= 3; height++ {
 		requireStateNotHeld(t, app, height)
 		pruned, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), chain.txs[height][0].Hash())
@@ -456,7 +456,7 @@ func TestMidChainArchiveTracesReportUnavailableState(t *testing.T) {
 	requireStateNotHeld(t, app, 3)
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
-	require.NoError(t, local.PruneHistory(4))
+	require.NoError(t, local.SetPruningHeight(4))
 	client := dialEVMOnlyRPC(t, app)
 
 	// A call on the state after block 3 succeeds even though replaying block 3 needs block 2.
