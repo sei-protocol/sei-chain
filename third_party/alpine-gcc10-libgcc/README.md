@@ -26,8 +26,8 @@ which is what this pin restores.
 
 The defect is not architecture specific. `ATOMIC_FDE_FAST_PATH`, the macro that
 selects the b-tree registry, is gated on atomics support rather than on a target
-allowlist, and an unpinned arm64 static `seid` reproducibly SIGSEGVs on the first
-boot under `RAYON_NUM_THREADS=1`. Both architectures need the pin.
+allowlist, and an unpinned arm64 static `seid` reproducibly SIGSEGVed at the genesis
+wasm store under `RAYON_NUM_THREADS=1`. Both architectures need the pin.
 
 `scripts/build-static.sh` verifies these archives' checksums before the build
 and asserts the final binary contains no `version_lock_lock_exclusive` symbol,

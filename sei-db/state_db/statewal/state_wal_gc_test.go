@@ -3,20 +3,18 @@ package statewal
 import (
 	"testing"
 
-	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 )
 
-// openWALForGC opens a WAL and returns it as the collector sees it, closing it on cleanup.
-func openWALForGC(t *testing.T, cfg *Config) (StateWAL, controllertypes.PrunableStore) {
+// openWALForGC opens a WAL and returns it along with its implementation, closing it on cleanup.
+func openWALForGC(t *testing.T, cfg *Config) (StateWAL, *stateWALImpl) {
 	t.Helper()
 	w := openWAL(t, cfg)
 	t.Cleanup(func() { require.NoError(t, w.Close()) })
-	store, ok := w.(controllertypes.PrunableStore)
-	require.True(t, ok, "a state WAL must satisfy gc.PrunableStore")
+	store, ok := w.(*stateWALImpl)
+	require.True(t, ok)
 	return w, store
 }
 
@@ -59,30 +57,6 @@ func TestGCLatestBlockRecoveredOnOpen(t *testing.T) {
 	require.Equal(t, uint64(5), latest)
 }
 
-// The WAL keeps no snapshots — it is what snapshots replay forward from — so its half of the split
-// contract is a no-op that must not touch the stored range. Its depth is instead set by SC/SS
-// answering their oldest live snapshot as a rollback floor, which reaches the WAL as the shared
-// minimum PruneHistory receives.
-func TestGCPruneSnapshotsIsANoOp(t *testing.T) {
-	cfg := testConfig(t.TempDir())
-	cfg.TargetFileSize = 1
-	w, store := openWALForGC(t, cfg)
-
-	for block := uint64(1); block <= 10; block++ {
-		writeBlock(t, w, block)
-	}
-	require.NoError(t, w.Flush())
-
-	require.NoError(t, store.PruneSnapshots(8))
-	require.NoError(t, w.Flush())
-
-	ok, first, last, err := w.GetStoredRange()
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, uint64(1), first, "a snapshot prune must not move the WAL floor")
-	require.Equal(t, uint64(10), last)
-}
-
 // A contiguous store resolves the window against its own head, and reports 0 where the window is
 // deeper than that head — including on an empty WAL, where the answer holds the fleet's history
 // where it is.
@@ -100,10 +74,10 @@ func TestGCRollbackFloorComesFromOwnHead(t *testing.T) {
 		"a window deeper than the head leaves nothing eligible for pruning")
 }
 
-// PruneHistory goes straight to the WAL, so reclamation does not wait on write traffic. A WAL that has
+// SetPruningHeight goes straight to the WAL, so reclamation does not wait on write traffic. A WAL that has
 // stopped receiving blocks is exactly where a deferred prune would strand history indefinitely, so no
 // further block is written here before the result is checked.
-func TestGCPruneHistoryDoesNotWaitForTheNextBlock(t *testing.T) {
+func TestGCSetPruningHeightDoesNotWaitForTheNextBlock(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1 // seal after every block, so whole-file pruning can act per block
 	w, store := openWALForGC(t, cfg)
@@ -113,7 +87,7 @@ func TestGCPruneHistoryDoesNotWaitForTheNextBlock(t *testing.T) {
 	}
 	require.NoError(t, w.Flush())
 
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	require.NoError(t, w.Flush()) // the prune is async; order behind it
 
 	ok, first, last, err := w.GetStoredRange()
@@ -129,7 +103,7 @@ func TestGCPruneHistoryDoesNotWaitForTheNextBlock(t *testing.T) {
 // performed. Nothing here enforces that — a prune only ever deletes — but the collector is free to
 // issue a lower floor after a rollback, and this pins that doing so is harmless rather than a way to
 // resurrect blocks or corrupt the range.
-func TestGCPruneHistoryIgnoresALowerFloor(t *testing.T) {
+func TestGCSetPruningHeightIgnoresALowerFloor(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1
 	w, store := openWALForGC(t, cfg)
@@ -139,8 +113,8 @@ func TestGCPruneHistoryIgnoresALowerFloor(t *testing.T) {
 	}
 	require.NoError(t, w.Flush())
 
-	require.NoError(t, store.PruneHistory(8))
-	require.NoError(t, store.PruneHistory(3))
+	require.NoError(t, store.SetPruningHeight(8))
+	require.NoError(t, store.SetPruningHeight(3))
 	require.NoError(t, w.Flush())
 
 	ok, first, _, err := w.GetStoredRange()
@@ -177,7 +151,7 @@ func TestGCConcurrentWithWriter(t *testing.T) {
 		require.NoError(t, err)
 		require.LessOrEqual(t, head, uint64(blocks))
 		if head > 20 {
-			require.NoError(t, store.PruneHistory(store.GetRollbackFloor(20)))
+			require.NoError(t, store.SetPruningHeight(store.GetRollbackFloor(20)))
 		}
 	}
 	<-done
@@ -191,7 +165,7 @@ func TestGCConcurrentWithWriter(t *testing.T) {
 
 // A prune issued before a close is ordered ahead of it rather than dropped, and survives into the next
 // session. What must not happen is the close failing, or the WAL bricking, because of it.
-func TestGCPruneHistoryBeforeClose(t *testing.T) {
+func TestGCSetPruningHeightBeforeClose(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1
 
@@ -199,7 +173,7 @@ func TestGCPruneHistoryBeforeClose(t *testing.T) {
 	for block := uint64(1); block <= 5; block++ {
 		writeBlock(t, w, block)
 	}
-	require.NoError(t, w.(controllertypes.PrunableStore).PruneHistory(4))
+	require.NoError(t, w.SetPruningHeight(4))
 	require.NoError(t, w.Close())
 
 	w2, store := openWALForGC(t, cfg)
@@ -216,7 +190,7 @@ func TestGCPruneHistoryBeforeClose(t *testing.T) {
 
 // The collector can still be mid-cycle when the node shuts down, so a prune arriving after the close
 // must be reported rather than panic, and must not brick the WAL on the way out.
-func TestGCPruneHistoryAfterClose(t *testing.T) {
+func TestGCSetPruningHeightAfterClose(t *testing.T) {
 	cfg := testConfig(t.TempDir())
 	cfg.TargetFileSize = 1
 
@@ -224,11 +198,11 @@ func TestGCPruneHistoryAfterClose(t *testing.T) {
 	for block := uint64(1); block <= 5; block++ {
 		writeBlock(t, w, block)
 	}
-	store, ok := w.(controllertypes.PrunableStore)
+	store, ok := w.(*stateWALImpl)
 	require.True(t, ok)
 	require.NoError(t, w.Close())
 
-	require.Error(t, store.PruneHistory(4))
+	require.Error(t, store.SetPruningHeight(4))
 
 	// The head is still readable, and the close committed what was written.
 	latest, err := store.GetLatestBlock()

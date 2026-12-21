@@ -1,0 +1,19 @@
+{
+  "Comment": "Configuration for local smoke testing and debugging: 50,000-receipt blocks at 25k TPS, a short run, and two clients of every kind.",
+  "TransactionsPerBlock": 50000,
+  "MaxTps": 25000,
+  "SetupBlocks": 1,
+  "RetentionBlocks": 300,
+  "PruneIntervalSeconds": 60,
+  "DataDir": "~/receiptsim/debug/data",
+  "CleanDataOnStart": true,
+  "CleanDataOnExit": true,
+  "MaxRuntimeSeconds": 60,
+  "CannedRandomSize": 16777216,
+  "BlockReceiptsClients": 2,
+  "LogsClients": 2,
+  "TransactionReceiptClients": 2,
+  "BlockTxHashesClients": 2,
+  "TransactionReceiptLookbackBlocks": 10,
+  "SkipToHead": true
+}

@@ -13,7 +13,9 @@ import (
 	"github.com/gogo/protobuf/proto"
 	gogotypes "github.com/gogo/protobuf/types"
 	dto "github.com/prometheus/client_model/go"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -61,6 +63,16 @@ type TestNodeOptions struct {
 	MaxConnected   utils.Option[int]
 	PexOnHandshake bool
 	SelfAddress    bool
+}
+
+// TestHandshakeChainID returns the chain ID that r sends and checks in the Giga handshake.
+func (r *GigaRouterCommon) TestHandshakeChainID() atypes.ChainID {
+	return r.gigaSpec.ChainID
+}
+
+// TestData returns the data state r runs on.
+func (r *GigaRouterCommon) TestData() *data.State {
+	return r.data
 }
 
 func TestAddress(r *Router) NodeAddress {
@@ -232,7 +244,7 @@ type TestNode struct {
 	NodeID      types.NodeID
 	NodeInfo    types.NodeInfo
 	NodeAddress NodeAddress
-	PrivKey     NodeSecretKey
+	PrivKey     atypes.NodeSecretKey
 	Router      *Router
 }
 
@@ -298,8 +310,8 @@ func (n *TestNode) Disconnect(ctx context.Context, target types.NodeID) {
 // running peer manager, but does not add it to the existing
 // network. Callers are responsible for updating peering relationships.
 func (n *TestNetwork) MakeNode(t *testing.T, opts TestNodeOptions) *TestNode {
-	privKey := NodeSecretKey(ed25519.GenerateSecretKey())
-	nodeID := privKey.Public().NodeID()
+	privKey := atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey())
+	nodeID := types.NodeIDFromPubKey(privKey.Public())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	routerOpts := &RouterOptions{
 		PexOnHandshake:           opts.PexOnHandshake,
@@ -356,7 +368,7 @@ func TestMakeChannel[T proto.Message](
 	n *TestNode,
 	chDesc ChannelDescriptor[T],
 ) *Channel[T] {
-	ch, err := OpenChannel(n.Router, chDesc)
+	ch, err := n.Router.OpenChannel(chDesc)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		RequireEmpty(t, ch)
@@ -367,7 +379,7 @@ func TestMakeChannel[T proto.Message](
 // MakeChannelNoCleanup opens a channel, with automatic error handling. The
 // caller must ensure proper cleanup of the channel.
 func TestMakeChannelNoCleanup[T proto.Message](t *testing.T, n *TestNode, chDesc ChannelDescriptor[T]) *Channel[T] {
-	ch, err := OpenChannel(n.Router, chDesc)
+	ch, err := n.Router.OpenChannel(chDesc)
 	require.NoError(t, err)
 	return ch
 }

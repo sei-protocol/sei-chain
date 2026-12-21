@@ -23,6 +23,8 @@ When the target is localhost, the script sends one EVM tx and deploys one contra
 
 Production `seid init` defaults remain the three-method allowlist (`sei_getSeiAddress`, `sei_getEVMAddress`, `sei_getCosmosTx`).
 
+**EVM-only chain:** When `eth_chainId` returns the EVM chain ID the local Docker cluster gives the Autobahn EVM-only chain (`713700`), the fixture directories and files in `evmOnlySkips` (`rpc_io_test.go`) are skipped, each with the reason the EVM-only chain does not run them.
+
 ### Comparing legacy vs giga (RPC parity)
 
 To check that **giga** behaves like **legacy** at the spec level (same methods return result vs error):
@@ -234,8 +236,6 @@ The summary table below records historical suite snapshots. The current legacy b
 | eth_getTransactionCount                | get-nonce-eip7702-account.io                                   | Eth exec api |
 | eth_getTransactionCount                | get-nonce-unknown-account.io                                   | Eth exec api |
 | eth_getTransactionCount                | get-nonce.io                                                   | Eth exec api |
-| eth_getTransactionErrorByHash          | getTransactionErrorByHash-not-found.io                         | Sei          |
-| eth_getTransactionErrorByHash          | getTransactionErrorByHash.io                                   | Sei          |
 | eth_getTransactionReceipt              | get-access-list.io                                             | Eth exec api |
 | eth_getTransactionReceipt              | get-blob-tx.io                                                 | Eth exec api |
 | eth_getTransactionReceipt              | get-dynamic-fee.io                                             | Eth exec api |
@@ -246,8 +246,6 @@ The summary table below records historical suite snapshots. The current legacy b
 | eth_getTransactionReceipt              | get-notfound-tx.io                                             | Eth exec api |
 | eth_getTransactionReceipt              | get-receipt-from-latest-block.iox                              | Sei          |
 | eth_getTransactionReceipt              | get-setcode-tx.io                                              | Eth exec api |
-| eth_getVMError                         | getVMError-not-found.io                                        | Sei          |
-| eth_getVMError                         | getVMError.iox                                                 | Sei          |
 | eth_maxPriorityFeePerGas               | maxPriorityFeePerGas.io                                        | Sei          |
 | eth_newBlockFilter                     | newBlockFilter.io                                              | Sei          |
 | eth_newFilter                          | newFilter.io                                                   | Sei          |

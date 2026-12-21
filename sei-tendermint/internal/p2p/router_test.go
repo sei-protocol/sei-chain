@@ -11,6 +11,7 @@ import (
 
 	"github.com/fortytw2/leaktest"
 	gogoproto "github.com/gogo/protobuf/proto"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
@@ -23,11 +24,14 @@ import (
 )
 
 func (r *Router) handshakeV2(ctx context.Context, conn tcp.Conn, dialAddr utils.Option[NodeAddress]) (*handshakedConn, types.NodeInfo, error) {
-	hConn, err := handshake(ctx, conn, r.privKey, handshakeSpec{SeiGigaConnection: false}, utils.None[handshakeOffer]())
+	hConn, err := handshake(ctx, conn, handshakeSpec{
+		NodeKey:  r.privKey,
+		IsServer: !dialAddr.IsPresent(),
+	})
 	if err != nil {
 		return nil, types.NodeInfo{}, err
 	}
-	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != hConn.msg.NodeAuth.Key().NodeID() {
+	if dialAddr, ok := dialAddr.Get(); ok && dialAddr.NodeID != types.NodeIDFromPubKey(hConn.msg.NodeAuth.Key()) {
 		return nil, types.NodeInfo{}, fmt.Errorf("unexpected peer NodeID")
 	}
 	info, err := exchangeNodeInfo(ctx, hConn, *r.nodeInfoProducer())
@@ -112,21 +116,21 @@ func TestRouter_Channel_Basic(t *testing.T) {
 	t.Cleanup(router.Wait)
 
 	t.Logf("Opening a channel should work.")
-	channel, err := OpenChannel(router, chDesc)
+	channel, err := router.OpenChannel(chDesc)
 	require.NoError(t, err)
 	require.NotNil(t, channel)
 
 	t.Logf("Opening the same channel again should fail.")
-	_, err = OpenChannel(router, chDesc)
+	_, err = router.OpenChannel(chDesc)
 	require.Error(t, err)
 
 	t.Logf("Opening a different channel should work.")
 	chDesc2 := ChannelDescriptor[*TestMessage]{ID: 2, MessageType: &TestMessage{}}
-	_, err = OpenChannel(router, chDesc2)
+	_, err = router.OpenChannel(chDesc2)
 	require.NoError(t, err)
 
 	t.Logf("Opening a channel outside the wire range should fail.")
-	_, err = OpenChannel(router, makeChDesc(256))
+	_, err = router.OpenChannel(makeChDesc(256))
 	require.Error(t, err)
 
 	t.Logf("We should be able to send on the channel, even though there are no peers.")
@@ -260,7 +264,7 @@ func TestRouter_PexOnHandshake_ListenerPeersPropagated(t *testing.T) {
 	require.NoError(t, nodes[2].WaitForConn(ctx, nodes[1].NodeID, true))
 }
 
-func makeRouterWithOptionsAndKey(opts *RouterOptions, key NodeSecretKey) *Router {
+func makeRouterWithOptionsAndKey(opts *RouterOptions, key atypes.NodeSecretKey) *Router {
 	info := makeInfo(key)
 	return utils.OrPanic1(NewRouter(
 		key,
@@ -292,7 +296,7 @@ func makeRouterWithOptions(rng utils.Rng, opts *RouterOptions) *Router {
 	return makeRouterWithOptionsAndKey(opts, makeKey(rng))
 }
 
-func makeRouterWithKey(key NodeSecretKey) *Router {
+func makeRouterWithKey(key atypes.NodeSecretKey) *Router {
 	return makeRouterWithOptionsAndKey(makeRouterOptions(), key)
 }
 
@@ -306,7 +310,7 @@ func TestRouter_GigaNotSetByDefault(t *testing.T) {
 	require.False(t, router.giga.IsPresent(), "GigaRouter should not be set with default options")
 }
 
-func blindHandshake(ctx context.Context, c tcp.Conn, key NodeSecretKey, info types.NodeInfo) error {
+func blindHandshake(ctx context.Context, c tcp.Conn, key atypes.NodeSecretKey, info types.NodeInfo) error {
 	return utils.IgnoreCancel(scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		sc, err := conn.MakeSecretConnection(ctx, c)
 		if err != nil {
@@ -320,7 +324,7 @@ func blindHandshake(ctx context.Context, c tcp.Conn, key NodeSecretKey, info typ
 				}
 			}
 		})
-		msg := &handshakeMsg{NodeAuth: key.SignChallenge(sc.Challenge())}
+		msg := &handshakeMsg{NodeAuth: atypes.SignNodeChallenge(key, sc.Challenge())}
 		if err := conn.WriteSizedMsg(ctx, sc, handshakeMsgConv.Marshal(msg)); err != nil {
 			return fmt.Errorf("conn.WriteSizedMsg(): %w", err)
 		}
@@ -339,7 +343,7 @@ func TestRouter_AcceptPeers(t *testing.T) {
 	badInfo.Network = "other-network"
 	testcases := map[string]struct {
 		info types.NodeInfo
-		key  NodeSecretKey
+		key  atypes.NodeSecretKey
 		ok   bool
 	}{
 		"valid handshake":      {makeInfo(peerKey), peerKey, true},
@@ -480,6 +484,74 @@ func TestRouter_dialPeer_Retry(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRouter_WithoutGigaAcceptsAGigaPeerOfAnyChain(t *testing.T) {
+	for _, routerDials := range []bool{true, false} {
+		t.Run(fmt.Sprintf("routerDials=%v", routerDials), func(t *testing.T) {
+			rng := utils.TestRng()
+			validatorKey := atypes.GenSecretKey(rng)
+			if err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				r := makeRouter(rng)
+				s.SpawnBg(func() error { return utils.IgnoreCancel(r.Run(ctx)) })
+				if err := r.WaitForStart(ctx); err != nil {
+					return err
+				}
+				sub := r.peerManager.Subscribe()
+
+				x := makeRouter(rng)
+				var conn tcp.Conn
+				if routerDials {
+					listener, err := tcp.Listen(x.Endpoint().AddrPort)
+					if err != nil {
+						return fmt.Errorf("tcp.Listen(): %w", err)
+					}
+					defer listener.Close()
+					if err := r.AddAddrs(TestAddress(x).NodeID, utils.Slice(TestAddress(x))); err != nil {
+						return fmt.Errorf("r.AddAddrs(): %w", err)
+					}
+					if conn, err = listener.AcceptOrClose(ctx); err != nil {
+						return fmt.Errorf("listener.AcceptOrClose(): %w", err)
+					}
+				} else {
+					var err error
+					if conn, err = tcp.Dial(ctx, r.Endpoint().AddrPort); err != nil {
+						return fmt.Errorf("tcp.Dial(): %w", err)
+					}
+				}
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, conn.Run(ctx)) })
+				gs := gigaHandshakeSpec{
+					ChainID:      atypes.OtherTestChainID,
+					ValidatorKey: utils.Some(validatorKey),
+					EVMRPC:       testEVMRPCURL(),
+				}
+				if !routerDials {
+					gs.ExpectedNodeKey = utils.Some(r.privKey.Public())
+				}
+				hConn, err := handshake(ctx, conn, handshakeSpec{
+					NodeKey:  x.privKey,
+					IsServer: routerDials,
+					Giga:     utils.Some(gs),
+				})
+				if err != nil {
+					return fmt.Errorf("handshake(): %w", err)
+				}
+				if _, err := exchangeNodeInfo(ctx, hConn, *x.nodeInfoProducer()); err != nil {
+					return fmt.Errorf("exchangeNodeInfo(): %w", err)
+				}
+				update, err := sub.Recv(ctx)
+				if err != nil {
+					return fmt.Errorf("sub.Recv(): %w", err)
+				}
+				if err := utils.TestDiff(TestAddress(x).NodeID, update.NodeID); err != nil {
+					return err
+				}
+				return utils.TestDiff(PeerStatusUp, update.Status)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -650,7 +722,7 @@ func TestRouter_EvictPeers(t *testing.T) {
 		}
 		s.SpawnBg(func() error { return blindHandshake(ctx, tcpConn, key, info) })
 		s.Spawn(func() error {
-			peerID := key.Public().NodeID()
+			peerID := types.NodeIDFromPubKey(key.Public())
 			RequireUpdate(t, sub, PeerUpdate{
 				NodeID: peerID,
 				Status: PeerStatusUp,
@@ -680,19 +752,19 @@ func TestRouter_DontSendOnInvalidChannel(t *testing.T) {
 		sub := r.peerManager.Subscribe()
 
 		desc1 := makeChDesc(1)
-		r1, err := OpenChannel(r, desc1)
+		r1, err := r.OpenChannel(desc1)
 		if err != nil {
 			return fmt.Errorf("r.OpenChannel(1): %w", err)
 		}
 
 		desc2 := makeChDesc(2)
-		r2, err := OpenChannel(r, desc2)
+		r2, err := r.OpenChannel(desc2)
 		if err != nil {
 			return fmt.Errorf("r.OpenChannel(2): %w", err)
 		}
 
 		x := makeRouter(rng)
-		x1, err := OpenChannel(x, desc1)
+		x1, err := x.OpenChannel(desc1)
 		if err != nil {
 			return fmt.Errorf("x.OpenChannel(1): %w", err)
 		}

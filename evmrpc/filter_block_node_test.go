@@ -56,12 +56,20 @@ func startBlockFilterTestNode(t *testing.T, retainBlocks int64) *local.Local {
 	return c
 }
 
-// waitForBlockFilterTestHeight waits until the node has committed height.
+// waitForBlockFilterTestHeight waits until the node has committed height, failing once a minute
+// passes without a new block.
 func waitForBlockFilterTestHeight(t *testing.T, c *local.Local, height int64) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	require.NoError(t, rpcclient.WaitForHeight(ctx, c, height, func(int64) error {
+	ctx := t.Context()
+	// A loaded runner commits blocks slowly but steadily, so bound the wait by progress, not total time.
+	remaining, progressed := height, time.Now()
+	require.NoError(t, rpcclient.WaitForHeight(ctx, c, height, func(delta int64) error {
+		if delta < remaining {
+			remaining, progressed = delta, time.Now()
+		}
+		if time.Since(progressed) > time.Minute {
+			return fmt.Errorf("waiting for height %d: no block committed for a minute", height)
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("waiting for height %d: %w", height, ctx.Err())

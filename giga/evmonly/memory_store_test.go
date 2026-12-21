@@ -11,6 +11,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
 func TestEncodeMemoryStoreChangeSetUsesOwnedDirectPairs(t *testing.T) {
@@ -58,6 +59,90 @@ func TestEncodeMemoryStoreChangeSetUsesOwnedDirectPairs(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, pair.Value, value)
 	}
+}
+
+func TestStreamMemoryStoreChangeSetMatchesEncode(t *testing.T) {
+	largeCode := make([]byte, 40<<10)
+	for i := range largeCode {
+		largeCode[i] = byte(i%251 + 1)
+	}
+
+	cases := []struct {
+		name    string
+		changes StateChangeSet
+	}{
+		{
+			name: "empty",
+		},
+		{
+			name: "mixed_accounts_and_storage",
+			changes: StateChangeSet{
+				Accounts: []AccountChange{
+					{
+						Address: testAddress(0x01),
+						Account: AccountState{Balance: big.NewInt(42), Nonce: 9, Code: []byte{0x60, 0x01}},
+						Prior:   AccountState{Balance: big.NewInt(10), Nonce: 8},
+					},
+					{
+						// Balance transitions to nil (zero), nonce unchanged, code deleted.
+						Address: testAddress(0x02),
+						Account: AccountState{Nonce: 3},
+						Prior:   AccountState{Balance: big.NewInt(5), Nonce: 3, Code: []byte{0x60}},
+					},
+					{
+						// Large contract bytecode.
+						Address: testAddress(0x03),
+						Account: AccountState{Code: largeCode},
+					},
+					{
+						// Unchanged account emits nothing.
+						Address: testAddress(0x04),
+						Account: AccountState{Balance: big.NewInt(7), Nonce: 1},
+						Prior:   AccountState{Balance: big.NewInt(7), Nonce: 1},
+					},
+				},
+				Storage: []StorageChange{
+					{Address: testAddress(0x01), Key: common.HexToHash("0x11"), Value: common.HexToHash("0x22")},
+					{Address: testAddress(0x02), Key: common.HexToHash("0x33"), Value: common.HexToHash("0x44"), Delete: true},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := EncodeMemoryStoreChangeSet(tc.changes)
+			require.NoError(t, err)
+			require.Len(t, encoded, 1)
+
+			streamed := make([]*proto.KVPair, 0)
+			err = StreamMemoryStoreChangeSet(tc.changes, func(key []byte, del bool, val []byte) {
+				pair := &proto.KVPair{
+					Key:    append([]byte(nil), key...),
+					Delete: del,
+				}
+				if val != nil {
+					pair.Value = append([]byte(nil), val...)
+				}
+				streamed = append(streamed, pair)
+			})
+			require.NoError(t, err)
+			require.Equal(t, encoded[0].Changeset.Pairs, streamed)
+		})
+	}
+
+	t.Run("invalid_balance_rejected_before_visiting", func(t *testing.T) {
+		visited := false
+		invalid := StateChangeSet{
+			Accounts: []AccountChange{
+				{Address: testAddress(0x01), Account: AccountState{Balance: big.NewInt(1)}},
+				{Address: testAddress(0x02), Account: AccountState{Balance: big.NewInt(-1)}},
+			},
+		}
+		err := StreamMemoryStoreChangeSet(invalid, func([]byte, bool, []byte) { visited = true })
+		require.Error(t, err)
+		require.False(t, visited)
+	})
 }
 
 func TestMemoryStoreSnapshotsRemainVersionedAcrossCommits(t *testing.T) {
@@ -203,7 +288,7 @@ func TestExecutorCommitsConsecutiveBlocksThroughMemoryStore(t *testing.T) {
 		rawTx := signLegacyTx(t, key, chainID, nonce, &recipient, big.NewInt(1), nil)
 		result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
 			Context: ctx,
-			Txs:     [][]byte{rawTx},
+			Txs:     []abevm.RawTx{rawTx},
 		})
 		require.NoError(t, err)
 		result.Release()

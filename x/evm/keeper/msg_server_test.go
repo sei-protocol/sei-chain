@@ -2,22 +2,24 @@ package keeper_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"math/big"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/sei-protocol/sei-chain/precompiles/json"
+	pcommon "github.com/sei-protocol/sei-chain/precompiles/common"
+	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
@@ -30,7 +32,6 @@ import (
 	"github.com/sei-protocol/sei-chain/example/contracts/simplestorage"
 	testkeeper "github.com/sei-protocol/sei-chain/testutil/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/ante"
-	"github.com/sei-protocol/sei-chain/x/evm/artifacts/erc20"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
@@ -87,7 +88,7 @@ func TestEVMTransaction(t *testing.T) {
 
 	// Deploy Simple Storage contract
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -125,7 +126,7 @@ func TestEVMTransaction(t *testing.T) {
 	req, err = types.NewMsgEVMTransaction(txwrapper)
 	require.Nil(t, err)
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -142,39 +143,6 @@ func TestEVMTransaction(t *testing.T) {
 	stateDB := state.NewDBImpl(ctx, k, false)
 	val := hex.EncodeToString(bytes.Trim(stateDB.GetState(contractAddr, common.Hash{}).Bytes(), "\x00")) // key is 0x0 since the contract only has one variable
 	require.Equal(t, "14", val)                                                                          // value is 0x14 = 20
-}
-
-func TestEVMTransactionSimulationCancellation(t *testing.T) {
-	k, ctx := testkeeper.MockEVMKeeper(t)
-	contractAddr := common.HexToAddress("0x1234")
-	k.SetCode(ctx, contractAddr, []byte{byte(vm.JUMPDEST), byte(vm.PUSH1), 0, byte(vm.JUMP)})
-
-	privKey := testkeeper.MockPrivateKey()
-	key, err := crypto.ToECDSA(privKey.Bytes())
-	require.NoError(t, err)
-	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
-		GasPrice: big.NewInt(0),
-		Gas:      math.MaxUint64,
-		To:       &contractAddr,
-	})
-	signer := ethtypes.MakeSigner(types.DefaultChainConfig().EthereumConfig(k.ChainID(ctx)), big.NewInt(ctx.BlockHeight()), uint64(ctx.BlockTime().Unix()))
-	tx, err = ethtypes.SignTx(tx, signer, key)
-	require.NoError(t, err)
-	txwrapper, err := ethtx.NewLegacyTx(tx)
-	require.NoError(t, err)
-	msg, err := types.NewMsgEVMTransaction(txwrapper)
-	require.NoError(t, err)
-	require.NoError(t, ante.Preprocess(ctx, msg, k.ChainID(ctx), false))
-
-	deadlineCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	ctx = ctx.WithIsSimulation(true).WithContext(deadlineCtx)
-
-	started := time.Now()
-	res, err := keeper.NewMsgServerImpl(k).EVMTransaction(sdk.WrapSDKContext(ctx), msg)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Nil(t, res)
-	require.Less(t, time.Since(started), time.Second)
 }
 
 func TestEVMTransactionError(t *testing.T) {
@@ -210,7 +178,7 @@ func TestEVMTransactionError(t *testing.T) {
 	msgServer := keeper.NewMsgServerImpl(k)
 
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -265,7 +233,7 @@ func TestEVMTransactionInsufficientGas(t *testing.T) {
 
 	// Deploy Simple Storage contract with insufficient gas
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -295,20 +263,22 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 	testPrivHex := hex.EncodeToString(privKey.Bytes())
 	key, _ := crypto.HexToECDSA(testPrivHex)
 
-	jsonPrecompile, err := json.NewPrecompile(testkeeper.EVMTestApp.GetPrecompileKeepers())
+	burnerAddr := common.HexToAddress("0x000000000000000000000000000000000000b0b0")
+	burnerABI, err := abi.JSON(strings.NewReader(`[{"type":"function","name":"burn","inputs":[],"outputs":[],"stateMutability":"view"}]`))
 	require.Nil(t, err)
-	// 1000 payload bytes cost 100,000 Cosmos gas to parse, far more than the gas
-	// left after the intrinsic charge, so the precompile runs out of gas.
-	payload := []byte(`{"key":"` + strings.Repeat("a", 1000) + `"}`)
-	data, err := jsonPrecompile.Pack(json.ExtractAsBytesMethod, payload, "key")
+	precompiles := k.CustomPrecompiles()
+	withBurner := maps.Clone(precompiles)
+	withBurner[burnerAddr] = pcommon.NewDynamicGasPrecompile(burnerABI, gasBurner{k: k}, burnerAddr, "burner")
+	k.SetCustomPrecompiles(withBurner)
+	t.Cleanup(func() { k.SetCustomPrecompiles(precompiles) })
+	data, err := burnerABI.Pack("burn")
 	require.Nil(t, err)
-	jsonAddr := jsonPrecompile.Address()
 	const gasLimit uint64 = 70000
 	const gasPrice int64 = 1000000000000
 	txData := ethtypes.LegacyTx{
 		GasPrice: big.NewInt(gasPrice),
 		Gas:      gasLimit,
-		To:       &jsonAddr,
+		To:       &burnerAddr,
 		Value:    big.NewInt(0),
 		Data:     data,
 		Nonce:    0,
@@ -333,7 +303,7 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 
 	msgServer := keeper.NewMsgServerImpl(k)
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -355,6 +325,20 @@ func TestEVMTransactionPrecompileOutOfGas(t *testing.T) {
 	require.Equal(t, gasLimit, receipt.GasUsed)
 	require.Equal(t, uint64(gasPrice), receipt.EffectiveGasPrice)
 	require.Equal(t, vm.ErrOutOfGas.Error(), receipt.VmError)
+}
+
+// gasBurner is a dynamic-gas precompile executor that consumes more Cosmos gas than any transaction supplies.
+type gasBurner struct {
+	k *keeper.Keeper
+}
+
+func (b gasBurner) Execute(ctx sdk.Context, _ *abi.Method, _ common.Address, _ common.Address, _ []interface{}, _ *big.Int, _ bool, _ *vm.EVM, _ uint64, _ *tracing.Hooks) ([]byte, uint64, error) {
+	ctx.GasMeter().ConsumeGas(math.MaxUint64/2, "burn")
+	return nil, 0, nil
+}
+
+func (b gasBurner) EVMKeeper() putils.EVMKeeper {
+	return b.k
 }
 
 func TestEVMDynamicFeeTransaction(t *testing.T) {
@@ -395,7 +379,7 @@ func TestEVMDynamicFeeTransaction(t *testing.T) {
 
 	// Deploy Simple Storage contract
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -452,7 +436,7 @@ func TestEVMPrecompiles(t *testing.T) {
 
 	// Deploy SendAll contract
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -501,7 +485,7 @@ func TestEVMPrecompiles(t *testing.T) {
 	req, err = types.NewMsgEVMTransaction(txwrapper)
 	require.Nil(t, err)
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -569,7 +553,7 @@ func TestEVMBlockEnv(t *testing.T) {
 
 	// Deploy Simple Storage contract
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -610,7 +594,7 @@ func TestEVMBlockEnv(t *testing.T) {
 	req, err = types.NewMsgEVMTransaction(txwrapper)
 	require.Nil(t, err)
 	ante.Preprocess(ctx, req, k.ChainID(ctx), false)
-	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, false, func(sdk.Context, sdk.Tx, bool) (sdk.Context, error) {
+	ctx, err = ante.NewEVMFeeCheckDecorator(k, &testkeeper.EVMTestApp.UpgradeKeeper).AnteHandle(ctx, mockTx{msgs: []sdk.Msg{req}}, func(sdk.Context, sdk.Tx) (sdk.Context, error) {
 		return ctx, nil
 	})
 	require.Nil(t, err)
@@ -782,7 +766,8 @@ func TestAssociate(t *testing.T) {
 func TestRegisterPointerDeprecated(t *testing.T) {
 	k, ctx := testkeeper.MockEVMKeeper(t)
 	sender, _ := testkeeper.MockAddressPair()
-	pointer, pointee := testkeeper.MockAddressPair()
+	_, pointee := testkeeper.MockAddressPair()
+	before := evmStoreEntries(t, ctx, k)
 
 	for _, pointerType := range []types.PointerType{types.PointerType_ERC20, types.PointerType_ERC721, types.PointerType_ERC1155} {
 		res, err := keeper.NewMsgServerImpl(k).RegisterPointer(sdk.WrapSDKContext(ctx), &types.MsgRegisterPointer{
@@ -794,21 +779,8 @@ func TestRegisterPointerDeprecated(t *testing.T) {
 		require.ErrorIs(t, err, types.ErrRegisterPointerDeprecated)
 	}
 
-	_, _, exists := k.GetCW20ERC20Pointer(ctx, pointee)
-	require.False(t, exists)
-	_, _, exists = k.GetCW721ERC721Pointer(ctx, pointee)
-	require.False(t, exists)
-	_, _, exists = k.GetCW1155ERC1155Pointer(ctx, pointee)
-	require.False(t, exists)
-
+	require.Equal(t, before, evmStoreEntries(t, ctx, k), "MsgRegisterPointer changed the EVM store")
 	for _, e := range ctx.EventManager().Events() {
 		require.NotEqual(t, "pointer_registered", e.Type)
 	}
-
-	// pointers registered before the handler was retired stay readable
-	require.Nil(t, k.SetCW20ERC20PointerWithVersion(ctx, pointee, pointer.String(), erc20.CurrentVersion))
-	gotPointer, version, exists := k.GetCW20ERC20Pointer(ctx, pointee)
-	require.True(t, exists)
-	require.Equal(t, erc20.CurrentVersion, version)
-	require.Equal(t, pointer, gotPointer)
 }

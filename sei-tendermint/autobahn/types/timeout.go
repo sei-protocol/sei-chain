@@ -12,13 +12,15 @@ import (
 // TimeoutVote .
 type TimeoutVote struct {
 	utils.ReadOnly
+	chainID         ChainID
 	view            View
 	latestPrepareQC utils.Option[ViewNumber]
 }
 
-// NewTimeoutVote creates a new TimeoutVote.
-func NewTimeoutVote(view View, latestPrepareQC utils.Option[ViewNumber]) *TimeoutVote {
+// NewTimeoutVote creates a new TimeoutVote of chainID.
+func NewTimeoutVote(chainID ChainID, view View, latestPrepareQC utils.Option[ViewNumber]) *TimeoutVote {
 	return &TimeoutVote{
+		chainID:         chainID,
 		view:            view,
 		latestPrepareQC: latestPrepareQC,
 	}
@@ -32,15 +34,18 @@ func (m *TimeoutVote) View() View {
 // EpochIndex returns the epoch this vote belongs to.
 func (m *TimeoutVote) EpochIndex() EpochIndex { return m.view.EpochIndex }
 
-// Verify checks epoch binding and road range validity of the vote.
+// Verify checks the chain ID, epoch binding and road range validity of the vote.
 func (m *TimeoutVote) Verify(ep *Epoch) error {
+	if err := m.chainID.Verify(ep.Committee().ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	return m.view.Verify(ep)
 }
 
 // latestPrepareQCView is the highest view number for which a PrepareQC was observed by the node.
 func (m *TimeoutVote) latestPrepareQCView() utils.Option[View] {
 	return m.latestPrepareQC.Map(func(n ViewNumber) View {
-		return View{Index: m.view.Index, Number: n, EpochIndex: m.view.EpochIndex}
+		return View{Height: m.view.Height, Number: n, EpochIndex: m.view.EpochIndex}
 	})
 }
 
@@ -51,14 +56,11 @@ type FullTimeoutVote struct {
 	latestPrepareQC utils.Option[*PrepareQC]
 }
 
-// NewFullTimeoutVote creates a new FullTimeoutVote.
-func NewFullTimeoutVote(key SecretKey, view View, latestPrepareQC utils.Option[*PrepareQC]) *FullTimeoutVote {
-	vote := &TimeoutVote{
-		view:            view,
-		latestPrepareQC: latestPrepareQC.Map(func(qc *PrepareQC) ViewNumber { return qc.View().Number }),
-	}
+// NewFullTimeoutVote creates a new FullTimeoutVote of chainID.
+func NewFullTimeoutVote(chainID ChainID, key SecretKey, view View, latestPrepareQC utils.Option[*PrepareQC]) *FullTimeoutVote {
+	vote := NewTimeoutVote(chainID, view, latestPrepareQC.Map(func(qc *PrepareQC) ViewNumber { return qc.View().Number }))
 	return &FullTimeoutVote{
-		vote:            Sign(key, vote),
+		vote:            key.Sign(vote),
 		latestPrepareQC: latestPrepareQC,
 	}
 }
@@ -92,7 +94,9 @@ func (m *FullTimeoutVote) Verify(ep *Epoch) error {
 		}
 		// TODO: verifying PrepareQC in all Timeout votes might be too inefficient.
 		// If it is, we can skip duplicated verification.
-		if err := pQC.Verify(ep); err != nil {
+		// A timeout vote can arrive before its parent CommitQC, so the parent is not checked here.
+		// TimeoutQC.Verify checks it for the PrepareQC that the reproposal re-signs.
+		if err := pQC.verifyWithoutParent(ep); err != nil {
 			return fmt.Errorf("latestPrepareQC: %w", err)
 		}
 		if got := pQC.View(); got != want {
@@ -152,17 +156,15 @@ func (m *TimeoutQC) LatestPrepareQC() utils.Option[*PrepareQC] {
 // since observing prior TimeoutQCs is not required in the pb.
 func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 	view := m.View()
+	// The loop below checks each vote again. This check runs first, so that a QC of another epoch
+	// or chain returns that error and not the height error below.
 	if err := m.votes[0].Msg().Verify(ep); err != nil {
 		return err
 	}
 	c := ep.Committee()
 	// Check that the TimeoutQC is from the correct consensus instance.
-	want := ep.RoadRange().First
-	if qc, ok := prev.Get(); ok {
-		want = qc.Index() + 1
-	}
-	if got := view.Index; got != want {
-		return fmt.Errorf("timeoutQC.View().Index = %v, want %v", got, want)
+	if got, want := view.Height, nextRoadHeight(ep, prev); got != want {
+		return fmt.Errorf("timeoutQC.View().Height = %v, want %v", got, want)
 	}
 	// Verify the signatures.
 	weight := uint64(0)
@@ -175,6 +177,9 @@ func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 		done[v.sig.key] = struct{}{}
 		if !c.HasReplica(v.Key()) {
 			return fmt.Errorf("%q is not a replica", v.Key())
+		}
+		if err := v.Msg().Verify(ep); err != nil {
+			return fmt.Errorf("votes[%q]: %w", v.Key(), err)
 		}
 		if err := v.VerifySig(); err != nil {
 			return err
@@ -200,11 +205,12 @@ func (m *TimeoutQC) Verify(ep *Epoch, prev utils.Option[*CommitQC]) error {
 		if !ok {
 			return errors.New("missing latestPrepareQC")
 		}
-		if got, want := pQC.View(), (View{Index: view.Index, Number: vn, EpochIndex: view.EpochIndex}); got != want {
+		if got, want := pQC.View(), (View{Height: view.Height, Number: vn, EpochIndex: view.EpochIndex}); got != want {
 			return fmt.Errorf("latestPrepareQC view number mismatch, got %v, want %v", got, want)
 		}
-		if err := pQC.Verify(ep); err != nil {
-			return fmt.Errorf("higPrepareQC: %w", err)
+		// The reproposal re-signs this header, so it must follow the previous road block.
+		if err := pQC.Verify(ep, prev); err != nil {
+			return fmt.Errorf("latestPrepareQC: %w", err)
 		}
 	} else {
 		if _, ok := m.latestPrepareQC.Get(); ok {
@@ -226,14 +232,14 @@ func (m *TimeoutQC) reproposal() (*Proposal, bool) {
 var ViewConv = protoutils.Conv[View, *pb.View]{
 	Encode: func(m View) *pb.View {
 		return &pb.View{
-			Index:      new(uint64(m.Index)),
+			Height:     new(uint64(m.Height)),
 			Number:     new(uint64(m.Number)),
 			EpochIndex: new(uint64(m.EpochIndex)),
 		}
 	},
 	Decode: func(m *pb.View) (View, error) {
-		if m.Index == nil {
-			return View{}, fmt.Errorf("index: missing")
+		if m.Height == nil {
+			return View{}, fmt.Errorf("height: missing")
 		}
 		if m.Number == nil {
 			return View{}, fmt.Errorf("number: missing")
@@ -242,7 +248,7 @@ var ViewConv = protoutils.Conv[View, *pb.View]{
 			return View{}, fmt.Errorf("epoch_index: missing")
 		}
 		return View{
-			Index:      RoadIndex(*m.Index),
+			Height:     RoadHeight(*m.Height),
 			Number:     ViewNumber(*m.Number),
 			EpochIndex: EpochIndex(*m.EpochIndex),
 		}, nil
@@ -253,7 +259,8 @@ var ViewConv = protoutils.Conv[View, *pb.View]{
 var TimeoutVoteConv = protoutils.Conv[*TimeoutVote, *pb.TimeoutVote]{
 	Encode: func(m *TimeoutVote) *pb.TimeoutVote {
 		return &pb.TimeoutVote{
-			View: ViewConv.Encode(m.view),
+			ChainId: new(uint64(m.chainID)),
+			View:    ViewConv.Encode(m.view),
 			LatestPrepareQcViewNumber: func() *uint64 {
 				if v, ok := m.latestPrepareQC.Get(); ok {
 					return new(uint64(v))
@@ -267,8 +274,12 @@ var TimeoutVoteConv = protoutils.Conv[*TimeoutVote, *pb.TimeoutVote]{
 		if err != nil {
 			return nil, fmt.Errorf("view: %w", err)
 		}
+		if m.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
+		}
 		return &TimeoutVote{
-			view: view,
+			chainID: ChainID(*m.ChainId),
+			view:    view,
 			latestPrepareQC: func() utils.Option[ViewNumber] {
 				if v := m.LatestPrepareQcViewNumber; v != nil {
 					return utils.Some(ViewNumber(*v))
@@ -290,11 +301,11 @@ var FullTimeoutVoteConv = protoutils.Conv[*FullTimeoutVote, *pb.FullTimeoutVote]
 	Decode: func(m *pb.FullTimeoutVote) (*FullTimeoutVote, error) {
 		vote, err := SignedTimeoutVoteConv.DecodeReq(m.VoteV2)
 		if err != nil {
-			return nil, fmt.Errorf("timeoutVote: %w", err)
+			return nil, fmt.Errorf("vote_v2: %w", err)
 		}
 		latestPrepareQC, err := PrepareQCConv.DecodeOpt(m.LatestPrepareQc)
 		if err != nil {
-			return nil, fmt.Errorf("latestPrepareQc: %w", err)
+			return nil, fmt.Errorf("latest_prepare_qc: %w", err)
 		}
 		return &FullTimeoutVote{
 			vote:            vote,
@@ -314,14 +325,14 @@ var TimeoutQCConv = protoutils.Conv[*TimeoutQC, *pb.TimeoutQC]{
 	Decode: func(m *pb.TimeoutQC) (*TimeoutQC, error) {
 		votes, err := SignedTimeoutVoteConv.DecodeSlice(m.VotesV2)
 		if err != nil {
-			return nil, fmt.Errorf("votes: %w", err)
+			return nil, fmt.Errorf("votes_v2: %w", err)
 		}
 		if len(votes) == 0 {
-			return nil, errors.New("votes: missing")
+			return nil, errors.New("votes_v2: missing")
 		}
 		latestPrepareQC, err := PrepareQCConv.DecodeOpt(m.LatestPrepareQc)
 		if err != nil {
-			return nil, fmt.Errorf("latestPrepareQc: %w", err)
+			return nil, fmt.Errorf("latest_prepare_qc: %w", err)
 		}
 		return &TimeoutQC{
 			votes:           votes,

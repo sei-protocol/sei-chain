@@ -14,6 +14,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
 	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	tmtime "github.com/sei-protocol/sei-chain/sei-tendermint/libs/time"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
 
 const (
@@ -68,24 +70,29 @@ func (g *GenesisValidator) UnmarshalJSON(data []byte) error {
 
 // GenesisDoc defines the initial conditions for a tendermint blockchain, in particular its validator set.
 type GenesisDoc struct {
-	GenesisTime     time.Time          `json:"genesis_time"`
-	ChainID         string             `json:"chain_id"`
-	InitialHeight   int64              `json:"initial_height,string"`
-	ConsensusParams *ConsensusParams   `json:"consensus_params,omitempty"`
-	Validators      []GenesisValidator `json:"validators,omitempty"`
-	AppHash         tmbytes.HexBytes   `json:"app_hash"`
-	AppState        json.RawMessage    `json:"app_state,omitempty"`
-	Autobahn        *AutobahnParams    `json:"autobahn,omitempty"`
+	GenesisTime     time.Time                    `json:"genesis_time"`
+	ChainID         string                       `json:"chain_id"`
+	InitialHeight   int64                        `json:"initial_height,string"`
+	ConsensusParams *ConsensusParams             `json:"consensus_params,omitempty"`
+	Validators      []GenesisValidator           `json:"validators,omitempty"`
+	AppHash         tmbytes.HexBytes             `json:"app_hash"`
+	AppState        json.RawMessage              `json:"app_state,omitempty"`
+	Autobahn        utils.Option[AutobahnParams] `json:"autobahn,omitzero"`
 }
 
-// AutobahnParams is the Autobahn section of a genesis doc.
-type AutobahnParams struct {
-	ViewTimeout time.Duration `json:"view_timeout,string"`
-}
-
-// DefaultAutobahnParams returns AutobahnParams with a 1500ms view timeout.
-func DefaultAutobahnParams() *AutobahnParams {
-	return &AutobahnParams{ViewTimeout: 1500 * time.Millisecond}
+// GetAutobahn returns the Autobahn parameters for this genesis document. Gas limits left unset
+// take consensus_params.block.max_gas and max_gas_wanted, with -1 mapped to math.MaxUint64.
+func (genDoc *GenesisDoc) GetAutobahn() AutobahnParams {
+	p := genDoc.Autobahn.Or(AutobahnParams{})
+	if genDoc.ConsensusParams != nil {
+		if !p.MaxGas.IsPresent() && genDoc.ConsensusParams.Block.MaxGas != 0 {
+			p.MaxGas = utils.Some(jsonutil.Uint64(genDoc.ConsensusParams.Block.MaxGasUint64()))
+		}
+		if !p.MaxGasWanted.IsPresent() && genDoc.ConsensusParams.Block.MaxGasWanted != 0 {
+			p.MaxGasWanted = utils.Some(jsonutil.Uint64(genDoc.ConsensusParams.Block.MaxGasWantedUint64()))
+		}
+	}
+	return p
 }
 
 func (genDoc *GenesisDoc) ToRequestInitChain() *abci.RequestInitChain {
@@ -150,10 +157,8 @@ func (genDoc *GenesisDoc) ValidateAndComplete() error {
 	}
 	genDoc.ConsensusParams.Complete()
 
-	if genDoc.Autobahn == nil {
-		genDoc.Autobahn = DefaultAutobahnParams()
-	} else if genDoc.Autobahn.ViewTimeout <= 0 {
-		return fmt.Errorf("autobahn.view_timeout must be greater than 0, got %v", genDoc.Autobahn.ViewTimeout)
+	if err := genDoc.GetAutobahn().Validate(); err != nil {
+		return fmt.Errorf("autobahn: %w", err)
 	}
 
 	if err := genDoc.ConsensusParams.ValidateConsensusParams(); err != nil {

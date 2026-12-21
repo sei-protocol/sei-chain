@@ -25,7 +25,7 @@ func EvmDeliverTxAnte(
 ) (returnCtx sdk.Context, returnErr error) {
 	ctx = ctx.WithDeliverTxCallback(func(sdk.Context) {})
 	chainID := ek.ChainID(ctx)
-	if err := EvmStatelessChecks(ctx, tx, chainID); err != nil {
+	if err := EvmStatelessChecks(ctx, tx, chainID, ek.EthereumRules(ctx)); err != nil {
 		return ctx, err
 	}
 	msg := tx.GetMsgs()[0].(*evmtypes.MsgEVMTransaction)

@@ -5,30 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
-	"golang.org/x/time/rate"
 )
 
 // Config is the config of the block scope.
 type Config struct {
-	MaxGasWantedPerBlock    uint64
-	MaxGasEstimatedPerBlock uint64
-	MaxTxsPerBlock          uint64
-	AllowEmptyBlocks        bool
-	// Delay after which a non-full block can be produced.
-	BlockInterval time.Duration
-	// TESTONLY: max rate at which lane is produced. It can be used to do
-	// benchmarks with stable throughput, in case execution performance degrades
-	// when overloaded.
-	MaxTxsPerSecond utils.Option[uint64]
-	// Max number of CheckTx calls executed concurrently by InsertTx/TryInsertTx.
+	// Max number of CheckTx calls executed concurrently by InsertTx.
 	// None or Some(0) means half of GOMAXPROCS, at least 1.
 	MaxConcurrentCheckTx utils.Option[uint64]
 }
@@ -42,38 +30,24 @@ func (c *Config) maxConcurrentCheckTx() int {
 
 const minTxGas = 21000
 
-func (c *Config) maxTxsPerBlock() uint64 {
-	return min(types.MaxTxsPerBlock, c.MaxTxsPerBlock)
-}
-
 // State is the block producer state.
 type State struct {
-	cfg             *Config
-	app             *proxy.EVMProxy
-	mempool         utils.AtomicSend[utils.Option[*mempool]] // None when not producing
-	consensus       *consensus.State
-	checkTxSem      *utils.Semaphore // bounds CheckTx calls.
-	insertTxSem     *utils.Semaphore // bounds InsertTx calls waiting for mempool capacity.
-	insertTxLimiter *rate.Limiter
+	cfg        *Config
+	app        *abevm.Proxy
+	mempool    utils.AtomicSend[utils.Option[*mempool]] // None when not producing
+	consensus  *consensus.State
+	checkTxSem *utils.Semaphore // bounds CheckTx calls.
 }
 
 // NewState constructs a new block producer state.
 // Mempool starts None; alignMempool creates it for each produce session.
-func NewState(cfg *Config, consensus *consensus.State, app *proxy.EVMProxy) *State {
-	limit := rate.Inf
-	burst := 1
-	if l, ok := cfg.MaxTxsPerSecond.Get(); ok {
-		limit = rate.Limit(l)
-		burst = int(l + cfg.MaxTxsPerBlock) // nolint:gosec
-	}
+func NewState(cfg *Config, consensus *consensus.State, app *abevm.Proxy) *State {
 	return &State{
-		cfg:             cfg,
-		app:             app,
-		mempool:         utils.NewAtomicSend(utils.None[*mempool]()),
-		consensus:       consensus,
-		checkTxSem:      utils.NewSemaphore(cfg.maxConcurrentCheckTx()),
-		insertTxSem:     utils.NewSemaphore(1),
-		insertTxLimiter: rate.NewLimiter(limit, burst),
+		cfg:        cfg,
+		app:        app,
+		mempool:    utils.NewAtomicSend(utils.None[*mempool]()),
+		consensus:  consensus,
+		checkTxSem: utils.NewSemaphore(cfg.maxConcurrentCheckTx()),
 	}
 }
 
@@ -108,7 +82,9 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
 		// Register mempool for lane.
 		firstBlock := s.consensus.Avail().NextBlock(lane)
-		mp := newMempool(avail.BlocksPerLane, lane, firstBlock)
+		specs := availState.ConsensusSpec()
+		epoch := specs.Load().Epoch
+		mp := newMempool(epoch, lane, firstBlock)
 		s.mempool.Store(utils.Some(mp))
 		defer func() {
 			s.mempool.Store(utils.None[*mempool]())
@@ -117,6 +93,19 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 				ctrl.Updated()
 			}
 		}()
+		scope.SpawnBg(func() error {
+			for current := epoch; ; {
+				next, err := specs.Wait(ctx, func(next types.ConsensusSpec) bool { return next.Epoch != current })
+				if err != nil {
+					return err
+				}
+				current = next.Epoch
+				for m, ctrl := range mp.inner.Lock() {
+					m.epoch = current
+					ctrl.Updated()
+				}
+			}
+		})
 		scope.SpawnBg(func() error {
 			// Task pruning executed lane blocks from the mempool
 			dataState := s.consensus.Data()
@@ -137,51 +126,9 @@ func (s *State) runMempool(ctx context.Context, availState *avail.State, lane ty
 					}
 					return fmt.Errorf("availState.WaitForCapacity(): %w", err)
 				}
-				var payload *types.Payload
-				// Wait until either
-				// * there is a full proposal in mempool
-				// * BlockInterval since the last block passed AND (AllowEmptyBlocks OR mempool is non-empty)
-				for m, ctrl := range mp.inner.Lock() {
-					// Wait for full payload with timeout.
-					// Note that in total the time between blocks is WaitForLocalCapacity delay + BlockInterval
-					// We don't want to cap them together with BlockInterval, because that will cause production of almost empty blocks.
-					if err := utils.WithTimeout(ctx, s.cfg.BlockInterval, func(ctx context.Context) error {
-						return ctrl.WaitUntil(ctx, func() bool { return toProduce < m.next })
-					}); err != nil {
-						if ctx.Err() != nil {
-							return ctx.Err()
-						}
-						// Wait for non-empty payload.
-						if err := ctrl.WaitUntil(ctx, func() bool {
-							return toProduce < m.next || (toProduce == m.next && m.CanSealBlock(s.cfg.AllowEmptyBlocks))
-						}); err != nil {
-							return err
-						}
-						// Seal the payload if needed.
-						if toProduce == m.next {
-							m.SealBlock()
-							ctrl.Updated()
-						}
-					}
-					b, ok := m.blocks[toProduce]
-					if !ok {
-						// Block number tracking should always be in sync between avail state and mempool:
-						// * mempool keeps blocks until they are executed.
-						// * blocks can be executed only after they are included in the lane.
-						// * lane is populated from the mempool.
-						return fmt.Errorf("mempool mismatched block production")
-					}
-					var err error
-					payload, err = types.PayloadBuilder{
-						CreatedAt:         time.Now(),
-						TotalGasWanted:    b.gasWanted,
-						TotalGasEstimated: b.gasEstimated,
-						Txs:               b.rawTxs,
-					}.Build()
-					if err != nil {
-						// This should never happen: we construct the payload from correctly sized data.
-						panic(fmt.Errorf("PayloadBuilder{}.Build(): %w", err))
-					}
+				payload, err := mp.waitForPayload(ctx, toProduce)
+				if err != nil {
+					return err
 				}
 				if _, err := availState.ProduceLocalBlock(lane, toProduce, payload); err != nil {
 					if errors.Is(err, avail.ErrLaneClosed) {

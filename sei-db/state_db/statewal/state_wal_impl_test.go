@@ -10,7 +10,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
 )
+
+// makeMutation returns a mutation that writes value to key in a non-EVM module.
+func makeMutation(moduleName string, key []byte, value []byte) mutation.Mutation {
+	return mutation.Mutation{
+		Key:      ktype.BuildPhysicalKey(moduleName, key),
+		NewValue: vtype.SerializeMisc(1, value),
+	}
+}
 
 func testConfig(dir string) *Config {
 	return DefaultConfig(dir, "test")

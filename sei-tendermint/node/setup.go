@@ -15,12 +15,16 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
+	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
+	ssarchive "github.com/sei-protocol/sei-chain/sei-db/statesync"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/producer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/blocksync"
@@ -31,7 +35,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pex"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	sm "github.com/sei-protocol/sei-chain/sei-tendermint/internal/state"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/state/indexer"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/statesync"
@@ -47,10 +50,7 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// ErrGenesisMaxGasInvalid is returned by buildGigaConfig when the genesis
-// consensus_params.block.max_gas is missing or non-positive. Producer.MaxGasPerBlock
-// must be a positive integer derived from this value; tests assert via errors.Is.
-var ErrGenesisMaxGasInvalid = errors.New("genesis consensus_params.block.max_gas must be > 0")
+var errDataLakeOnValidator = errors.New("the data lake is not supported in validator mode")
 
 type closer func() error
 
@@ -196,9 +196,9 @@ func loadAutobahnFileConfig(path string) (*config.AutobahnFileConfig, error) {
 }
 
 // loadAutobahnCommittee reads the autobahn config file and builds the
-// committee map (validator pubkey → GigaNodeAddr) used by both router
+// committee map (validator pubkey → atypes.ValidatorAddr) used by both router
 // modes. Rejects duplicate validator/node keys.
-func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfig, map[atypes.PublicKey]p2p.GigaNodeAddr, error) {
+func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfig, map[atypes.PublicKey]atypes.ValidatorAddr, error) {
 	if autobahnConfigFile == "" {
 		return nil, nil, errors.New("autobahn config file path must not be empty")
 	}
@@ -206,8 +206,8 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading autobahn config from %q: %w", autobahnConfigFile, err)
 	}
-	validatorAddrs := map[atypes.PublicKey]p2p.GigaNodeAddr{}
-	seenNodeKeys := map[p2p.NodePublicKey]bool{}
+	validatorAddrs := map[atypes.PublicKey]atypes.ValidatorAddr{}
+	seenNodeKeys := map[atypes.NodePublicKey]bool{}
 	for _, entry := range fc.Validators {
 		if _, exists := validatorAddrs[entry.ValidatorKey]; exists {
 			return nil, nil, fmt.Errorf("duplicate validator key in autobahn validators: %s", entry.ValidatorKey)
@@ -216,10 +216,9 @@ func loadAutobahnCommittee(autobahnConfigFile string) (*config.AutobahnFileConfi
 			return nil, nil, fmt.Errorf("duplicate node key in autobahn validators: %s", entry.NodeKey)
 		}
 		seenNodeKeys[entry.NodeKey] = true
-		validatorAddrs[entry.ValidatorKey] = p2p.GigaNodeAddr{
-			Key:      entry.NodeKey,
+		validatorAddrs[entry.ValidatorKey] = atypes.ValidatorAddr{
+			NodeKey:  entry.NodeKey,
 			HostPort: entry.Address,
-			EVMRPC:   *entry.EVMRPC.URL,
 		}
 	}
 	return fc, validatorAddrs, nil
@@ -231,7 +230,7 @@ func buildValidatorGigaConfig(
 	autobahnConfigFile string,
 	nodeKey types.NodeKey,
 	validatorKey atypes.SecretKey,
-	app *proxy.EVMProxy,
+	app *abevm.Proxy,
 	genDoc *types.GenesisDoc,
 ) (*p2p.GigaValidatorConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
@@ -244,36 +243,31 @@ func buildValidatorGigaConfig(
 	if !ok {
 		return nil, fmt.Errorf("node's own validator key not found in autobahn validators; the node must be a committee member")
 	}
-	selfNodePub := p2p.NodeSecretKey(nodeKey).Public()
-	if selfAddr.Key != selfNodePub {
-		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.Key, selfNodePub)
+	selfNodePub := atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)).Public()
+	if selfAddr.NodeKey != selfNodePub {
+		return nil, fmt.Errorf("node key mismatch for own validator entry: config has %s, but node key is %s", selfAddr.NodeKey, selfNodePub)
 	}
-	if _, err := genesisMaxGas(genDoc); err != nil {
-		return nil, err
+	endpoint, ok := fc.EVMRPC.Get()
+	if !ok {
+		return nil, fmt.Errorf("local validator evmrpc URL is required")
 	}
 	return &p2p.GigaValidatorConfig{
 		GigaRouterCommonConfig: p2p.GigaRouterCommonConfig{
-			DialInterval:            time.Duration(fc.DialInterval),
-			ValidatorAddrs:          validatorAddrs,
-			PersistentStateDir:      fc.PersistentStateDir,
-			App:                     app,
-			GenDoc:                  genDoc,
+			AllowLocalAddrs:    false,
+			DialInterval:       time.Duration(fc.DialInterval),
+			ValidatorAddrs:     validatorAddrs,
+			PersistentStateDir: fc.PersistentStateDir,
+			App:                app,
+
 			MaxInboundFullnodePeers: resolveMaxInboundFullnodePeers(fc.MaxInboundFullnodePeers),
-			EnableEvmProxy:          fc.GetEnableEvmProxy(),
 		},
 		ValidatorKey: validatorKey,
-		ViewTimeout: func(atypes.View) time.Duration {
-			return genDoc.Autobahn.ViewTimeout
+		EVMRPC:       *endpoint.URL,
+		ViewTimeout: func(ctx context.Context, spec atypes.ViewSpec) error {
+			return utils.Sleep(ctx, spec.Epoch.Params().ViewTimeout())
 		},
-		ProposalTimeout: genDoc.Autobahn.ViewTimeout,
 		Producer: &producer.Config{
-			MaxGasWantedPerBlock:    genDoc.ConsensusParams.Block.MaxGasWantedUint64(),
-			MaxGasEstimatedPerBlock: genDoc.ConsensusParams.Block.MaxGasUint64(),
-			MaxTxsPerBlock:          fc.MaxTxsPerBlock,
-			MaxTxsPerSecond:         fc.MaxTxsPerSecond,
-			AllowEmptyBlocks:        fc.AllowEmptyBlocks,
-			BlockInterval:           time.Duration(fc.BlockInterval),
-			MaxConcurrentCheckTx:    fc.MaxConcurrentCheckTx,
+			MaxConcurrentCheckTx: fc.MaxConcurrentCheckTx,
 		},
 	}, nil
 }
@@ -287,20 +281,23 @@ func buildValidatorGigaConfig(
 // operator misconfiguration is visible at startup.
 //
 // blockStore backs the returned router for its lifetime. The caller closes it.
-// The returned function reports whether a road is the last road of an epoch.
+// A fullnode finishes the pending restore that start names.
 func buildGigaRouter(
+	ctx context.Context,
 	cfg *config.Config,
 	nodeKey types.NodeKey,
 	validatorKey utils.Option[atypes.SecretKey],
-	app *proxy.EVMProxy,
+	app *abevm.Proxy,
+	signer *abevm.Signer,
 	genDoc *types.GenesisDoc,
 	blockStore *ablockstore.Store,
 	appHashBuilder builder.AppHashBuilder,
 	persistentPeers []p2p.NodeAddress,
-) (p2p.GigaRouter, func(atypes.RoadIndex) bool, error) {
+	start stateSyncStart,
+) (p2p.GigaRouter, error) {
 	_, validatorAddrs, err := loadAutobahnCommittee(cfg.AutobahnConfigFile)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if valKey, ok := validatorKey.Get(); ok {
 		_, inAddressBook := validatorAddrs[valKey.Public()]
@@ -314,75 +311,71 @@ func buildGigaRouter(
 	if cfg.Mode == config.ModeValidator {
 		valKey, ok := validatorKey.Get()
 		if !ok {
-			return nil, nil, fmt.Errorf("autobahn: mode = %q requires a local validator key", cfg.Mode)
+			return nil, fmt.Errorf("autobahn: mode = %q requires a local validator key", cfg.Mode)
 		}
 		// Remote signers aren't supported on the validator path —
 		// autobahn signs in-process. Fullnodes don't sign and aren't
 		// penalised for having priv-validator.laddr set.
 		if cfg.PrivValidator.ListenAddr != "" {
-			return nil, nil, fmt.Errorf("autobahn does not support remote validator signers (priv-validator.laddr is set)")
+			return nil, fmt.Errorf("autobahn does not support remote validator signers (priv-validator.laddr is set)")
 		}
 		valCfg, err := buildValidatorGigaConfig(cfg.AutobahnConfigFile, nodeKey, valKey, app, genDoc)
 		if err != nil {
-			return nil, nil, fmt.Errorf("buildValidatorGigaConfig: %w", err)
+			return nil, fmt.Errorf("buildValidatorGigaConfig: %w", err)
 		}
 		stateDir, err := resolvePersistentStateDir(cfg.RootDir, valCfg.PersistentStateDir)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		valCfg.PersistentStateDir = stateDir
 		valCfg.AppHashBuilder = appHashBuilder
 		valCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 		valCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 		logger.Info("Autobahn: starting as validator", "validators", len(valCfg.ValidatorAddrs))
-		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore)
+		dataState, err := p2p.BuildDataState(&valCfg.GigaRouterCommonConfig, blockStore, app, genDoc.GenesisTime)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		giga, err := p2p.NewGigaValidatorRouter(valCfg, p2p.NodeSecretKey(nodeKey), dataState)
+		giga, err := p2p.NewGigaValidatorRouter(valCfg, atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)), dataState, signer)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		return giga, isClosingRoad(dataState), nil
+		return giga, nil
 	}
 	fnCfg, err := buildFullnodeGigaConfig(cfg.AutobahnConfigFile, app, genDoc)
 	if err != nil {
-		return nil, nil, fmt.Errorf("buildFullnodeGigaConfig: %w", err)
+		return nil, fmt.Errorf("buildFullnodeGigaConfig: %w", err)
 	}
 	stateDir, err := resolvePersistentStateDir(cfg.RootDir, fnCfg.PersistentStateDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	fnCfg.PersistentStateDir = stateDir
 	fnCfg.AppHashBuilder = appHashBuilder
 	fnCfg.HandshakeTimeout = utils.Some(cfg.P2P.HandshakeTimeout)
 	fnCfg.PersistentPeerIDs = persistentPeerIDSet(persistentPeers)
 	logger.Info("Autobahn: starting as fullnode", "mode", cfg.Mode, "validators", len(validatorAddrs))
-	dataState, err := p2p.BuildDataState(fnCfg, blockStore)
+	dataState, err := buildFullnodeDataState(ctx, fnCfg, blockStore, genDoc.InitialHeight, genDoc.GenesisTime, start)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	giga, err := p2p.NewGigaFullnodeRouter(fnCfg, p2p.NodeSecretKey(nodeKey), dataState)
+	giga, err := p2p.NewGigaFullnodeRouter(fnCfg, atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)), dataState, signer)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return giga, isClosingRoad(dataState), nil
-}
-
-// isClosingRoad returns a function that reports whether a road is the last road of an epoch in
-// dataState.
-func isClosingRoad(dataState *data.State) func(atypes.RoadIndex) bool {
-	return func(road atypes.RoadIndex) bool { return dataState.ClosingEpoch(road).IsPresent() }
+	return giga, nil
 }
 
 // buildExecutor returns the Autobahn executor that runs the blocks in manager's
-// BlockStore on app.
-func buildExecutor(app *proxy.EVMProxy, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager) *execution.Executor {
+// BlockStore on app, with up to maxBlocksInFlight blocks in flight at once.
+func buildExecutor(app *abevm.Proxy, signer *abevm.Signer, genDoc *types.GenesisDoc, manager *bootstrap.GigaStorageManager, maxBlocksInFlight int) *execution.Executor {
 	return execution.New(&execution.Config{
-		GenDoc:         genDoc,
-		App:            app,
-		AppHashBuilder: manager.AppHashBuilder(),
-		BlockStore:     manager.BlockStore(),
+		GenDoc:            genDoc,
+		App:               app,
+		Signer:            signer,
+		AppHashBuilder:    manager.AppHashBuilder(),
+		BlockStore:        manager.BlockStore(),
+		MaxBlocksInFlight: maxBlocksInFlight,
 	})
 }
 
@@ -403,29 +396,69 @@ func resolvePersistentStateDir(rootDir, dir string) (string, error) {
 }
 
 // openAutobahnStorageManager opens the Giga storage set in Autobahn's
-// persistent-state directory, laid out for nodeMode unless storage pins a mode.
+// persistent-state directory, laid out for nodeMode unless storage pins a mode,
+// with the history archive when archiveConfig enables one and the data lake
+// when dataLake enables it. The BlockDB opens with seed. It returns
+// errDataLakeOnValidator for a validator with the data lake enabled.
 func openAutobahnStorageManager(
 	ctx context.Context,
 	rootDir string,
 	nodeMode string,
 	fc *config.AutobahnFileConfig,
 	storage gigaconfig.StorageConfig,
+	archiveConfig gigaconfig.ArchiveConfig,
+	dataLake gigaconfig.DataLakeConfig,
 	genDoc *types.GenesisDoc,
+	seed utils.Option[ablockstore.Seed],
 ) (*bootstrap.GigaStorageManager, error) {
+	if dataLake.Enabled && nodeMode == config.ModeValidator {
+		return nil, errDataLakeOnValidator
+	}
 	directory, err := resolvePersistentStateDir(rootDir, fc.PersistentStateDir)
 	if err != nil {
 		return nil, err
 	}
-	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc)
+	if err := removeStoppedImport(autobahnLayout(directory)); err != nil {
+		return nil, err
+	}
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
+	if err != nil {
+		return nil, fmt.Errorf("genesis autobahn config: %w", err)
+	}
+	storageConfig, err := buildGigaStorageConfig(directory, nodeMode, storage, genDoc, evmChainID)
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
-	blockConfig, err := fc.BlockDB.LittBlockConfig(filepath.Join(directory, "blockdb"))
+	blockConfig, err := storage.BlockDBConfig(dbutils.GetAutobahnBlockDBPath(directory))
 	if err != nil {
 		return nil, fmt.Errorf("build Autobahn block DB config: %w", err)
 	}
+	blockConfig.Seed = seed
 	storageConfig.BlockDBConfig = &blockConfig
+	// SHORT-TERM HACK until the config framework is overhauled: the receipt DB and block DB write cache sizes come
+	// from the node's mode and environment variables rather than config.
+	// See sei-db/config/write_cache_size_hack.go.
+	//nolint:gosec // containerMemoryLimit() is never negative.
+	err = storageConfig.ApplyWriteCacheSizeHack(nodeMode == config.ModeValidator, uint64(containerMemoryLimit()))
+	if err != nil {
+		return nil, fmt.Errorf("apply the write cache size hack: %w", err)
+	}
+	storageConfig.RunningMarkerPath = filepath.Join(directory, "node_running")
+	storageConfig.ArchiveConfig = archiveConfig.ClickHouseConfig()
+	storageConfig.DataLakeConfig = dataLake.GigaDataLakeConfig()
 	return bootstrap.NewGigaStorageManager(ctx, storageConfig)
+}
+
+// removeStoppedImport removes the staging dir of a state sync import into layout that stopped
+// before its cleanup.
+func removeStoppedImport(layout AutobahnLayout) (err error) {
+	// A running import holds this lock, so its staging dir stays.
+	lock, err := flatkv.LockRoot(layout.FlatKVDir)
+	if err != nil {
+		return fmt.Errorf("lock the FlatKV root (is a node or a state sync import running on this home?): %w", err)
+	}
+	defer func() { err = errors.Join(err, lock.Unlock()) }()
+	return RemoveImportStaging(layout)
 }
 
 // buildGigaStorageConfig returns the store configs for directory with the [giga.storage]
@@ -436,42 +469,28 @@ func buildGigaStorageConfig(
 	nodeMode string,
 	storage gigaconfig.StorageConfig,
 	genDoc *types.GenesisDoc,
+	// The EVM chain ID that every app hash commits to.
+	evmChainID uint64,
 ) (*seidbconfig.GigaStorageConfig, error) {
-	storageConfig, err := seidbconfig.AutobahnStorageConfig(directory)
+	activationHeight, err := gigaActivationHeight(genDoc)
 	if err != nil {
 		return nil, err
 	}
+	return storage.GigaStorageConfig(directory, nodeMode == config.ModeFull, activationHeight, evmChainID)
+}
+
+// gigaActivationHeight returns the first block that has an app hash on the chain that genDoc
+// starts, which is its initial height.
+func gigaActivationHeight(genDoc *types.GenesisDoc) (uint64, error) {
 	initialHeight := int64(0)
 	if genDoc != nil {
 		initialHeight = genDoc.InitialHeight
 	}
 	if initialHeight < 1 {
-		return nil, fmt.Errorf("initial height = %d, want >= 1", initialHeight)
+		return 0, fmt.Errorf("initial height = %d, want >= 1", initialHeight)
 	}
 	//nolint:gosec // G115: InitialHeight is at least 1.
-	storageConfig.AppHashBuilderConfig.GigaActivationHeight = uint64(initialHeight)
-	storageConfig.PruningConfig.RollbackWindow = storage.RollbackWindow
-	storageConfig.PruningConfig.LookbackWindow = storage.LookbackWindow
-	storageConfig.PruningConfig.PruneInterval = storage.PruneInterval
-	storageConfig.CheckpointConfig.TimeInterval = storage.CheckpointTimeInterval
-	storageConfig.CheckpointConfig.BlockInterval = storage.CheckpointBlockInterval
-	if resolveGigaStorageMode(nodeMode, storage.Mode) == gigaconfig.StorageModeFull {
-		storageConfig.WithFullNodeMode()
-	}
-	storageConfig.ReceiptDBConfig.Enable = storage.Receipts
-	return storageConfig, nil
-}
-
-// resolveGigaStorageMode returns the storage mode a node runs: the pinned one when set,
-// otherwise the one matching its node mode.
-func resolveGigaStorageMode(nodeMode string, pinned string) string {
-	if pinned != gigaconfig.StorageModeAuto {
-		return pinned
-	}
-	if nodeMode == config.ModeFull {
-		return gigaconfig.StorageModeFull
-	}
-	return gigaconfig.StorageModeValidator
+	return uint64(initialHeight), nil
 }
 
 // persistentPeerIDSet returns the node IDs in peers.
@@ -493,39 +512,25 @@ func resolveMaxInboundFullnodePeers(o utils.Option[uint64]) int {
 	return config.DefaultMaxInboundFullnodePeers
 }
 
-// genesisMaxGas returns consensus_params.block.max_gas as uint64. Errors
-// when missing or <= 0 (CometBFT uses -1 for "unlimited" which neither
-// path supports).
-func genesisMaxGas(genDoc *types.GenesisDoc) (uint64, error) {
-	if genDoc.ConsensusParams == nil || genDoc.ConsensusParams.Block.MaxGas <= 0 {
-		return 0, fmt.Errorf("%w (got %v)", ErrGenesisMaxGasInvalid, genDoc.ConsensusParams)
-	}
-	return uint64(genDoc.ConsensusParams.Block.MaxGas), nil //nolint:gosec // validated > 0 above
-}
-
 // buildFullnodeGigaConfig assembles the common config for a fullnode
 // GigaRouter. No consensus/producer/mempool — fullnodes pull blocks rather
-// than producing them and forward every EVM tx to the shard owner.
+// than producing them and forward every EVM tx to the lane of its sender.
 func buildFullnodeGigaConfig(
 	autobahnConfigFile string,
-	app *proxy.EVMProxy,
+	app *abevm.Proxy,
 	genDoc *types.GenesisDoc,
 ) (*p2p.GigaRouterCommonConfig, error) {
 	fc, validatorAddrs, err := loadAutobahnCommittee(autobahnConfigFile)
 	if err != nil {
 		return nil, err
 	}
-	// MaxGasEstimatedPerBlock reads through to genDoc; validate the source
-	// so a malformed genesis can't silently expose 0 to clients.
-	if _, err := genesisMaxGas(genDoc); err != nil {
-		return nil, err
-	}
 	return &p2p.GigaRouterCommonConfig{
-		DialInterval:            time.Duration(fc.DialInterval),
-		ValidatorAddrs:          validatorAddrs,
-		PersistentStateDir:      fc.PersistentStateDir,
-		App:                     app,
-		GenDoc:                  genDoc,
+		AllowLocalAddrs:    false,
+		DialInterval:       time.Duration(fc.DialInterval),
+		ValidatorAddrs:     validatorAddrs,
+		PersistentStateDir: fc.PersistentStateDir,
+		App:                app,
+
 		MaxInboundFullnodePeers: resolveMaxInboundFullnodePeers(fc.MaxInboundFullnodePeers),
 	}, nil
 }
@@ -592,15 +597,18 @@ func p2pRouterOptions(cfg *config.Config, ep p2p.Endpoint, privatePeerIDs []type
 }
 
 func createRouter(
+	ctx context.Context,
 	nodeInfoProducer func() *types.NodeInfo,
 	nodeKey types.NodeKey,
 	validatorKey utils.Option[atypes.SecretKey],
 	cfg *config.Config,
-	app utils.Option[*proxy.EVMProxy],
+	app utils.Option[*abevm.Proxy],
+	signer utils.Option[*abevm.Signer],
 	genDoc *types.GenesisDoc,
 	dbProvider config.DBProvider,
 	storageManager utils.Option[*bootstrap.GigaStorageManager],
 	stateSync gigaconfig.StateSyncConfig,
+	start stateSyncStart,
 ) (*p2p.Router, closer, utils.Option[*ablockstore.Store], error) {
 	closer := func() error { return nil }
 	noneDB := utils.None[*ablockstore.Store]()
@@ -655,8 +663,8 @@ func createRouter(
 	}
 	// Wire up Autobahn if enabled. Role dispatch (validator vs fullnode)
 	// happens inside buildGigaRouter based on cfg.Mode.
-	// startStateSyncProofExport is nil unless this is an Autobahn node with [giga.state_sync] enabled.
-	var startStateSyncProofExport func() error
+	// startStateSyncExport is nil unless this is an Autobahn node with [giga.state_sync] enabled.
+	var startStateSyncExport func() error
 	if cfg.AutobahnConfigFile != "" {
 		logger.Info("Autobahn config enabled", "config_file", cfg.AutobahnConfigFile, "mode", cfg.Mode)
 		proxyApp, ok := app.Get()
@@ -667,17 +675,24 @@ func createRouter(
 		if !ok {
 			return nil, closer, noneDB, fmt.Errorf("autobahn requires a storage manager")
 		}
-		giga, closingRoad, err := buildGigaRouter(
-			cfg, nodeKey, validatorKey, proxyApp, genDoc,
+		giga, err := buildGigaRouter(
+			ctx, cfg, nodeKey, validatorKey, proxyApp, signer.OrPanic("Autobahn requires a transaction signer"), genDoc,
 			manager.BlockStore(), manager.AppHashBuilder(),
 			options.PersistentPeers,
+			start,
 		)
 		if err != nil {
 			return nil, closer, noneDB, err
 		}
 		options.Giga = utils.Some(giga)
 		if stateSync.Enabled {
-			startStateSyncProofExport = func() error { return manager.StartStateSyncProofExport(closingRoad) }
+			upload, err := stateSyncUpload(cfg.Mode, stateSync, genDoc.ChainID, string(nodeKey.ID()))
+			if err != nil {
+				return nil, closer, noneDB, err
+			}
+			startStateSyncExport = func() error {
+				return startStateSyncExportOf(manager, upload)
+			}
 		}
 	}
 
@@ -687,7 +702,7 @@ func createRouter(
 	}
 	closer = peerDB.Close
 	router, err := p2p.NewRouter(
-		p2p.NodeSecretKey(nodeKey),
+		atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)),
 		nodeInfoProducer,
 		peerDB,
 		options,
@@ -696,12 +711,56 @@ func createRouter(
 		return nil, closer, noneDB, fmt.Errorf("p2p.NewRouter(): %w", err)
 	}
 	// After the last step that can fail, so a failed createRouter leaves no export running.
-	if startStateSyncProofExport != nil {
-		if err := startStateSyncProofExport(); err != nil {
-			return nil, closer, noneDB, fmt.Errorf("start state sync proof export: %w", err)
+	if startStateSyncExport != nil {
+		if err := startStateSyncExport(); err != nil {
+			return nil, closer, noneDB, err
 		}
 	}
 	return router, closer, noneDB, nil
+}
+
+// stateSyncUpload returns the state sync snapshot upload of node nodeID of chain chainID, or None
+// when stateSync does not enable it. It returns an error when mode is the validator mode.
+func stateSyncUpload(
+	mode string,
+	stateSync gigaconfig.StateSyncConfig,
+	chainID string,
+	nodeID string,
+) (utils.Option[bootstrap.StateSyncUploadConfig], error) {
+	none := utils.None[bootstrap.StateSyncUploadConfig]()
+	if !stateSync.SnapshotUpload {
+		return none, nil
+	}
+	if mode == config.ModeValidator {
+		return none, fmt.Errorf("%s: a validator does not upload state sync snapshots", gigaconfig.FlagStateSyncSnapshotUpload)
+	}
+	store, err := ssarchive.NewS3Store(context.Background(), stateSync.SnapshotBucket, stateSync.SnapshotRegion)
+	if err != nil {
+		return none, fmt.Errorf("state sync snapshot store: %w", err)
+	}
+	return utils.Some(bootstrap.StateSyncUploadConfig{
+		Store:    store,
+		ChainID:  chainID,
+		NodeID:   nodeID,
+		Interval: stateSync.SnapshotUploadInterval,
+	}), nil
+}
+
+// startStateSyncExportOf starts the state sync proof export of manager, and the snapshot upload
+// when upload is present.
+func startStateSyncExportOf(
+	manager *bootstrap.GigaStorageManager,
+	upload utils.Option[bootstrap.StateSyncUploadConfig],
+) error {
+	if err := manager.StartStateSyncProofExport(); err != nil {
+		return fmt.Errorf("start state sync proof export: %w", err)
+	}
+	if cfg, ok := upload.Get(); ok {
+		if err := manager.StartStateSyncUpload(cfg); err != nil {
+			return fmt.Errorf("start state sync snapshot upload: %w", err)
+		}
+	}
+	return nil
 }
 
 func makeNodeInfo(

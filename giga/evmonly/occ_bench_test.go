@@ -55,20 +55,22 @@ func BenchmarkOCCValidateAndMerge(b *testing.B) {
 		{name: "sparse_1800", blockTxs: 1800, independentPercent: 99},
 		{name: "dense_320", blockTxs: 320},
 		{name: "spaced_conflicts_20000", blockTxs: 20_000, conflictEvery: occMinParallelValidation + 1},
+		{name: "conflict_free_20000", blockTxs: 20_000, independentPercent: 100},
+		{name: "conflict_free_40000", blockTxs: 40_000, independentPercent: 100},
 	} {
 		b.Run(profile.name, func(b *testing.B) {
 			ctx := b.Context()
 			scenario := newOCCScenario(b, profile, 1)
 			genesis := scenario.genesis()
 			source := frozenStateReader{accounts: genesis.accounts}
-			executor := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: workers, RejectUnappliableTxs: true}, withTestState(genesis))
+			executor := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: workers}, withTestState(genesis))
 			b.Cleanup(executor.Close)
-			prepared, err := executor.PrepareBlock(ctx, scenario.block(b, 1))
+			prepared, err := executor.PrepareBlock(scenario.block(b, 1))
 			require.NoError(b, err)
-			runner := newOCCSpeculativeRunner(executor, prepared)
+			runner := newOCCSpeculativeRunner(executor, prepared.Context, prepared.Txs, source)
 			speculative := make([]occTxExecution, len(prepared.Txs))
 			ranges := occRanges(len(prepared.Txs), occChunkSize(len(prepared.Txs), workers))
-			require.NoError(b, runner.runRanges(ctx, executor.occPool, ranges, source, runner.blockGasLimit, speculative))
+			require.NoError(b, runner.runRanges(ctx, executor.occPool, ranges, source, speculative))
 			results := make([]occTxExecution, len(speculative))
 
 			b.ReportAllocs()
@@ -79,11 +81,64 @@ func BenchmarkOCCValidateAndMerge(b *testing.B) {
 					b.Fatal(err)
 				}
 				blockResult, err := executor.mergeOCCResults(ctx, validated, finalState)
+				releaseBlockSTMState(finalState)
 				if err != nil {
 					b.Fatal(err)
 				}
 				blockResult.Release()
 			}
+		})
+	}
+}
+
+// BenchmarkOCCPhases separately times occ_validate and occ_merge on large conflict-free blocks.
+func BenchmarkOCCPhases(b *testing.B) {
+	workers := runtime.GOMAXPROCS(0)
+	for _, profile := range []occScenarioProfile{
+		{name: "conflict_free_20000", blockTxs: 20_000, independentPercent: 100},
+		{name: "conflict_free_40000", blockTxs: 40_000, independentPercent: 100},
+	} {
+		b.Run(profile.name, func(b *testing.B) {
+			ctx := b.Context()
+			scenario := newOCCScenario(b, profile, 1)
+			genesis := scenario.genesis()
+			source := frozenStateReader{accounts: genesis.accounts}
+			executor := NewExecutor(Config{MinGasPrice: big.NewInt(0), OCCWorkers: workers}, withTestState(genesis))
+			b.Cleanup(executor.Close)
+			prepared, err := executor.PrepareBlock(scenario.block(b, 1))
+			require.NoError(b, err)
+			runner := newOCCSpeculativeRunner(executor, prepared.Context, prepared.Txs, source)
+			speculative := make([]occTxExecution, len(prepared.Txs))
+			ranges := occRanges(len(prepared.Txs), occChunkSize(len(prepared.Txs), workers))
+			require.NoError(b, runner.runRanges(ctx, executor.occPool, ranges, source, speculative))
+
+			b.Run("validate", func(b *testing.B) {
+				results := make([]occTxExecution, len(speculative))
+				b.ReportAllocs()
+				for b.Loop() {
+					copy(results, speculative)
+					_, finalState, _, err := executor.validateBlockSTM(ctx, runner, executor.occPool, source, results)
+					if err != nil {
+						b.Fatal(err)
+					}
+					releaseBlockSTMState(finalState)
+				}
+			})
+
+			b.Run("merge", func(b *testing.B) {
+				results := make([]occTxExecution, len(speculative))
+				copy(results, speculative)
+				validated, finalState, _, err := executor.validateBlockSTM(ctx, runner, executor.occPool, source, results)
+				require.NoError(b, err)
+				b.ReportAllocs()
+				for b.Loop() {
+					blockResult, err := executor.mergeOCCResults(ctx, validated, finalState)
+					if err != nil {
+						b.Fatal(err)
+					}
+					blockResult.Release()
+				}
+			})
 		})
 	}
 }

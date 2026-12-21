@@ -4,24 +4,20 @@ pragma solidity ^0.8.0;
 import "@openzeppelin/contracts/utils/Strings.sol";
 
 import {IWasmd} from "./IWasmd.sol";
-import {IJson} from "./IJson.sol";
 import {IAddr} from "./IAddr.sol";
 
 contract MixedLogTester {
     event  Transfer(address indexed src, address indexed dst, uint256 wad);
 
     address constant WASMD_PRECOMPILE_ADDRESS = 0x0000000000000000000000000000000000001002;
-    address constant JSON_PRECOMPILE_ADDRESS = 0x0000000000000000000000000000000000001003;
     address constant ADDR_PRECOMPILE_ADDRESS = 0x0000000000000000000000000000000000001004;
 
     string public Cw20Address;
     IWasmd public WasmdPrecompile;
-    IJson public JsonPrecompile;
     IAddr public AddrPrecompile;
 
     constructor(string memory Cw20Address_) {
         WasmdPrecompile = IWasmd(WASMD_PRECOMPILE_ADDRESS);
-        JsonPrecompile = IJson(JSON_PRECOMPILE_ADDRESS);
         AddrPrecompile = IAddr(ADDR_PRECOMPILE_ADDRESS);
         Cw20Address = Cw20Address_;
     }

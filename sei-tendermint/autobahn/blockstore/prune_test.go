@@ -26,7 +26,7 @@ func testPruneRetainsAtOrAbove(t *testing.T, build builder) {
 	require.NoError(t, db.PruneBefore(watermark))
 
 	for _, b := range batches {
-		for i, blk := range b.superBlocks() {
+		for i, blk := range b.roadBlocks() {
 			n := b.first + gbn(i)
 			if n < watermark {
 				continue
@@ -35,7 +35,7 @@ func testPruneRetainsAtOrAbove(t *testing.T, build builder) {
 			require.NoError(t, err)
 			got, ok := opt.Get()
 			require.True(t, ok, "block %d (>= watermark %d) must be retained", n, watermark)
-			assertSuperBlocksEqual(t, blk, got.SuperBlock())
+			assertRoadBlocksEqual(t, blk, got)
 		}
 		if b.next > watermark {
 			lookup := b.first
@@ -63,7 +63,7 @@ func testPruneAtRoadRetainsQC(t *testing.T, build builder) {
 	require.NoError(t, db.PruneBefore(watermark))
 
 	// Blocks at or above the watermark within the retained batch survive.
-	for i, blk := range retained.superBlocks() {
+	for i, blk := range retained.roadBlocks() {
 		n := retained.first + gbn(i)
 		if n < watermark {
 			continue
@@ -72,7 +72,7 @@ func testPruneAtRoadRetainsQC(t *testing.T, build builder) {
 		require.NoError(t, err)
 		got, ok := opt.Get()
 		require.True(t, ok, "block %d (>= watermark %d) must be retained", n, watermark)
-		assertSuperBlocksEqual(t, blk, got.SuperBlock())
+		assertRoadBlocksEqual(t, blk, got)
 	}
 
 	// The retained QC stays (its Next > watermark); a lookup at or above the
@@ -81,7 +81,7 @@ func testPruneAtRoadRetainsQC(t *testing.T, build builder) {
 	require.NoError(t, err)
 	got, ok := opt.Get()
 	require.True(t, ok, "retained QC must be retained")
-	require.Equal(t, retained.first, got.Index())
+	require.Equal(t, retained.first, got.Height())
 }
 
 // testPruneRefusesBelowWatermark asserts the refuse direction of PruneBefore:
@@ -101,7 +101,7 @@ func testPruneRefusesBelowWatermark(t *testing.T, build builder) {
 	require.NoError(t, db.PruneBefore(watermark))
 
 	below := batches[0]
-	for i := range below.superBlocks() {
+	for i := range below.roadBlocks() {
 		n := below.first + gbn(i)
 		require.Less(t, n, watermark)
 
@@ -134,8 +134,8 @@ func testPruneRefusesBelowWatermark(t *testing.T, build builder) {
 // reports a plain utils.None with a nil error (absent, but a future write may
 // fill it). Both implementations must agree.
 //
-// The prune point is a road boundary: the retained SuperBlock stays readable,
-// and the previous SuperBlock becomes pruned.
+// The prune point is a road boundary: the retained RoadBlock stays readable,
+// and the previous RoadBlock becomes pruned.
 func testPrunedDistinctFromNotFound(t *testing.T, build builder) {
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
@@ -153,7 +153,7 @@ func testPrunedDistinctFromNotFound(t *testing.T, build builder) {
 	// Cohort atomicity: every block in the retained cohort is still served,
 	// including those numerically below the prune point — the cohort does not
 	// split.
-	for i := range retained.superBlocks() {
+	for i := range retained.roadBlocks() {
 		n := retained.first + gbn(i)
 		opt, err := db.ReadBlock(n)
 		require.NoError(t, err, "block %d in the retained cohort must not report ErrPruned", n)
@@ -169,7 +169,7 @@ func testPrunedDistinctFromNotFound(t *testing.T, build builder) {
 	require.NoError(t, err, "retained cohort's QC must not report ErrPruned")
 	got, ok := qcOpt.Get()
 	require.True(t, ok, "retained cohort's QC must remain served")
-	require.Equal(t, retained.first, got.Index())
+	require.Equal(t, retained.first, got.Height())
 
 	// The fully-below first cohort is pruned: ErrPruned for both the block and
 	// its covering QC.
@@ -221,7 +221,7 @@ func testPruneIdempotentMonotonic(t *testing.T, build builder) {
 
 	// Everything at or above the highest watermark is still intact and correct.
 	for _, b := range batches {
-		for i, blk := range b.superBlocks() {
+		for i, blk := range b.roadBlocks() {
 			n := b.first + gbn(i)
 			if n < watermark {
 				continue
@@ -230,7 +230,7 @@ func testPruneIdempotentMonotonic(t *testing.T, build builder) {
 			require.NoError(t, err)
 			got, ok := opt.Get()
 			require.True(t, ok, "block %d (>= watermark %d) must survive redundant prunes", n, watermark)
-			assertSuperBlocksEqual(t, blk, got.SuperBlock())
+			assertRoadBlocksEqual(t, blk, got)
 		}
 	}
 }
@@ -275,7 +275,7 @@ func testPruneNeverEmpties(t *testing.T, build builder) {
 	// Every request lands the watermark inside (or past) the newest cohort:
 	// within the cohort, exactly at the newest block, and well past every block.
 	// All must clamp identically to the cohort's first.
-	for _, prune := range []types.RoadIndex{last.first + 1, newest, last.next + 1000} {
+	for _, prune := range []types.RoadHeight{last.first + 1, newest, last.next + 1000} {
 		t.Run(fmt.Sprintf("prune=%d", prune), func(t *testing.T) {
 			db, _ := openFresh(t, build)
 			defer func() { _ = db.Close() }()
@@ -285,20 +285,20 @@ func testPruneNeverEmpties(t *testing.T, build builder) {
 			require.NoError(t, db.PruneBefore(prune))
 
 			// Every block in the newest cohort is still served on every read path.
-			for i, blk := range last.superBlocks() {
+			for i, blk := range last.roadBlocks() {
 				n := last.first + gbn(i)
 
 				byNum, err := db.ReadBlock(n)
 				require.NoError(t, err)
 				got, ok := byNum.Get()
 				require.True(t, ok, "block %d in the newest cohort must survive PruneBefore(%d)", n, prune)
-				assertSuperBlocksEqual(t, blk, got.SuperBlock())
+				assertRoadBlocksEqual(t, blk, got)
 
 				byHash, err := db.ReadBlockByHash(last.qc.Header().Hash())
 				require.NoError(t, err)
 				bwn, ok := byHash.Get()
 				require.True(t, ok, "block %d must survive lookup by hash", n)
-				require.Equal(t, n, bwn.QC().Index())
+				require.Equal(t, n, bwn.QC().Height())
 
 				qc, err := db.ReadQC(n)
 				require.NoError(t, err)
@@ -328,9 +328,9 @@ func testPruneNeverEmpties(t *testing.T, build builder) {
 
 			// ReadSuffix and pruning both retain the newest complete QC group.
 			entries := drainSuffix(t, db)
-			require.Equal(t, []types.RoadIndex{newest}, presentBlockNumbers(entries),
+			require.Equal(t, []types.RoadHeight{newest}, presentHeights(entries),
 				"ReadSuffix must start at recentFloor() after PruneBefore(%d)", prune)
-			require.Equal(t, []types.RoadIndex{last.first}, qcFirsts(entries),
+			require.Equal(t, []types.RoadHeight{last.first}, qcFirsts(entries),
 				"ReadSuffix must include the QC covering the suffix floor")
 		})
 	}
@@ -348,7 +348,7 @@ func testPruneWithAppQCNeverEmpties(t *testing.T, build builder) {
 	for _, b := range batches[:3] {
 		appQC := appQCForBatch(rng, keys, b)
 		require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, db.WriteAppQC(appQC))
+		require.NoError(t, db.WriteAppQC(t.Context(), appQC))
 	}
 
 	latestApp := batches[2]
@@ -375,12 +375,12 @@ func testPruneWithAppQCNeverEmpties(t *testing.T, build builder) {
 	require.NoError(t, err)
 	got, ok := appQC.Get()
 	require.True(t, ok, "newest AppQC cohort must retain its AppQC")
-	require.Equal(t, latestApp.qc.Index(), got.Proposal().Index())
+	require.Equal(t, latestApp.qc.Height(), got.Proposal().Height())
 	appProposal, err = db.ReadAppProposal(latestApp.first)
 	require.NoError(t, err)
 	gotProposal, ok := appProposal.Get()
 	require.True(t, ok, "newest AppQC cohort must retain its AppProposal")
-	require.Equal(t, latestApp.qc.Index(), gotProposal.Index())
+	require.Equal(t, latestApp.qc.Height(), gotProposal.Height())
 }
 
 // testPruneAfterRestart checks the recovered pruning ceiling: how far the
@@ -403,7 +403,7 @@ func testPruneAfterRestart(t *testing.T, build builder) {
 	for _, b := range batches[:3] {
 		appQC := appQCForBatch(rng, keys, b)
 		require.NoError(t, db.WriteAppProposal(appQC.Proposal()))
-		require.NoError(t, db.WriteAppQC(appQC))
+		require.NoError(t, db.WriteAppQC(t.Context(), appQC))
 	}
 
 	db = restart(t, o, db)
@@ -435,7 +435,7 @@ func TestPruneHidesEverythingBelowWatermark(t *testing.T) {
 	require.NoError(t, db.PruneBefore(watermark))
 
 	// The first batch is below the watermark and must read as pruned.
-	for i := range batches[0].superBlocks() {
+	for i := range batches[0].roadBlocks() {
 		n := batches[0].first + gbn(i)
 		opt, err := db.ReadBlock(n)
 		require.ErrorIs(t, err, types.ErrPruned, "block %d should be pruned", n)
@@ -453,8 +453,8 @@ func TestPruneHidesEverythingBelowWatermark(t *testing.T) {
 	assertSuffixAbove(t, db, watermark)
 }
 
-// TestPruneRetainsWholeSuperBlock checks retention at a SuperBlock boundary.
-func TestPruneRetainsWholeSuperBlock(t *testing.T) {
+// TestPruneRetainsWholeRoadBlock checks retention at a RoadBlock boundary.
+func TestPruneRetainsWholeRoadBlock(t *testing.T) {
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
 	db := newTestStore(t)
@@ -466,8 +466,8 @@ func TestPruneRetainsWholeSuperBlock(t *testing.T) {
 	require.Greater(t, retained.next, pruneAt, "prune point must precede the next road")
 	require.NoError(t, db.PruneBefore(pruneAt))
 
-	// The retained SuperBlock and all its lane blocks remain readable.
-	for i := range retained.superBlocks() {
+	// The retained RoadBlock and all its lane blocks remain readable.
+	for i := range retained.roadBlocks() {
 		n := retained.first + gbn(i)
 		opt, err := db.ReadBlock(n)
 		require.NoError(t, err, "block %d in the retained cohort must be served", n)
@@ -475,7 +475,7 @@ func TestPruneRetainsWholeSuperBlock(t *testing.T) {
 	}
 
 	// The retained QC is retained and resolves across its whole range.
-	for i := range retained.superBlocks() {
+	for i := range retained.roadBlocks() {
 		n := retained.first + gbn(i)
 		qc, err := db.ReadQC(n)
 		require.NoError(t, err, "cohort QC must resolve at %d", n)
@@ -483,7 +483,7 @@ func TestPruneRetainsWholeSuperBlock(t *testing.T) {
 	}
 
 	// The fully-below first cohort is pruned.
-	for i := range batches[0].superBlocks() {
+	for i := range batches[0].roadBlocks() {
 		n := batches[0].first + gbn(i)
 		opt, err := db.ReadBlock(n)
 		require.ErrorIs(t, err, types.ErrPruned, "block %d in the fully-below cohort must be pruned", n)
@@ -493,11 +493,11 @@ func TestPruneRetainsWholeSuperBlock(t *testing.T) {
 
 // assertSuffixAbove fails when the recovery suffix surfaces a position, or a
 // covering QC, below floor.
-func assertSuffixAbove(t *testing.T, db *Store, floor types.RoadIndex) {
+func assertSuffixAbove(t *testing.T, db *Store, floor types.RoadHeight) {
 	t.Helper()
 	for _, e := range drainSuffix(t, db) {
 		require.GreaterOrEqual(t, e.n, floor, "iterator must not surface pruned positions")
-		require.GreaterOrEqual(t, e.qc.Index(), floor,
+		require.GreaterOrEqual(t, e.qc.Height(), floor,
 			"iterator must not surface pruned QCs")
 	}
 }
@@ -511,16 +511,12 @@ func TestCollectorSurface(t *testing.T) {
 	t.Run("EmptyStore", func(t *testing.T) { testCollectorEmptyStore(t, build) })
 	t.Run("LatestBlock", func(t *testing.T) { testCollectorLatestBlock(t, build) })
 	t.Run("RollbackFloor", func(t *testing.T) { testCollectorRollbackFloor(t, build) })
-	t.Run("PruneHistory", func(t *testing.T) { testCollectorPruneHistory(t, build) })
-	t.Run("PruneSnapshotsIsANoOp", func(t *testing.T) { testCollectorPruneSnapshots(t, build) })
+	t.Run("SetPruningHeight", func(t *testing.T) { testCollectorSetPruningHeight(t, build) })
 }
 
 func testCollectorEmptyStore(t *testing.T, build collectorBuilder) {
 	db := build(t)
 	defer func() { _ = db.Close() }()
-
-	require.NotEmpty(t, db.Name(), "the collector reports the store by name")
-	require.True(t, db.ExternalPruning(), "this store reclaims only what the collector released")
 
 	latest, err := db.GetLatestBlock()
 	require.NoError(t, err)
@@ -531,8 +527,7 @@ func testCollectorEmptyStore(t *testing.T, build collectorBuilder) {
 	// The collector prunes every store to a shared minimum, so a store holding
 	// nothing is still asked. Answering with an error would fail a cycle that has
 	// nothing to do with this store.
-	require.NoError(t, db.PruneHistory(1_000))
-	require.NoError(t, db.PruneSnapshots(1_000))
+	require.NoError(t, db.SetPruningHeight(1_000))
 	require.Equal(t, uint64(0), uint64(db.First()), "a prune before the first write must not move the floor")
 	require.Equal(t, int64(0), gatherPruneWatermark(t), "New on an empty store seeds prune_watermark at 0")
 }
@@ -567,7 +562,7 @@ func testCollectorRollbackFloor(t *testing.T, build collectorBuilder) {
 	require.Equal(t, uint64(0), db.GetRollbackFloor(head+1))
 }
 
-func testCollectorPruneHistory(t *testing.T, build collectorBuilder) {
+func testCollectorSetPruningHeight(t *testing.T, build collectorBuilder) {
 	committee, keys := buildCommittee()
 	batches := generateBatches(committee, keys)
 	db := build(t)
@@ -576,27 +571,12 @@ func testCollectorPruneHistory(t *testing.T, build collectorBuilder) {
 	writeAll(t, db, batches)
 	writeAppData(t, db, utils.TestRng(), keys, batches)
 
-	// PruneHistory is the collector's spelling of PruneBefore, so the floor it
+	// SetPruningHeight is the collector's spelling of PruneBefore, so the floor it
 	// settles on is bound by the same rules: rounded down to a cohort start and
 	// capped so the store never empties.
-	require.NoError(t, db.PruneHistory(uint64(batches[1].first)))
+	require.NoError(t, db.SetPruningHeight(uint64(batches[1].first)))
 	require.Equal(t, batches[1].first, db.First())
 	require.Equal(t, int64(db.First()), gatherPruneWatermark(t), "prune_watermark tracks the clamped BlockDB floor")
-}
-
-func testCollectorPruneSnapshots(t *testing.T, build collectorBuilder) {
-	committee, keys := buildCommittee()
-	batches := generateBatches(committee, keys)
-	db := build(t)
-	defer func() { _ = db.Close() }()
-
-	writeAll(t, db, batches)
-	writeAppData(t, db, utils.TestRng(), keys, batches)
-
-	// This store keeps no snapshots, so its half of the collector's split contract
-	// does nothing. It is still called every cycle.
-	require.NoError(t, db.PruneSnapshots(uint64(batches[1].first)))
-	require.Equal(t, uint64(0), uint64(db.First()), "a snapshot prune must not move the history floor")
 }
 
 func gatherPruneWatermark(t *testing.T) int64 {
@@ -644,7 +624,7 @@ func TestRecoveredWatermarkTracksOldestBlock(t *testing.T) {
 	require.NoError(t, store.Close())
 	store = openPersistedStore(t, cfg)
 	defer func() { require.NoError(t, store.Close()) }()
-	require.Equal(t, types.RoadIndex(1), store.First())
+	require.Equal(t, types.RoadHeight(1), store.First())
 	requireRetainedBlocks(t, store, blocks, 1)
 }
 
@@ -666,10 +646,10 @@ func TestReclaimsAcrossRestart(t *testing.T) {
 	requireRetainedBlocks(t, store, blocks, 3)
 }
 
-func requireRetainedBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock, first types.RoadIndex) {
+func requireRetainedBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock, first types.RoadHeight) {
 	t.Helper()
 	for _, wantBlock := range blocks {
-		n := wantBlock.QC().Index()
+		n := wantBlock.QC().Height()
 		retained := n >= first
 		block, err := store.ReadBlock(n)
 		if retained {
@@ -684,9 +664,9 @@ func requireRetainedBlocks(t *testing.T, store *Store, blocks []*types.RoadBlock
 		require.NoError(t, err)
 		require.Equal(t, retained, byHash.IsPresent())
 		// Check LittDB itself: the typed read floor must not conceal stale primary or alias keys.
-		keys := []ledgerKey{(blockKey{Index: n}).encode(), (qcKey{Index: n}).encode(), (blockHashKey{Hash: wantBlock.Header().Hash()}).encode()}
+		keys := []ledgerKey{(blockKey{Height: n}).encode(), (qcKey{Height: n}).encode(), (blockHashKey{Hash: wantBlock.Header().Hash()}).encode()}
 		for offset := range wantBlock.LaneBlocks() {
-			keys = append(keys, (laneBlockKey{Index: n, Offset: uint64(offset)}).encode())
+			keys = append(keys, (laneBlockKey{Height: n, Offset: uint64(offset)}).encode())
 		}
 		for _, key := range keys {
 			exists, err := store.table.Exists(key.bytes())

@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"math/big"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethcore "github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
@@ -21,7 +19,6 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
-	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/sei-protocol/sei-chain/x/evm/types/ethtx"
@@ -73,7 +70,7 @@ func Replay(a *App) {
 		hash := make([]byte, 8)
 		binary.BigEndian.PutUint64(hash, uint64(h)) //nolint:gosec
 		_, err = a.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
-			Txs:               utils.Map(b.Transactions(), func(tx *ethtypes.Transaction) []byte { return encodeTx(tx, a.GetTxConfig()) }),
+			Txs:               encodeBlockTxs(b, a.GetTxConfig()),
 			DecidedLastCommit: abci.CommitInfo{Votes: []abci.VoteInfo{}},
 			Hash:              hash,
 			Header: &tmproto.Header{
@@ -128,13 +125,9 @@ func BlockTest(a *App, bt *ethtests.BlockTest) {
 		panic(err)
 	}
 
-	ethblocks := make([]*ethtypes.Block, len(bt.JSON().Blocks))
-	for i, btBlock := range bt.JSON().Blocks {
-		b, err := btBlock.Decode()
-		if err != nil {
-			panic(err)
-		}
-		ethblocks[i] = b
+	ethblocks := decodeBlockTestBlocks(bt)
+	if len(ethblocks) == 0 {
+		panic("no blocks found")
 	}
 	if bf := ethblocks[0].BaseFee(); bf != nil {
 		a.EvmKeeper.SetCurrBaseFeePerGas(a.GetContextForDeliverTx([]byte{}), sdk.NewDecFromBigInt(bf))
@@ -162,19 +155,11 @@ func BlockTest(a *App, bt *ethtests.BlockTest) {
 		a.EvmKeeper.SetParams(a.GetContextForDeliverTx([]byte{}), params)
 	}
 
-	if len(bt.JSON().Blocks) == 0 {
-		panic("no blocks found")
-	}
-
-	for i, btBlock := range bt.JSON().Blocks {
+	for i, b := range ethblocks {
 		h := int64(i + 1)
-		b, err := btBlock.Decode()
-		if err != nil {
-			panic(err)
-		}
 		blockHash := b.Hash()
 		parentHash := b.ParentHash()
-		txs := utils.Map(b.Transactions(), func(tx *ethtypes.Transaction) []byte { return encodeTx(tx, a.GetTxConfig()) })
+		txs := encodeBlockTxs(b, a.GetTxConfig())
 		_, err = a.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
 			Txs:               txs,
 			Hash:              blockHash[:],
@@ -220,6 +205,18 @@ func BlockTest(a *App, bt *ethtests.BlockTest) {
 	}
 }
 
+// encodeBlockTxs encodes b's transactions, leaving out those encodeTx refuses.
+func encodeBlockTxs(b *ethtypes.Block, txConfig client.TxConfig) [][]byte {
+	txs := make([][]byte, 0, len(b.Transactions()))
+	for _, tx := range b.Transactions() {
+		if bz := encodeTx(tx, txConfig); bz != nil {
+			txs = append(txs, bz)
+		}
+	}
+	return txs
+}
+
+// encodeTx encodes tx as a Sei EVM transaction, or returns nil when it fails Sei's validation.
 func encodeTx(tx *ethtypes.Transaction, txConfig client.TxConfig) []byte {
 	var txData ethtx.TxData
 	var err error
@@ -232,12 +229,12 @@ func encodeTx(tx *ethtypes.Transaction, txConfig client.TxConfig) []byte {
 		txData, err = ethtx.NewAccessListTx(tx)
 	case ethtypes.BlobTxType:
 		txData, err = ethtx.NewBlobTx(tx)
+	case ethtypes.SetCodeTxType:
+		txData, err = ethtx.NewSetCodeTx(tx)
 	}
 	if err != nil {
-		if strings.Contains(err.Error(), ethcore.ErrTipAboveFeeCap.Error()) {
-			return nil
-		}
-		panic(err)
+		// The tx fails Sei's own validation, so no block can carry it.
+		return nil
 	}
 	msg, err := evmtypes.NewMsgEVMTransaction(txData)
 	if err != nil {
@@ -252,6 +249,23 @@ func encodeTx(tx *ethtypes.Transaction, txConfig client.TxConfig) []byte {
 		panic(encodeErr)
 	}
 	return txbz
+}
+
+// decodeBlockTestBlocks decodes the fixture's blocks, dropping blocks that are
+// expected to be rejected and do not decode.
+func decodeBlockTestBlocks(bt *ethtests.BlockTest) []*ethtypes.Block {
+	blocks := make([]*ethtypes.Block, 0, len(bt.JSON().Blocks))
+	for _, btBlock := range bt.JSON().Blocks {
+		b, err := btBlock.Decode()
+		if err != nil {
+			if btBlock.ExpectException != "" {
+				continue
+			}
+			panic(err)
+		}
+		blocks = append(blocks, b)
+	}
+	return blocks
 }
 
 func IsWithdrawalAddress(addr common.Address, blocks []*ethtypes.Block) bool {

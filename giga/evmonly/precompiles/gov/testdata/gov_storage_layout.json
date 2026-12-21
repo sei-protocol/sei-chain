@@ -1,92 +1,116 @@
 {
   "storage": [
     {
-      "astId": 73,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 107,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "lastProposalId",
       "offset": 0,
       "slot": "0",
       "type": "t_uint64"
     },
     {
-      "astId": 75,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 109,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "startingProposalId",
       "offset": 8,
       "slot": "0",
       "type": "t_uint64"
     },
     {
-      "astId": 80,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 114,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "proposals",
       "offset": 0,
       "slot": "1",
       "type": "t_mapping(t_uint64,t_struct(Proposal)39_storage)"
     },
     {
-      "astId": 88,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 122,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "votes",
       "offset": 0,
       "slot": "2",
       "type": "t_mapping(t_uint64,t_mapping(t_address,t_array(t_struct(WeightedVote)8_storage)dyn_storage))"
     },
     {
-      "astId": 94,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 128,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "deposits",
       "offset": 0,
       "slot": "3",
       "type": "t_mapping(t_uint64,t_mapping(t_address,t_uint256))"
     },
     {
-      "astId": 99,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 133,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "depositors",
       "offset": 0,
       "slot": "4",
       "type": "t_mapping(t_uint64,t_struct(AddressSet)48_storage)"
     },
     {
-      "astId": 102,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 136,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "votingQueue",
       "offset": 0,
       "slot": "5",
       "type": "t_struct(ProposalQueue)57_storage"
     },
     {
-      "astId": 105,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 139,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "depositQueue",
       "offset": 0,
       "slot": "7",
       "type": "t_struct(ProposalQueue)57_storage"
     },
     {
-      "astId": 110,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 144,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "votersByProposal",
       "offset": 0,
       "slot": "9",
       "type": "t_mapping(t_uint64,t_struct(AddressSet)48_storage)"
     },
     {
-      "astId": 115,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 149,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "tallies",
       "offset": 0,
       "slot": "10",
-      "type": "t_mapping(t_uint64,t_struct(Tally)71_storage)"
+      "type": "t_mapping(t_uint64,t_struct(Tally)105_storage)"
     },
     {
-      "astId": 121,
-      "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+      "astId": 155,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
       "label": "tallyDeductions",
       "offset": 0,
       "slot": "11",
       "type": "t_mapping(t_uint64,t_mapping(t_address,t_uint256))"
+    },
+    {
+      "astId": 157,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+      "label": "capturedElectorates",
+      "offset": 0,
+      "slot": "12",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 159,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+      "label": "releasedElectorates",
+      "offset": 8,
+      "slot": "12",
+      "type": "t_uint64"
+    },
+    {
+      "astId": 164,
+      "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+      "label": "electorates",
+      "offset": 0,
+      "slot": "13",
+      "type": "t_mapping(t_uint64,t_struct(Electorate)89_storage)"
     }
   ],
   "types": {
@@ -141,6 +165,27 @@
       "numberOfBytes": "32",
       "value": "t_array(t_struct(WeightedVote)8_storage)dyn_storage"
     },
+    "t_mapping(t_address,t_mapping(t_address,t_uint256))": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => mapping(address => uint256))",
+      "numberOfBytes": "32",
+      "value": "t_mapping(t_address,t_uint256)"
+    },
+    "t_mapping(t_address,t_struct(AddressSet)48_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct GovStorage.AddressSet)",
+      "numberOfBytes": "32",
+      "value": "t_struct(AddressSet)48_storage"
+    },
+    "t_mapping(t_address,t_struct(TallyValidator)63_storage)": {
+      "encoding": "mapping",
+      "key": "t_address",
+      "label": "mapping(address => struct GovStorage.TallyValidator)",
+      "numberOfBytes": "32",
+      "value": "t_struct(TallyValidator)63_storage"
+    },
     "t_mapping(t_address,t_uint256)": {
       "encoding": "mapping",
       "key": "t_address",
@@ -176,6 +221,13 @@
       "numberOfBytes": "32",
       "value": "t_struct(AddressSet)48_storage"
     },
+    "t_mapping(t_uint64,t_struct(Electorate)89_storage)": {
+      "encoding": "mapping",
+      "key": "t_uint64",
+      "label": "mapping(uint64 => struct GovStorage.Electorate)",
+      "numberOfBytes": "32",
+      "value": "t_struct(Electorate)89_storage"
+    },
     "t_mapping(t_uint64,t_struct(Proposal)39_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
@@ -183,12 +235,12 @@
       "numberOfBytes": "32",
       "value": "t_struct(Proposal)39_storage"
     },
-    "t_mapping(t_uint64,t_struct(Tally)71_storage)": {
+    "t_mapping(t_uint64,t_struct(Tally)105_storage)": {
       "encoding": "mapping",
       "key": "t_uint64",
       "label": "mapping(uint64 => struct GovStorage.Tally)",
       "numberOfBytes": "32",
-      "value": "t_struct(Tally)71_storage"
+      "value": "t_struct(Tally)105_storage"
     },
     "t_struct(AddressSet)48_storage": {
       "encoding": "inplace",
@@ -197,7 +249,7 @@
       "members": [
         {
           "astId": 43,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "values",
           "offset": 0,
           "slot": "0",
@@ -205,11 +257,66 @@
         },
         {
           "astId": 47,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "positions",
           "offset": 0,
           "slot": "1",
           "type": "t_mapping(t_address,t_uint256)"
+        }
+      ]
+    },
+    "t_struct(Electorate)89_storage": {
+      "encoding": "inplace",
+      "label": "struct GovStorage.Electorate",
+      "numberOfBytes": "224",
+      "members": [
+        {
+          "astId": 66,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "until",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint64"
+        },
+        {
+          "astId": 69,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "operators",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_array(t_address)dyn_storage"
+        },
+        {
+          "astId": 74,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "validators",
+          "offset": 0,
+          "slot": "2",
+          "type": "t_mapping(t_address,t_struct(TallyValidator)63_storage)"
+        },
+        {
+          "astId": 77,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "delegators",
+          "offset": 0,
+          "slot": "3",
+          "type": "t_struct(AddressSet)48_storage"
+        },
+        {
+          "astId": 82,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "frozenValidators",
+          "offset": 0,
+          "slot": "5",
+          "type": "t_mapping(t_address,t_struct(AddressSet)48_storage)"
+        },
+        {
+          "astId": 88,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "frozenShares",
+          "offset": 0,
+          "slot": "6",
+          "type": "t_mapping(t_address,t_mapping(t_address,t_uint256))"
         }
       ]
     },
@@ -220,7 +327,7 @@
       "members": [
         {
           "astId": 10,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "status",
           "offset": 0,
           "slot": "0",
@@ -228,7 +335,7 @@
         },
         {
           "astId": 12,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "isExpedited",
           "offset": 4,
           "slot": "0",
@@ -236,7 +343,7 @@
         },
         {
           "astId": 14,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "contentType",
           "offset": 5,
           "slot": "0",
@@ -244,7 +351,7 @@
         },
         {
           "astId": 16,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "submitTime",
           "offset": 6,
           "slot": "0",
@@ -252,7 +359,7 @@
         },
         {
           "astId": 18,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "depositEndTime",
           "offset": 14,
           "slot": "0",
@@ -260,7 +367,7 @@
         },
         {
           "astId": 20,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "votingStartTime",
           "offset": 22,
           "slot": "0",
@@ -268,7 +375,7 @@
         },
         {
           "astId": 22,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "votingEndTime",
           "offset": 0,
           "slot": "1",
@@ -276,7 +383,7 @@
         },
         {
           "astId": 24,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "totalDeposit",
           "offset": 0,
           "slot": "2",
@@ -284,7 +391,7 @@
         },
         {
           "astId": 26,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "tallyYes",
           "offset": 0,
           "slot": "3",
@@ -292,7 +399,7 @@
         },
         {
           "astId": 28,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "tallyAbstain",
           "offset": 0,
           "slot": "4",
@@ -300,7 +407,7 @@
         },
         {
           "astId": 30,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "tallyNo",
           "offset": 0,
           "slot": "5",
@@ -308,7 +415,7 @@
         },
         {
           "astId": 32,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "tallyNoWithVeto",
           "offset": 0,
           "slot": "6",
@@ -316,7 +423,7 @@
         },
         {
           "astId": 34,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "content",
           "offset": 0,
           "slot": "7",
@@ -324,7 +431,7 @@
         },
         {
           "astId": 38,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "__gap",
           "offset": 0,
           "slot": "8",
@@ -339,7 +446,7 @@
       "members": [
         {
           "astId": 52,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "keys",
           "offset": 0,
           "slot": "0",
@@ -347,7 +454,7 @@
         },
         {
           "astId": 56,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "positions",
           "offset": 0,
           "slot": "1",
@@ -355,58 +462,89 @@
         }
       ]
     },
-    "t_struct(Tally)71_storage": {
+    "t_struct(Tally)105_storage": {
       "encoding": "inplace",
       "label": "struct GovStorage.Tally",
       "numberOfBytes": "192",
       "members": [
         {
-          "astId": 60,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "astId": 92,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "yes",
           "offset": 0,
           "slot": "0",
           "type": "t_uint256"
         },
         {
-          "astId": 62,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "astId": 94,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "abstain",
           "offset": 0,
           "slot": "1",
           "type": "t_uint256"
         },
         {
-          "astId": 64,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "astId": 96,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "no",
           "offset": 0,
           "slot": "2",
           "type": "t_uint256"
         },
         {
-          "astId": 66,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "astId": 98,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "noWithVeto",
           "offset": 0,
           "slot": "3",
           "type": "t_uint256"
         },
         {
-          "astId": 68,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "astId": 100,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "power",
           "offset": 0,
           "slot": "4",
           "type": "t_uint256"
         },
         {
-          "astId": 70,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "astId": 102,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "counting",
           "offset": 0,
           "slot": "5",
           "type": "t_bool"
+        },
+        {
+          "astId": 104,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "electorate",
+          "offset": 1,
+          "slot": "5",
+          "type": "t_uint64"
+        }
+      ]
+    },
+    "t_struct(TallyValidator)63_storage": {
+      "encoding": "inplace",
+      "label": "struct GovStorage.TallyValidator",
+      "numberOfBytes": "64",
+      "members": [
+        {
+          "astId": 60,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "bondedTokens",
+          "offset": 0,
+          "slot": "0",
+          "type": "t_uint256"
+        },
+        {
+          "astId": 62,
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
+          "label": "delegatorShares",
+          "offset": 0,
+          "slot": "1",
+          "type": "t_uint256"
         }
       ]
     },
@@ -417,7 +555,7 @@
       "members": [
         {
           "astId": 5,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "option",
           "offset": 0,
           "slot": "0",
@@ -425,7 +563,7 @@
         },
         {
           "astId": 7,
-          "contract": "/Users/shemnon/git/sei-protocol/sei-chain/.claude/worktrees/giga-native-gov-precompile/docs/giga-storage/GovStorage.sol:GovStorage",
+          "contract": "docs/giga-storage/GovStorage.sol:GovStorage",
           "label": "weight",
           "offset": 4,
           "slot": "0",

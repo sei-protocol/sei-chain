@@ -198,10 +198,6 @@ build-frozen-rpc-router:
 	go build -o ./build/frozen-rpc-router ./cmd/frozen-rpc-router
 .PHONY: build-frozen-rpc-router
 
-build-autobahn-e2e:
-	go build -o ./autobahn-e2e ./cmd/autobahn-e2e
-.PHONY: build-autobahn-e2e
-
 build-verbose:
 	mkdir -p ./build
 	go build -x -v $(BUILD_FLAGS) -o ./build/seid ./cmd/seid
@@ -328,12 +324,16 @@ run-rpc-node: build-rpc-node
 	-v $(GO_PKG_PATH)/mod:/root/go/pkg/mod:Z \
 	-v $(shell go env GOCACHE):/root/.cache/go-build:Z \
 	-p 26668-26670:26656-26658 \
+	-p 8555-8556:8545-8546 \
 	--platform $(DOCKER_PLATFORM) \
 	--env GIGA_STORAGE=${GIGA_STORAGE} \
 	--env GIGA_FLATKV_ONLY=${GIGA_FLATKV_ONLY} \
 	--env AUTOBAHN=${AUTOBAHN} \
 	--env EVM_ALLOC \
+	--env EVM_ALLOC_FILE \
+	--env EVM_PREINSTALLS \
 	--env EVM_GOVERNANCE_VOTING_PERIOD=${EVM_GOVERNANCE_VOTING_PERIOD} \
+	--env EVM_STAKING_SELF_DELEGATION_SEI=${EVM_STAKING_SELF_DELEGATION_SEI} \
 	--env CLUSTER_SIZE=${CLUSTER_SIZE} \
 	--env RECEIPT_BACKEND=${RECEIPT_BACKEND} \
 	sei-chain/rpcnode
@@ -352,13 +352,17 @@ define RUN_RPC_NODE_SKIPBUILD
 	-v $(GO_PKG_PATH)/mod:/root/go/pkg/mod:Z \
 	-v $(shell go env GOCACHE):/root/.cache/go-build:Z \
 	-p 26668-26670:26656-26658 \
+	-p 8555-8556:8545-8546 \
 	--platform $(DOCKER_PLATFORM) \
 	--env SKIP_BUILD=true \
 	--env GIGA_STORAGE=${GIGA_STORAGE} \
 	--env GIGA_FLATKV_ONLY=${GIGA_FLATKV_ONLY} \
 	--env AUTOBAHN=${AUTOBAHN} \
 	--env EVM_ALLOC \
+	--env EVM_ALLOC_FILE \
+	--env EVM_PREINSTALLS \
 	--env EVM_GOVERNANCE_VOTING_PERIOD=${EVM_GOVERNANCE_VOTING_PERIOD} \
+	--env EVM_STAKING_SELF_DELEGATION_SEI=${EVM_STAKING_SELF_DELEGATION_SEI} \
 	--env CLUSTER_SIZE=${CLUSTER_SIZE} \
 	--env RECEIPT_BACKEND=${RECEIPT_BACKEND} \
 	sei-chain/rpcnode
@@ -379,7 +383,12 @@ run-rpc-node-skipbuild-ci: ensure-integration-ci-rpcnode-image
 # Wait for the localnode cluster to produce block 100 (the first snapshot-interval) before
 # starting the rpc node. Without this, SKIP_BUILD=true causes step1_configure_init.sh to
 # read a trust-height of ~10-20, find no snapshot during discovery-time, and crash.
+# An Autobahn RPC node serves no Tendermint RPC to wait on; it joins as an Autobahn full node and
+# syncs from genesis.
 run-rpc-node-integration-ci: kill-rpc-node ensure-integration-ci-images
+ifeq ($(AUTOBAHN),true)
+	$(RUN_RPC_NODE_SKIPBUILD)
+else
 	@echo "Waiting for cluster to reach block 100 (first snapshot)..."
 	@# 192.168.10.10 is the node0 address defined in docker/localnet/; timeout after 15 × 20s = 5 min.
 	@n=0; until [ "$$(curl -sf http://192.168.10.10:26657/block | jq -r '.block.header.height // 0')" -ge 100 ] 2>/dev/null; do \
@@ -397,12 +406,14 @@ run-rpc-node-integration-ci: kill-rpc-node ensure-integration-ci-images
 	-v $(GO_PKG_PATH)/mod:/root/go/pkg/mod:Z \
 	-v $(shell go env GOCACHE):/root/.cache/go-build:Z \
 	-p 26668-26670:26656-26658 \
+	-p 8555-8556:8545-8546 \
 	--platform $(DOCKER_PLATFORM) \
 	--env SKIP_BUILD=true \
 	--env GIGA_STORAGE=${GIGA_STORAGE} \
 	--env GIGA_FLATKV_ONLY=${GIGA_FLATKV_ONLY} \
 	--env RECEIPT_BACKEND=${RECEIPT_BACKEND} \
 	sei-chain/rpcnode
+endif
 .PHONY: run-rpc-node-integration-ci
 
 kill-sei-node:
@@ -421,6 +432,7 @@ CLUSTER_ENV_VARS = DOCKER_PLATFORM=$(DOCKER_PLATFORM) USERID=$(shell id -u) GROU
 	RECEIPT_BACKEND=$(RECEIPT_BACKEND) \
 	AUTOBAHN=$(AUTOBAHN) \
 	EVM_GOVERNANCE_VOTING_PERIOD=$(EVM_GOVERNANCE_VOTING_PERIOD) \
+	EVM_STAKING_SELF_DELEGATION_SEI=$(EVM_STAKING_SELF_DELEGATION_SEI) \
 	GIGA_STORAGE=$(GIGA_STORAGE) \
 	GIGA_MIGRATE_FROM_MEMIAVL=$(GIGA_MIGRATE_FROM_MEMIAVL) \
 	GIGA_FLATKV_ONLY=$(GIGA_FLATKV_ONLY)
@@ -539,41 +551,6 @@ docker-cluster-start-monitoring: docker-cluster-stop-monitoring build-docker-nod
 docker-cluster-stop-monitoring:
 	@cd docker && DOCKER_PLATFORM=$(DOCKER_PLATFORM) USERID=$(shell id -u) GROUPID=$(shell id -g) GOCACHE=$(shell go env GOCACHE) docker compose -f docker-compose.yml -f docker-compose.monitoring.yml down
 .PHONY: docker-cluster-stop-monitoring
-
-# One Autobahn validator per AWS host. VALIDATOR_HOME is the persisted seid
-# directory and must live outside build/ so step0's `make clean` cannot delete it.
-AWS_VALIDATOR_COMPOSE = docker compose -f docker-compose.aws-validator.yml
-VALIDATOR_HOME ?= $(HOME)/.sei-autobahn-e2e-home
-
-docker-aws-validator-init:
-	@mkdir -p $(VALIDATOR_HOME)
-	@cd docker && $(CLUSTER_ENV_VARS) VALIDATOR_HOME=$(VALIDATOR_HOME) ID=$(ID) ADVERTISE_IP=$(ADVERTISE_IP) AUTOBAHN_E2E_PHASE=init SKIP_BUILD=$(SKIP_BUILD) \
-		$(AWS_VALIDATOR_COMPOSE) run --rm --no-deps node
-.PHONY: docker-aws-validator-init
-
-docker-aws-validator-genesis:
-	@mkdir -p $(VALIDATOR_HOME)
-	@cd docker && $(CLUSTER_ENV_VARS) VALIDATOR_HOME=$(VALIDATOR_HOME) ID=0 AUTOBAHN_E2E_PHASE=genesis SKIP_BUILD=true \
-		$(AWS_VALIDATOR_COMPOSE) run --rm --no-deps node
-.PHONY: docker-aws-validator-genesis
-
-docker-aws-validator-start:
-	@mkdir -p $(VALIDATOR_HOME)
-	@cd docker && $(CLUSTER_ENV_VARS) VALIDATOR_HOME=$(VALIDATOR_HOME) ID=$(ID) ADVERTISE_IP=$(ADVERTISE_IP) AUTOBAHN_E2E_PHASE=start SKIP_BUILD=true \
-		$(AWS_VALIDATOR_COMPOSE) up -d
-.PHONY: docker-aws-validator-start
-
-docker-aws-validator-stop:
-	@cd docker && $(CLUSTER_ENV_VARS) VALIDATOR_HOME=$(VALIDATOR_HOME) $(AWS_VALIDATOR_COMPOSE) down
-.PHONY: docker-aws-validator-stop
-
-docker-aws-load-start:
-	@cd docker && $(CLUSTER_ENV_VARS) docker compose -f docker-compose.aws-load.yml up -d
-.PHONY: docker-aws-load-start
-
-docker-aws-load-stop:
-	@cd docker && $(CLUSTER_ENV_VARS) docker compose -f docker-compose.aws-load.yml down
-.PHONY: docker-aws-load-stop
 
 # Run GIGA EVM integration tests with a GIGA-enabled cluster
 # This starts a fresh cluster with GIGA_EXECUTOR and GIGA_OCC enabled,

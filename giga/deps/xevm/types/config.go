@@ -45,6 +45,8 @@ func (cc ChainConfig) EthereumConfig(chainID *big.Int) *params.ChainConfig {
 		ShanghaiTime:               getUpgradeTimestamp(0),
 		CancunTime:                 getUpgradeTimestamp(cc.CancunTime),
 		PragueTime:                 getUpgradeTimestamp(cc.PragueTime),
+		OsakaTime:                  getUpgradeTimestamp(cc.OsakaTime),
+		SeiAmsterdamTime:           getUpgradeTimestamp(cc.SeiAmsterdamTime),
 		UBTTime:                    getUpgradeTimestamp(cc.VerkleTime),
 		BlobScheduleConfig:         params.DefaultBlobSchedule,
 	}
@@ -56,13 +58,23 @@ func (cc ChainConfig) EthereumConfigWithSstore(chainID *big.Int, sstoreSetGasEIP
 	return cfg
 }
 
+// DefaultChainConfig returns the chain config with every fork this binary
+// supports active from genesis. Keeper.ChainConfig substitutes the activation times a
+// chain recorded.
 func DefaultChainConfig() ChainConfig {
 	return ChainConfig{
 		CancunTime:             CancunTime,
 		PragueTime:             PragueTime,
+		OsakaTime:              0,
+		SeiAmsterdamTime:       0,
 		VerkleTime:             -1,
 		SeiSstoreSetGasEip2200: DefaultSeiSstoreSetGasEIP2200,
 	}
+}
+
+// EthereumRules returns the go-ethereum fork rules active at blockTime.
+func (cc ChainConfig) EthereumRules(blockTime int64) params.Rules {
+	return cc.EthereumConfig(nil).Rules(utils.Big0, true, uint64(blockTime)) //nolint:gosec
 }
 
 func getUpgradeTimestamp(i int64) *uint64 {

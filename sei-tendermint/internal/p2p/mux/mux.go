@@ -177,7 +177,9 @@ func (r *runner) tryPrune(id streamID) {
 			return
 		}
 		for sInner := range s.inner.Lock() {
-			if !sInner.closed.remote || !sInner.closed.local {
+			// Waiting for localSent keeps a stream reusing the freed slot
+			// from reaching the peer before this stream's CLOSE frame.
+			if !sInner.closed.remote || !sInner.closed.localSent {
 				return
 			}
 		}
@@ -232,6 +234,13 @@ func (r *runner) runSend(ctx context.Context, conn conn.Conn) error {
 			// As a result runRecv might still be sending frames on behalf of a pruned stream.
 			// Ownership of r.inner.streams should be clearer.
 			if f.Header.GetClose() {
+				for inner := range r.inner.RLock() {
+					if s, ok := inner.streams[id]; ok {
+						for sInner := range s.inner.Lock() {
+							sInner.closed.localSent = true
+						}
+					}
+				}
 				r.tryPrune(id)
 			}
 			headerRaw, err := proto.Marshal(f.Header)

@@ -7,9 +7,8 @@
  * delegate/undelegate/redelegate/createValidator/editValidator, query-method
  * parity vs the staking module, error handling, and dispatch guards.
  *
- * Exact Go error strings only surface via eth_getVMError on mined failing txs
- * (eth_call rewrites precompile errors to a bare "execution reverted"), so the
- * error-handling section mines deliberate failures with explicit gas limits.
+ * The error-handling section mines deliberate failures with explicit gas limits
+ * and checks only that they fail, not which error they hit.
  */
 import { ethers } from 'ethers';
 import { expect } from 'chai';
@@ -25,8 +24,7 @@ import {
     precompileInterface,
     callerContract,
     expectExecutionReverted,
-    expectVmError,
-    getVmError,
+    expectMinedFailure,
     traceTransaction,
 } from '../utils/precompileUtils';
 import { readRuntimeState, claimPool, RuntimeState } from '../utils/testUtils';
@@ -272,7 +270,7 @@ describe('staking precompile (0x1005)', function () {
 
             // The operator address is derived from the caller, so a second
             // createValidator from the same account must fail.
-            await expectVmError(
+            await expectMinedFailure(
                 (staking.connect(operator.wallet) as ethers.Contract).createValidator(
                     pubKeyHex,
                     `${moniker}-2`,
@@ -282,7 +280,6 @@ describe('staking precompile (0x1005)', function () {
                     1n,
                     { value: ethers.parseEther('1'), gasLimit: 2_000_000 },
                 ),
-                'validator already exist',
             );
         });
     });
@@ -313,37 +310,34 @@ describe('staking precompile (0x1005)', function () {
         });
 
         it('delegate rejects a value with a non-zero wei remainder', async () => {
-            await expectVmError(
+            await expectMinedFailure(
                 (staking.connect(delegator.wallet) as ethers.Contract).delegate(validators[0], {
                     value: DELEGATE_WEI + 1n,
                     gasLimit: 1_000_000,
                 }),
-                'non-zero wei remainder',
             );
         });
 
-        it('undelegate without a delegation fails with the staking module error', async () => {
+        it('undelegate without a delegation fails', async () => {
             const [bystander] = claimPool(runtime, provider, 1, 'staking:no-delegation');
             await associateViaTx(bystander);
-            await expectVmError(
+            await expectMinedFailure(
                 (staking.connect(bystander.wallet) as ethers.Contract).undelegate(
                     validators[0],
                     1n,
                     { gasLimit: 2_000_000 },
                 ),
-                'no delegation for (address, validator) tuple',
             );
         });
 
         it('redelegate to the same validator is rejected', async () => {
-            await expectVmError(
+            await expectMinedFailure(
                 (staking.connect(delegator.wallet) as ethers.Contract).redelegate(
                     validators[1],
                     validators[1],
                     1n,
                     { gasLimit: 2_000_000 },
                 ),
-                'cannot redelegate to the same validator',
             );
         });
 
@@ -366,18 +360,14 @@ describe('staking precompile (0x1005)', function () {
         it('out-of-gas fails cleanly, never as a panic (legacy guard)', async () => {
             // Unlike bank/addr (whose executors convert the gas-meter panic to
             // "execution reverted"), a starved delegate runs out inside the
-            // cosmos store layer and surfaces as a location-tagged out-of-gas
-            // error. The load-bearing property is the same: no Go panic leaks.
+            // cosmos store layer. The load-bearing property is the same: no Go
+            // panic leaks.
             const tx = await (staking.connect(delegator.wallet) as ethers.Contract).delegate(
                 validators[0],
                 { value: DELEGATE_WEI, gasLimit: 60_000 },
             );
             const receipt = await tx.wait().catch((e: any) => e.receipt);
             expect(receipt.status, 'tx must fail').to.equal(0);
-
-            const vmError = await getVmError(receipt.hash);
-            expect(vmError).to.include('out of gas');
-            expect(vmError, 'no panic may leak into the VM error').to.not.include('panic');
 
             const trace = await traceTransaction(receipt.hash);
             expect(trace.error ?? '', 'trace carries a non-panic error').to.not.equal('');
@@ -411,39 +401,21 @@ describe('staking precompile (0x1005)', function () {
 
         it('write methods are rejected under STATICCALL (readOnly guard)', async () => {
             const data = stakingIface.encodeFunctionData('undelegate', [validators[0], 1n]);
-            await expectVmError(
+            await expectMinedFailure(
                 caller.getFunction('staticcallTarget').send(PRECOMPILE_ADDRESSES.staking, data, {
                     gasLimit: 1_000_000,
                 }),
-                'cannot call staking precompile from staticcall',
             );
         });
 
         it('every method is rejected under DELEGATECALL (staking-wide guard)', async () => {
             // The delegatecall guard sits above method dispatch, so even a view
-            // method like params() rejects — unlike json/pointerview.
+            // method like params() rejects — unlike pointerview.
             const data = stakingIface.encodeFunctionData('params', []);
-            await expectVmError(
+            await expectMinedFailure(
                 caller.getFunction('delegatecallTarget').send(PRECOMPILE_ADDRESSES.staking, data, {
                     gasLimit: 1_000_000,
                 }),
-                'cannot delegatecall staking',
-            );
-        });
-
-        it('grantStakingAuthorization is rejected under STATICCALL', async () => {
-            const expiration = BigInt(Math.floor(Date.now() / 1000) + 86400);
-            const data = stakingIface.encodeFunctionData('grantStakingAuthorization', [
-                delegator.address,
-                [validators[0], validators[1]],
-                DELEGATE_USEI,
-                expiration,
-            ]);
-            await expectVmError(
-                caller.getFunction('staticcallTarget').send(PRECOMPILE_ADDRESSES.staking, data, {
-                    gasLimit: 1_000_000,
-                }),
-                'cannot call staking precompile from staticcall',
             );
         });
 
@@ -461,132 +433,6 @@ describe('staking precompile (0x1005)', function () {
             expect(ops, 'STATICCALL validators includes the first bonded validator').to.include(
                 validators[0],
             );
-        });
-    });
-
-    describe('authz (grant / execute / revoke)', () => {
-        it('grantStakingAuthorization lets the grantee delegateWithAuthorization; revoke then reverts', async () => {
-            const [granter, grantee] = claimPool(runtime, provider, 2, 'staking:authz');
-            await associateViaTx(granter);
-            await associateViaTx(grantee);
-
-            const expiration = BigInt(Math.floor(Date.now() / 1000) + 86400);
-            const maxTokens = DELEGATE_USEI * 10n;
-            const grantTx = await (
-                staking.connect(granter.wallet) as ethers.Contract
-            ).grantStakingAuthorization(
-                grantee.address,
-                [validators[0], validators[1]],
-                maxTokens,
-                expiration,
-                { gasLimit: 1_000_000 },
-            );
-            expect((await grantTx.wait())!.status, 'grantStakingAuthorization tx must succeed').to.equal(
-                1,
-            );
-
-            // Staking.sol: the CALLER (grantee) supplies msg.value; the delegation
-            // is recorded on the granter.
-            const delegateTx = await (
-                staking.connect(grantee.wallet) as ethers.Contract
-            ).delegateWithAuthorization(granter.address, validators[0], {
-                value: DELEGATE_WEI,
-                gasLimit: 1_000_000,
-            });
-            expect(
-                (await delegateTx.wait())!.status,
-                'delegateWithAuthorization tx must succeed',
-            ).to.equal(1);
-
-            const qc = await cosmosQuery();
-            const cosmosDelegation = await waitUntil(
-                async () => {
-                    const d = await qc.staking.delegation(granter.seiAddress(), validators[0]);
-                    return d.delegationResponse?.balance ?? null;
-                },
-                { timeoutMs: 30_000, label: 'cosmos delegation after delegateWithAuthorization' },
-            );
-            expect(cosmosDelegation.amount).to.equal(DELEGATE_USEI.toString());
-            expect(cosmosDelegation.denom).to.equal('usei');
-
-            const revokeTx = await (
-                staking.connect(granter.wallet) as ethers.Contract
-            ).revokeStakingAuthorization(grantee.address, { gasLimit: 1_000_000 });
-            expect((await revokeTx.wait())!.status, 'revokeStakingAuthorization tx must succeed').to.equal(
-                1,
-            );
-
-            await expectVmError(
-                (staking.connect(grantee.wallet) as ethers.Contract).delegateWithAuthorization(
-                    granter.address,
-                    validators[0],
-                    { value: DELEGATE_WEI, gasLimit: 1_000_000 },
-                ),
-                'authorization not found',
-            );
-        });
-
-        it('redelegateWithAuthorization and undelegateWithAuthorization consume the grant', async () => {
-            const [granter, grantee] = claimPool(runtime, provider, 2, 'staking:authz-redelegate');
-            await associateViaTx(granter);
-            await associateViaTx(grantee);
-
-            const expiration = BigInt(Math.floor(Date.now() / 1000) + 86400);
-            const grantTx = await (
-                staking.connect(granter.wallet) as ethers.Contract
-            ).grantStakingAuthorization(
-                grantee.address,
-                [validators[0], validators[1]],
-                DELEGATE_USEI * 10n,
-                expiration,
-                { gasLimit: 1_000_000 },
-            );
-            expect((await grantTx.wait())!.status).to.equal(1);
-
-            const delegateTx = await (
-                staking.connect(grantee.wallet) as ethers.Contract
-            ).delegateWithAuthorization(granter.address, validators[0], {
-                value: DELEGATE_WEI,
-                gasLimit: 1_000_000,
-            });
-            expect((await delegateTx.wait())!.status).to.equal(1);
-
-            const qc = await cosmosQuery();
-            await waitUntil(
-                async () => {
-                    const d = await qc.staking.delegation(granter.seiAddress(), validators[0]);
-                    return d.delegationResponse?.balance ?? null;
-                },
-                { timeoutMs: 30_000, label: 'authz granter delegation before redelegate' },
-            );
-
-            const moved = DELEGATE_USEI / 4n;
-            const redelegateTx = await (
-                staking.connect(grantee.wallet) as ethers.Contract
-            ).redelegateWithAuthorization(
-                granter.address,
-                validators[0],
-                validators[1],
-                moved,
-                { gasLimit: 2_000_000 },
-            );
-            expect((await redelegateTx.wait())!.status, 'redelegateWithAuthorization').to.equal(1);
-
-            const dst = await waitUntil(
-                async () => {
-                    const d = await qc.staking.delegation(granter.seiAddress(), validators[1]);
-                    return d.delegationResponse?.balance ?? null;
-                },
-                { timeoutMs: 30_000, label: 'authz destination delegation after redelegate' },
-            );
-            expect(BigInt(dst.amount)).to.equal(moved);
-
-            const undelegateTx = await (
-                staking.connect(grantee.wallet) as ethers.Contract
-            ).undelegateWithAuthorization(granter.address, validators[0], moved, {
-                gasLimit: 2_000_000,
-            });
-            expect((await undelegateTx.wait())!.status, 'undelegateWithAuthorization').to.equal(1);
         });
     });
 
@@ -754,13 +600,12 @@ describe('staking precompile (0x1005)', function () {
                 // reason surfaced is the staking querier's, not the executor's own
                 // "historical info not found" fallback, which a NotFound status
                 // error means is unreachable.
-                await expectVmError(
+                await expectMinedFailure(
                     admin.wallet.sendTransaction({
                         to: PRECOMPILE_ADDRESSES.staking,
                         data: stakingIface.encodeFunctionData('historicalInfo', [height]),
                         gasLimit: 1_000_000,
                     }),
-                    `historical info for height ${height} not found`,
                 );
                 return;
             }

@@ -15,9 +15,10 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 )
 
-const testChainID uint64 = 713715
+const testChainID uint64 = 713700
 
 // How long a test waits for the builder to publish an app hash.
 const publishTimeout = 10 * time.Second
@@ -91,7 +92,12 @@ func openBuilderWithConfig(ctx context.Context, config AppHashBuilderConfig) (*S
 	if err != nil {
 		return nil, fmt.Errorf("failed to open hash vault: %w", err)
 	}
-	b, err := NewStandardAppHashBuilder(ctx, config, hashVault)
+	// No data lake store is enabled, so the data lake writes nothing.
+	dataLake, err := datalake.NewGigaDataLake(ctx, datalake.GigaDataLakeConfig{}, 0, 0, 0)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("failed to open data lake: %w", err), hashVault.Close())
+	}
+	b, err := NewStandardAppHashBuilder(ctx, config, hashVault, dataLake)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("failed to open app hash builder: %w", err), hashVault.Close())
 	}
@@ -103,13 +109,14 @@ func closeBuilder(b *StandardAppHashBuilder) error {
 	return errors.Join(b.Close(), b.vault.Close())
 }
 
-// testConfig returns the default configuration for the test chain, with its hash vault in dir and its giga activation
-// at gigaActivationHeight.
+// testConfig returns the default configuration for the test chain, with its hash vault in dir, its giga activation
+// at gigaActivationHeight, and no hash log.
 func testConfig(dir string, gigaActivationHeight uint64) AppHashBuilderConfig {
 	config := DefaultAppHashBuilderConfig()
 	config.ChainID = testChainID
 	config.GigaActivationHeight = gigaActivationHeight
 	config.HashVaultConfig.Path = dir
+	config.HashLogEnabled = false
 	return config
 }
 
@@ -727,7 +734,7 @@ func TestReadOfPrunedAppHashFails(t *testing.T) {
 	b := openCachingTestBuilder(t, t.TempDir(), 4, true)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
 	publishBlocks(t, b, 1, 10)
-	require.NoError(t, b.vault.PruneHistory(6))
+	require.NoError(t, b.vault.SetPruningHeight(6))
 
 	_, err := b.GetAppHash(context.Background(), 3)
 	require.Error(t, err)
@@ -851,7 +858,7 @@ func TestBoundsRiseAsAppHashesArePruned(t *testing.T) {
 	b := openCachingTestBuilder(t, t.TempDir(), 4, true)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
 	publishBlocks(t, b, 1, 10)
-	require.NoError(t, b.vault.PruneHistory(6))
+	require.NoError(t, b.vault.SetPruningHeight(6))
 
 	requireBounds(t, b, 6, 10)
 }
@@ -860,7 +867,7 @@ func TestBoundsIncludeCachedAppHashesAfterPruning(t *testing.T) {
 	b := openCachingTestBuilder(t, t.TempDir(), 8, true)
 	require.NoError(t, b.SetupComplete(context.Background(), 0))
 	publishBlocks(t, b, 1, 10)
-	require.NoError(t, b.vault.PruneHistory(6))
+	require.NoError(t, b.vault.SetPruningHeight(6))
 
 	requireBounds(t, b, 3, 10)
 	requireSameAppHashes(t, expectedChain(1, 3, 10), readAppHashes(t, b, 3, 10))

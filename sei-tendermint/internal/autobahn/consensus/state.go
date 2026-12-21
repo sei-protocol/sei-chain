@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus/metrics"
@@ -18,18 +20,37 @@ import (
 
 var meters = metrics.Get()
 
-// ViewTimeoutFunc is a function that specifies the timeout for the given view.
-// - constant for production
-// - custom for tests.
-type ViewTimeoutFunc = func(types.View) time.Duration
+// ViewTimeoutFunc waits for the timeout of the view described by spec.
+// It must return when ctx is canceled.
+type ViewTimeoutFunc = func(ctx context.Context, spec types.ViewSpec) error
+
+// SpecLimiterFunc waits until consensus may participate in an instance.
+// It must return when ctx is canceled.
+type SpecLimiterFunc = func(ctx context.Context, spec types.ConsensusSpec) error
+
+// NewRateSpecLimiter returns a consensus-instance limiter paced by each epoch's road interval.
+func NewRateSpecLimiter() SpecLimiterFunc {
+	// Limits the number of consensus instances/s this validator should participate in.
+	// With only honest or offline validators AND synchronous network, road block rate is ~ participation rate.
+	// In a byzantine setup, road block rate is at most 2 * participation rate.
+	//
+	// If lane blocks are not full and consensus is faster than RoadInterval, we target 1 lane block per lane per road block.
+	// If consensus is slower than RoadInterval, it is NOT additionally rate limited.
+	// If traffic exceeds lane block capacity, we get >1 lane blocks per lane per road block, capped by LaneRangeCap.
+	// We set nontrivial burst to smoothen rate limiting across validators (who rate limit independently).
+	// Keep the bucket across epoch changes so a transition does not grant another burst.
+	limiter := rate.NewLimiter(rate.Inf, 5)
+	return func(ctx context.Context, spec types.ConsensusSpec) error {
+		limiter.SetLimit(rate.Every(spec.Epoch.Params().RoadInterval()))
+		return limiter.Wait(ctx)
+	}
+}
 
 // Config holds the configuration for the consensus state.
 type Config struct {
+	SpecLimiter SpecLimiterFunc
 	Key         types.SecretKey
 	ViewTimeout ViewTimeoutFunc
-	// ProposalTimeout bounds proposal timestamps and must be greater than 0.
-	// The accepted width is ProposalTimeout * (view number + 1).
-	ProposalTimeout time.Duration
 	// PersistentStateDir is the directory where the consensus state is persisted.
 	// If None, persistence is disabled - DANGEROUS, may lead to SLASHING on restart.
 	PersistentStateDir utils.Option[string]
@@ -44,18 +65,18 @@ type Config struct {
 // NOTE: While this is the "brain", it relies on the "avail" package as its
 // primary data store and synchronization sequencer.
 type State struct {
-	cfg   *Config
-	avail *avail.State
-	// metrics *Metrics
+	cfg       *Config
+	avail     *avail.State
 	inner     utils.Mutex[*utils.AtomicSend[inner]]
 	innerRecv utils.AtomicRecv[inner]
 
 	// persister writes inner's persistedInner to disk when PersistentStateDir is set; None when disabled.
 	persister utils.Option[persist.Persister[*pb.PersistedInner]]
 
-	timeoutVotes utils.Mutex[*timeoutVotes]
-	prepareVotes utils.Mutex[*prepareVotes]
-	commitVotes  utils.Mutex[*commitVotes]
+	committeeTracker *committeeTracker
+	timeoutVotes     *timeoutVotes
+	prepareVotes     *prepareVotes
+	commitVotes      *commitVotes
 
 	myView        utils.AtomicSend[types.ViewSpec]
 	myProposal    utils.AtomicSend[utils.Option[*types.FullProposal]]
@@ -107,10 +128,7 @@ func newState(
 	pers utils.Option[persist.Persister[*pb.PersistedInner]],
 	persistedData utils.Option[*pb.PersistedInner],
 ) (*State, error) {
-	if cfg.ProposalTimeout <= 0 {
-		return nil, fmt.Errorf("ProposalTimeout must be greater than 0, got %v", cfg.ProposalTimeout)
-	}
-	availState, err := avail.NewState(cfg.Key, data, cfg.PersistentStateDir)
+	availState, err := avail.NewState(&avail.Config{Key: cfg.Key, PersistentStateDir: cfg.PersistentStateDir}, data)
 	if err != nil {
 		return nil, fmt.Errorf("avail.NewState: %w", err)
 	}
@@ -122,6 +140,7 @@ func newState(
 	}
 
 	innerSend := new(utils.NewAtomicSend(initialInner))
+	committeeTracker := newCommitteeTracker(initialInner.spec.Epoch)
 	s := &State{
 		cfg: cfg,
 		// metrics: NewMetrics(),
@@ -130,9 +149,10 @@ func newState(
 		innerRecv: innerSend.Subscribe(),
 		persister: pers,
 
-		timeoutVotes: utils.NewMutex(newTimeoutVotes()),
-		prepareVotes: utils.NewMutex(newPrepareVotes()),
-		commitVotes:  utils.NewMutex(newCommitVotes()),
+		committeeTracker: committeeTracker,
+		timeoutVotes:     newTimeoutVotes(committeeTracker),
+		prepareVotes:     newPrepareVotes(committeeTracker),
+		commitVotes:      newCommitVotes(committeeTracker),
 
 		myView:        utils.NewAtomicSend(types.ViewSpec{ConsensusSpec: initialInner.spec, TimeoutQC: initialInner.TimeoutQC}),
 		myProposal:    utils.NewAtomicSend(utils.None[*types.FullProposal]()),
@@ -160,24 +180,15 @@ func (s *State) Close() error {
 }
 
 func (s *State) timeoutQC() utils.AtomicRecv[utils.Option[*types.TimeoutQC]] {
-	for tv := range s.timeoutVotes.Lock() {
-		return tv.qc.Subscribe()
-	}
-	panic("unreachable")
+	return s.timeoutVotes.qc.Subscribe()
 }
 
 func (s *State) prepareQC() utils.AtomicRecv[utils.Option[*types.PrepareQC]] {
-	for pv := range s.prepareVotes.Lock() {
-		return pv.qc.Subscribe()
-	}
-	panic("unreachable")
+	return s.prepareVotes.qc.Subscribe()
 }
 
 func (s *State) commitQC() utils.AtomicRecv[utils.Option[*types.CommitQC]] {
-	for cv := range s.commitVotes.Lock() {
-		return cv.qc.Subscribe()
-	}
-	panic("unreachable")
+	return s.commitVotes.qc.Subscribe()
 }
 
 // PushProposal processes an unverified FullProposal message.
@@ -190,103 +201,38 @@ func (s *State) PushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 	return s.pushTimeoutQC(ctx, qc)
 }
 
-// verifyVoteEpoch checks that view belongs to ep and key is on ep's committee.
-func verifyVoteEpoch(ep *types.Epoch, key types.PublicKey, view types.View) error {
-	if err := view.Verify(ep); err != nil {
-		return fmt.Errorf("view: %w", err)
-	}
-	if !ep.Committee().HasReplica(key) {
-		return fmt.Errorf("%q is not a replica", key)
-	}
-	return nil
-}
-
-// adoptVoteEpoch drops prepare, commit, and timeout votes collected for any other epoch.
-func (s *State) adoptVoteEpoch(epoch types.EpochIndex) {
-	for pv := range s.prepareVotes.Lock() {
-		pv.adoptEpoch(epoch)
-	}
-	for cv := range s.commitVotes.Lock() {
-		cv.adoptEpoch(epoch)
-	}
-	for tv := range s.timeoutVotes.Lock() {
-		tv.adoptEpoch(epoch)
-	}
-}
-
-// pushPhaseVote counts vote once myView has reached voteEpoch.
-// A vote from an earlier epoch is ignored. A later view in voteEpoch is counted immediately.
-func pushPhaseVote[V any, B comparable, QC any](
-	ctx context.Context,
-	s *State,
-	voteEpoch types.EpochIndex,
-	votes *utils.Mutex[*phaseVotes[V, B, QC]],
-	verify func(*types.Epoch) error,
-	vote V,
-) error {
-	vs, err := s.waitForEpoch(ctx, voteEpoch)
+// PushPrepareVote verifies a Prepare vote and counts it once the consensus spec reaches its epoch.
+// A vote from an earlier epoch is ignored.
+func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.PrepareVote]) error {
+	incoming := phaseVote[spv, hpv]{vote: vote, key: vote.Key(), view: vote.Msg().View(), bucket: vote.Hash()}
+	current, err := s.innerRecv.Wait(ctx, func(i inner) bool { return i.spec.Epoch.EpochIndex() >= incoming.view.EpochIndex })
 	if err != nil {
 		return err
 	}
-	if vs.Epoch.EpochIndex() != voteEpoch {
-		return nil
-	}
-	if err := verify(vs.Epoch); err != nil {
+	return s.prepareVotes.Push(current.spec.Epoch, incoming)
+}
+
+// PushCommitVote verifies a Commit vote and counts it once the consensus spec reaches its epoch.
+// A vote from an earlier epoch is ignored.
+func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.CommitVote]) error {
+	incoming := phaseVote[scv, hcv]{vote: vote, key: vote.Key(), view: vote.Msg().View(), bucket: vote.Hash()}
+	current, err := s.innerRecv.Wait(ctx, func(i inner) bool { return i.spec.Epoch.EpochIndex() >= incoming.view.EpochIndex })
+	if err != nil {
 		return err
 	}
-	for pv := range votes.Lock() {
-		if s.myView.Load().Epoch.EpochIndex() != voteEpoch {
-			return nil
-		}
-		// myView.Store wakes this waiter before adoptVoteEpoch. Adopt under this
-		// lock so the previous epoch's votes are dropped before the insert.
-		pv.adoptEpoch(voteEpoch)
-		pv.pushVerifiedVote(vs.Epoch.Committee(), vote)
-	}
-	return nil
+	return s.commitVotes.Push(current.spec.Epoch, incoming)
 }
 
-// PushPrepareVote verifies a Prepare vote and counts it once myView has reached the vote's epoch.
-// A vote from an earlier epoch is ignored.
-// The Prepare vote contains only a proposal; Proposal.Verify runs when the QC is formed.
-func (s *State) PushPrepareVote(ctx context.Context, vote *types.Signed[*types.PrepareVote]) error {
-	view := vote.Msg().View()
-	return pushPhaseVote(ctx, s, view.EpochIndex, &s.prepareVotes, func(ep *types.Epoch) error {
-		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
-			return err
-		}
-		if err := vote.VerifySig(); err != nil {
-			return fmt.Errorf("vote.VerifySig(): %w", err)
-		}
-		return nil
-	}, vote)
-}
-
-// PushCommitVote verifies a Commit vote and counts it once myView has reached the vote's epoch.
-// A vote from an earlier epoch is ignored.
-// The Commit vote contains only a proposal; Proposal.Verify runs when the QC is formed.
-func (s *State) PushCommitVote(ctx context.Context, vote *types.Signed[*types.CommitVote]) error {
-	view := vote.Msg().View()
-	return pushPhaseVote(ctx, s, view.EpochIndex, &s.commitVotes, func(ep *types.Epoch) error {
-		if err := verifyVoteEpoch(ep, vote.Key(), view); err != nil {
-			return err
-		}
-		if err := vote.VerifySig(); err != nil {
-			return fmt.Errorf("vote.VerifySig(): %w", err)
-		}
-		return nil
-	}, vote)
-}
-
-// PushTimeoutVote verifies a timeout vote and counts it once myView has reached the vote's epoch.
+// PushTimeoutVote verifies a timeout vote and counts it once the consensus spec reaches its epoch.
 // A vote from an earlier epoch is ignored.
 func (s *State) PushTimeoutVote(ctx context.Context, vote *types.FullTimeoutVote) error {
-	return pushPhaseVote(ctx, s, vote.View().EpochIndex, &s.timeoutVotes, func(ep *types.Epoch) error {
-		if err := vote.Verify(ep); err != nil {
-			return fmt.Errorf("vote.Verify(): %w", err)
-		}
-		return nil
-	}, vote)
+	view := vote.View()
+	incoming := phaseVote[*types.FullTimeoutVote, types.View]{vote: vote, key: vote.Vote().Key(), view: view, bucket: view}
+	current, err := s.innerRecv.Wait(ctx, func(i inner) bool { return i.spec.Epoch.EpochIndex() >= incoming.view.EpochIndex })
+	if err != nil {
+		return err
+	}
+	return s.timeoutVotes.Push(current.spec.Epoch, incoming)
 }
 
 // Data is the underlying data state.
@@ -304,20 +250,23 @@ func (s *State) runPropose(ctx context.Context) error {
 			s.myProposal.Store(utils.Some(fullProposal))
 			return nil
 		}
-		// Wait for laneQCs.
-		laneQCsMap, err := s.avail.WaitForLaneQCs(ctx, vs.Epoch, vs.CommitQC)
+		laneQCs, err := s.avail.GetLaneQCs(vs.Height())
 		if err != nil {
-			return fmt.Errorf("s.avail.WaitForLaneQCs(): %w", err)
+			return fmt.Errorf("s.avail.GetLaneQCs(): %w", err)
+		}
+		laneQCsMap, ok := laneQCs.Get()
+		if !ok {
+			return nil
 		}
 		// Construct a full proposal.
 		fullProposal, err := types.NewProposal(
 			s.cfg.Key,
 			vs,
-			vs.ClampTimestamp(time.Now(), s.cfg.ProposalTimeout),
+			vs.ClampTimestamp(time.Now()),
 			laneQCsMap,
 		)
 		if err != nil {
-			return fmt.Errorf("s.avail.WaitForProposal(): %w", err)
+			return fmt.Errorf("types.NewProposal(): %w", err)
 		}
 		s.myProposal.Store(utils.Some(fullProposal))
 		return nil
@@ -335,8 +284,7 @@ func updateOutput[T types.ConsensusMsg](w *utils.AtomicSend[utils.Option[T]], v 
 // Persists state to disk before broadcasting votes to ensure votes are durable
 // before dissemination (prevents double-voting on crash).
 // myView update is safe before persist — it only triggers proposing and timeout
-// timers, neither of which constitutes a vote. An epoch change adopts that
-// epoch on the vote maps.
+// timers, neither of which constitutes a vote.
 func (s *State) runOutputs(ctx context.Context) error {
 	return s.innerRecv.Iter(ctx, func(ctx context.Context, i inner) error {
 		vs := types.ViewSpec{ConsensusSpec: i.spec, TimeoutQC: i.TimeoutQC}
@@ -344,9 +292,6 @@ func (s *State) runOutputs(ctx context.Context) error {
 		if old.View().Less(vs.View()) {
 			s.myView.Store(vs)
 			meters.ViewNumber.Set(int64(vs.View().Number)) // nolint: gosec
-			if old.Epoch.EpochIndex() != vs.Epoch.EpochIndex() {
-				s.adoptVoteEpoch(vs.Epoch.EpochIndex())
-			}
 		}
 		// Persist to disk before broadcasting votes to the network.
 		if p, ok := s.persister.Get(); ok {
@@ -374,6 +319,10 @@ func (s *State) runOutputs(ctx context.Context) error {
 func (s *State) Run(ctx context.Context) error {
 	return scope.Run(ctx, func(ctx context.Context, scope scope.Scope) error {
 		scope.SpawnNamed("avail", func() error { return s.avail.Run(ctx) })
+		// Block the initial spec.
+		if err := s.cfg.SpecLimiter(ctx, s.innerRecv.Load().spec); err != nil {
+			return fmt.Errorf("initial SpecLimiter: %w", err)
+		}
 		scope.SpawnNamed("propose", func() error { return s.runPropose(ctx) })
 		scope.SpawnNamed("outputs", func() error { return s.runOutputs(ctx) })
 		scope.SpawnNamed("laneBlockStages", func() error { return s.runLaneBlockStages(ctx) })
@@ -391,9 +340,9 @@ func (s *State) Run(ctx context.Context) error {
 		scope.SpawnNamed("pushSpec", func() error {
 			// We pull the tip back from "avail" for dissemination. This ensures we
 			// only advance on CommitQCs that avail has verified, persisted, and paired
-			// with the epoch of the next RoadIndex — consensus resolves no epochs itself.
+			// with the epoch of the next RoadHeight — consensus resolves no epochs itself.
 			return s.avail.ConsensusSpec().Iter(ctx, func(ctx context.Context, spec types.ConsensusSpec) error {
-				return s.pushSpec(spec)
+				return s.pushSpec(ctx, spec)
 			})
 		})
 		scope.SpawnNamed("pushPrepareQC", func() error {
@@ -413,14 +362,12 @@ func (s *State) Run(ctx context.Context) error {
 			})
 		})
 		scope.SpawnNamed("voteTimeout", func() error {
-			nextView := types.View{}
 			return s.myView.Iter(ctx, func(ctx context.Context, vs types.ViewSpec) error {
 				view := vs.View()
-				if view.Less(nextView) {
-					return nil
-				}
-				nextView = view
-				if err := utils.Sleep(ctx, s.cfg.ViewTimeout(view)); err != nil {
+				if s.committeeTracker.ShouldSkip(vs) {
+					leader := vs.Epoch.Committee().Leader(view)
+					meters.ViewsSkippedInc(leader)
+				} else if err := s.cfg.ViewTimeout(ctx, vs); err != nil {
 					return err
 				}
 				return s.voteTimeout(ctx, view)

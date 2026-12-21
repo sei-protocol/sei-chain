@@ -14,12 +14,17 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var (
@@ -33,8 +38,35 @@ func filterBlockHash(height uint64) common.Hash {
 	return common.BytesToHash(fmt.Appendf(nil, "block-%d", height))
 }
 
-func filterTxHash(height uint64, txIndex uint32) common.Hash {
-	return common.BytesToHash(fmt.Appendf(nil, "tx-%d-%d", height, txIndex))
+// filterTxHash returns the hash of the transaction filterReceipt() builds at txIndex in block height.
+func filterTxHash(t *testing.T, height uint64, txIndex uint32) common.Hash {
+	t.Helper()
+	tx, _ := filterReceiptBuilder(height, txIndex).Build(t)
+	return tx.Hash()
+}
+
+// filterReceipt returns the receipt of the transaction at txIndex in block height, emitting logs.
+func filterReceipt(
+	t *testing.T,
+	height uint64,
+	txIndex uint32,
+	logs ...receipttest.DummyLog,
+) receipthash.HashableReceipt {
+	t.Helper()
+	builder := filterReceiptBuilder(height, txIndex)
+	builder.Logs = logs
+	_, receipt := builder.Build(t)
+	return receipt
+}
+
+// filterReceiptBuilder returns a builder whose transaction is distinct for each height and txIndex.
+func filterReceiptBuilder(height uint64, txIndex uint32) receipttest.DummyReceiptBuilder {
+	return receipttest.NewDummyReceiptBuilder(height<<32 | uint64(txIndex))
+}
+
+// filterLog returns a log emitted by address with the given topics, whose data is index.
+func filterLog(address common.Address, index uint8, topics ...common.Hash) receipttest.DummyLog {
+	return receipttest.DummyLog{Address: address, Topics: topics, Data: []byte{index}}
 }
 
 // filterFixtureStore seeds blocks 5..9. Block 5 holds two transactions, the
@@ -44,29 +76,15 @@ func filterTxHash(height uint64, txIndex uint32) common.Hash {
 func filterFixtureStore(t *testing.T) *evmonly.MemoryReceiptStore {
 	t.Helper()
 	store := evmonly.NewMemoryReceiptStore()
-	log := func(address common.Address, index uint32, topics ...common.Hash) *evmtypes.Log {
-		hexTopics := make([]string, len(topics))
-		for i, topic := range topics {
-			hexTopics[i] = topic.Hex()
-		}
-		return &evmtypes.Log{Address: address.Hex(), Topics: hexTopics, Data: []byte{byte(index)}, Index: index}
-	}
-	stored := func(height uint64, txIndex uint32, logs ...*evmtypes.Log) receipt.ReceiptRecord {
-		hash := filterTxHash(height, txIndex)
-		return receipt.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
-			TxHashHex:        hash.Hex(),
-			BlockNumber:      height,
-			TransactionIndex: txIndex,
-			Logs:             logs,
-		}}
-	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, store.SetReceipts(ctx, []receipt.ReceiptRecord{
-		stored(5, 0, log(filterContractB, 0, filterTopicY)),
-		stored(5, 1, log(filterContractA, 1, filterTopicX), log(filterContractA, 2, filterTopicY)),
-	}))
-	require.NoError(t, store.SetReceipts(ctx, []receipt.ReceiptRecord{stored(6, 0)}))
-	require.NoError(t, store.SetReceipts(ctx, []receipt.ReceiptRecord{stored(8, 0, log(filterContractA, 0, filterTopicX))}))
+	storeReceipts(t, store, 5,
+		filterReceipt(t, 5, 0, filterLog(filterContractB, 0, filterTopicY)),
+		filterReceipt(t, 5, 1,
+			filterLog(filterContractA, 1, filterTopicX),
+			filterLog(filterContractA, 2, filterTopicY),
+		),
+	)
+	storeReceipts(t, store, 6, filterReceipt(t, 6, 0))
+	storeReceipts(t, store, 8, filterReceipt(t, 8, 0, filterLog(filterContractA, 0, filterTopicX)))
 	require.NoError(t, store.SetLatestVersion(9))
 	return store
 }
@@ -75,21 +93,15 @@ func filterFixtureBackend(t *testing.T, head uint64) *testBackend {
 	t.Helper()
 	return &testBackend{
 		blockNumber: func() uint64 { return head },
-		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+		block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 			require.NotNil(t, req.Height)
 			height := uint64(*req.Height)
-			return &coretypes.ResultBlock{
-				BlockID: tmtypes.BlockID{Hash: filterBlockHash(height).Bytes()},
-				Block:   &tmtypes.Block{Header: tmtypes.Header{Height: int64(height)}},
-			}, nil
+			return &abevm.EvmBlock{Hash: filterBlockHash(height), Height: atypes.RoadHeight(height)}, nil
 		},
-		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
+		blockByHash: func(_ context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
 			for height := uint64(1); height <= head; height++ {
 				if common.BytesToHash(req.Hash) == filterBlockHash(height) {
-					return &coretypes.ResultBlock{
-						BlockID: tmtypes.BlockID{Hash: req.Hash},
-						Block:   &tmtypes.Block{Header: tmtypes.Header{Height: int64(height)}},
-					}, nil
+					return &abevm.EvmBlock{Hash: common.BytesToHash(req.Hash), Height: atypes.RoadHeight(height)}, nil
 				}
 			}
 			return nil, nil
@@ -98,7 +110,7 @@ func filterFixtureBackend(t *testing.T, head uint64) *testBackend {
 }
 
 func TestGetLogsAddressRangeQuery(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(1),
 		ToBlock:   big.NewInt(9),
@@ -109,24 +121,24 @@ func TestGetLogsAddressRangeQuery(t *testing.T) {
 
 	require.Equal(t, uint64(5), logs[0].BlockNumber)
 	require.Equal(t, filterBlockHash(5), logs[0].BlockHash)
-	require.Equal(t, filterTxHash(5, 1), logs[0].TxHash)
+	require.Equal(t, filterTxHash(t, 5, 1), logs[0].TxHash)
 	require.Equal(t, uint(1), logs[0].TxIndex)
 	require.Equal(t, uint(1), logs[0].Index)
 	require.Equal(t, []common.Hash{filterTopicX}, logs[0].Topics)
 	require.Equal(t, []byte{1}, logs[0].Data)
 
 	require.Equal(t, uint(2), logs[1].Index)
-	require.Equal(t, filterTxHash(5, 1), logs[1].TxHash)
+	require.Equal(t, filterTxHash(t, 5, 1), logs[1].TxHash)
 
 	require.Equal(t, uint64(8), logs[2].BlockNumber)
 	require.Equal(t, filterBlockHash(8), logs[2].BlockHash)
-	require.Equal(t, filterTxHash(8, 0), logs[2].TxHash)
+	require.Equal(t, filterTxHash(t, 8, 0), logs[2].TxHash)
 	require.Equal(t, uint(0), logs[2].TxIndex)
 	require.Equal(t, uint(0), logs[2].Index)
 }
 
 func TestGetLogsTopicFilter(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(5),
 		ToBlock:   big.NewInt(5),
@@ -151,7 +163,7 @@ func TestGetLogsTopicFilter(t *testing.T) {
 // filter with more topic positions than a log has topics never matches it,
 // even when the extra positions are wildcards.
 func TestGetLogsTopicPositionsBeyondLogNeverMatch(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
 		FromBlock: big.NewInt(5),
 		ToBlock:   big.NewInt(5),
@@ -170,7 +182,7 @@ func TestGetLogsTopicPositionsBeyondLogNeverMatch(t *testing.T) {
 }
 
 func TestGetLogsBlockHashForm(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	blockHash := filterBlockHash(5)
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &blockHash})
 	require.NoError(t, err)
@@ -182,7 +194,7 @@ func TestGetLogsBlockHashForm(t *testing.T) {
 
 	unknown := common.HexToHash("0xdead")
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &unknown})
-	require.ErrorContains(t, err, "not found")
+	require.ErrorIs(t, err, errUnknownBlock)
 }
 
 func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
@@ -191,7 +203,7 @@ func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
 	head := uint64(20)
 	backend := filterFixtureBackend(t, 0)
 	backend.blockNumber = func() uint64 { return head }
-	api := &filterAPI{backend: backend, store: store}
+	api := &filterAPI{backend: withStore(backend, store)}
 
 	// Neither bound set: latest indexed..latest indexed.
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{})
@@ -220,7 +232,7 @@ func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
 	require.Len(t, logs, 4)
 	head = 20
 	store.SetLatestVersion(9)
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	logs, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(ethrpc.EarliestBlockNumber.Int64())})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
@@ -228,70 +240,40 @@ func TestGetLogsResolvesTagsAgainstIndexedRange(t *testing.T) {
 
 func TestGetLogsRejectsBoundsOutsideIndexedRange(t *testing.T) {
 	store := filterFixtureStore(t)
-	api := &filterAPI{backend: filterFixtureBackend(t, 20), store: store}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 20), store)}
 
 	// An explicit toBlock between the indexed head and the committed head must
 	// not be answered partially: the caller would advance past unseen logs.
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(8), ToBlock: big.NewInt(10)})
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangeNotIndexed)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(50)})
 	require.ErrorIs(t, err, errLogRangeInverted)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(50), ToBlock: big.NewInt(60)})
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangeNotIndexed)
 	blockHash := filterBlockHash(12)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &blockHash})
-	require.ErrorIs(t, err, errLogRangeNotIndexed)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangeNotIndexed)
 
 	// A pruned fromBlock is reported rather than silently skipped.
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(8)})
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	blockHash = filterBlockHash(5)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{BlockHash: &blockHash})
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(6), ToBlock: big.NewInt(9)})
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
 }
 
-// pruningReceiptStore prunes the underlying store the moment FilterLogs is
-// called, after the RPC layer has already validated the range.
-type pruningReceiptStore struct {
-	*evmonly.MemoryReceiptStore
-	pruneTo uint64
-}
-
-func (s pruningReceiptStore) FilterLogs(
-	ctx sdk.Context,
-	fromBlock, toBlock uint64,
-	crit filters.FilterCriteria,
-	budget *receipt.LogBudget,
-) ([]*ethtypes.Log, error) {
-	if err := s.PruneHistory(s.pruneTo); err != nil {
-		return nil, err
-	}
-	return s.MemoryReceiptStore.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
-}
-
-func TestGetLogsRejectsRangePrunedDuringQuery(t *testing.T) {
-	store := pruningReceiptStore{MemoryReceiptStore: filterFixtureStore(t), pruneTo: 7}
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: store}
-	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(9)})
-	require.ErrorIs(t, err, errLogRangePruned)
-
-	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(7), ToBlock: big.NewInt(9)})
-	require.NoError(t, err)
-	require.Len(t, logs, 1)
-}
-
 func TestGetLogsRejectsBadRanges(t *testing.T) {
-	api := &filterAPI{backend: filterFixtureBackend(t, 9), store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 9), filterFixtureStore(t))}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(8), ToBlock: big.NewInt(7)})
 	require.ErrorIs(t, err, errLogRangeInverted)
 
 	store := filterFixtureStore(t)
 	require.NoError(t, store.SetLatestVersion(5000))
-	api = &filterAPI{backend: filterFixtureBackend(t, 5000), store: store}
+	api = &filterAPI{backend: withStore(filterFixtureBackend(t, 5000), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2001)})
 	require.ErrorIs(t, err, errLogRangeTooWide)
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(2000)})
@@ -304,19 +286,14 @@ func TestGetLogsRejectsBadRanges(t *testing.T) {
 
 func TestGetLogsEnforcesLogBudget(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	logs := make([]*evmtypes.Log, maxLogsPerQuery+1)
+	logs := make([]receipttest.DummyLog, maxLogsPerQuery+1)
 	for i := range logs {
-		logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
+		logs[i] = receipttest.DummyLog{Address: filterContractA}
 	}
-	hash := filterTxHash(1, 0)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
-		TxHash:  hash,
-		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1, Logs: logs},
-	}}))
-	api := &filterAPI{backend: filterFixtureBackend(t, 1), store: store}
+	storeReceipts(t, store, 1, filterReceipt(t, 1, 0, logs...))
+	api := &filterAPI{backend: withStore(filterFixtureBackend(t, 1), store)}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1), ToBlock: big.NewInt(1)})
-	require.Error(t, err)
-	require.ErrorContains(t, err, "filter logs")
+	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
 
 	// Logs the topic-count rule excludes are never charged against the budget:
 	// [null, null] wants at least two topics, and none of these has any.
@@ -332,23 +309,39 @@ func TestGetLogsEnforcesLogBudget(t *testing.T) {
 func TestGetLogsSurfacesStoreAndBlockErrors(t *testing.T) {
 	boom := errors.New("boom")
 	backend := filterFixtureBackend(t, 9)
-	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, boom
 	}
-	api := &filterAPI{backend: backend, store: filterFixtureStore(t)}
+	api := &filterAPI{backend: withStore(backend, filterFixtureStore(t))}
 	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)
 
-	api = &filterAPI{backend: filterFixtureBackend(t, 9), store: stubReceiptStore{
-		ReceiptStore: filterFixtureStore(t),
-		get:          func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) { return nil, boom },
-	}}
+	api = &filterAPI{backend: withStore(filterFixtureBackend(t, 9), logFailingStore{
+		GigaReceiptStore: filterFixtureStore(t),
+		err:              boom,
+	})}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(5)})
 	require.ErrorIs(t, err, boom)
 }
 
+// logFailingStore fails every FilterLogs with err.
+type logFailingStore struct {
+	receiptdb.GigaReceiptStore
+	err error
+}
+
+func (s logFailingStore) FilterLogs(
+	sdk.Context,
+	uint64,
+	uint64,
+	filters.FilterCriteria,
+	*logfilter.LogBudget,
+) ([]*ethtypes.Log, error) {
+	return nil, s.err
+}
+
 func TestGetLogsEndToEnd(t *testing.T) {
-	handler, err := newHandler(filterFixtureBackend(t, 9), filterFixtureStore(t), noRPCLimits)
+	handler, err := newHandler(withStore(filterFixtureBackend(t, 9), filterFixtureStore(t)), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -374,7 +367,7 @@ func TestGetLogsEndToEnd(t *testing.T) {
 		"topics":    []any{[]common.Hash{filterTopicX, filterTopicY}},
 	}))
 	require.Len(t, got, 1)
-	require.Equal(t, filterTxHash(8, 0), got[0].TxHash)
+	require.Equal(t, filterTxHash(t, 8, 0), got[0].TxHash)
 
 	got = nil
 	require.NoError(t, client.CallContext(t.Context(), &got, "eth_getLogs", map[string]any{
@@ -388,7 +381,5 @@ func TestGetLogsEndToEnd(t *testing.T) {
 		"fromBlock": "0x8",
 		"toBlock":   "0x7",
 	})
-	var rpcErr ethrpc.Error
-	require.ErrorAs(t, err, &rpcErr)
-	require.Equal(t, -32602, rpcErr.ErrorCode())
+	requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 }

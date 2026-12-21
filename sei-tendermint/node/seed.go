@@ -11,6 +11,7 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
@@ -50,6 +51,7 @@ type seedNodeImpl struct {
 
 // makeSeedNode returns a new seed node, containing only p2p, pex reactor
 func makeSeedNode(
+	ctx context.Context,
 	cfg *config.Config,
 	dbProvider config.DBProvider,
 	nodeKey types.NodeKey,
@@ -76,15 +78,18 @@ func makeSeedNode(
 	}
 
 	router, peerCloser, _, err := createRouter(
+		ctx,
 		func() *types.NodeInfo { return &nodeInfo },
 		nodeKey,
 		utils.None[atypes.SecretKey](),
 		cfg,
-		utils.None[*proxy.EVMProxy](),
+		utils.None[*abevm.Proxy](),
+		utils.None[*abevm.Signer](),
 		genDoc,
 		dbProvider,
 		utils.None[*bootstrap.GigaStorageManager](),
 		gigaconfig.StateSyncConfig{},
+		stateSyncStart{},
 	)
 	closers = append(closers, peerCloser)
 	if err != nil {

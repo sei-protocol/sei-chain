@@ -19,15 +19,17 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 )
 
 // serveWebsocket serves a handler enforcing limits over WebSocket, returning
-// its ws:// URL.
-func serveWebsocket(t *testing.T, backend Backend, limits gigaconfig.RPCConfig) string {
+// its ws:// URL. It defaults backend to an empty memory receipt store when it has none.
+func serveWebsocket(t *testing.T, backend *testBackend, limits gigaconfig.RPCConfig) string {
 	t.Helper()
-	handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+	if backend.store == nil {
+		backend.store = evmonly.NewMemoryReceiptStore()
+	}
+	handler, err := newHandler(backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(websocketHandler(handler))
@@ -45,10 +47,7 @@ type rpcResponse struct {
 }
 
 func TestWebsocketSubscriptionLimits(t *testing.T) {
-	executed := utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{Number: 6}))
-	backend := &testBackend{executedBlocks: func() (utils.AtomicRecv[atypes.ExecutedBlocks], error) {
-		return executed.Subscribe(), nil
-	}}
+	backend := &testBackend{}
 	url := serveWebsocket(t, backend, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxSubscriptionsNewHead: 3, MaxSubscriptionsPerConnection: 2})
 	dial := func() *ethrpc.Client {
 		client, err := ethrpc.DialWebsocket(t.Context(), url, "")
@@ -79,6 +78,7 @@ func TestWebsocketSubscriptionLimits(t *testing.T) {
 	require.NoError(t, err)
 	_, err = subscribe(a)
 	require.ErrorContains(t, err, errConnectionSubscriptionLimit.Error())
+	requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 
 	// Unsubscribing frees a slot on the same connection.
 	a1.Unsubscribe()
@@ -91,12 +91,12 @@ func TestWebsocketSubscriptionLimits(t *testing.T) {
 	c := dial()
 	_, err = subscribe(c)
 	require.ErrorContains(t, err, errNewHeadsSubscriptionLimit.Error())
+	requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
 
 	// Closing a connection frees all of its slots: c takes both of a's.
 	a.Close()
 	eventuallySubscribe(c)
-	_, err = subscribe(c)
-	require.NoError(t, err)
+	eventuallySubscribe(c)
 	_, err = subscribe(c)
 	require.ErrorContains(t, err, errNewHeadsSubscriptionLimit.Error())
 }
@@ -106,7 +106,7 @@ func TestWebsocketAdmissionTimeout(t *testing.T) {
 		name   string
 		limits gigaconfig.RPCConfig
 		// wantTimeout is whether a request still being processed exhausts the
-		// byte budget, so the connection is closed with -32005 instead of the
+		// byte budget, so the connection is closed with rpcerr.CodeLimitExceeded instead of the
 		// next request being served.
 		wantTimeout bool
 	}{
@@ -134,7 +134,7 @@ func TestWebsocketAdmissionTimeout(t *testing.T) {
 				chainID: func() uint64 {
 					close(entered)
 					<-unblock
-					return 713715
+					return 713700
 				},
 			}
 			conn, resp, err := websocket.DefaultDialer.DialContext(t.Context(), serveWebsocket(t, backend, tc.limits), nil)
@@ -160,7 +160,7 @@ func TestWebsocketAdmissionTimeout(t *testing.T) {
 			require.NoError(t, json.Unmarshal(raw, &got))
 			if tc.wantTimeout {
 				require.NotNil(t, got.Error, "response %s", raw)
-				require.Equal(t, -32005, got.Error.Code)
+				require.Equal(t, rpcerr.CodeLimitExceeded, got.Error.Code)
 				// The connection closes once its in-flight request returns, after
 				// delivering that request's answer.
 				release()
@@ -190,13 +190,13 @@ func TestBatchLimits(t *testing.T) {
 		{name: "disabled limits serve the whole batch", limits: noRPCLimits, requests: 3, wantCodes: []int{0, 0, 0}},
 		{name: "batch at the request limit", limits: gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, BatchRequestLimit: 2}, requests: 2, wantCodes: []int{0, 0}},
 		// One error answers the whole batch.
-		{name: "batch over the request limit", limits: gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, BatchRequestLimit: 2}, requests: 3, wantCodes: []int{-32600}},
+		{name: "batch over the request limit", limits: gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, BatchRequestLimit: 2}, requests: 3, wantCodes: []int{rpcerr.CodeInvalidRequest}},
 		// The response that crosses the size limit is kept; the rest are refused.
-		{name: "batch over the response size limit", limits: gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, BatchResponseMaxSize: 1}, requests: 3, wantCodes: []int{0, -32003, -32003}},
+		{name: "batch over the response size limit", limits: gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, BatchResponseMaxSize: 1}, requests: 3, wantCodes: []int{0, rpcerr.CodeResponseTooLarge, rpcerr.CodeResponseTooLarge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := &testBackend{blockNumber: func() uint64 { return 42 }}
-			handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), tc.limits)
+			backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+			handler, err := newHandler(backend, tc.limits)
 			require.NoError(t, err)
 			t.Cleanup(handler.Stop)
 			server := httptest.NewServer(handler)
@@ -270,7 +270,8 @@ func TestRequestBodyLimit(t *testing.T) {
 				}
 				require.NoError(t, err)
 			} else {
-				handler, err := newHandler(backend, evmonly.NewMemoryReceiptStore(), limits)
+				backend.store = evmonly.NewMemoryReceiptStore()
+				handler, err := newHandler(backend, limits)
 				require.NoError(t, err)
 				t.Cleanup(handler.Stop)
 				server := httptest.NewServer(handler)
@@ -308,8 +309,8 @@ func TestStartLimitsWebsocketConnections(t *testing.T) {
 		{name: "zero disables the limit", maxConnections: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := &testBackend{blockNumber: func() uint64 { return 42 }}
-			server, err := Start(backend, evmonly.NewMemoryReceiptStore(), 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxWSConnections: tc.maxConnections})
+			backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+			server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxWSConnections: tc.maxConnections})
 			require.NoError(t, err)
 			t.Cleanup(server.Stop)
 			go func() { _ = server.Serve(t.Context()) }()

@@ -12,47 +12,55 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 type countingReceiptStore struct {
-	receipt.ReceiptStore
+	receiptdb.GigaReceiptStore
 	reads int
 }
 
-func (s *countingReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
+func (s *countingReceiptStore) GetReceipt(
+	ctx sdk.Context,
+	hash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	s.reads++
-	return s.ReceiptStore.GetReceipt(ctx, hash)
+	return s.GigaReceiptStore.GetReceipt(ctx, hash)
 }
 
 func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
+	builder := receipttest.NewDummyReceiptBuilder(0)
+	builder.Succeeded = false
+	builder.GasUsed = 0
+	tx, raw, receipt := builtTransaction(t, builder)
 	const index = 99
-	store := &countingReceiptStore{ReceiptStore: evmonly.NewMemoryReceiptStore()}
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
-		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
-			BlockNumber: 9, TransactionIndex: index, CumulativeGasUsed: 42_000,
-			Status: uint32(ethtypes.ReceiptStatusFailed), VmError: "nonce too low",
-		},
-	}}))
+	store := &countingReceiptStore{GigaReceiptStore: evmonly.NewMemoryReceiptStore()}
+	// Stale receipts ahead of it, which use no gas, put the receipt at index 99.
+	storeReceipts(t, store, 9, append(fillerReceipts(t, index, 0), receipt)...)
 	blockHash := common.HexToHash("0x9")
-	block := &coretypes.ResultBlock{BlockID: tmtypes.BlockID{Hash: blockHash.Bytes()}, Block: &tmtypes.Block{
-		Header: tmtypes.Header{Height: 9, Time: time.Unix(1_700_000_000, 0)},
-		Data:   tmtypes.Data{Txs: make(tmtypes.Txs, index+1)},
-	}}
-	for i := range block.Block.Txs {
-		block.Block.Txs[i] = raw
+	block := &abevm.EvmBlock{
+		Hash:   blockHash,
+		Height: 9,
+		Time:   time.Unix(1_700_000_000, 0),
+		Txs:    make([]abevm.RawTx, index+1),
 	}
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+
+	for i := range block.Txs {
+		block.Txs[i] = raw
+	}
+	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-	txs := &txAPI{backend: backend, store: store}
+	backend.store = store
+	txs := &txAPI{backend: backend}
 	gotReceipt, err := txs.GetTransactionReceipt(t.Context(), tx.Hash())
 	require.NoError(t, err)
 	require.Equal(t, 1, store.reads)
@@ -67,15 +75,14 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	require.Equal(t, hexutil.Uint64(index), *gotTx.TransactionIndex)
 
 	store.reads = 0
-	gotBlock, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, false)
+	gotBlock, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
-	// Block gas comes from the stored block stats, which count the stale
-	// transaction's zero gas rather than its cumulative total.
+	// Block gas comes from the stored block stats, without reading receipts.
 	require.Zero(t, store.reads)
 	require.Len(t, gotBlock["transactions"], index+1)
 	require.Equal(t, hexutil.Uint64(0), gotBlock["gasUsed"])
 
-	fullBlock, err := (&blockAPI{backend: backend, store: store}).GetBlockByNumber(t.Context(), 9, true)
+	fullBlock, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, true)
 	require.NoError(t, err)
 	transactions := fullBlock["transactions"].([]any)
 	require.Len(t, transactions, index+1)
@@ -84,40 +91,35 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	}
 
 	store.reads = 0
-	history, err := (&infoAPI{backend: backend, store: store}).FeeHistory(t.Context(), 1, 9, nil)
+	history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, 9, nil)
 	require.NoError(t, err)
 	require.Zero(t, store.reads)
 	require.Equal(t, []float64{0}, history.GasUsedRatio)
 }
 
 func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
+	builder := receipttest.NewDummyReceiptBuilder(0)
+	builder.EffectiveGasPrice = big.NewInt(7)
+	_, raw, receipt := builtTransaction(t, builder)
 	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, memory.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
-		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
-			BlockNumber: 9, TransactionIndex: 0, GasUsed: 21_000, CumulativeGasUsed: 21_000, EffectiveGasPrice: 7,
-		},
-		Reward: big.NewInt(7),
-	}}))
-	// Block 10 replays the transaction twice and records no stats, so fee history recomputes
-	// it from the block body.
+	storeReceipts(t, memory, 9, receipt)
+	// Block 10 replays the transaction twice and has no receipts of its own.
 	require.NoError(t, memory.SetLatestVersion(10))
-	store := stubIteratingReceiptStore{
-		ReceiptStore: memory,
-		iterate: func(uint64) (receipt.ReceiptIterator, error) {
-			return nil, receipt.ErrRangeQueryNotSupported
-		},
+	store := &statslessCountingStore{GigaReceiptStore: memory}
+	block := &abevm.EvmBlock{
+		Hash:   common.HexToHash("0xa"),
+		Height: 10,
+		Time:   time.Unix(1_700_000_000, 0),
+		Txs:    []abevm.RawTx{raw, raw},
 	}
-	block := &coretypes.ResultBlock{BlockID: tmtypes.BlockID{Hash: common.HexToHash("0xa").Bytes()}, Block: &tmtypes.Block{
-		Header: tmtypes.Header{Height: 10, Time: time.Unix(1_700_000_000, 0)},
-		Data:   tmtypes.Data{Txs: tmtypes.Txs{raw, raw}},
-	}}
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+
+	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
 	backend.minGasPrice = func() *big.Int { return big.NewInt(1) }
+	backend.store = store
 
-	history, err := (&infoAPI{backend: backend, store: store}).FeeHistory(t.Context(), 1, 10, []float64{50})
+	history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, 10, []float64{50})
 	require.NoError(t, err)
 	require.Equal(t, []float64{0}, history.GasUsedRatio)
 	require.Len(t, history.Reward, 1)

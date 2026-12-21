@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Test the scenario where a transaction contains both synthetic and non-synthetic logs.
-func TestGetTransactionReceiptWithMixedLogs(t *testing.T) {
+// TestGetTransactionReceiptOmitsCWEvents delivers a Cosmos transaction that transfers CW20
+// tokens, then an EVM transaction whose contract emits a log and transfers the tokens on
+// through the wasmd precompile. Neither CW20 transfer may surface as a log.
+func TestGetTransactionReceiptOmitsCWEvents(t *testing.T) {
 	cw20 := "sei14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9sh9m79m" // hardcoded
 	testerSeiAddress := sdk.AccAddress(mixedLogTesterAddr.Bytes())
 	tx0 := signAndEncodeCosmosTx(transferCW20MsgTo(mnemonic1, cw20, testerSeiAddress), mnemonic1, 7, 0)
@@ -21,15 +23,14 @@ func TestGetTransactionReceiptWithMixedLogs(t *testing.T) {
 		func(port int) {
 			cwTxHash := common.Hash(sha256.Sum256(tx0))
 
-			// the CW transaction in the first block should not show up in eth_getTransactionReceipt
+			// the CW transaction in the first block has no receipt
 			res := sendRequestWithNamespace("eth", port, "getTransactionReceipt", cwTxHash.Hex())
 			require.Nil(t, res["result"])
 
-			// the EVM transaction in the second block should show up in eth_getTransactionReceipt,
-			// with two logs (one synthetic and one non-synthetic)
+			// the EVM transaction in the second block carries only the log its contract emitted
 			res = sendRequestWithNamespace("eth", port, "getTransactionReceipt", signedTx.Hash().Hex())
 			logs := res["result"].(map[string]any)["logs"].([]interface{})
-			require.Len(t, logs, 2)
+			require.Len(t, logs, 1)
 			requireNoLogBlockTimestamps(t, logs)
 
 			// the first block should have no receipts for eth_getBlockReceipts
@@ -37,31 +38,25 @@ func TestGetTransactionReceiptWithMixedLogs(t *testing.T) {
 			receipts := res["result"].([]interface{})
 			require.Len(t, receipts, 0)
 
-			// the second block should have one receipt for eth_getBlockReceipts,
-			// with two logs (one synthetic and one non-synthetic)
+			// the second block should have one receipt for eth_getBlockReceipts, with one log
 			res = sendRequestWithNamespace("eth", port, "getBlockReceipts", "0x3")
 			receipts = res["result"].([]interface{})
 			require.Len(t, receipts, 1)
 			logs = receipts[0].(map[string]any)["logs"].([]interface{})
-			require.Len(t, logs, 2)
+			require.Len(t, logs, 1)
 			requireNoLogBlockTimestamps(t, logs)
 
-			// eth_getLogs should only return logs for the EVM transaction, which
-			// has two (synthetic and non-synthetic) logs.
+			// eth_getLogs should only return the log of the EVM transaction
 			res = sendRequestWithNamespace("eth", port, "getLogs", map[string]any{
 				"fromBlock": "0x1",
 				"toBlock":   "latest",
 			})
 			logs = res["result"].([]interface{})
-			require.Len(t, logs, 2)
+			require.Len(t, logs, 1)
 			requireNoLogBlockTimestamps(t, logs)
 			require.Equal(t, mixedLogTesterAddr, common.HexToAddress(logs[0].(map[string]any)["address"].(string)))
 			require.Equal(t, "0x0", logs[0].(map[string]any)["logIndex"])
 			require.Equal(t, "0x0", logs[0].(map[string]any)["transactionIndex"])
-			require.Equal(t, mixedLogTesterAddr, common.HexToAddress(logs[1].(map[string]any)["address"].(string)))
-			require.Equal(t, "0x1", logs[1].(map[string]any)["logIndex"])
-			require.Equal(t, "0x0", logs[1].(map[string]any)["transactionIndex"])
-
 		},
 	)
 }

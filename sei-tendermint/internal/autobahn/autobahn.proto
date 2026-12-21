@@ -3,6 +3,7 @@ syntax = "proto3";
 package autobahn;
 
 import "hashable/hashable.proto";
+import "utils/tcp/tcp.proto";
 import "wireguard/wireguard.proto";
 
 option go_package = "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb";
@@ -56,6 +57,14 @@ message TransactionResp {
   string message = 3;
 }
 
+message NodePublicKey {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional bytes ed25519 = 1 [(wireguard.max_size) = 32]; // required
+  reserved 2, 3;
+  reserved "secp256k1", "sr25519";
+}
+
 message PublicKey {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
@@ -78,13 +87,12 @@ message Signature {
   optional bytes sig = 2 [(wireguard.max_size) = 64]; // required
 }
 
-message BlockHeader {
+message LaneBlockHeader {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
-  optional LaneID lane_id = 5; // required
-  reserved 1;
-  reserved "lane";
-  optional uint64 block_number = 2; // required
+  optional uint64 chain_id = 5; // required
+  optional LaneID lane_id = 1; // required
+  optional uint64 height = 2; // required
   optional bytes parent_hash = 3 [(wireguard.max_size) = 32]; // required
   optional bytes payload_hash = 4 [(wireguard.max_size) = 32]; // required
 }
@@ -103,16 +111,25 @@ message Payload {
   ];
 }
 
-message Block {
+message LaneBlock {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
-  optional BlockHeader header = 1; // required
+  optional LaneBlockHeader header = 1; // required
   optional Payload payload = 2; // required
 }
 
-message LaneQC {
+message LaneVote {
+  option (hashable.hashable) = true;
   option (wireguard.sized) = true;
-  BlockHeader vote = 1;
+  optional uint64 epoch_index = 1; // epoch this vote belongs to; required
+  optional LaneBlockHeader header = 2; // required
+}
+
+message LaneQC {
+  reserved 1, 3;
+  reserved "vote", "vote_v2";
+  option (wireguard.sized) = true;
+  LaneVote vote_v3 = 4;
   repeated Signature sigs = 2 [(wireguard.max_count) = 100];
 }
 
@@ -128,20 +145,27 @@ message LaneRange {
 }
 
 message View {
+  reserved "index";
+  reserved 1;
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
-  optional uint64 index = 1; // required
+  optional uint64 height = 4; // required
   optional uint64 number = 2; // required
   optional uint64 epoch_index = 3; // epoch this view belongs to; required
 }
 
 message RoadBlockHeader {
+  reserved "index";
+  reserved 4;
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 7; // required
   optional uint64 epoch_index = 3; // required
-  optional uint64 index = 4; // required
+  optional uint64 height = 5; // required
   optional Timestamp timestamp = 1; // required
   repeated LaneRange lane_ranges = 2 [(wireguard.max_count) = 100]; // Sorted by lane.
+  // Hash of the header of the road block at height - 1. Absent only for the first road block of the chain.
+  optional bytes parent_hash = 6 [(wireguard.max_size) = 32]; // optional
 }
 
 message Proposal {
@@ -198,14 +222,17 @@ message CommitQC {
 }
 
 message FullCommitQC {
+  reserved "headers";
+  reserved 2;
   option (wireguard.sized) = true;
   CommitQC qc = 1;
-  repeated BlockHeader headers = 2 [(wireguard.max_count) = 1000];
+  repeated LaneBlockHeader headers_v2 = 3 [(wireguard.max_count) = 2000];
 }
 
 message TimeoutVote {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 3; // required
   optional View view = 1; // required
   optional uint64 latest_prepare_qc_view_number = 2; // optional
 }
@@ -231,23 +258,16 @@ message FullTimeoutVote {
 // Do NOT persist internal derived fields (e.g., cached computations, runtime state).
 // Derived fields are implementation-dependent and should be recomputed on load.
 message PersistedInner {
-  reserved "commit_vote", "prepare_vote", "commit_qc", "commit_vote_v2", "prepare_vote_v2";
-  reserved 4, 5, 1, 7, 8;
-  // Index is the current view RoadIndex (ConsensusSpec.Index).
-  optional uint64 index = 9;
+  reserved "index", "commit_vote", "prepare_vote", "commit_qc", "commit_vote_v2", "prepare_vote_v2";
+  reserved 1, 4, 5, 7, 8, 9;
+  // Height is the current view RoadHeight (ConsensusSpec.Height).
+  optional uint64 height = 12;
   optional PrepareQC prepare_qc = 2;
   optional TimeoutQC timeout_qc = 3;
 
   optional SignedCommitVote commit_vote_v3 = 10;
   optional SignedPrepareVote prepare_vote_v3 = 11;
   optional FullTimeoutVote timeout_vote = 6;
-}
-
-// Persisted availability prune anchor (AppQC + matching CommitQC pair).
-// Stored atomically in an A/B file; used as the crash-recovery pruning watermark.
-message PersistedAvailPruneAnchor {
-  optional AppQC app_qc = 1;
-  optional CommitQC commit_qc = 2;
 }
 
 message AppQC {
@@ -257,15 +277,17 @@ message AppQC {
 }
 
 message AppProposal {
-  reserved 1, 5, 6;
-  reserved "global_number", "global_first", "global_next";
+  reserved "road_index", "global_number", "global_first", "global_next";
+  reserved 1, 2, 5, 6;
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
 
+  // Chain this proposal belongs to.
+  optional uint64 chain_id = 8; // required
   // Epoch this proposal belongs to.
   optional uint64 epoch_index = 4; // required
-  // Index of the commit qc finalizing the block.
-  optional uint64 road_index = 2; // required
+  // Height of the commit qc finalizing the block.
+  optional uint64 height = 7; // required
   // App hash after executing this SuperBlock.
   optional bytes app_hash = 3 [(wireguard.max_size) = 32]; // required
 }
@@ -273,14 +295,14 @@ message AppProposal {
 // This is the signable message.
 // To sign ConsensusMsg/BlockMsg, you need to embed it in Msg first.
 message Msg {
-  reserved 4, 5;
-  reserved "prepare_vote", "commit_vote";
+  reserved "lane_proposal", "lane_vote", "lane_vote_v2", "prepare_vote", "commit_vote";
+  reserved 1, 2, 4, 5, 11;
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   oneof t { // required
     // Lane
-    Block lane_proposal = 1;
-    BlockHeader lane_vote = 2;
+    LaneBlock lane_proposal_v2 = 10;
+    LaneVote lane_vote_v3 = 12;
 
     // Consensus
     Proposal proposal = 3;
@@ -290,6 +312,12 @@ message Msg {
 
     // App
     AppProposal app_vote = 7;
+
+    // P2P authentication
+    Challenge challenge = 13;
+
+    // Validator addresses
+    ValidatorAddrAnnouncement validator_addr_announcement = 14;
   }
 }
 
@@ -323,15 +351,15 @@ message SignedAppVote {
   Signature sig = 2;
 }
 
-message SignedBlock {
+message SignedLaneBlock {
   option (wireguard.sized) = true;
-  Block msg = 1;
+  LaneBlock msg = 1;
   Signature sig = 2;
 }
 
-message SignedBlockHeader {
+message SignedLaneVote {
   option (wireguard.sized) = true;
-  BlockHeader msg = 1;
+  LaneVote msg = 1;
   Signature sig = 2;
 }
 
@@ -355,37 +383,59 @@ message ConsensusMsg {
 }
 
 message Committee {
+  option (hashable.hashable) = true;
   option (wireguard.sized) = true;
+  optional uint64 chain_id = 2; // required
   repeated EpochMember members = 1 [(wireguard.max_count) = 100];
 }
 
-// Epoch index, road range, and committee.
+// Epoch index, road range, committee, and consensus parameters.
 message Epoch {
+  option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional uint64 index = 1; // required
   optional Committee committee = 2; // required
   optional uint64 first_road = 3; // required
   optional uint64 next_road = 4; // required
+  optional EpochParams params = 5; // required
+}
+
+// Epoch consensus timing and buffering limits.
+message EpochParams {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional uint64 epoch_length = 1; // required
+  optional int64 view_timeout = 2; // required, nanoseconds
+  optional int64 road_interval = 3; // required, nanoseconds
+  optional uint64 lane_range_cap = 4; // required
+  optional uint64 lane_buffer_cap = 5; // required
+  optional uint64 max_gas = 6; // required
+  optional uint64 max_gas_wanted = 7; // required
+  optional uint64 max_txs = 8; // required
 }
 
 // StateSyncProof is the packed BlockDB row of the proof road: the three
 // records a restored node writes into its empty BlockDB. The fourth record,
-// AppProposal, is app_qc's proposal.
+// AppProposal, is app_qc's proposal. app_hash_data is the serialized giga app
+// hash record of the proof road, whose app hash app_qc signs.
 message StateSyncProof {
+  reserved "lane_blocks";
+  reserved 2;
   option (wireguard.sized) = true;
   optional FullCommitQC commit_qc = 1; // required
-  repeated Block lane_blocks = 2 [(wireguard.max_count) = 1000];
+  repeated LaneBlock blocks = 4 [(wireguard.max_count) = 2000];
   optional AppQC app_qc = 3; // required
+  optional bytes app_hash_data = 5 [(wireguard.max_size) = 256]; // required
 }
 
-// Persisted epoch registry state.
-message PersistedEpochRegistry {
-  reserved 1, 2, 4;
-  reserved "live", "pending", "pending_v2";
-  repeated Epoch live_v2 = 3;
+// Retained epoch registry state.
+message EpochRegistry {
+  option (hashable.hashable) = true;
+  repeated Epoch epochs = 1;
 }
 
 message EpochMember {
+  option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional LaneID lane_id = 1; // required
   optional uint64 weight = 2; // required, can't be zero
@@ -393,7 +443,52 @@ message EpochMember {
 
 // LaneBlockPos addresses a lane block in CommitQC header order.
 message LaneBlockPos {
+  reserved "index";
+  reserved 1;
   option (wireguard.sized) = true;
-  optional uint64 index = 1; // required
+  optional uint64 height = 3; // required
   optional uint64 offset = 2; // required
+}
+
+message Challenge {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional uint64 chain_id = 3; // required
+  optional bytes session_key = 1 [(wireguard.max_size) = 32]; // required
+  optional bool is_server = 2; // required
+}
+
+message SignedChallenge {
+  option (wireguard.sized) = true;
+  optional Challenge msg = 1; // required
+  optional Signature sig = 2; // required
+}
+
+// ValidatorAddr is a validator's node key and dial address.
+message ValidatorAddr {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  optional NodePublicKey node_key = 1; // required
+  optional tcp.HostPort host_port = 2; // required
+}
+
+// ValidatorAddrAnnouncement advertises where a committee member can be dialed. Versions are
+// monotonic per validator; a newer version replaces an older one. It is signed as a Msg variant, so
+// the signature covers exactly the fields defined here. A field this version does not define is
+// dropped on decode; if its signer covered that field, the signature fails and the peer is disconnected.
+message ValidatorAddrAnnouncement {
+  option (hashable.hashable) = true;
+  option (wireguard.sized) = true;
+  reserved 2, 3;
+  reserved "node_key", "host_port";
+  optional uint64 chain_id = 5; // required
+  optional uint64 version = 1; // required
+  optional ValidatorAddr addr = 4; // required
+}
+
+// SignedValidatorAddrAnnouncement is a ValidatorAddrAnnouncement with the signature of its validator.
+message SignedValidatorAddrAnnouncement {
+  option (wireguard.sized) = true;
+  optional ValidatorAddrAnnouncement msg = 1; // required
+  optional Signature sig = 2; // required
 }

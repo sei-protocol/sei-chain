@@ -149,7 +149,12 @@ func TestSettleCostCoversEachParamChange(t *testing.T) {
 		{"gov", "votingparams.expedited_voting_period", secondsValue(60)},
 		{"gov", "tallyparams.quorum", uintValue(400_000_000_000_000_000)},
 	}
-	govParams := uint64(len(chainparams.Keys()))
+	var govParams uint64
+	for _, k := range chainparams.Keys() {
+		if k.Subspace == "gov" {
+			govParams++
+		}
+	}
 	for n := 1; n <= len(all); n++ {
 		h := newHarness(t)
 		id, err := h.submitParamChange(false, all[:n]...)
@@ -280,7 +285,9 @@ func TestEveryGovParamChangesThroughAProposal(t *testing.T) {
 	}
 	var changes []paramChange
 	for _, k := range chainparams.Keys() {
-		changes = append(changes, paramChange{k.Subspace, k.Key, wantValues[k.Key]})
+		if k.Subspace == "gov" {
+			changes = append(changes, paramChange{k.Subspace, k.Key, wantValues[k.Key]})
+		}
 	}
 	require.Len(t, changes, len(wantValues), "every declared gov param")
 	id, err := h.submitParamChange(false, changes...)
@@ -291,6 +298,31 @@ func TestEveryGovParamChangesThroughAProposal(t *testing.T) {
 	for key, value := range wantValues {
 		require.Equal(t, value, params(chainparams.ParamMethod, "gov", key), key)
 	}
+}
+
+// TestEVMParamsChangeThroughAProposal changes base fee params with a passed
+// proposal, leaving the param it does not name.
+func TestEVMParamsChangeThroughAProposal(t *testing.T) {
+	h := newElectedHarness(t, equalElectorate)
+	genesis := chainparams.EVM{
+		MaxDynamicBaseFeeUpwardAdjustment:   big.NewInt(6_000_000_000_000_000),
+		MaxDynamicBaseFeeDownwardAdjustment: big.NewInt(6_000_000_000_000_000),
+		MinFeePerGas:                        new(big.Int).Mul(big.NewInt(1_000_000_000), big.NewInt(1_000_000_000_000_000_000)),
+		BaseFeeLag:                          2,
+	}
+	require.NoError(t, chainparams.WriteEVM(h.state, genesis))
+	up := big.NewInt(125_000_000_000_000_000) // 12.5%, as a Dec
+
+	id, err := h.submitParamChange(false,
+		paramChange{"evm", "KeyMaxDynamicBaseFeeUpwardAdjustment", common.BigToHash(up).Bytes()},
+	)
+	require.NoError(t, err)
+	h.passID(id)
+
+	require.Equal(t, StatusPassed, h.status(id))
+	want := genesis
+	want.MaxDynamicBaseFeeUpwardAdjustment = up
+	require.Equal(t, want, chainparams.ReadEVM(h.state))
 }
 
 // TestSubspacesFitTheExecutionCharge checks that applying any set of changes,

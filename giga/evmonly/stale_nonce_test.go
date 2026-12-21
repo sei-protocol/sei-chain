@@ -1,6 +1,8 @@
 package evmonly
 
 import (
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+
 	"fmt"
 	"math/big"
 	"testing"
@@ -27,7 +29,7 @@ func TestExecutorStaleNoncesDoNotAbortBlock(t *testing.T) {
 			store := NewMemoryStore(state)
 			receipts := NewMemoryReceiptStore()
 			executor := NewExecutor(
-				Config{OCCWorkers: workers, RejectUnappliableTxs: true},
+				Config{OCCWorkers: workers},
 				withTestStores(store, receipts),
 			)
 			t.Cleanup(executor.Close)
@@ -41,8 +43,9 @@ func TestExecutorStaleNoncesDoNotAbortBlock(t *testing.T) {
 			block.Number = 1
 			block.GasLimit = 42_000
 			result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
-				Context: block,
-				Txs:     [][]byte{stale, first, first, next, next},
+				Context:    block,
+				Txs:        []abevm.RawTx{stale, first, first, next, next},
+				TxsOrdered: true,
 			})
 			require.NoError(t, err)
 			defer result.Release()
@@ -67,75 +70,54 @@ func TestExecutorStaleNoncesDoNotAbortBlock(t *testing.T) {
 			wantBalance := new(big.Int).Sub(initialBalance, big.NewInt(42_000*testGasPriceWei+2))
 			require.Equal(t, wantBalance, new(big.Int).SetBytes(view.GetBalance(sender).Bytes()))
 			view.Close()
-			staleReceipt, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), decodeTx(t, stale).Hash())
+			staleHash := decodeTx(t, stale).Hash()
+			staleReceipt, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), staleHash)
 			require.NoError(t, err)
-			require.Equal(t, uint32(ethtypes.ReceiptStatusFailed), staleReceipt.Status)
-			require.Zero(t, staleReceipt.GasUsed)
-			require.NotEmpty(t, staleReceipt.VmError)
+			require.False(t, staleReceipt.IsPresent())
 			firstHash := decodeTx(t, first).Hash()
-			original, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), firstHash)
+			found, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), firstHash)
 			require.NoError(t, err)
-			require.Equal(t, uint32(ethtypes.ReceiptStatusSuccessful), original.Status)
-			require.Equal(t, uint64(21_000), original.GasUsed)
-			require.Empty(t, original.VmError)
-			require.Equal(t, uint32(1), original.TransactionIndex)
+			original := found.OrPanic("original receipt")
+			require.True(t, original.Receipt.Succeeded())
+			require.Equal(t, uint64(21_000), original.Receipt.GasUsed())
+			require.Equal(t, uint32(0), original.TransactionIndex)
 
 			// A replay must preserve the receipt of the original execution.
 			block.Number = 2
-			replayed, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: [][]byte{first}})
+			replayed, err := executor.ExecuteBlock(t.Context(), BlockRequest{Context: block, Txs: []abevm.RawTx{first}})
 			require.NoError(t, err)
 			defer replayed.Release()
 			require.True(t, replayed.ChangeSet.IsEmpty())
 			require.Zero(t, replayed.GasUsed)
 			latest, err := receipts.GetReceipt(newReceiptContext(t.Context(), 2), firstHash)
 			require.NoError(t, err)
-			require.Equal(t, original, latest)
+			require.Equal(t, original, latest.OrPanic("latest receipt"))
 		})
 	}
 }
 
-func TestReceiptRecordsIncludeStaleNonces(t *testing.T) {
-	const count = 4
-	result := &BlockResult{}
-	for i := range count {
-		txResult := TxResult{}
-		if i%2 == 1 {
-			txResult.Err = fmt.Errorf("replay: %w", core.ErrNonceTooLow)
-			txResult.Rejected = true
-		}
-		result.Txs = append(result.Txs, txResult)
-		result.Receipts = append(result.Receipts, &ethtypes.Receipt{TransactionIndex: uint(i)})
-	}
-	records, err := receiptRecords(1, result)
-	require.NoError(t, err)
-	require.Len(t, records, count)
-	for i, record := range records {
-		require.Equal(t, uint32(i), record.Receipt.TransactionIndex)
-		require.Equal(t, i%2 == 1, record.KeepExisting)
-		if i%2 == 1 {
-			require.Equal(t, "replay: "+core.ErrNonceTooLow.Error(), record.Receipt.VmError)
-			require.Zero(t, record.Receipt.GasUsed)
-		}
-	}
-}
-
-func TestReceiptRecordsOmitCurableRejections(t *testing.T) {
+func TestConvertBlockReceiptsOmitsRejectedAttempts(t *testing.T) {
 	result := &BlockResult{
 		Txs: []TxResult{
 			{},
 			{Rejected: true, Err: core.ErrNonceTooHigh},
 			{Rejected: true, Err: core.ErrInsufficientFunds},
 			{Rejected: true, Err: fmt.Errorf("replay: %w", core.ErrNonceTooLow)},
+			{},
 		},
 	}
 	for i := range result.Txs {
-		result.Receipts = append(result.Receipts, &ethtypes.Receipt{TransactionIndex: uint(i)})
+		hash := common.Hash{byte(i + 1)}
+		result.Txs[i].Hash = hash
+		result.Receipts = append(result.Receipts, &ethtypes.Receipt{
+			TxHash:            hash,
+			TransactionIndex:  uint(i),
+			EffectiveGasPrice: big.NewInt(1),
+		})
 	}
-	records, err := receiptRecords(1, result)
+	receipts, err := convertBlockReceipts(finalizeReceiptTestBlock(t, 1, result))
 	require.NoError(t, err)
-	require.Len(t, records, 2)
-	require.Equal(t, uint32(0), records[0].Receipt.TransactionIndex)
-	require.False(t, records[0].KeepExisting)
-	require.Equal(t, uint32(3), records[1].Receipt.TransactionIndex)
-	require.True(t, records[1].KeepExisting)
+	require.Len(t, receipts, 2)
+	require.Equal(t, common.Hash{1}, receipts[0].TxHash())
+	require.Equal(t, common.Hash{5}, receipts[1].TxHash())
 }

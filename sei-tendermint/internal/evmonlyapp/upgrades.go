@@ -13,17 +13,40 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/upgrade"
 )
 
-// releaseMigrations are the handlers, by upgrade name, of the releases that
-// change EVM-only state.
+// releaseMigrations are the handlers, by upgrade name, of the Giga releases
+// that change EVM-only state.
 var releaseMigrations = map[string]upgrade.Handler{}
 
-// upgradeHandlers returns a handler for every upgrade name this build ships,
-// and for testUpgradeName and testMinorUpgradeName in a build with the
+// stakingStartUpgrade is the Giga upgrade that starts staking, from the genesis
+// the node's evm_staking describes, on a chain that began without it.
+const stakingStartUpgrade = "g3"
+
+// withStakingStart returns handlers with the handler for stakingStartUpgrade,
+// when handlers has that name, followed by p's startAtUpgrade.
+func withStakingStart(handlers map[string]upgrade.Handler, p stakingPrecompile) map[string]upgrade.Handler {
+	migrate, ok := handlers[stakingStartUpgrade]
+	if !ok {
+		return handlers
+	}
+	handlers = maps.Clone(handlers)
+	handlers[stakingStartUpgrade] = func(block precompiles.BlockContext, state precompiles.State) error {
+		if migrate != nil {
+			if err := migrate(block, state); err != nil {
+				return err
+			}
+		}
+		return p.startAtUpgrade(block, state)
+	}
+	return handlers
+}
+
+// upgradeHandlers returns a handler for every Giga upgrade name this build
+// ships, and for testUpgradeName and testMinorUpgradeName in a build with the
 // giga_test_upgrade tag. A name without a releaseMigrations entry gets a nil
 // handler, which changes no EVM-only state.
 func upgradeHandlers() map[string]upgrade.Handler {
 	handlers := map[string]upgrade.Handler{}
-	for _, name := range upgradenames.Release() {
+	for _, name := range upgradenames.Giga() {
 		handlers[name] = nil
 	}
 	maps.Copy(handlers, releaseMigrations)

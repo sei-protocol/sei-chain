@@ -33,9 +33,9 @@ func (m *CommitQC) Header() *RoadBlockHeader { return m.vote.Msg().Header() }
 // View returns the commit vote's consensus view.
 func (m *CommitQC) View() View { return m.vote.Msg().View() }
 
-// Index .
-func (m *CommitQC) Index() RoadIndex {
-	return m.vote.Msg().Header().Index()
+// Height .
+func (m *CommitQC) Height() RoadHeight {
+	return m.vote.Msg().Header().Height()
 }
 
 // LaneRange returns the range of lane blocks.
@@ -43,8 +43,18 @@ func (m *CommitQC) LaneRange(lane LaneID) *LaneRange {
 	return m.Header().LaneRange(lane)
 }
 
-// Verify verifies the CommitQC against the epoch.
-func (m *CommitQC) Verify(ep *Epoch) error {
+// Verify runs verifyWithoutParent and then checks that the header of the CommitQC follows parent,
+// the CommitQC of the previous road block, or None for the first road block of the chain.
+func (m *CommitQC) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := m.verifyWithoutParent(ep); err != nil {
+		return err
+	}
+	return m.Header().verifyParent(ep, parent)
+}
+
+// verifyWithoutParent checks that the header of the CommitQC is valid in ep and that a commit
+// quorum of the committee of ep signed the CommitQC. It does not check the previous road block.
+func (m *CommitQC) verifyWithoutParent(ep *Epoch) error {
 	if err := m.vote.Msg().Verify(ep); err != nil {
 		return err
 	}
@@ -56,11 +66,11 @@ func (m *CommitQC) Verify(ep *Epoch) error {
 type FullCommitQC struct {
 	utils.ReadOnly
 	qc      *CommitQC
-	headers []*BlockHeader
+	headers []*LaneBlockHeader
 }
 
 // NewFullCommitQC constructs a new FullCommitQC.
-func NewFullCommitQC(qc *CommitQC, headers []*BlockHeader) *FullCommitQC {
+func NewFullCommitQC(qc *CommitQC, headers []*LaneBlockHeader) *FullCommitQC {
 	if got, want := len(headers), int(qc.Header().NumBlocks()); got != want { //nolint:gosec // total lane range len is a small bounded value representing block count in a QC
 		//TODO(gprusak): why is it ok to panic here?
 		panic(fmt.Errorf("headers length %d != finalized blocks %d", got, want))
@@ -75,18 +85,34 @@ func (m *FullCommitQC) QC() *CommitQC { return m.qc }
 func (m *FullCommitQC) Header() *RoadBlockHeader { return m.qc.Header() }
 
 // Headers of the blocks finalized by the QC.
-func (m *FullCommitQC) Headers() []*BlockHeader { return m.headers }
+func (m *FullCommitQC) Headers() []*LaneBlockHeader { return m.headers }
 
-// Index .
-func (m *FullCommitQC) Index() RoadIndex {
-	return m.qc.Index()
+// Height .
+func (m *FullCommitQC) Height() RoadHeight {
+	return m.qc.Height()
 }
 
-// Verify verifies the FullCommitQC against the epoch.
-func (m *FullCommitQC) Verify(ep *Epoch) error {
-	if err := m.qc.Verify(ep); err != nil {
+// Verify runs verifyWithoutParent and then checks that the header of the FullCommitQC follows
+// parent, the CommitQC of the previous road block, or None for the first road block of the chain.
+func (m *FullCommitQC) Verify(ep *Epoch, parent utils.Option[*CommitQC]) error {
+	if err := m.verifyWithoutParent(ep); err != nil {
+		return err
+	}
+	return m.Header().verifyParent(ep, parent)
+}
+
+// verifyWithoutParent checks the CommitQC of the FullCommitQC against ep without a parent, and
+// checks that the lane block headers of the FullCommitQC are the ones that the CommitQC finalizes.
+func (m *FullCommitQC) verifyWithoutParent(ep *Epoch) error {
+	if err := m.qc.verifyWithoutParent(ep); err != nil {
 		return fmt.Errorf("qC: %w", err)
 	}
+	return m.verifyHeaders(ep)
+}
+
+// verifyHeaders checks that the lane block headers of the FullCommitQC are the ones that the lane
+// ranges of its CommitQC finalize, for each lane of the committee of ep.
+func (m *FullCommitQC) verifyHeaders(ep *Epoch) error {
 	n := uint64(0)
 	if want, got := int(m.Header().NumBlocks()), len(m.headers); want != got { //nolint:gosec // lane block count is bounded by the committee size and per-lane limit
 		return fmt.Errorf("len(headers) = %d, want %d", got, want)
@@ -119,7 +145,7 @@ var CommitQCConv = protoutils.Conv[*CommitQC, *pb.CommitQC]{
 	Decode: func(m *pb.CommitQC) (*CommitQC, error) {
 		vote, err := CommitVoteConv.DecodeReq(m.VoteV2)
 		if err != nil {
-			return nil, fmt.Errorf("vote: %w", err)
+			return nil, fmt.Errorf("vote_v2: %w", err)
 		}
 		sigs, err := SignatureConv.DecodeSlice(m.Sigs)
 		if err != nil {
@@ -133,18 +159,18 @@ var CommitQCConv = protoutils.Conv[*CommitQC, *pb.CommitQC]{
 var FullCommitQCConv = protoutils.Conv[*FullCommitQC, *pb.FullCommitQC]{
 	Encode: func(m *FullCommitQC) *pb.FullCommitQC {
 		return &pb.FullCommitQC{
-			Qc:      CommitQCConv.Encode(m.qc),
-			Headers: BlockHeaderConv.EncodeSlice(m.headers),
+			Qc:        CommitQCConv.Encode(m.qc),
+			HeadersV2: LaneBlockHeaderConv.EncodeSlice(m.headers),
 		}
 	},
 	Decode: func(m *pb.FullCommitQC) (*FullCommitQC, error) {
 		qc, err := CommitQCConv.DecodeReq(m.Qc)
 		if err != nil {
-			return nil, fmt.Errorf("qC: %w", err)
+			return nil, fmt.Errorf("qc: %w", err)
 		}
-		headers, err := BlockHeaderConv.DecodeSlice(m.Headers)
+		headers, err := LaneBlockHeaderConv.DecodeSlice(m.HeadersV2)
 		if err != nil {
-			return nil, fmt.Errorf("headers: %w", err)
+			return nil, fmt.Errorf("headers_v2: %w", err)
 		}
 		return &FullCommitQC{qc: qc, headers: headers}, nil
 	},

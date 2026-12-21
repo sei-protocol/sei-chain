@@ -37,11 +37,7 @@ if [ "$VALIDATOR" != "true" ]; then
 fi
 
 # Override up persistent peers
-if [ -n "$ADVERTISE_IP" ]; then
-  NODE_IP="$ADVERTISE_IP"
-else
-  NODE_IP=$(hostname -i | awk '{print $1}')
-fi
+NODE_IP=$(hostname -i | awk '{print $1}')
 PEERS=$(cat build/generated/persistent_peers.txt |grep -v "$NODE_IP" | paste -sd "," -)
 sed -i'' -e 's/persistent-peers = ""/persistent-peers = "'$PEERS'"/g' ~/.sei/config/config.toml
 
@@ -190,16 +186,17 @@ if [ "$AUTOBAHN" = "true" ]; then
   if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ]; then
     GOVERNANCE_FLAGS="--evm-governance-voting-period $EVM_GOVERNANCE_VOTING_PERIOD"
   fi
-  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --output "$AUTOBAHN_CONFIG"
-  if [ -n "$EVM_ALLOC" ]; then
-    jq --argjson alloc "$EVM_ALLOC" '.evm_alloc = $alloc' "$AUTOBAHN_CONFIG" > "$AUTOBAHN_CONFIG.tmp" ||
-      { echo "ERROR: EVM_ALLOC is not valid JSON" >&2; exit 1; }
-    mv "$AUTOBAHN_CONFIG.tmp" "$AUTOBAHN_CONFIG"
+  # EVM staking needs EVM governance, and reads each node's evm_stake_operator.txt.
+  if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
+    GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
   fi
+  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --evmrpc "$(cat "build/generated/node_${NODE_ID}/evmrpc_url.txt")" --output "$AUTOBAHN_CONFIG" ||
+    { echo "ERROR: gen-autobahn-config failed" >&2; exit 1; }
   # Autobahn serves the EVM JSON-RPC only: clear the Tendermint RPC and Cosmos
   # query surfaces it does not serve.
   sed -i '/^\[rpc\]/,/^\[/ s|^laddr = .*|laddr = ""|' ~/.sei/config/config.toml
   sed -i '/^\[api\]/,/^\[/ s/^enable = .*/enable = false/' ~/.sei/config/app.toml
+  sed -i '/^\[giga\.storage\]/,/^\[/ s/^block_db_retention = .*/block_db_retention = "30s"/' ~/.sei/config/app.toml
   echo "Enabled Autobahn for node $NODE_ID (EVM JSON-RPC only)"
   # Inject autobahn config file path into config.toml
   # Must be placed before any [section] header so TOML parser reads it as a top-level key.

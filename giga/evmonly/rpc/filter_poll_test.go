@@ -15,11 +15,14 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // pollFixture is a filterAPI over filterFixtureStore whose committed head the test moves.
@@ -35,12 +38,12 @@ func newPollFixture(t *testing.T) *pollFixture {
 	fx.head.Store(9)
 	backend := filterFixtureBackend(t, 0)
 	backend.blockNumber = fx.head.Load
-	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*coretypes.ResultBlock, error) {
-		return filterFixtureBackend(t, fx.head.Load()).BlockByHash(ctx, req)
+	backend.blockByHash = func(ctx context.Context, req *coretypes.RequestBlockByHash) (*abevm.EvmBlock, error) {
+		return filterFixtureBackend(t, fx.head.Load()).blockByHash(ctx, req)
 	}
+	backend.store = fx.store
 	fx.api = &filterAPI{
 		backend:              backend,
-		store:                fx.store,
 		filters:              newFilterRegistry(time.Hour, 0),
 		maxBlockFilterHashes: 5,
 	}
@@ -51,15 +54,18 @@ func newPollFixture(t *testing.T) *pollFixture {
 func (fx *pollFixture) commit(t *testing.T) uint64 {
 	t.Helper()
 	height := fx.head.Add(1)
-	hash := filterTxHash(height, 0)
-	require.NoError(t, fx.store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
-		TxHash: hash,
-		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: []*evmtypes.Log{
-			{Address: filterContractA.Hex(), Topics: []string{filterTopicX.Hex()}},
-		}},
-	}}))
-	require.NoError(t, fx.store.SetLatestVersion(int64(height))) //nolint:gosec // test heights are small
+	fx.index(t, height)
 	return height
+}
+
+// index writes one contract A log with topic X at height.
+func (fx *pollFixture) index(t *testing.T, height uint64) {
+	t.Helper()
+	storeReceipts(t, fx.store, height, filterReceipt(t, height, 0, receipttest.DummyLog{
+		Address: filterContractA,
+		Topics:  []common.Hash{filterTopicX},
+	}))
+	require.NoError(t, fx.store.SetLatestVersion(height))
 }
 
 func logBlocks(logs []*ethtypes.Log) []uint64 {
@@ -92,21 +98,23 @@ func TestNewFilterPollStart(t *testing.T) {
 		{name: "pruned fromBlock", crit: filters.FilterCriteria{FromBlock: big.NewInt(5)}, pruneTo: 7, wantPruned: true},
 		{name: "toBlock before start", crit: filters.FilterCriteria{FromBlock: big.NewInt(6), ToBlock: big.NewInt(5)}, wantInvalid: true},
 		{name: "toBlock before the next block", crit: filters.FilterCriteria{ToBlock: big.NewInt(9)}, wantInvalid: true},
+		{name: "earliest toBlock before the next block", crit: filters.FilterCriteria{ToBlock: big.NewInt(ethrpc.EarliestBlockNumber.Int64())}, wantInvalid: true},
 		{name: "fromBlock beyond int64", crit: filters.FilterCriteria{FromBlock: new(big.Int).Lsh(big.NewInt(1), 70)}, wantInvalid: true},
+		{name: "unknown tag fromBlock", crit: filters.FilterCriteria{FromBlock: big.NewInt(-6)}, wantInvalid: true},
+		{name: "unknown tag toBlock", crit: filters.FilterCriteria{ToBlock: big.NewInt(-6)}, wantInvalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newPollFixture(t)
 			if tc.pruneTo > 0 {
-				require.NoError(t, fx.store.PruneHistory(tc.pruneTo))
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
 			}
 			id, err := fx.api.NewFilter(t.Context(), tc.crit)
 			if tc.wantPruned {
-				require.ErrorIs(t, err, errLogRangePruned)
+				require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 				return
 			}
 			if tc.wantInvalid {
-				var invalid *invalidParamsError
-				require.ErrorAs(t, err, &invalid)
+				requireErrorCode(t, err, rpcerr.CodeInvalidParams)
 				return
 			}
 			require.NoError(t, err)
@@ -115,6 +123,24 @@ func TestNewFilterPollStart(t *testing.T) {
 			require.Equal(t, tc.want, f.cursor)
 		})
 	}
+}
+
+func TestGetFilterChangesRetriesEarliestAfterAReadFailure(t *testing.T) {
+	fx := newPollFixture(t)
+	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(0), Addresses: []common.Address{filterContractA}})
+	require.NoError(t, err)
+	backend := fx.api.backend.(*testBackend)
+	backend.store = logFailingStore{GigaReceiptStore: fx.store, err: errors.New("temporary read failure")}
+	_, err = fx.api.GetFilterChanges(t.Context(), id)
+	require.ErrorContains(t, err, "temporary read failure")
+	f, err := fx.api.filters.get(id)
+	require.NoError(t, err)
+	require.Zero(t, f.cursor)
+
+	backend.store = fx.store
+	got, err := fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 5, 8}, logBlocks(got.([]*ethtypes.Log)))
 }
 
 func TestGetFilterChangesPollsLogsFromCursor(t *testing.T) {
@@ -161,6 +187,42 @@ func TestGetFilterChangesPollsLogsFromCursor(t *testing.T) {
 	require.Equal(t, []uint64{13}, logBlocks(poll(live)))
 }
 
+func TestGetFilterChangesEarliestToBlockStopsAtInstallFloor(t *testing.T) {
+	earliest := big.NewInt(ethrpc.EarliestBlockNumber.Int64())
+	for _, tc := range []struct {
+		name    string
+		crit    filters.FilterCriteria
+		pruneTo uint64
+		want    []uint64
+	}{
+		{name: "0 to earliest", crit: filters.FilterCriteria{FromBlock: big.NewInt(0), ToBlock: earliest}, want: []uint64{}},
+		{name: "earliest to earliest", crit: filters.FilterCriteria{FromBlock: earliest, ToBlock: earliest}, want: []uint64{}},
+		{name: "earliest to earliest after pruning", crit: filters.FilterCriteria{FromBlock: earliest, ToBlock: earliest}, pruneTo: 5, want: []uint64{5, 5, 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newPollFixture(t)
+			if tc.pruneTo > 0 {
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
+			}
+			wantLogs, err := fx.api.GetLogs(t.Context(), tc.crit)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, logBlocks(wantLogs))
+
+			id, err := fx.api.NewFilter(t.Context(), tc.crit)
+			require.NoError(t, err)
+			got, err := fx.api.GetFilterChanges(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, logBlocks(wantLogs), logBlocks(got.([]*ethtypes.Log)))
+
+			fx.commit(t)
+			require.NoError(t, fx.store.SetPruningHeight(8))
+			got, err = fx.api.GetFilterChanges(t.Context(), id)
+			require.NoError(t, err)
+			require.Empty(t, got)
+		})
+	}
+}
+
 func TestGetFilterChangesBlockHashFilterPollsOnce(t *testing.T) {
 	fx := newPollFixture(t)
 	blockHash := filterBlockHash(5)
@@ -178,10 +240,10 @@ func TestGetFilterChangesReportsPrunedBlocksOnce(t *testing.T) {
 	fx := newPollFixture(t)
 	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5)})
 	require.NoError(t, err)
-	require.NoError(t, fx.store.PruneHistory(7))
+	require.NoError(t, fx.store.SetPruningHeight(7))
 
 	_, err = fx.api.GetFilterChanges(t.Context(), id)
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	require.ErrorContains(t, err, "blocks 5 to 6")
 	got, err := fx.api.GetFilterChanges(t.Context(), id)
 	require.NoError(t, err)
@@ -220,24 +282,21 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			for height, count := range tc.logCounts {
-				logs := make([]*evmtypes.Log, count)
+				logs := make([]receipttest.DummyLog, count)
 				for i := range logs {
-					logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
+					logs[i] = receipttest.DummyLog{Address: filterContractA}
 				}
-				hash := filterTxHash(height, 0)
-				require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipt.ReceiptRecord{{
-					TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: logs},
-				}}))
+				storeReceipts(t, store, height, filterReceipt(t, height, 0, logs...))
 			}
-			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
-			api := &filterAPI{backend: filterFixtureBackend(t, tc.head), store: store, filters: newFilterRegistry(0, 0)}
+			require.NoError(t, store.SetLatestVersion(tc.head))
+			api := &filterAPI{backend: withStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}
 			id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1)})
 			require.NoError(t, err)
 
 			for i, want := range tc.polls {
 				got, err := api.GetFilterChanges(t.Context(), id)
 				if want == nil {
-					require.ErrorIs(t, err, receipt.ErrTooManyLogs, "poll %d", i)
+					require.ErrorIs(t, err, logfilter.ErrTooManyLogs, "poll %d", i)
 					continue
 				}
 				require.NoError(t, err, "poll %d", i)
@@ -287,7 +346,7 @@ func TestGetFilterChangesKeepsBlockHashesAfterAFailedLookup(t *testing.T) {
 	backend := fx.api.backend.(*testBackend)
 	serve := backend.block
 	failAt := uint64(11)
-	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*coretypes.ResultBlock, error) {
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		if uint64(*req.Height) == failAt {
 			return nil, errors.New("block store unavailable")
 		}
@@ -306,6 +365,31 @@ func TestGetFilterChangesKeepsBlockHashesAfterAFailedLookup(t *testing.T) {
 	got, err := fx.api.GetFilterChanges(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{filterBlockHash(10), filterBlockHash(11)}, got)
+}
+
+func TestGetFilterChangesWaitsForAFutureBlock(t *testing.T) {
+	fx := newPollFixture(t)
+	backend := fx.api.backend.(*testBackend)
+	serve := backend.block
+	futureHeight := int64(11)
+	backend.block = func(ctx context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		if int64(*req.Height) == futureHeight {
+			return nil, nil
+		}
+		return serve(ctx, req)
+	}
+	id, err := fx.api.NewBlockFilter(t.Context())
+	require.NoError(t, err)
+	fx.head.Add(2)
+
+	got, err := fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{filterBlockHash(10)}, got)
+
+	futureHeight = 0
+	got, err = fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{filterBlockHash(11)}, got)
 }
 
 func TestFilterRegistryLifecycle(t *testing.T) {
@@ -358,11 +442,45 @@ func TestFilterRegistryLifecycle(t *testing.T) {
 	}
 }
 
+func TestUnknownBlockHashEndToEnd(t *testing.T) {
+	fx := newPollFixture(t)
+	limits := noRPCLimits
+	limits.MaxFilters = 1
+	handler, err := newHandler(fx.api.backend, limits)
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client, err := ethrpc.DialHTTP(server.URL)
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+
+	crit := map[string]any{"blockHash": common.HexToHash("0xdead")}
+	var filter string
+	require.NoError(t, client.CallContext(t.Context(), &filter, "eth_newFilter", crit))
+
+	for _, tc := range []struct {
+		method string
+		param  any
+	}{
+		{method: "eth_getLogs", param: crit},
+		{method: "eth_getFilterLogs", param: filter},
+		{method: "eth_getFilterChanges", param: filter},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			var logs []*ethtypes.Log
+			err := client.CallContext(t.Context(), &logs, tc.method, tc.param)
+			requireErrorCode(t, err, rpcerr.CodeResourceNotFound)
+			require.Equal(t, "unknown block", err.Error())
+		})
+	}
+}
+
 func TestFilterMethodsEndToEnd(t *testing.T) {
 	fx := newPollFixture(t)
 	limits := noRPCLimits
 	limits.MaxFilters = 2
-	handler, err := newHandler(fx.api.backend, fx.store, limits)
+	handler, err := newHandler(fx.api.backend, limits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)
 	server := httptest.NewServer(handler)
@@ -407,4 +525,5 @@ func TestFilterMethodsEndToEnd(t *testing.T) {
 	var pending string
 	err = client.CallContext(t.Context(), &pending, "eth_newPendingTransactionFilter")
 	require.ErrorContains(t, err, "eth_newPendingTransactionFilter is not supported")
+	requireErrorCode(t, err, rpcerr.CodeMethodNotSupported)
 }

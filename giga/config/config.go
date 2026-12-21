@@ -4,11 +4,13 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
-	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/spf13/cast"
+
+	"github.com/sei-protocol/sei-chain/ratelimiter"
 )
 
 // AppOptions is the flat key-value view a section reader consumes. servertypes.AppOptions
@@ -17,52 +19,32 @@ type AppOptions interface {
 	Get(string) interface{}
 }
 
-// Storage modes an operator may pin. The empty string follows the node's own mode.
-const (
-	StorageModeAuto      = ""
-	StorageModeValidator = "validator"
-	StorageModeFull      = "full"
-)
-
 // Config is the [giga] section.
 type Config struct {
 	Storage   StorageConfig   `mapstructure:"storage"`
 	Execution ExecutionConfig `mapstructure:"execution"`
 	RPC       RPCConfig       `mapstructure:"rpc"`
 	StateSync StateSyncConfig `mapstructure:"state_sync"`
-}
-
-// StorageConfig is the [giga.storage] sub-table: retention and layout of the Giga stores.
-type StorageConfig struct {
-	// Mode selects the store layout: "validator" skips the state store, "full" opens it for
-	// serving queries. Empty follows the node's mode from config.toml.
-	Mode string `mapstructure:"mode"`
-	// Receipts opens the receipt store, which the node's EVM RPC serves transaction receipts,
-	// logs and fee history from. When false the node starts no EVM RPC, and refuses to start while a
-	// receipt store with history is on disk: move that directory away first.
-	Receipts bool `mapstructure:"receipts"`
-	// RollbackWindow is how many blocks behind head the node must remain able to roll back to.
-	RollbackWindow uint64 `mapstructure:"rollback_window"`
-	// LookbackWindow is how many queryable blocks are kept below the rollback window; -1 keeps all.
-	LookbackWindow int64 `mapstructure:"lookback_window"`
-	// PruneInterval is how often the storage garbage collector runs.
-	PruneInterval time.Duration `mapstructure:"prune_interval"`
-	// CheckpointTimeInterval is the wall-clock gap between state-commit checkpoints.
-	CheckpointTimeInterval time.Duration `mapstructure:"checkpoint_time_interval"`
-	// CheckpointBlockInterval places checkpoints on multiples of itself; 0 disables the rule.
-	CheckpointBlockInterval int64 `mapstructure:"checkpoint_block_interval"`
+	Archive   ArchiveConfig   `mapstructure:"archive"`
+	DataLake  DataLakeConfig  `mapstructure:"data_lake"`
 }
 
 // ExecutionConfig is the [giga.execution] sub-table: how the EVM-only executor runs blocks.
 type ExecutionConfig struct {
 	// MinGasPrice is the lowest effective gas price, in wei, this node admits a transaction at.
-	// It only filters local admission; block validity uses the chain-wide floor, and values
-	// below it are raised to it.
+	// It only filters local admission, which also requires the block's base fee; the base fee is set
+	// no lower than the chain's KeyMinFeePerGas param, so a lower value admits nothing more.
 	MinGasPrice uint64 `mapstructure:"min_gas_price"`
 	// OCCWorkers is the number of parallel execution workers; 0 uses GOMAXPROCS.
 	OCCWorkers int `mapstructure:"occ_workers"`
 	// ParseWorkers is the number of parallel transaction decoding workers; 0 uses GOMAXPROCS.
 	ParseWorkers int `mapstructure:"parse_workers"`
+	// EarlySpeculationWorkers, when positive, speculates a block's transactions before the block
+	// executes. Zero disables early speculation.
+	EarlySpeculationWorkers int `mapstructure:"early_speculation_workers"`
+	// MaxBlocksInFlight is how many blocks the node works on at once: one executing, and the rest
+	// being prepared, and speculated when early speculation is on. 1 runs blocks one at a time.
+	MaxBlocksInFlight int `mapstructure:"max_blocks_in_flight"`
 	// BlockResultPoolSize is the number of block results kept pooled between executions.
 	BlockResultPoolSize int `mapstructure:"block_result_pool_size"`
 	// EvmRpcPort is the TCP port the EVM-only JSON-RPC listens on, on all interfaces.
@@ -119,7 +101,8 @@ type RPCConfig struct {
 	MaxConcurrentSendCalls int `mapstructure:"max_concurrent_send_calls"`
 	// MaxConcurrentTraceCalls caps debug_trace* calls running at once; a call past it is refused.
 	MaxConcurrentTraceCalls int `mapstructure:"max_concurrent_trace_calls"`
-	// TraceTimeout bounds how long one debug_trace* call may run.
+	// TraceTimeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
+	// accepted only when MethodTimeouts gives every method in traceMethods a positive deadline.
 	TraceTimeout time.Duration `mapstructure:"trace_timeout"`
 	// MaxTraceStructLogBytes caps the default struct logger's output, in bytes, for each traced
 	// transaction.
@@ -128,14 +111,73 @@ type RPCConfig struct {
 	MaxStateOverrideAccounts int `mapstructure:"max_state_override_accounts"`
 	// MaxStateOverrideSlots caps the storage slots one call's state override may set for an account.
 	MaxStateOverrideSlots int `mapstructure:"max_state_override_slots"`
+	// DefaultTimeout is the deadline applied to a method with no built-in deadline and no entry in
+	// MethodTimeouts.
+	DefaultTimeout time.Duration `mapstructure:"default_timeout"`
+	// MethodTimeouts sets deadlines for individual methods, over the built-in ones in
+	// defaultMethodTimeouts. Each entry is "method=duration", for example "eth_call=60s"; a method
+	// name ending in "*" matches every method with that prefix, and an exact name or the longest
+	// matching prefix wins, so only an entry with a built-in one's name or prefix replaces it. A
+	// duration of 0 applies no deadline to that method; eth_call, eth_estimateGas,
+	// eth_estimateGasAfterCalls and eth_createAccessList must keep a positive one.
+	MethodTimeouts []string `mapstructure:"method_timeouts"`
 }
 
-// StateSyncConfig is the [giga.state_sync] sub-table: whether this node uses giga state sync.
-type StateSyncConfig struct {
-	// Enabled allows the state-sync-snapshot create and restore commands and the seed of a restored
-	// home on start. It also runs a background task that writes a state sync proof file for each
-	// retained FlatKV checkpoint; it does not create checkpoints or snapshots.
-	Enabled bool `mapstructure:"enabled"`
+// defaultMethodTimeouts are the per-method deadlines a node applies to methods MethodTimeouts
+// does not name, in MethodTimeouts' format.
+var defaultMethodTimeouts = []string{
+	"eth_call=60s",
+	"eth_estimateGas=60s",
+	"eth_createAccessList=60s",
+	"eth_estimateGasAfterCalls=5m",
+	"debug_trace*=0",
+}
+
+// simulationMethods are the methods that execute EVM code against a state view for the caller.
+// Gas does not bound their wall-clock cost, so their method deadline must be positive.
+var simulationMethods = []string{
+	"eth_call",
+	"eth_estimateGas",
+	"eth_estimateGasAfterCalls",
+	"eth_createAccessList",
+}
+
+// traceMethods are the debug_trace* methods the node serves. Each re-executes EVM code, so it
+// must be bounded by TraceTimeout or a positive method deadline.
+var traceMethods = []string{
+	"debug_traceTransaction",
+	"debug_traceCall",
+	"debug_traceBlockByNumber",
+	"debug_traceBlockByHash",
+}
+
+// TraceMethods returns the debug_trace* methods the node serves, which trace_timeout or a positive
+// method deadline must bound.
+func TraceMethods() []string {
+	return slices.Clone(traceMethods)
+}
+
+// DeadlineConfig returns the per-method deadlines DefaultTimeout and MethodTimeouts describe, with
+// MethodTimeouts applied over the built-in deadlines.
+func (c RPCConfig) DeadlineConfig() (ratelimiter.DeadlineConfig, error) {
+	if c.DefaultTimeout < 0 {
+		return ratelimiter.DeadlineConfig{}, fmt.Errorf("%s: must be >= 0, got %s", FlagRPCDefaultTimeout, c.DefaultTimeout)
+	}
+	exact, prefixes, err := ratelimiter.ParseMethodTimeouts(defaultMethodTimeouts)
+	if err != nil {
+		return ratelimiter.DeadlineConfig{}, fmt.Errorf("built-in method timeouts: %w", err)
+	}
+	configuredExact, configuredPrefixes, err := ratelimiter.ParseMethodTimeouts(c.MethodTimeouts)
+	if err != nil {
+		return ratelimiter.DeadlineConfig{}, fmt.Errorf("%s: %w", FlagRPCMethodTimeouts, err)
+	}
+	maps.Copy(exact, configuredExact)
+	maps.Copy(prefixes, configuredPrefixes)
+	return ratelimiter.DeadlineConfig{
+		Default:         c.DefaultTimeout,
+		Overrides:       exact,
+		PrefixOverrides: prefixes,
+	}, nil
 }
 
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
@@ -146,6 +188,7 @@ var DefaultConfig = Config{
 		MinGasPrice:         1_000_000_000,
 		OCCWorkers:          0,
 		ParseWorkers:        0,
+		MaxBlocksInFlight:   3,
 		BlockResultPoolSize: 1,
 		EvmRpcPort:          8545,
 		EvmWsPort:           8546,
@@ -172,38 +215,21 @@ var DefaultConfig = Config{
 		MaxTraceStructLogBytes:        32 * 1024 * 1024,
 		MaxStateOverrideAccounts:      100,
 		MaxStateOverrideSlots:         1000,
+		DefaultTimeout:                30 * time.Second,
+		MethodTimeouts:                slices.Clone(defaultMethodTimeouts),
 	},
-	StateSync: StateSyncConfig{
-		Enabled: false,
-	},
-}
-
-func defaultStorageConfig() StorageConfig {
-	gc := seidbconfig.DefaultStorageGarbageCollectorConfig()
-	cp := seidbconfig.DefaultCheckpointConfig()
-	return StorageConfig{
-		Mode:                    StorageModeAuto,
-		Receipts:                true,
-		RollbackWindow:          gc.RollbackWindow,
-		LookbackWindow:          gc.LookbackWindow,
-		PruneInterval:           gc.PruneInterval,
-		CheckpointTimeInterval:  cp.TimeInterval,
-		CheckpointBlockInterval: cp.BlockInterval,
-	}
+	StateSync: defaultStateSyncConfig(),
+	Archive:   defaultArchiveConfig(),
+	DataLake:  defaultDataLakeConfig(),
 }
 
 // The keys this package's reader resolves.
 const (
-	FlagStorageMode                      = "giga.storage.mode"
-	FlagStorageReceipts                  = "giga.storage.receipts"
-	FlagStorageRollbackWindow            = "giga.storage.rollback_window"
-	FlagStorageLookbackWindow            = "giga.storage.lookback_window"
-	FlagStoragePruneInterval             = "giga.storage.prune_interval"
-	FlagStorageCheckpointTimeInterval    = "giga.storage.checkpoint_time_interval"
-	FlagStorageCheckpointBlockInterval   = "giga.storage.checkpoint_block_interval"
 	FlagExecutionMinGasPrice             = "giga.execution.min_gas_price"
 	FlagExecutionOCCWorkers              = "giga.execution.occ_workers"
 	FlagExecutionParseWorkers            = "giga.execution.parse_workers"
+	FlagExecutionEarlySpeculationWorkers = "giga.execution.early_speculation_workers"
+	FlagExecutionMaxBlocksInFlight       = "giga.execution.max_blocks_in_flight"
 	FlagExecutionBlockResultPoolSize     = "giga.execution.block_result_pool_size"
 	FlagExecutionEvmRpcPort              = "giga.execution.evm_rpc_port"
 	FlagExecutionEvmWsPort               = "giga.execution.evm_ws_port"
@@ -228,47 +254,16 @@ const (
 	FlagRPCMaxTraceStructLogBytes        = "giga.rpc.max_trace_struct_log_bytes"
 	FlagRPCMaxStateOverrideAccounts      = "giga.rpc.max_state_override_accounts"
 	FlagRPCMaxStateOverrideSlots         = "giga.rpc.max_state_override_slots"
-	FlagStateSyncEnabled                 = "giga.state_sync.enabled"
+	FlagRPCDefaultTimeout                = "giga.rpc.default_timeout"
+	FlagRPCMethodTimeouts                = "giga.rpc.method_timeouts"
 )
 
 // ReadConfig reads the [giga] section from app options. An absent key keeps its default.
 func ReadConfig(opts AppOptions) (Config, error) {
 	cfg := DefaultConfig
 	var err error
-	if v := opts.Get(FlagStorageMode); v != nil {
-		if cfg.Storage.Mode, err = cast.ToStringE(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageMode, err)
-		}
-	}
-	if v := opts.Get(FlagStorageReceipts); v != nil {
-		if cfg.Storage.Receipts, err = cast.ToBoolE(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageReceipts, err)
-		}
-	}
-	if v := opts.Get(FlagStorageRollbackWindow); v != nil {
-		if cfg.Storage.RollbackWindow, err = cast.ToUint64E(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageRollbackWindow, err)
-		}
-	}
-	if v := opts.Get(FlagStorageLookbackWindow); v != nil {
-		if cfg.Storage.LookbackWindow, err = cast.ToInt64E(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageLookbackWindow, err)
-		}
-	}
-	if v := opts.Get(FlagStoragePruneInterval); v != nil {
-		if cfg.Storage.PruneInterval, err = cast.ToDurationE(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStoragePruneInterval, err)
-		}
-	}
-	if v := opts.Get(FlagStorageCheckpointTimeInterval); v != nil {
-		if cfg.Storage.CheckpointTimeInterval, err = cast.ToDurationE(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageCheckpointTimeInterval, err)
-		}
-	}
-	if v := opts.Get(FlagStorageCheckpointBlockInterval); v != nil {
-		if cfg.Storage.CheckpointBlockInterval, err = cast.ToInt64E(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStorageCheckpointBlockInterval, err)
-		}
+	if err = cfg.Storage.read(opts); err != nil {
+		return cfg, err
 	}
 	if v := opts.Get(FlagExecutionMinGasPrice); v != nil {
 		if cfg.Execution.MinGasPrice, err = cast.ToUint64E(v); err != nil {
@@ -283,6 +278,16 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagExecutionParseWorkers); v != nil {
 		if cfg.Execution.ParseWorkers, err = cast.ToIntE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagExecutionParseWorkers, err)
+		}
+	}
+	if v := opts.Get(FlagExecutionEarlySpeculationWorkers); v != nil {
+		if cfg.Execution.EarlySpeculationWorkers, err = cast.ToIntE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagExecutionEarlySpeculationWorkers, err)
+		}
+	}
+	if v := opts.Get(FlagExecutionMaxBlocksInFlight); v != nil {
+		if cfg.Execution.MaxBlocksInFlight, err = cast.ToIntE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagExecutionMaxBlocksInFlight, err)
 		}
 	}
 	if v := opts.Get(FlagExecutionBlockResultPoolSize); v != nil {
@@ -405,42 +410,44 @@ func ReadConfig(opts AppOptions) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxStateOverrideSlots, err)
 		}
 	}
-	if v := opts.Get(FlagStateSyncEnabled); v != nil {
-		if cfg.StateSync.Enabled, err = cast.ToBoolE(v); err != nil {
-			return cfg, fmt.Errorf("%s: %w", FlagStateSyncEnabled, err)
+	if v := opts.Get(FlagRPCDefaultTimeout); v != nil {
+		if cfg.RPC.DefaultTimeout, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCDefaultTimeout, err)
 		}
+	}
+	if v := opts.Get(FlagRPCMethodTimeouts); v != nil {
+		if cfg.RPC.MethodTimeouts, err = cast.ToStringSliceE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCMethodTimeouts, err)
+		}
+	}
+	if err = cfg.StateSync.read(opts); err != nil {
+		return cfg, err
+	}
+	if err = cfg.Archive.read(opts); err != nil {
+		return cfg, err
+	}
+	if err = cfg.DataLake.read(opts); err != nil {
+		return cfg, err
 	}
 	return cfg, cfg.Validate()
 }
 
 // Validate reports the first setting a Giga node cannot start with.
 func (c Config) Validate() error {
-	switch c.Storage.Mode {
-	case StorageModeAuto, StorageModeValidator, StorageModeFull:
-	default:
-		return fmt.Errorf("%s: %q is not one of %q, %q or empty", FlagStorageMode, c.Storage.Mode,
-			StorageModeValidator, StorageModeFull)
-	}
-	if c.Storage.LookbackWindow < -1 {
-		return fmt.Errorf("%s: must be >= 0, or -1 to keep all history, got %d", FlagStorageLookbackWindow,
-			c.Storage.LookbackWindow)
-	}
-	if c.Storage.PruneInterval <= 0 {
-		return fmt.Errorf("%s: must be positive, got %s", FlagStoragePruneInterval, c.Storage.PruneInterval)
-	}
-	if c.Storage.CheckpointTimeInterval <= 0 {
-		return fmt.Errorf("%s: must be positive, got %s", FlagStorageCheckpointTimeInterval,
-			c.Storage.CheckpointTimeInterval)
-	}
-	if c.Storage.CheckpointBlockInterval < 0 {
-		return fmt.Errorf("%s: must be >= 0, got %d", FlagStorageCheckpointBlockInterval,
-			c.Storage.CheckpointBlockInterval)
+	if err := c.Storage.validate(); err != nil {
+		return err
 	}
 	if c.Execution.OCCWorkers < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagExecutionOCCWorkers, c.Execution.OCCWorkers)
 	}
 	if c.Execution.ParseWorkers < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagExecutionParseWorkers, c.Execution.ParseWorkers)
+	}
+	if c.Execution.EarlySpeculationWorkers < 0 {
+		return fmt.Errorf("%s: must be >= 0, got %d", FlagExecutionEarlySpeculationWorkers, c.Execution.EarlySpeculationWorkers)
+	}
+	if c.Execution.MaxBlocksInFlight < 1 {
+		return fmt.Errorf("%s: must be >= 1, got %d", FlagExecutionMaxBlocksInFlight, c.Execution.MaxBlocksInFlight)
 	}
 	if c.Execution.GCPercent < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagExecutionGCPercent, c.Execution.GCPercent)
@@ -504,7 +511,20 @@ func (c Config) Validate() error {
 	if c.RPC.MaxStateOverrideSlots < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxStateOverrideSlots, c.RPC.MaxStateOverrideSlots)
 	}
-	return nil
+	if err := c.StateSync.validate(); err != nil {
+		return err
+	}
+	if err := c.Archive.validate(); err != nil {
+		return err
+	}
+	if err := c.DataLake.validate(); err != nil {
+		return err
+	}
+	deadlines, err := c.RPC.DeadlineConfig()
+	if err != nil {
+		return err
+	}
+	return requireSimulationDeadlines(deadlines, c.RPC.TraceTimeout)
 }
 
 // ConfigTemplate is the TOML template for the [giga] section of app.toml.
@@ -515,37 +535,11 @@ const ConfigTemplate = `
 
 # Storage, execution, EVM RPC and state sync settings of a Giga (Autobahn) node. Committee and consensus
 # settings stay in the file named by autobahn-config-file in config.toml.
-
-[giga.storage]
-# mode selects the store layout. "validator" skips the state store; "full" opens it
-# for serving queries. Empty follows the node's mode in config.toml.
-mode = "{{ .Giga.Storage.Mode }}"
-
-# receipts opens the receipt store, which the node's EVM RPC serves transaction receipts,
-# logs and fee history from. When false the node starts no EVM RPC, and refuses to start while a
-# receipt store with history is on disk: move that directory away first.
-receipts = {{ .Giga.Storage.Receipts }}
-
-# rollback_window is how many blocks behind head the node must remain able to roll back to.
-rollback_window = {{ .Giga.Storage.RollbackWindow }}
-
-# lookback_window is how many queryable blocks are kept below the rollback window.
-# -1 keeps all history.
-lookback_window = {{ .Giga.Storage.LookbackWindow }}
-
-# prune_interval is how often the storage garbage collector runs.
-prune_interval = "{{ .Giga.Storage.PruneInterval }}"
-
-# checkpoint_time_interval is the wall-clock gap between state-commit checkpoints.
-checkpoint_time_interval = "{{ .Giga.Storage.CheckpointTimeInterval }}"
-
-# checkpoint_block_interval places checkpoints on multiples of itself; 0 disables the rule.
-checkpoint_block_interval = {{ .Giga.Storage.CheckpointBlockInterval }}
-
+` + storageConfigTemplate + `
 [giga.execution]
 # min_gas_price is the lowest effective gas price, in wei, this node admits a transaction at.
-# It only filters local admission; block validity uses the chain-wide floor, and values
-# below it are raised to it.
+# It only filters local admission, which also requires the block's base fee; the base fee is set
+# no lower than the chain's KeyMinFeePerGas param, so a lower value admits nothing more.
 min_gas_price = {{ .Giga.Execution.MinGasPrice }}
 
 # occ_workers is the number of parallel execution workers; 0 uses GOMAXPROCS.
@@ -553,6 +547,14 @@ occ_workers = {{ .Giga.Execution.OCCWorkers }}
 
 # parse_workers is the number of parallel transaction decoding workers; 0 uses GOMAXPROCS.
 parse_workers = {{ .Giga.Execution.ParseWorkers }}
+
+# early_speculation_workers, when positive, speculates a block's transactions before the block
+# executes. Zero disables early speculation.
+early_speculation_workers = {{ .Giga.Execution.EarlySpeculationWorkers }}
+
+# max_blocks_in_flight is how many blocks the node works on at once: one executing, and the rest
+# being prepared, and speculated when early speculation is on. 1 runs blocks one at a time.
+max_blocks_in_flight = {{ .Giga.Execution.MaxBlocksInFlight }}
 
 # block_result_pool_size is the number of block results kept pooled between executions.
 block_result_pool_size = {{ .Giga.Execution.BlockResultPoolSize }}
@@ -630,7 +632,8 @@ max_concurrent_send_calls = {{ .Giga.RPC.MaxConcurrentSendCalls }}
 # max_concurrent_trace_calls caps debug_trace* calls running at once; a call past it is refused.
 max_concurrent_trace_calls = {{ .Giga.RPC.MaxConcurrentTraceCalls }}
 
-# trace_timeout bounds how long one debug_trace* call may run.
+# trace_timeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
+# accepted only when method_timeouts gives every debug_trace* method a positive deadline.
 trace_timeout = "{{ .Giga.RPC.TraceTimeout }}"
 
 # max_trace_struct_log_bytes caps the default struct logger's output, in bytes, for each traced
@@ -643,12 +646,44 @@ max_state_override_accounts = {{ .Giga.RPC.MaxStateOverrideAccounts }}
 # max_state_override_slots caps the storage slots one call's state override may set for an account.
 max_state_override_slots = {{ .Giga.RPC.MaxStateOverrideSlots }}
 
-[giga.state_sync]
-# enabled allows the state-sync-snapshot create and restore commands and the seed of a restored
-# home on start. It also runs a background task that writes a state sync proof file for each
-# retained FlatKV checkpoint. It does not create checkpoints or snapshots.
-enabled = {{ .Giga.StateSync.Enabled }}
-`
+# default_timeout is the deadline applied, on both HTTP and WebSocket, to a method with no
+# built-in deadline and no entry in method_timeouts. Set to 0 to disable.
+default_timeout = "{{ .Giga.RPC.DefaultTimeout }}"
+
+# method_timeouts sets deadlines for individual methods. Each entry is "method=duration",
+# e.g. "eth_call=60s". A method name ending in "*" (e.g. "debug_trace*=0") matches every method
+# with that prefix; an exact name or the longest matching prefix wins. A duration of 0 applies
+# no deadline to that method. debug_trace* methods are also bounded by trace_timeout.
+# The default entries are built in, so removing one from this list does not remove it. To change
+# one, give an entry with the same method name or prefix, e.g. "eth_call=1s"; a broader wildcard
+# such as "eth_*=1s" does not change it.
+# eth_call, eth_estimateGas, eth_estimateGasAfterCalls and eth_createAccessList must keep a
+# positive deadline.
+method_timeouts = [{{ range $i, $e := .Giga.RPC.MethodTimeouts }}{{ if $i }}, {{ end }}"{{ $e }}"{{ end }}]
+` + stateSyncConfigTemplate + archiveConfigTemplate + dataLakeConfigTemplate
+
+// requireSimulationDeadlines reports the first method that executes EVM code left unbounded: one
+// of simulationMethods without a positive deadline in deadlines, or one of traceMethods with
+// neither a positive deadline in deadlines nor a positive traceTimeout.
+func requireSimulationDeadlines(deadlines ratelimiter.DeadlineConfig, traceTimeout time.Duration) error {
+	enforcer := ratelimiter.NewDeadlineEnforcer(deadlines)
+	for _, method := range simulationMethods {
+		if enforcer.Deadline(method) == 0 {
+			return fmt.Errorf("%s: %s must have a positive deadline, from %s or an entry here",
+				FlagRPCMethodTimeouts, method, FlagRPCDefaultTimeout)
+		}
+	}
+	if traceTimeout > 0 {
+		return nil
+	}
+	for _, method := range traceMethods {
+		if enforcer.Deadline(method) == 0 {
+			return fmt.Errorf("%s: must be positive unless %s gives %s a positive deadline",
+				FlagRPCTraceTimeout, FlagRPCMethodTimeouts, method)
+		}
+	}
+	return nil
+}
 
 // skipUpgradeHeights casts v to a list of heights, rejecting a negative one.
 func skipUpgradeHeights(v interface{}) ([]uint64, error) {

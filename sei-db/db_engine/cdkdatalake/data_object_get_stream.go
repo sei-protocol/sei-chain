@@ -1,0 +1,68 @@
+package cdkdatalake
+
+import (
+	"fmt"
+	"io"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+var _ io.ReadCloser = (*dataObjectGetStream)(nil)
+
+// dataObjectGetStream reads the value a data object holds from a stream over the object, decompressing it on the
+// goroutine that reads it.
+type dataObjectGetStream struct {
+	// The value, read from object.
+	value io.Reader
+
+	// Decompresses the value. Nil when the value is stored uncompressed.
+	decompressor *zstd.Decoder
+
+	// The stream over the data object.
+	object io.ReadCloser
+}
+
+// openDataObjectGetStream reads and checks the header at the start of object, and returns a stream over the value
+// object holds. Reading the value fails once it, or the bytes storing it, exceed what config.MaxValueSize allows.
+// Closing the stream closes object; object is left open when opening fails.
+func openDataObjectGetStream(object io.ReadCloser, config DataLakeConfig) (*dataObjectGetStream, error) {
+	compression, err := readDataObjectHeader(object)
+	if err != nil {
+		return nil, fmt.Errorf("open the data object: %w", err)
+	}
+	switch compression {
+	case CompressionNone:
+		value := limitSize(object, config.MaxValueSize, "value")
+		return &dataObjectGetStream{value: value, object: object}, nil
+	case CompressionZstd:
+		// Skippable frames hold no value bytes, so the stored bytes need a limit of their own.
+		stored := limitSize(object, maxStoredValueSize(config.MaxValueSize), "stored value")
+		// No size limit for the decoder itself, which would read it as a window limit on a stream. The value's
+		// bytes are counted below instead.
+		decompressor, err := zstd.NewReader(stored, config.Zstd.decoderOptions(1, 0)...)
+		if err != nil {
+			return nil, fmt.Errorf("create the zstd decoder: %w", err)
+		}
+		value := limitSize(decompressor, config.MaxValueSize, "value")
+		return &dataObjectGetStream{value: value, decompressor: decompressor, object: object}, nil
+	default:
+		return nil, fmt.Errorf("unsupported compression schema %d", compression)
+	}
+}
+
+// Read reads the next bytes of the value. Its errors are unwrapped, since callers recognize the end of the value
+// only by comparing against io.EOF.
+func (s *dataObjectGetStream) Read(p []byte) (int, error) {
+	return s.value.Read(p)
+}
+
+// Close releases the decompressor and closes the stream over the data object.
+func (s *dataObjectGetStream) Close() error {
+	if s.decompressor != nil {
+		s.decompressor.Close()
+	}
+	if err := s.object.Close(); err != nil {
+		return fmt.Errorf("close the data object: %w", err)
+	}
+	return nil
+}

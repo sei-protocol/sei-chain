@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/sei-protocol/sei-chain/giga/deps/xevm/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/prefix"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -51,12 +50,11 @@ func (k *Keeper) GetAllEVMTxDeferredInfo(ctx sdk.Context) (res []*types.Deferred
 	return
 }
 
-func (k *Keeper) AppendToEvmTxDeferredInfo(ctx sdk.Context, bloom ethtypes.Bloom, txHash common.Hash, surplus sdk.Int) {
+func (k *Keeper) AppendToEvmTxDeferredInfo(ctx sdk.Context, txHash common.Hash, surplus sdk.Int) {
 	key := make([]byte, 8)
 	binary.BigEndian.PutUint64(key, uint64(ctx.TxIndex())) //nolint:gosec
 	val := &types.DeferredInfo{
 		TxIndex: uint32(ctx.TxIndex()), //nolint:gosec
-		TxBloom: bloom[:],
 		TxHash:  txHash[:],
 		Surplus: surplus,
 	}

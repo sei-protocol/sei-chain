@@ -12,12 +12,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -312,7 +313,7 @@ func (g *GigaSim) stopExecutors() {
 // agreedNextBlockNumber returns the next SuperBlock height shared by the block store and state DB.
 func agreedNextBlockNumber(config *GigasimConfig, state *executionState, blocks *blockStoreWriter) (int64, error) {
 	next := state.height() + 1
-	blockStoreNext, ok := blocks.nextBlockNumber()
+	blockStoreNext, ok := blocks.nextHeight()
 	if !ok {
 		return next, nil
 	}
@@ -412,7 +413,7 @@ func (g *GigaSim) finalizeSetupBlock() error {
 		}
 	}
 	writes := g.state.drainSetupWrites(g.accounts.Counters())
-	if err := g.persistExecutionResults(number, nil, 0, writes); err != nil {
+	if err := g.persistExecutionResults(number, nil, writes); err != nil {
 		return err
 	}
 	g.accounts.ReportEndOfBlock()
@@ -484,7 +485,7 @@ func (g *GigaSim) executeAndRecord(block *simulatedBlock) error {
 	g.executeBlock(block)
 
 	if err := g.persistExecutionResults(
-		block.number, block.receiptRecords, block.receiptBytes, block.writes,
+		block.number, block.receipts, block.writes,
 	); err != nil {
 		return err
 	}
@@ -529,8 +530,7 @@ func (g *GigaSim) executeBlock(block *simulatedBlock) {
 // state whose receipts were dropped.
 func (g *GigaSim) persistExecutionResults(
 	number int64,
-	records []receipt.ReceiptRecord,
-	receiptBytes int64,
+	receipts []receipthash.HashableReceipt,
 	writes blockWrites,
 ) error {
 	height, ok := tmutils.SafeCast[uint64](number)
@@ -542,7 +542,7 @@ func (g *GigaSim) persistExecutionResults(
 	}
 	if g.receipts != nil {
 		g.lifecycle.SetPhase("write_receipts")
-		if err := g.receipts.writeBlock(number, records, receiptBytes); err != nil {
+		if err := g.receipts.writeBlock(height, receipts); err != nil {
 			return err
 		}
 	}

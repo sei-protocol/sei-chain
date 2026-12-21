@@ -18,30 +18,44 @@ func TestObserveTimeoutAndCommit(t *testing.T) {
 
 	m := Get()
 	addr := func(k types.PublicKey) string { return k.ED25519().Address().String() }
-	timeoutsA := counterValue(m.Timeouts.WithLabelValues(addr(a)))
-	timeoutsB := counterValue(m.Timeouts.WithLabelValues(addr(b)))
-	commitsA := counterValue(m.Commits.WithLabelValues(addr(a)))
+	timeoutsA := counterValue(Global.timeoutsAt(addr(a)))
+	timeoutsB := counterValue(Global.timeoutsAt(addr(b)))
+	commitsA := counterValue(Global.commitsAt(addr(a)))
 
-	m.Timeouts.WithLabelValues(addr(a)).Add(1)
-	m.Timeouts.WithLabelValues(addr(a)).Add(1)
-	m.Timeouts.WithLabelValues(addr(b)).Add(1)
-	m.Commits.WithLabelValues(addr(a)).Add(1)
+	m.TimeoutsInc(a)
+	m.TimeoutsInc(a)
+	m.TimeoutsInc(b)
+	m.CommitsInc(a)
 
-	require.Equal(t, timeoutsA+2, counterValue(m.Timeouts.WithLabelValues(addr(a))))
-	require.Equal(t, timeoutsB+1, counterValue(m.Timeouts.WithLabelValues(addr(b))))
-	require.Equal(t, commitsA+1, counterValue(m.Commits.WithLabelValues(addr(a))))
+	require.Equal(t, timeoutsA+2, counterValue(Global.timeoutsAt(addr(a))))
+	require.Equal(t, timeoutsB+1, counterValue(Global.timeoutsAt(addr(b))))
+	require.Equal(t, commitsA+1, counterValue(Global.commitsAt(addr(a))))
 
-	votesProposal := counterValue(m.TimeoutVotes.WithLabelValues(addr(a), PhaseNoProposal))
-	votesCommit := counterValue(m.TimeoutVotes.WithLabelValues(addr(a), PhaseNoCommit))
-	m.TimeoutVotes.WithLabelValues(addr(a), PhaseNoProposal).Add(1)
-	m.TimeoutVotes.WithLabelValues(addr(a), PhaseNoCommit).Add(1)
-	require.Equal(t, votesProposal+1, counterValue(m.TimeoutVotes.WithLabelValues(addr(a), PhaseNoProposal)))
-	require.Equal(t, votesCommit+1, counterValue(m.TimeoutVotes.WithLabelValues(addr(a), PhaseNoCommit)))
+	votesProposal := counterValue(Global.timeoutVotesAt(addr(a), PhaseNoProposal))
+	votesCommit := counterValue(Global.timeoutVotesAt(addr(a), PhaseNoCommit))
+	m.TimeoutVotesInc(a, PhaseNoProposal)
+	m.TimeoutVotesInc(a, PhaseNoCommit)
+	require.Equal(t, votesProposal+1, counterValue(Global.timeoutVotesAt(addr(a), PhaseNoProposal)))
+	require.Equal(t, votesCommit+1, counterValue(Global.timeoutVotesAt(addr(a), PhaseNoCommit)))
 
-	prepare := counterValue(m.VotesIngested.WithLabelValues(VotePrepare))
-	m.VotesIngested.WithLabelValues(VotePrepare).Add(1)
-	m.VotesIngested.WithLabelValues(VotePrepare).Add(1)
-	require.Equal(t, prepare+2, counterValue(m.VotesIngested.WithLabelValues(VotePrepare)))
+	prepareCounter := Global.votesIngestedAt(string(VotePrepare), addr(a))
+	prepare := counterValue(prepareCounter)
+	m.VotesIngestedInc(VotePrepare, a)
+	m.VotesIngestedInc(VotePrepare, a)
+	require.Equal(t, prepare+2, counterValue(prepareCounter))
+}
+
+func TestViewsSkippedInc(t *testing.T) {
+	rng := utils.TestRng()
+	leader := types.GenSecretKey(rng).Public()
+	otherLeader := types.GenSecretKey(rng).Public()
+	counter := Global.viewsSkippedAt(leader.ED25519().Address().String())
+	other := Global.viewsSkippedAt(otherLeader.ED25519().Address().String())
+	before := counterValue(counter)
+	otherBefore := counterValue(other)
+	Get().ViewsSkippedInc(leader)
+	require.Equal(t, before+1, counterValue(counter))
+	require.Equal(t, otherBefore, counterValue(other))
 }
 
 func counterValue(c *prometheus.CounterInt) int64 {

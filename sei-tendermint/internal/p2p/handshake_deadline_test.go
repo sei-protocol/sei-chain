@@ -9,6 +9,7 @@ import (
 	dbm "github.com/tendermint/tm-db"
 	"golang.org/x/time/rate"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -24,12 +25,12 @@ import (
 func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 	ctx := t.Context()
 
-	privKey := NodeSecretKey(ed25519.GenerateSecretKey())
+	privKey := atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey())
 	endpoint := Endpoint{AddrPort: tcp.TestReserveAddr()}
 	nodeInfo := types.NodeInfo{
-		NodeID:     privKey.Public().NodeID(),
+		NodeID:     types.NodeIDFromPubKey(privKey.Public()),
 		ListenAddr: endpoint.String(),
-		Moniker:    string(privKey.Public().NodeID()),
+		Moniker:    string(types.NodeIDFromPubKey(privKey.Public())),
 		Network:    "test",
 	}
 	router, err := NewRouter(
@@ -59,7 +60,9 @@ func TestRouter_InboundNodeInfoBoundedByHandshakeDeadline(t *testing.T) {
 		s.SpawnBg(func() error { return tcpConn.Run(ctx) })
 
 		// Complete the handshake, which authenticates us, then send no node info.
-		if _, err := handshake(ctx, tcpConn, NodeSecretKey(ed25519.GenerateSecretKey()), handshakeSpec{}, utils.None[handshakeOffer]()); err != nil {
+		if _, err := handshake(ctx, tcpConn, handshakeSpec{
+			NodeKey: atypes.NodeSecretKeyFromED25519(ed25519.GenerateSecretKey()),
+		}); err != nil {
 			return err
 		}
 

@@ -49,7 +49,7 @@ func submitTextProposal(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("failed to parse proposal: %w", err)
 	}
 	if normalizeProposalType(p.Type) != govtypes.ProposalTypeText {
-		return fmt.Errorf("proposal type %q is not supported with --%s; use %s, or a submit-proposal subcommand", p.Type, FlagEVMRPC, govtypes.ProposalTypeText)
+		return errNotOnEVMOnly(fmt.Sprintf("proposal type %q", p.Type), fmt.Sprintf("%s or a submit-proposal subcommand", govtypes.ProposalTypeText))
 	}
 	value, err := depositWei(p.Deposit)
 	if err != nil {
@@ -325,14 +325,14 @@ func confirmTx(cmd *cobra.Command, clientCtx client.Context, tx unsignedTx) erro
 // refuseOfflineModes rejects the V2 flags that build a transaction without
 // broadcasting it, and the fee flags, which an EVM transaction does not use.
 func refuseOfflineModes(cmd *cobra.Command) error {
-	for _, name := range []string{flags.FlagGenerateOnly, flags.FlagDryRun, flags.FlagOffline} {
+	for _, name := range []string{flags.FlagGenerateOnly, flags.FlagOffline} {
 		if v, _ := cmd.Flags().GetBool(name); v {
-			return fmt.Errorf("--%s is not supported with --%s", name, FlagEVMRPC)
+			return errNotOnEVMOnly("--"+name, "")
 		}
 	}
 	for _, name := range []string{flags.FlagFees, flags.FlagGasPrices} {
 		if flagChanged(cmd, name) {
-			return fmt.Errorf("--%s is not supported with --%s; use --%s to set the gas price in wei", name, FlagEVMRPC, FlagGasFeeCap)
+			return errNotOnEVMOnly("--"+name, fmt.Sprintf("--%s to set the gas price in wei", FlagGasFeeCap))
 		}
 	}
 	return nil
@@ -344,7 +344,7 @@ func readTxOpts(cmd *cobra.Command) (txOpts, error) {
 	var o txOpts
 	if flagChanged(cmd, flags.FlagGas) {
 		s, _ := cmd.Flags().GetString(flags.FlagGas)
-		if s != flags.GasFlagAuto {
+		if s != gasAuto {
 			gas, err := strconv.ParseUint(s, 10, 64)
 			if err != nil {
 				return o, fmt.Errorf("--%s: %w", flags.FlagGas, err)
@@ -352,8 +352,11 @@ func readTxOpts(cmd *cobra.Command) (txOpts, error) {
 			o.gas = gas
 		}
 	}
-	if flagChanged(cmd, flags.FlagGasAdjustment) {
-		o.gasAdjustment, _ = cmd.Flags().GetFloat64(flags.FlagGasAdjustment)
+	if flagChanged(cmd, FlagGasAdjustment) {
+		o.gasAdjustment, _ = cmd.Flags().GetFloat64(FlagGasAdjustment)
+		if o.gasAdjustment < 0 {
+			return o, fmt.Errorf("--%s must not be negative", FlagGasAdjustment)
+		}
 	}
 	if flagChanged(cmd, FlagGasFeeCap) {
 		feeCap, err := cmd.Flags().GetUint64(FlagGasFeeCap)
@@ -376,7 +379,7 @@ func privateKey(clientCtx client.Context) (*ecdsa.PrivateKey, error) {
 	}
 	local, ok := info.(keyring.LocalInfo)
 	if !ok {
-		return nil, fmt.Errorf("key %q is not a local key; --%s signs only with local keys", info.GetName(), FlagEVMRPC)
+		return nil, fmt.Errorf("key %q is not a local key; EVM transactions are signed only with local keys", info.GetName())
 	}
 	if local.GetAlgo() != hd.Secp256k1Type {
 		return nil, fmt.Errorf("key %q is not secp256k1", info.GetName())

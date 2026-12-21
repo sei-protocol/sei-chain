@@ -27,7 +27,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -173,19 +173,23 @@ func (c *v2Chain) cosmosTx(tx *ethtypes.Transaction) []byte {
 }
 
 // finalize executes and commits txs as the next block, running initialize
-// against the block's state before the commit, and returns the block's header.
+// against the block's state before its transactions, and returns the block's header.
 func (c *v2Chain) finalize(txs [][]byte, initialize func(sdk.Context)) *tmtypes.Header {
 	height := c.client.latest() + 1
 	header := c.header(height)
+	blockHeader := tmproto.Header{ChainID: cosmosChainID, Height: height, Time: header.Time, LastBlockId: header.LastBlockID.ToProto()}
+	if initialize != nil {
+		// Writes made on the commit store before FinalizeBlock land in this height's working hash.
+		ctx, write := c.app.NewUncachedContext(false, blockHeader).CacheContext()
+		initialize(ctx)
+		write()
+	}
 	res, err := c.app.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
 		Txs:    txs,
 		Hash:   header.Hash(),
-		Header: &tmproto.Header{ChainID: cosmosChainID, Height: height, Time: header.Time, LastBlockId: header.LastBlockID.ToProto()},
+		Header: &blockHeader,
 	})
 	require.NoError(c.t, err)
-	if initialize != nil {
-		initialize(c.app.GetContextForDeliverTx(nil))
-	}
 	_, err = c.app.Commit(context.Background())
 	require.NoError(c.t, err)
 	blockTxs := make(tmtypes.Txs, len(txs))
@@ -337,7 +341,7 @@ func (c *v2Chain) settle() {
 	store := c.app.EvmKeeper.ReceiptStore()
 	require.NotNil(c.t, store)
 	require.Eventually(c.t, func() bool { return store.LatestVersion() >= latest }, settleTimeout, time.Millisecond)
-	require.NoError(c.t, receipt.PinVersions(store, 1, store.LatestVersion()))
+	require.NoError(c.t, receiptdb.PinVersions(store, 1, store.LatestVersion()))
 }
 
 func freePort(t *testing.T) int {

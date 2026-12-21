@@ -5,35 +5,31 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"iter"
 	"maps"
 	"slices"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/im"
 )
-
-// Immutable slice.
-type ImSlice[T any] struct{ s []T }
-
-func (s ImSlice[T]) Len() int         { return len(s.s) }
-func (s ImSlice[T]) At(i int) T       { return s.s[i] }
-func (s ImSlice[T]) All() iter.Seq[T] { return slices.Values(s.s) }
 
 // Committee represents the consensus committee.
 // Lanes carry membership (validator + joined); weights are voting stake.
 type Committee struct {
-	validators  ImSlice[PublicKey] // ordered list
-	laneIDs     ImSlice[LaneID]    // same order as validators
+	chainID     ChainID
+	validators  im.Slice[PublicKey] // ordered list
+	laneIDs     im.Slice[LaneID]    // same order as validators
 	lanes       map[PublicKey]LaneID
 	weights     map[PublicKey]uint64
 	totalWeight uint64
 }
 
 const MaxValidators = 100
+
+// ChainID returns the chain ID of the chain the committee validates.
+func (c *Committee) ChainID() ChainID { return c.chainID }
 
 func (c *Committee) HasReplica(k PublicKey) bool {
 	_, ok := c.weights[k]
@@ -53,7 +49,7 @@ func (c *Committee) Lane(v PublicKey) utils.Option[LaneID] {
 	return utils.Some(lane)
 }
 
-func (c *Committee) Lanes() ImSlice[LaneID] {
+func (c *Committee) Lanes() im.Slice[LaneID] {
 	return c.laneIDs
 }
 
@@ -79,19 +75,10 @@ func (c *Committee) randomReplica(seed []byte) PublicKey {
 // Weight of validator k.
 func (c *Committee) Weight(k PublicKey) uint64 { return c.weights[k] }
 
-// Replica which is responsible for sequencing transactions from this addr.
-func (c *Committee) EvmShard(addr common.Address) PublicKey {
-	// TODO(gprusak): given that we currently do not have censorship-resistance,
-	// from correctness perspective if doesn't matter if shards are proportional to weights.
-	// For private testnet we need the load on each validator to be the same.
-	// For mainnet we need to resolve this issue somehow differently.
-	return c.randomReplica(addr[:])
-}
-
 // Leader for the consensus round with the given index.
 func (c *Committee) Leader(view View) PublicKey {
 	// TODO(gprusak): this needs domain separation.
-	d := binary.BigEndian.AppendUint64(nil, uint64(view.Index))
+	d := binary.BigEndian.AppendUint64(nil, uint64(view.Height))
 	d = binary.BigEndian.AppendUint64(d, uint64(view.Number))
 	return c.randomReplica(d)
 }
@@ -129,18 +116,18 @@ func (c *Committee) LaneQuorum() uint64 {
 }
 
 // NewCommittee is genesis: Joined = 0 for every member.
-func NewCommittee(weights map[PublicKey]uint64) (*Committee, error) {
-	return newCommittee(nil, weights, 0)
+func NewCommittee(chainID ChainID, weights map[PublicKey]uint64) (*Committee, error) {
+	return newCommittee(chainID, nil, weights, 0)
 }
 
-// Equal reports whether c and other have the same validators, join epochs, and weights.
+// Equal reports whether c and other have the same chain ID, validators, join epochs, and weights.
 func (c *Committee) Equal(other *Committee) bool {
-	return maps.Equal(c.weights, other.weights) && maps.Equal(c.lanes, other.lanes)
+	return c.chainID == other.chainID && maps.Equal(c.weights, other.weights) && maps.Equal(c.lanes, other.lanes)
 }
 
 var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 	Encode: func(c *Committee) *pb.Committee {
-		record := &pb.Committee{Members: make([]*pb.EpochMember, 0, c.Lanes().Len())}
+		record := &pb.Committee{ChainId: new(uint64(c.chainID)), Members: make([]*pb.EpochMember, 0, c.Lanes().Len())}
 		for lane := range c.Lanes().All() {
 			record.Members = append(record.Members, &pb.EpochMember{
 				LaneId: LaneIDConv.Encode(lane),
@@ -152,6 +139,9 @@ var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 	Decode: func(record *pb.Committee) (*Committee, error) {
 		if record == nil {
 			return nil, errors.New("missing")
+		}
+		if record.ChainId == nil {
+			return nil, errors.New("chain_id: missing")
 		}
 		weights := make(map[PublicKey]uint64, len(record.Members))
 		lanes := make(map[PublicKey]LaneID, len(record.Members))
@@ -167,7 +157,7 @@ var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 			}
 			lane, err := LaneIDConv.DecodeReq(member.LaneId)
 			if err != nil {
-				return nil, fmt.Errorf("member %d lane: %w", i, err)
+				return nil, fmt.Errorf("members[%d].lane_id: %w", i, err)
 			}
 			validator := lane.Validator
 			if _, ok := weights[validator]; ok {
@@ -176,7 +166,7 @@ var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 			weights[validator] = *member.Weight
 			lanes[validator] = lane
 		}
-		return newCommittee(lanes, weights, 0)
+		return newCommittee(ChainID(*record.ChainId), lanes, weights, 0)
 	},
 }
 
@@ -186,15 +176,15 @@ func (c *Committee) DeriveNext(weights map[PublicKey]uint64, e EpochIndex) (*Com
 	if e <= 0 {
 		return nil, errors.New("DeriveNext: epoch must be > 0")
 	}
-	return newCommittee(c.lanes, weights, e)
+	return newCommittee(c.chainID, c.lanes, weights, e)
 }
 
-// newCommittee builds a committee from weights for epoch e.
+// newCommittee builds a committee of chainID from weights for epoch e.
 // prev is the prior epoch's lanes (nil for genesis).
 //
 // Weight handling: drop zero-weights, sum stake (error on overflow or empty total),
 // reject more than MaxValidators members.
-func newCommittee(prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e EpochIndex) (*Committee, error) {
+func newCommittee(chainID ChainID, prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e EpochIndex) (*Committee, error) {
 	weights = maps.Clone(weights)
 	totalWeight := uint64(0)
 	for k, w := range weights {
@@ -229,8 +219,9 @@ func newCommittee(prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e Epo
 		laneIDs[i] = lanes[v]
 	}
 	return &Committee{
-		validators:  ImSlice[PublicKey]{validators},
-		laneIDs:     ImSlice[LaneID]{laneIDs},
+		chainID:     chainID,
+		validators:  im.NewSlice(validators),
+		laneIDs:     im.NewSlice(laneIDs),
 		lanes:       lanes,
 		weights:     weights,
 		totalWeight: totalWeight,

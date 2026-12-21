@@ -30,6 +30,10 @@ const (
 	rejectReasonRateLimited   = "rate_limited"   // per-IP token bucket exhausted
 	rejectReasonUnparseable   = "unparseable"    // rate-limit method parse failed (malformed JSON-RPC)
 	rejectReasonReadError     = "read_error"     // request body could not be read (I/O error, missing body)
+	// drop reason values for newHeadsDroppedBlockCount.
+	newHeadsDropMissed             = "missed"               // the event never reached the newHeads goroutine
+	newHeadsDropBaseFeeUnavailable = "base_fee_unavailable" // the parent's state could not be read
+	newHeadsDropStateUnavailable   = "state_unavailable"    // the block's own state could not be read
 	// error_class values; empty string ("") means success.
 	errorClassPanic              = "panic"
 	errorClassExecutionReverted  = "execution_reverted"
@@ -57,9 +61,9 @@ var (
 		requestLatencySeconds            metric.Float64Histogram
 		wsConnectionCount                metric.Int64Counter
 		wsActiveConnectionCount          metric.Int64UpDownCounter
-		redirectedRequestCount           metric.Int64Counter
 		historicalDebugTraceAttemptCount metric.Int64Counter
 		requestRejectedCount             metric.Int64Counter
+		newHeadsDroppedBlockCount        metric.Int64Counter
 	}{
 		requestLatencySeconds: must(rpcTelemetryMeter.Float64Histogram(
 			"evmrpc_request_latency_seconds",
@@ -80,11 +84,6 @@ var (
 			metric.WithDescription("Number of currently connected websocket clients"),
 			metric.WithUnit("{count}"),
 		)),
-		redirectedRequestCount: must(rpcTelemetryMeter.Int64Counter(
-			"evmrpc_redirected_requests_total",
-			metric.WithDescription("Number of EVM RPC requests forwarded to another validator"),
-			metric.WithUnit("{count}"),
-		)),
 		historicalDebugTraceAttemptCount: must(rpcTelemetryMeter.Int64Counter(
 			"evmrpc_historical_debug_trace_attempts_total",
 			metric.WithDescription("Number of debug_trace* requests targeting historical blocks"),
@@ -93,6 +92,11 @@ var (
 		requestRejectedCount: must(rpcTelemetryMeter.Int64Counter(
 			"evmrpc_requests_rejected_total",
 			metric.WithDescription("Number of JSON-RPC requests rejected by admission control (labeled by protocol and reason: oversize or busy)"),
+			metric.WithUnit("{count}"),
+		)),
+		newHeadsDroppedBlockCount: must(rpcTelemetryMeter.Int64Counter(
+			"evmrpc_newheads_dropped_blocks_total",
+			metric.WithDescription("Number of blocks eth_subscribe(\"newHeads\") sent no header for (labeled by reason: missed or base_fee_unavailable)"),
 			metric.WithUnit("{count}"),
 		)),
 	}
@@ -173,15 +177,6 @@ func recordWebsocketDisconnect(ctx context.Context) {
 	metrics.wsActiveConnectionCount.Add(ctx, -1)
 }
 
-func recordRedirectedRequest(ctx context.Context, endpoint, connection string) {
-	metrics.redirectedRequestCount.Add(ctx, 1,
-		metric.WithAttributes(
-			attribute.String(endpointKey, endpoint),
-			attribute.String(connectionKey, connection),
-		),
-	)
-}
-
 func recordHistoricalDebugTraceAttempt(ctx context.Context, endpoint, connection string) {
 	metrics.historicalDebugTraceAttemptCount.Add(ctx, 1,
 		metric.WithAttributes(
@@ -203,6 +198,12 @@ func recordRequestRejected(ctx context.Context, reason string) {
 			attribute.String(rejectReasonKey, reason),
 		),
 	)
+}
+
+// recordNewHeadsDroppedBlocks counts blocks that eth_subscribe("newHeads") sent no header for. reason is
+// newHeadsDropMissed or newHeadsDropBaseFeeUnavailable.
+func recordNewHeadsDroppedBlocks(ctx context.Context, count int64, reason string) {
+	metrics.newHeadsDroppedBlockCount.Add(ctx, count, metric.WithAttributes(attribute.String(rejectReasonKey, reason)))
 }
 
 // mapWSAdmissionRejectReason normalizes sei go-ethereum WS admission-hook reasons

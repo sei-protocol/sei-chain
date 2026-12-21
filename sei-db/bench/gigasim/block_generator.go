@@ -6,8 +6,8 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/common/metrics"
-	"github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
 )
 
 // maxWritesPerTransaction is the most keys one transfer of any kind writes: an ERC20 transfer writes the
@@ -31,10 +31,7 @@ type simulatedBlock struct {
 
 	// The receipts written to the receipt store, empty when receipts are disabled. They are final
 	// when the block is built; execution does not change them.
-	receiptRecords []receipt.ReceiptRecord
-
-	// The total size of the receipt bodies, which the run reports as bytes written.
-	receiptBytes int64
+	receipts []receipthash.HashableReceipt
 
 	// The transaction bytes of each lane block, packed as ledgerPayload lays them out, in the order
 	// they are written. These stand in for encoded transactions, which the block store holds as opaque
@@ -272,13 +269,12 @@ func (g *blockGenerator) buildReceipts(block *simulatedBlock) error {
 	count := len(block.transactions)
 	//nolint:gosec // G115 - validation keeps the gas positive
 	receipts := newReceiptBuffer(count, uint64(g.config.gasUsedBy(1)))
-	block.receiptRecords = receipts.records
+	block.receipts = receipts.receipts
 	for index, txn := range block.transactions {
 		if err := receipts.build(index, g.accounts.Rand(), txn, block.number); err != nil {
 			return err
 		}
 	}
-	block.receiptBytes = receipts.encodedBytes
 	return nil
 }
 

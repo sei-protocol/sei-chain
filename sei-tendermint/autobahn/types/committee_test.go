@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -15,7 +14,7 @@ func TestNewCommittee_FiltersOutZeroWeightValidators(t *testing.T) {
 	zeroWeightKey := GenPublicKey(rng)
 	nonZeroWeightKey := GenPublicKey(rng)
 
-	committee, err := NewCommittee(map[PublicKey]uint64{
+	committee, err := NewCommittee(TestChainID, map[PublicKey]uint64{
 		zeroWeightKey:    0,
 		nonZeroWeightKey: 7,
 	})
@@ -41,8 +40,8 @@ func TestCommitteeEqual_IgnoresMapOrder(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenPublicKey(rng)
 	b := GenPublicKey(rng)
-	c1 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 1}))
-	c2 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{b: 1, a: 3}))
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 1}))
+	c2 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{b: 1, a: 3}))
 	require.True(t, c1.Equal(c2))
 }
 
@@ -50,8 +49,8 @@ func TestCommitteeEqual_IgnoresZeroWeights(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenPublicKey(rng)
 	b := GenPublicKey(rng)
-	c1 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3}))
-	c2 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 0}))
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3}))
+	c2 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 0}))
 	require.True(t, c1.Equal(c2))
 }
 
@@ -59,15 +58,23 @@ func TestCommitteeEqual_RejectsDifferentWeights(t *testing.T) {
 	rng := utils.TestRng()
 	a := GenPublicKey(rng)
 	b := GenPublicKey(rng)
-	c1 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 1}))
-	c2 := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 3, b: 2}))
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 1}))
+	c2 := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 3, b: 2}))
+	require.False(t, c1.Equal(c2))
+}
+
+func TestCommitteeEqual_RejectsDifferentChainIDs(t *testing.T) {
+	rng := utils.TestRng()
+	weights := map[PublicKey]uint64{GenPublicKey(rng): 3, GenPublicKey(rng): 1}
+	c1 := utils.OrPanic1(NewCommittee(TestChainID, weights))
+	c2 := utils.OrPanic1(NewCommittee(OtherTestChainID, weights))
 	require.False(t, c1.Equal(c2))
 }
 
 func TestNewCommittee_RejectsZeroTotalWeight(t *testing.T) {
 	rng := utils.TestRng()
 
-	_, err := NewCommittee(map[PublicKey]uint64{
+	_, err := NewCommittee(TestChainID, map[PublicKey]uint64{
 		GenPublicKey(rng): 0,
 		GenPublicKey(rng): 0,
 	})
@@ -79,7 +86,7 @@ func TestNewCommittee_RejectsZeroTotalWeight(t *testing.T) {
 func TestNewCommittee_RejectsWeightOverflow(t *testing.T) {
 	rng := utils.TestRng()
 
-	_, err := NewCommittee(map[PublicKey]uint64{
+	_, err := NewCommittee(TestChainID, map[PublicKey]uint64{
 		GenPublicKey(rng): math.MaxUint64,
 		GenPublicKey(rng): 1,
 	})
@@ -96,7 +103,7 @@ func TestNewCommittee_RejectsTooManyValidators(t *testing.T) {
 		weights[GenPublicKey(rng)] = 1
 	}
 
-	_, err := NewCommittee(weights)
+	_, err := NewCommittee(TestChainID, weights)
 	if err == nil {
 		t.Fatal("NewCommittee() succeeded, want error")
 	}
@@ -108,7 +115,7 @@ func makeEpoch(rng utils.Rng) (*Epoch, []SecretKey) {
 		TestSecretKey("light1"),
 		TestSecretKey("light2"),
 	}
-	committee := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{
+	committee := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{
 		keys[0].Public(): 5,
 		keys[1].Public(): 1,
 		keys[2].Public(): 1,
@@ -120,98 +127,98 @@ func TestLaneQCVerifyChecksWeight(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
 	lane := ep.Committee().Lane(keys[0].Public()).OrPanic("keys[0]")
-	vote := NewLaneVote(NewBlock(lane, 0, GenBlockHeaderHash(rng), GenPayload(rng)).Header())
+	vote := NewLaneVote(ep.EpochIndex(), NewLaneBlock(TestChainID, lane, 0, GenLaneBlockHeaderHash(rng), GenPayload(rng)).Header())
 
 	heavyOnly := NewLaneQC([]*Signed[*LaneVote]{
-		Sign(keys[0], vote),
+		keys[0].Sign(vote),
 	})
-	require.NoError(t, heavyOnly.Verify(ep.Committee()))
+	require.NoError(t, heavyOnly.Verify(ep))
 	lightMajority := NewLaneQC([]*Signed[*LaneVote]{
-		Sign(keys[1], vote),
-		Sign(keys[2], vote),
+		keys[1].Sign(vote),
+		keys[2].Sign(vote),
 	})
-	require.Error(t, lightMajority.Verify(ep.Committee()))
+	require.Error(t, lightMajority.Verify(ep))
 }
 
 func TestPrepareQCVerifyChecksWeight(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
-	voteProposal := ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Index: ep.RoadRange().First})
+	voteProposal := ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First})
 	vote := NewPrepareVote(voteProposal)
 
 	heavyOnly := NewPrepareQC([]*Signed[*PrepareVote]{
-		Sign(keys[0], vote),
+		keys[0].Sign(vote),
 	})
-	require.NoError(t, heavyOnly.Verify(ep))
+	require.NoError(t, heavyOnly.Verify(ep, utils.None[*CommitQC]()))
 	lightMajority := NewPrepareQC([]*Signed[*PrepareVote]{
-		Sign(keys[1], vote),
-		Sign(keys[2], vote),
+		keys[1].Sign(vote),
+		keys[2].Sign(vote),
 	})
-	require.Error(t, lightMajority.Verify(ep))
+	require.Error(t, lightMajority.Verify(ep, utils.None[*CommitQC]()))
 }
 
 func TestPrepareQCVerifyChecksEpochBinding(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
 	sign := func(p *Proposal) *PrepareQC {
-		return NewPrepareQC([]*Signed[*PrepareVote]{Sign(keys[0], NewPrepareVote(p))})
+		return NewPrepareQC([]*Signed[*PrepareVote]{keys[0].Sign(NewPrepareVote(p))})
 	}
 
-	require.NoError(t, sign(ProposalAt(ep, View{Index: ep.RoadRange().First})).Verify(ep))
+	require.NoError(t, sign(ProposalAt(ep, View{Height: ep.RoadRange().First})).Verify(ep, utils.None[*CommitQC]()))
 
-	wrongEpoch := &Proposal{header: newRoadBlockHeader(ep.EpochIndex()+1, ep.RoadRange().First, time.Time{}, nil)}
-	require.Error(t, sign(wrongEpoch).Verify(ep))
+	wrongEpoch := &Proposal{header: newRoadBlockHeader(TestChainID, ep.EpochIndex()+1, ep.RoadRange().First, utils.None[RoadBlockHeaderHash](), time.Time{}, nil)}
+	require.Error(t, sign(wrongEpoch).Verify(ep, utils.None[*CommitQC]()))
 
-	outOfRoads := &Proposal{header: newRoadBlockHeader(ep.EpochIndex(), ep.RoadRange().Next, time.Time{}, nil)}
-	require.Error(t, sign(outOfRoads).Verify(ep))
+	outOfRoads := &Proposal{header: newRoadBlockHeader(TestChainID, ep.EpochIndex(), ep.RoadRange().Next, utils.None[RoadBlockHeaderHash](), time.Time{}, nil)}
+	require.Error(t, sign(outOfRoads).Verify(ep, utils.None[*CommitQC]()))
 }
 
 func TestCommitQCVerifyChecksEpochBinding(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
 	sign := func(p *Proposal) *CommitQC {
-		return NewCommitQC([]*Signed[*CommitVote]{Sign(keys[0], NewCommitVote(BuildPrepareQC(keys, p)))})
+		return NewCommitQC([]*Signed[*CommitVote]{keys[0].Sign(NewCommitVote(BuildPrepareQC(keys, p)))})
 	}
 
-	require.NoError(t, sign(ProposalAt(ep, View{Index: ep.RoadRange().First})).Verify(ep))
+	require.NoError(t, sign(ProposalAt(ep, View{Height: ep.RoadRange().First})).Verify(ep, utils.None[*CommitQC]()))
 
-	wrongEpoch := &Proposal{header: newRoadBlockHeader(ep.EpochIndex()+1, ep.RoadRange().First, time.Time{}, nil)}
-	require.Error(t, sign(wrongEpoch).Verify(ep))
+	wrongEpoch := &Proposal{header: newRoadBlockHeader(TestChainID, ep.EpochIndex()+1, ep.RoadRange().First, utils.None[RoadBlockHeaderHash](), time.Time{}, nil)}
+	require.Error(t, sign(wrongEpoch).Verify(ep, utils.None[*CommitQC]()))
 
-	outOfRoads := &Proposal{header: newRoadBlockHeader(ep.EpochIndex(), ep.RoadRange().Next, time.Time{}, nil)}
-	require.Error(t, sign(outOfRoads).Verify(ep))
+	outOfRoads := &Proposal{header: newRoadBlockHeader(TestChainID, ep.EpochIndex(), ep.RoadRange().Next, utils.None[RoadBlockHeaderHash](), time.Time{}, nil)}
+	require.Error(t, sign(outOfRoads).Verify(ep, utils.None[*CommitQC]()))
 }
 
 func TestCommitQCVerifyChecksWeight(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
-	voteProposal := ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Index: ep.RoadRange().First})
+	voteProposal := ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First})
 	vote := NewCommitVote(BuildPrepareQC(keys, voteProposal))
 
 	heavyOnly := NewCommitQC([]*Signed[*CommitVote]{
-		Sign(keys[0], vote),
+		keys[0].Sign(vote),
 	})
-	require.NoError(t, heavyOnly.Verify(ep))
+	require.NoError(t, heavyOnly.Verify(ep, utils.None[*CommitQC]()))
 	lightMajority := NewCommitQC([]*Signed[*CommitVote]{
-		Sign(keys[1], vote),
-		Sign(keys[2], vote),
+		keys[1].Sign(vote),
+		keys[2].Sign(vote),
 	})
-	require.Error(t, lightMajority.Verify(ep))
+	require.Error(t, lightMajority.Verify(ep, utils.None[*CommitQC]()))
 }
 
 func TestAppQCVerifyChecksWeight(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
-	vote := NewAppVote(NewAppProposal(ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Index: ep.RoadRange().First}).View(), GenAppHash(rng)))
+	vote := NewAppVote(NewAppProposal(TestChainID, ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First}).View(), GenAppHash(rng)))
 
 	heavyOnly := NewAppQC([]*Signed[*AppVote]{
-		Sign(keys[0], vote),
+		keys[0].Sign(vote),
 	})
 	require.NoError(t, heavyOnly.Verify(ep.Committee()))
 
 	lightMajority := NewAppQC([]*Signed[*AppVote]{
-		Sign(keys[1], vote),
-		Sign(keys[2], vote),
+		keys[1].Sign(vote),
+		keys[2].Sign(vote),
 	})
 	require.Error(t, lightMajority.Verify(ep.Committee()))
 }
@@ -220,15 +227,15 @@ func TestTimeoutQCVerifyChecksEpochBinding(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
 	prev := utils.Some(CommitQCAt(ep, keys))
-	view := View{EpochIndex: ep.EpochIndex(), Index: ep.RoadRange().First + 1}
+	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
 
 	correct := NewTimeoutQC([]*FullTimeoutVote{
-		NewFullTimeoutVote(keys[0], view, utils.None[*PrepareQC]()),
+		NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]()),
 	})
 	require.NoError(t, correct.Verify(ep, prev))
 
 	wrongEpoch := NewTimeoutQC([]*FullTimeoutVote{
-		NewFullTimeoutVote(keys[0], View{EpochIndex: ep.EpochIndex() + 1, Index: view.Index}, utils.None[*PrepareQC]()),
+		NewFullTimeoutVote(TestChainID, keys[0], View{EpochIndex: ep.EpochIndex() + 1, Height: view.Height}, utils.None[*PrepareQC]()),
 	})
 	require.Error(t, wrongEpoch.Verify(ep, prev))
 }
@@ -237,22 +244,22 @@ func TestTimeoutQCVerifyChecksWeight(t *testing.T) {
 	rng := utils.TestRng()
 	ep, keys := makeEpoch(rng)
 	prev := utils.Some(CommitQCAt(ep, keys))
-	view := View{EpochIndex: ep.EpochIndex(), Index: ep.RoadRange().First + 1}
+	view := View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First + 1}
 
 	heavyOnly := NewTimeoutQC([]*FullTimeoutVote{
-		NewFullTimeoutVote(keys[0], view, utils.None[*PrepareQC]()),
+		NewFullTimeoutVote(TestChainID, keys[0], view, utils.None[*PrepareQC]()),
 	})
 	require.NoError(t, heavyOnly.Verify(ep, prev))
 
 	lightMajority := NewTimeoutQC([]*FullTimeoutVote{
-		NewFullTimeoutVote(keys[1], view, utils.None[*PrepareQC]()),
-		NewFullTimeoutVote(keys[2], view, utils.None[*PrepareQC]()),
+		NewFullTimeoutVote(TestChainID, keys[1], view, utils.None[*PrepareQC]()),
+		NewFullTimeoutVote(TestChainID, keys[2], view, utils.None[*PrepareQC]()),
 	})
 	require.Error(t, lightMajority.Verify(ep, prev))
 }
 
 func TestNewCommittee_RejectsEmptyWeights(t *testing.T) {
-	_, err := NewCommittee(map[PublicKey]uint64{})
+	_, err := NewCommittee(TestChainID, map[PublicKey]uint64{})
 	if err == nil {
 		t.Fatal("NewCommittee() succeeded with empty weights, want error")
 	}
@@ -274,7 +281,7 @@ func TestDeriveNext_StayLeaveRejoin(t *testing.T) {
 	}
 
 	// Epoch 0: A,B,D join.
-	c0, err := NewCommittee(map[PublicKey]uint64{a: 1, b: 1, d: 1})
+	c0, err := NewCommittee(TestChainID, map[PublicKey]uint64{a: 1, b: 1, d: 1})
 	require.NoError(t, err)
 	require.Equal(t, LaneID{Validator: a, Joined: 0}, c0.Lane(a).OrPanic("a"))
 	require.Equal(t, LaneID{Validator: b, Joined: 0}, c0.Lane(b).OrPanic("b"))
@@ -324,22 +331,19 @@ func TestDeriveNext_StayLeaveRejoin(t *testing.T) {
 
 func TestCommitteeConv_RejectsZeroWeight(t *testing.T) {
 	rng := utils.TestRng()
-	lane := GenLaneID(rng)
-	_, err := CommitteeConv.Decode(&pb.Committee{Members: []*pb.EpochMember{{
-		LaneId: LaneIDConv.Encode(lane),
-		Weight: new(uint64(0)),
-	}}})
+	committee, _ := GenCommittee(rng, 3)
+	record := CommitteeConv.Encode(committee)
+	record.Members[1].Weight = new(uint64(0))
+	_, err := CommitteeConv.Decode(record)
 	require.Error(t, err)
 }
 
 func TestCommitteeConv_RejectsDuplicatePublicKey(t *testing.T) {
 	rng := utils.TestRng()
-	lane := GenLaneID(rng)
-	member := &pb.EpochMember{
-		LaneId: LaneIDConv.Encode(lane),
-		Weight: new(uint64(1)),
-	}
-	_, err := CommitteeConv.Decode(&pb.Committee{Members: []*pb.EpochMember{member, member}})
+	committee, _ := GenCommittee(rng, 3)
+	record := CommitteeConv.Encode(committee)
+	record.Members[1] = record.Members[0]
+	_, err := CommitteeConv.Decode(record)
 	require.Error(t, err)
 }
 
@@ -349,7 +353,7 @@ func TestCommitteeConv_PreservesJoined(t *testing.T) {
 	b := GenPublicKey(rng)
 	c := GenPublicKey(rng)
 	d := GenPublicKey(rng)
-	genesis := utils.OrPanic1(NewCommittee(map[PublicKey]uint64{a: 1, c: 3}))
+	genesis := utils.OrPanic1(NewCommittee(TestChainID, map[PublicKey]uint64{a: 1, c: 3}))
 	src := utils.OrPanic1(genesis.DeriveNext(map[PublicKey]uint64{a: 2, b: 4, c: 3}, 4))
 	got, err := CommitteeConv.Decode(CommitteeConv.Encode(src))
 	require.NoError(t, err)

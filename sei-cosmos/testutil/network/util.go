@@ -75,7 +75,8 @@ func startInProcess(cfg Config, val *Validator) error {
 		// We'll need a RPC client if the validator exposes a REST endpoint.
 		if val.APIAddress != "" {
 			val.ClientCtx = val.ClientCtx.WithClient(val.RPCClient)
-			app.RegisterLocalServices(localClient, val.ClientCtx.TxConfig)
+			app.RegisterAPIServices(localClient, val.ClientCtx.TxConfig)
+			app.RegisterLocalServices(localClient)
 		}
 	}
 
@@ -109,7 +110,7 @@ func collectGenFiles(cfg Config, vals []*Validator, outputDir string) error {
 	for i := 0; i < cfg.NumValidators; i++ {
 		tmCfg := vals[i].Ctx.Config
 
-		nodeDir := filepath.Join(outputDir, vals[i].Moniker, "simd")
+		nodeDir := filepath.Join(outputDir, vals[i].Moniker, "seid")
 		gentxsDir := filepath.Join(outputDir, "gentxs")
 
 		tmCfg.Moniker = vals[i].Moniker

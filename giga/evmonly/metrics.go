@@ -21,20 +21,27 @@ var (
 
 	executionMetrics = struct {
 		txsExecuted metric.Int64Counter
+		txsRejected metric.Int64Counter
 	}{
 		txsExecuted: must(occMeter.Int64Counter(
 			"giga_evmonly_txs_executed_total",
 			metric.WithDescription("EVM-only transactions executed per block, by outcome (success, reverted, failed)"),
 			metric.WithUnit("{transaction}"),
 		)),
+		txsRejected: must(occMeter.Int64Counter(
+			"giga_evmonly_txs_rejected_total",
+			metric.WithDescription("EVM-only transactions their block rejected without running them, by reason (gas_limit_reached, nonce_too_high, nonce_too_low, insufficient_funds, other)"),
+			metric.WithUnit("{transaction}"),
+		)),
 	}
 
 	occMetrics = struct {
-		blocks     metric.Int64Counter
-		fallbacks  metric.Int64Counter
-		reruns     metric.Int64Counter
-		conflicts  metric.Int64Counter
-		rerunDepth metric.Int64Histogram
+		blocks              metric.Int64Counter
+		fallbacks           metric.Int64Counter
+		reruns              metric.Int64Counter
+		conflicts           metric.Int64Counter
+		rerunDepth          metric.Int64Histogram
+		earlySpeculationTxs metric.Int64Counter
 	}{
 		blocks: must(occMeter.Int64Counter(
 			"giga_occ_blocks_total",
@@ -61,6 +68,11 @@ var (
 			metric.WithDescription("Deepest transaction incarnation reached per optimistically executed block"),
 			metric.WithUnit("{incarnation}"),
 			metric.WithExplicitBucketBoundaries(occRerunDepthBuckets()...),
+		)),
+		earlySpeculationTxs: must(occMeter.Int64Counter(
+			"giga_occ_early_speculation_txs_total",
+			metric.WithDescription("Transactions speculated before their block executed, by what execution did with the result (reused, stale, unfinished, discarded)"),
+			metric.WithUnit("{transaction}"),
 		)),
 	}
 )
@@ -117,8 +129,8 @@ func txExecutionStatus(tx TxResult) string {
 }
 
 // recordTxExecutionStats emits per-transaction execution outcomes for a finished
-// block, reporting every status in the vocabulary including the ones this block
-// had none of.
+// block, and the reasons for its rejected transactions, reporting every status and
+// reason in the vocabulary including the ones this block had none of.
 //
 // A counter series exists only once something has recorded to it, and a global
 // instrument drops measurements taken before the meter provider is installed, so
@@ -131,11 +143,18 @@ func recordTxExecutionStats(ctx context.Context, txs []TxResult) {
 		}
 	}()
 	counts := make(map[string]int64, len(txExecutionStatuses))
+	rejections := make(map[string]int64, len(txRejectionReasons))
 	for _, tx := range txs {
 		counts[txExecutionStatus(tx)]++
+		if tx.Rejected {
+			rejections[txRejectionReason(tx.Err)]++
+		}
 	}
 	for _, status := range txExecutionStatuses {
 		executionMetrics.txsExecuted.Add(ctx, counts[status], txExecutionStatusAttr(status))
+	}
+	for _, reason := range txRejectionReasons {
+		executionMetrics.txsRejected.Add(ctx, rejections[reason], txRejectionReasonOptions[reason])
 	}
 }
 
@@ -330,5 +349,19 @@ func recordOCCConflicts(ctx context.Context, samples []OCCConflictCount) {
 	}
 	for label, count := range counts {
 		occMetrics.conflicts.Add(ctx, utils.Clamp[int64](count), occConflictOptions[label])
+	}
+}
+
+const (
+	earlyOutcomeReused     = "reused"
+	earlyOutcomeStale      = "stale"
+	earlyOutcomeUnfinished = "unfinished"
+	earlyOutcomeDiscarded  = "discarded"
+)
+
+// recordEarlyOutcome counts n transactions of an early-speculated block under outcome.
+func recordEarlyOutcome(ctx context.Context, outcome string, n int) {
+	if n > 0 {
+		occMetrics.earlySpeculationTxs.Add(ctx, int64(n), metric.WithAttributes(attribute.String("outcome", outcome)))
 	}
 }

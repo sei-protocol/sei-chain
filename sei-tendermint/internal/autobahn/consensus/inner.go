@@ -3,7 +3,7 @@
 // # What We Persist
 //
 // All consensus state is persisted atomically in a single A/B file pair (inner_a.pb/inner_b.pb):
-//   - Index: current view RoadIndex for ErrAvailBehindConsensus on restore
+//   - Height: current view RoadHeight for ErrAvailBehindConsensus on restore
 //   - TimeoutQC: justified entering the current view number
 //   - PrepareQC: needed for timeoutVote on restart
 //   - PrepareVote, CommitVote, TimeoutVote: this node's votes for the current view
@@ -41,12 +41,11 @@
 //
 // # PersistentStateDir Configuration
 //
-// At config level, PersistentStateDir is an Option[string]. NewState creates a persister when
-// it is Some(path). When None, no persister is created (persistence
-// disabled - DANGEROUS, may lead to SLASHING if the node restarts and double-votes;
-// only use for testing). When Some(path), the path must already exist and be
-// writable (verified by writing a temp file at startup); returns error otherwise.
-// TODO: surface the None warning in CLI --help (e.g. stream command or config docs).
+// PersistentStateDir is an Option[string]. NewState creates a persister when it is Some(path),
+// and the path must already exist and be writable (verified by writing a temp file at startup);
+// otherwise NewState returns an error. None disables persistence, which may lead to SLASHING if
+// the node restarts and double-votes. Only unit tests pass None; node config always requires a
+// persistent_state_dir.
 //
 // # Recovery Behavior
 //
@@ -57,11 +56,11 @@
 //   - Inconsistent state: Returns error to caller with message indicating which field is corrupt
 //     Examples of inconsistent state:
 //   - Vote from a future view (how could we vote for a view we haven't reached?)
-//   - TimeoutQC.View().Index != Index
+//   - TimeoutQC.View().Height != Index
 //   - WAL Index ahead of ConsensusSpec: ErrAvailBehindConsensus
 //   - Spec ahead of WAL Index: advance to spec, discard per-view WAL state
 //   - Equal Index: keep WAL votes/QCs if persistedInner.Verify(spec, self) passes
-//     (e.g. reject future-view votes, TimeoutQC index ≠ spec.Index(),
+//     (e.g. reject future-view votes, TimeoutQC height ≠ spec.Height(),
 //     bad signatures, CommitVote without PrepareQC)
 //
 // # Write Behavior
@@ -111,7 +110,7 @@ func (i inner) View() types.View {
 
 // newInner restores consensus state from avail's ConsensusSpec. The tip CommitQC
 // and next-view epoch always come from the spec. The WAL is kept only for
-// same-view votes / TimeoutQC / PrepareQC when Index matches spec.Index(); local
+// same-view votes / TimeoutQC / PrepareQC when Index matches spec.Height(); local
 // votes must be signed by self. Returns ErrAvailBehindConsensus when WAL Index
 // is ahead of the spec.
 func newInner(
@@ -120,23 +119,23 @@ func newInner(
 	self types.PublicKey,
 ) (inner, error) {
 	var persisted persistedInner
-	persistedViewIdx := types.RoadIndex(0)
+	persistedViewHeight := types.RoadHeight(0)
 	if p, ok := loaded.Get(); ok {
 		decoded, err := innerProtoConv.Decode(p)
 		if err != nil {
 			return inner{}, fmt.Errorf("corrupt persisted state: %w", err)
 		}
 		persisted = *decoded
-		persistedViewIdx = persisted.Index
+		persistedViewHeight = persisted.Height
 	}
 
-	specViewIdx := spec.Index()
-	if persistedViewIdx > specViewIdx {
+	specViewHeight := spec.Height()
+	if persistedViewHeight > specViewHeight {
 		return inner{}, fmt.Errorf("%w: persisted view %d > ConsensusSpec view %d",
-			ErrAvailBehindConsensus, persistedViewIdx, specViewIdx)
+			ErrAvailBehindConsensus, persistedViewHeight, specViewHeight)
 	}
 
-	if specViewIdx == persistedViewIdx {
+	if specViewHeight == persistedViewHeight {
 		// Same view: keep WAL votes / view QCs; CommitQC+epoch from the spec.
 		if err := persisted.Verify(spec, self); err != nil {
 			return inner{}, err
@@ -145,7 +144,7 @@ func newInner(
 		return inner{persistedInner: persisted, spec: spec}, nil
 	}
 
-	out := persistedInner{Index: spec.Index()}
+	out := persistedInner{Height: spec.Height()}
 	logger.Info("restored consensus state from avail ConsensusSpec", "state", innerProtoConv.Encode(&out))
 	return inner{persistedInner: out, spec: spec}, nil
 }
@@ -153,19 +152,22 @@ func newInner(
 // pushSpec advances consensus to avail's ConsensusSpec tip and clears per-view
 // state. Specs that do not advance the view are ignored, which covers the
 // tipless spec published before the first CommitQC.
-func (s *State) pushSpec(spec types.ConsensusSpec) error {
-	specViewIdx := spec.Index()
-	if specViewIdx <= s.innerRecv.Load().spec.Index() {
+func (s *State) pushSpec(ctx context.Context, spec types.ConsensusSpec) error {
+	height := spec.Height()
+	if height <= s.innerRecv.Load().spec.Height() {
 		return nil
 	}
+	if err := s.cfg.SpecLimiter(ctx, spec); err != nil {
+		return fmt.Errorf("SpecLimiter: %w", err)
+	}
+
 	for iSend := range s.inner.Lock() {
-		i := iSend.Load()
-		if specViewIdx <= i.spec.Index() {
+		if height <= iSend.Load().spec.Height() {
 			return nil
 		}
 		// CommitQC advances to new index; clear all state for new view.
 		iSend.Store(inner{
-			persistedInner: persistedInner{Index: spec.Index()},
+			persistedInner: persistedInner{Height: height},
 			spec:           spec,
 		})
 	}
@@ -176,20 +178,15 @@ func (s *State) waitForView(ctx context.Context, view types.View) (types.ViewSpe
 	return s.myView.Wait(ctx, func(v types.ViewSpec) bool { return !v.View().Less(view) })
 }
 
-// waitForEpoch waits until myView's epoch index is at least idx.
-func (s *State) waitForEpoch(ctx context.Context, idx types.EpochIndex) (types.ViewSpec, error) {
-	return s.myView.Wait(ctx, func(v types.ViewSpec) bool { return v.Epoch.EpochIndex() >= idx })
-}
-
 func (s *State) pushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
-	i, err := s.innerRecv.Wait(ctx, func(i inner) bool { return i.View().Index >= qc.View().Index })
+	i, err := s.innerRecv.Wait(ctx, func(i inner) bool { return i.View().Height >= qc.View().Height })
 	if err != nil {
 		return err
 	}
 	if qc.View().Less(i.View()) {
 		return nil
 	}
-	// Verify checks the invariant: TimeoutQC.View().Index == CommitQC.Index + 1
+	// Verify checks the invariant: TimeoutQC.View().Height == CommitQC.Height + 1
 	if err := qc.Verify(i.spec.Epoch, i.spec.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
@@ -203,13 +200,13 @@ func (s *State) pushTimeoutQC(ctx context.Context, qc *types.TimeoutQC) error {
 		// TimeoutQC advances view number; clear votes and prepareQC (stale view).
 		leader = i.spec.Epoch.Committee().Leader(qc.View())
 		isend.Store(inner{
-			persistedInner: persistedInner{Index: i.Index, TimeoutQC: utils.Some(qc)},
+			persistedInner: persistedInner{Height: i.Height, TimeoutQC: utils.Some(qc)},
 			spec:           i.spec,
 		})
 		applied = true
 	}
 	if applied {
-		meters.Timeouts.WithLabelValues(leader.ED25519().Address().String()).Add(1)
+		meters.TimeoutsInc(leader)
 	}
 	return nil
 }
@@ -225,7 +222,7 @@ func (s *State) pushProposal(ctx context.Context, proposal *types.FullProposal) 
 	if vs.View() != proposal.View() {
 		return nil
 	}
-	if err := proposal.Verify(vs, s.cfg.ProposalTimeout); err != nil {
+	if err := proposal.Verify(vs); err != nil {
 		return fmt.Errorf("proposal.Verify(): %w", err)
 	}
 	// Update.
@@ -234,7 +231,7 @@ func (s *State) pushProposal(ctx context.Context, proposal *types.FullProposal) 
 		if i.View() != proposal.View() || i.TimeoutVote.IsPresent() || i.PrepareVote.IsPresent() {
 			return nil
 		}
-		v := types.Sign(s.cfg.Key, types.NewPrepareVote(proposal.Proposal().Msg()))
+		v := s.cfg.Key.Sign(types.NewPrepareVote(proposal.Proposal().Msg()))
 		i.PrepareVote = utils.Some(v)
 		isend.Store(i)
 	}
@@ -252,7 +249,7 @@ func (s *State) pushPrepareQC(ctx context.Context, qc *types.PrepareQC) error {
 	if vs.View() != qc.View() {
 		return nil
 	}
-	if err := qc.Verify(vs.Epoch); err != nil {
+	if err := qc.Verify(vs.Epoch, vs.CommitQC); err != nil {
 		return fmt.Errorf("qc.Verify(): %w", err)
 	}
 	// Update.
@@ -262,7 +259,7 @@ func (s *State) pushPrepareQC(ctx context.Context, qc *types.PrepareQC) error {
 			return nil
 		}
 		i.PrepareQC = utils.Some(qc)
-		v := types.Sign(s.cfg.Key, types.NewCommitVote(qc))
+		v := s.cfg.Key.Sign(types.NewCommitVote(qc))
 		i.CommitVote = utils.Some(v)
 		isend.Store(i)
 	}
@@ -293,13 +290,13 @@ func (s *State) voteTimeout(ctx context.Context, view types.View) error {
 		}
 		phase = i.timeoutPhase()
 		leader = i.spec.Epoch.Committee().Leader(view)
-		v := types.NewFullTimeoutVote(s.cfg.Key, view, pqc)
+		v := types.NewFullTimeoutVote(i.spec.Epoch.Committee().ChainID(), s.cfg.Key, view, pqc)
 		i.TimeoutVote = utils.Some(v)
 		isend.Store(i)
 		voted = true
 	}
 	if voted {
-		meters.TimeoutVotes.WithLabelValues(leader.ED25519().Address().String(), phase).Add(1)
+		meters.TimeoutVotesInc(leader, phase)
 	}
 	return nil
 }

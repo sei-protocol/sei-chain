@@ -11,11 +11,14 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
@@ -23,42 +26,47 @@ import (
 // anvilKey0 is anvil account 0 of the test mnemonic.
 const anvilKey0 = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 
-func newGovEVMOnlyTestApp(t *testing.T, params gov.Params, startingProposalID uint64) proxy.EVMApplication {
+func newGovEVMOnlyTestApp(t *testing.T, params gov.Params, startingProposalID uint64) abevm.Application {
+	t.Helper()
+	registry := NewGovRegistry(params, startingProposalID, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), nil)
+	return newEVMOnlyTestAppWithRegistry(t, registry)
+}
+
+func newEVMOnlyTestAppWithRegistry(t *testing.T, registry precompiles.Registry) abevm.Application {
 	t.Helper()
 	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
 	require.NoError(t, err)
 	storage := openEVMOnlyTestStorage(t, storageConfig)
-	registry := NewGovRegistry(params, startingProposalID, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades})
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
-		nil,
 		storage,
+		openEVMOnlyTestEpochs(t, storage, nil, 1),
 		gigaconfig.DefaultConfig.Execution,
 		utils.Some(registry),
-		utils.None[GenesisAlloc](),
+		evmOnlyTestAlloc(1),
 		utils.None[string](),
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
-	_, err = app.InitChain(evmOnlyTestInitChain())
+	err = app.InitChain(evmOnlyTestInitChain())
 	require.NoError(t, err)
 	return app
 }
 
 // govCall runs a read-only gov call against the app's committed state.
-func govCall(t *testing.T, app proxy.EVMApplication, method string, args ...interface{}) ([]interface{}, error) {
+func govCall(t *testing.T, app abevm.Application, method string, args ...interface{}) ([]interface{}, error) {
 	t.Helper()
 	return precompileCall(t, app, gov.Address, gov.ABI, method, args...)
 }
 
-func precompileCall(t *testing.T, app proxy.EVMApplication, to common.Address, contract abi.ABI, method string, args ...interface{}) ([]interface{}, error) {
+func precompileCall(t *testing.T, app abevm.Application, to common.Address, contract abi.ABI, method string, args ...interface{}) ([]interface{}, error) {
 	t.Helper()
 	input, err := contract.Pack(method, args...)
 	require.NoError(t, err)
 	msg := callMessage(common.Address{}, &to)
 	msg.Data = input
 	msg.GasLimit = 1_000_000
-	result, err := app.(*evmOnlyApplication).EvmCall(t.Context(), msg, evmonly.CallOverrides{})
+	result, err := app.(*evmOnlyApplication).EvmCall(t.Context(), msg, abevm.CallOverrides{})
 	require.NoError(t, err)
 	if result.Err != nil {
 		return nil, result.Err
@@ -76,7 +84,7 @@ func signedGovTx(t *testing.T, nonce uint64, value *big.Int, method string, args
 	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
 		Nonce:    nonce,
 		GasPrice: big.NewInt(evmOnlyMinGasPrice),
-		Gas:      2_000_000,
+		Gas:      5_000_000,
 		To:       &to,
 		Value:    value,
 		Data:     input,
@@ -99,7 +107,7 @@ func TestEVMOnlyApplicationStartsGovAtTheFirstBlock(t *testing.T) {
 	_, err = precompileCall(t, app, chainparams.Address, chainparams.ABI, chainparams.ParamMethod, "gov", "votingparams.voting_period")
 	require.Error(t, err, "params refuses calls before the first block writes them")
 
-	finalizeAndCommitEVMOnlyTestBlock(t, app, evmOnlyTestBlock(1))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
 	_, err = precompileCall(t, app, chainparams.Address, chainparams.ABI, chainparams.ParamMethod, "gov", "votingparams.voting_period")
 	require.NoError(t, err)
 	out, err := govCall(t, app, gov.ParamsMethod)
@@ -109,10 +117,28 @@ func TestEVMOnlyApplicationStartsGovAtTheFirstBlock(t *testing.T) {
 	require.Equal(t, uint64(40*time.Second), got.VotingPeriod)
 
 	submit := signedGovTx(t, 0, nil, gov.SubmitTextProposalMethod, "t", "d", false)
-	finalizeAndCommitEVMOnlyTestBlock(t, app, evmOnlyTestBlock(2, submit))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2, submit))
 	out, err = govCall(t, app, gov.ProposalMethod, uint64(500))
 	require.NoError(t, err)
 	var prop gov.ProposalData
 	abi.ConvertType(out[0], &prop)
 	require.Equal(t, uint64(500), prop.Id, "the first proposal takes the starting id")
+}
+
+func TestGovEndBlockBackfillsAutobahnGenesisOnExistingChain(t *testing.T) {
+	// Simulate an existing chain where gov params were already written without autobahn params.
+	reg := NewGovRegistry(gov.DefaultParams(), 1, gov.GenesisElectorate{}, GovUpgrades{}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), atypes.DefaultEpochParams())
+	contract, ok := reg.Get(gov.Address)
+	require.True(t, ok)
+	eb := contract.(precompiles.EndBlocker)
+
+	state := newRegistryTestState(nil)
+	require.NoError(t, gov.SetParams(state, gov.DefaultParams()))
+	require.False(t, chainparams.HasAutobahn(state))
+
+	failures, err := eb.EndBlock(precompiles.BlockContext{Number: 10, UnixNano: 100}, state)
+	require.NoError(t, err)
+	require.Empty(t, failures)
+	require.True(t, chainparams.HasAutobahn(state))
+	require.Equal(t, chainparams.AutobahnFromEpochParams(atypes.DefaultEpochParams()), chainparams.ReadAutobahn(state))
 }

@@ -1,11 +1,13 @@
 package statesyncproof
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
@@ -21,18 +23,19 @@ const (
 
 // Proof is a decoded state sync proof file.
 type Proof struct {
-	roadBlock *types.RoadBlock
-	appQC     *types.AppQC
+	block       *types.RoadBlock
+	appQC       *types.AppQC
+	appHashData *apphash.AppHashData
 }
 
-// Index returns the road index this state sync proof describes.
-func (p *Proof) Index() types.RoadIndex {
-	return p.roadBlock.QC().Index()
+// Height returns the road height this state sync proof describes.
+func (p *Proof) Height() types.RoadHeight {
+	return p.block.QC().Height()
 }
 
 // RoadBlock returns the road block this state sync proof carries.
 func (p *Proof) RoadBlock() *types.RoadBlock {
-	return p.roadBlock
+	return p.block
 }
 
 // AppQC returns the AppQC this state sync proof carries.
@@ -40,13 +43,35 @@ func (p *Proof) AppQC() *types.AppQC {
 	return p.appQC
 }
 
+// AppHashData returns the app hash record of the proof road, whose app hash the
+// AppQC signs.
+func (p *Proof) AppHashData() *apphash.AppHashData {
+	return p.appHashData
+}
+
+// Verify returns an error unless the AppQC is for the road block, the road block verifies against
+// ep, and a quorum of the committee of ep signed the AppQC.
+func (p *Proof) Verify(ep *types.Epoch) error {
+	if err := p.appQC.Proposal().VerifyView(p.block.QC().QC()); err != nil {
+		return fmt.Errorf("AppQC does not match road block: %w", err)
+	}
+	// A restoring node holds no road block before this one, so it has no parent to check against.
+	if err := p.block.VerifyWithoutParent(ep); err != nil {
+		return fmt.Errorf("road block: %w", err)
+	}
+	if err := p.appQC.Verify(ep.Committee()); err != nil {
+		return fmt.Errorf("AppQC: %w", err)
+	}
+	return nil
+}
+
 // FileName returns the canonical state sync proof file name for index.
-func FileName(index types.RoadIndex) string {
-	return fmt.Sprintf("%0*d%s", heightDigits, index, fileSuffix)
+func FileName(height types.RoadHeight) string {
+	return fmt.Sprintf("%0*d%s", heightDigits, height, fileSuffix)
 }
 
 // ParseFileName parses a canonical state sync proof file name.
-func ParseFileName(name string) (types.RoadIndex, error) {
+func ParseFileName(name string) (types.RoadHeight, error) {
 	if filepath.Base(name) != name {
 		return 0, fmt.Errorf("state sync proof file name %q must not include a path", name)
 	}
@@ -62,28 +87,53 @@ func ParseFileName(name string) (types.RoadIndex, error) {
 			return 0, fmt.Errorf("state sync proof file height %q is not decimal", height)
 		}
 	}
-	index, err := strconv.ParseUint(height, 10, 64)
+	parsedHeight, err := strconv.ParseUint(height, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("state sync proof file height %q: %w", height, err)
 	}
-	return types.RoadIndex(index), nil
+	return types.RoadHeight(parsedHeight), nil
 }
 
-// Encode encodes roadBlock and appQC as a state sync proof file. It fails when
-// appQC is not for the road and epoch of roadBlock.
-func Encode(roadBlock *types.RoadBlock, appQC *types.AppQC) ([]byte, error) {
-	if roadBlock.QC().Index() != appQC.Proposal().Index() {
-		return nil, fmt.Errorf("road block index %d does not match AppQC index %d",
-			roadBlock.QC().Index(), appQC.Proposal().Index())
+// Encode encodes block, appQC and the app hash record of the road as a state
+// sync proof file. It fails when appQC is not for the road and epoch of block,
+// or when record is not the record of the chain and road of appQC whose app
+// hash appQC signs.
+func Encode(block *types.RoadBlock, appQC *types.AppQC, record *apphash.AppHashData) ([]byte, error) {
+	if block.QC().Height() != appQC.Proposal().Height() {
+		return nil, fmt.Errorf("road block height %d does not match AppQC height %d",
+			block.QC().Height(), appQC.Proposal().Height())
 	}
-	if err := appQC.Proposal().Verify(roadBlock.QC().QC()); err != nil {
+	if err := appQC.Proposal().VerifyView(block.QC().QC()); err != nil {
 		return nil, fmt.Errorf("AppQC does not match road block: %w", err)
 	}
+	if err := checkAppHashData(record, appQC); err != nil {
+		return nil, err
+	}
+	recordBytes, err := record.Serialize()
+	if err != nil {
+		return nil, fmt.Errorf("app hash data: %w", err)
+	}
 	return frame(&pb.StateSyncProof{
-		CommitQc:   types.FullCommitQCConv.Encode(roadBlock.QC()),
-		LaneBlocks: types.BlockConv.EncodeSlice(roadBlock.LaneBlocks()),
-		AppQc:      types.AppQCConv.Encode(appQC),
+		CommitQc:    types.FullCommitQCConv.Encode(block.QC()),
+		Blocks:      types.LaneBlockConv.EncodeSlice(block.LaneBlocks()),
+		AppQc:       types.AppQCConv.Encode(appQC),
+		AppHashData: recordBytes,
 	}), nil
+}
+
+// checkAppHashData checks that record is the app hash record of the chain and
+// road of appQC and that its app hash is the one appQC signs.
+func checkAppHashData(record *apphash.AppHashData, appQC *types.AppQC) error {
+	if got, want := record.ChainID(), uint64(appQC.Proposal().ChainID()); got != want {
+		return fmt.Errorf("app hash data chain ID %d does not match AppQC chain ID %d", got, want)
+	}
+	if got, want := record.BlockHeight(), uint64(appQC.Proposal().Height()); got != want {
+		return fmt.Errorf("app hash data height %d does not match AppQC height %d", got, want)
+	}
+	if got, want := record.AppHash(), appQC.Proposal().AppHash(); !bytes.Equal(got[:], want) {
+		return fmt.Errorf("app hash data hash %x does not match AppQC app hash %x", got, want)
+	}
+	return nil
 }
 
 // frame returns msg as a version 1 state sync proof file.
@@ -95,11 +145,12 @@ func frame(msg *pb.StateSyncProof) []byte {
 	return append(data, body...)
 }
 
-// Decode decodes a state sync proof file for road wantIndex. It checks the
-// file layout and that the AppQC is for the road and epoch of the CommitQC, but
-// not signatures: the caller must verify the RoadBlock and the AppQC against the
-// epoch before it trusts the proof.
-func Decode(data []byte, wantIndex types.RoadIndex) (*Proof, error) {
+// Decode decodes a state sync proof file for road wantHeight. It checks the
+// file layout, that the AppQC is for the road and epoch of the CommitQC, and
+// that the app hash record is for the chain and road of the AppQC and hashes
+// to the app hash the AppQC signs. It does not check signatures: the caller must verify the
+// RoadBlock and the AppQC against the epoch before it trusts the proof.
+func Decode(data []byte, wantHeight types.RoadHeight) (*Proof, error) {
 	if len(data) < headerLen {
 		return nil, fmt.Errorf("truncated state sync proof file header")
 	}
@@ -117,7 +168,7 @@ func Decode(data []byte, wantIndex types.RoadIndex) (*Proof, error) {
 	if err != nil {
 		return nil, fmt.Errorf("CommitQC: %w", err)
 	}
-	laneBlocks, err := types.BlockConv.DecodeSlice(msg.LaneBlocks)
+	blocks, err := types.LaneBlockConv.DecodeSlice(msg.Blocks)
 	if err != nil {
 		return nil, fmt.Errorf("lane blocks: %w", err)
 	}
@@ -125,17 +176,28 @@ func Decode(data []byte, wantIndex types.RoadIndex) (*Proof, error) {
 	if err != nil {
 		return nil, fmt.Errorf("AppQC: %w", err)
 	}
-	if qc.Index() != appQC.Proposal().Index() {
-		return nil, fmt.Errorf("CommitQC index %d does not match AppQC index %d", qc.Index(), appQC.Proposal().Index())
+	if qc.Height() != appQC.Proposal().Height() {
+		return nil, fmt.Errorf("CommitQC height %d does not match AppQC height %d", qc.Height(), appQC.Proposal().Height())
 	}
-	if err := appQC.Proposal().Verify(qc.QC()); err != nil {
+	if err := appQC.Proposal().VerifyView(qc.QC()); err != nil {
 		return nil, fmt.Errorf("AppQC does not match CommitQC: %w", err)
 	}
-	if qc.Index() != wantIndex {
-		return nil, fmt.Errorf("state sync proof index %d, want %d", qc.Index(), wantIndex)
+	if qc.Height() != wantHeight {
+		return nil, fmt.Errorf("state sync proof index %d, want %d", qc.Height(), wantHeight)
+	}
+	if len(msg.AppHashData) == 0 {
+		return nil, fmt.Errorf("app hash data: missing")
+	}
+	record, err := apphash.Deserialize(msg.AppHashData)
+	if err != nil {
+		return nil, fmt.Errorf("app hash data: %w", err)
+	}
+	if err := checkAppHashData(record, appQC); err != nil {
+		return nil, err
 	}
 	return &Proof{
-		roadBlock: types.NewRoadBlock(qc, laneBlocks),
-		appQC:     appQC,
+		block:       types.NewRoadBlock(qc, blocks),
+		appQC:       appQC,
+		appHashData: record,
 	}, nil
 }

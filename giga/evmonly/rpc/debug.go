@@ -16,9 +16,9 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/sei-protocol/sei-chain/evmrpc"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	receiptpkg "github.com/sei-protocol/sei-chain/sei-db/ledger_db/receipt"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const (
@@ -38,7 +38,7 @@ var allowedTracers = map[string]struct{}{
 }
 
 var (
-	errTraceBusy           = errors.New("trace request rejected due to concurrency limit: server busy")
+	errTraceBusy           = errors.New("trace request rejected due to concurrency limit: " + rpcerr.MsgServerBusy)
 	errTraceTxNotFound     = errors.New("transaction not found")
 	errTraceTxNotExecuted  = errors.New("transaction was rejected by its block and never executed")
 	errTracerNameEmpty     = errors.New("debug tracer name must not be empty")
@@ -55,7 +55,6 @@ type debugAPI struct {
 	txs *traceBackend
 	// calls traces calls, which read a block's header and state but not its transactions.
 	calls *tracers.API
-	store receiptpkg.ReceiptStore
 	// slots holds one entry per running trace; nil when the number is unbounded.
 	slots             chan struct{}
 	timeout           time.Duration
@@ -63,13 +62,12 @@ type debugAPI struct {
 	overrides         overrideLimits
 }
 
-func newDebugAPI(backend Backend, store receiptpkg.ReceiptStore, limits gigaconfig.RPCConfig) *debugAPI {
-	traces := newTraceBackend(backend, &blockAPI{backend: backend, store: store}, &txAPI{backend: backend, store: store})
+func newDebugAPI(backend Backend, limits gigaconfig.RPCConfig) *debugAPI {
+	traces := newTraceBackend(backend)
 	api := &debugAPI{
 		tracers:           tracers.NewAPI(traces),
 		txs:               traces,
 		calls:             tracers.NewAPI(traces.forCalls()),
-		store:             store,
 		timeout:           limits.TraceTimeout,
 		maxStructLogBytes: limits.MaxTraceStructLogBytes,
 		overrides:         newOverrideLimits(limits),
@@ -83,15 +81,16 @@ func newDebugAPI(backend Backend, store receiptpkg.ReceiptStore, limits gigaconf
 // TraceTransaction replays the finalized transaction hash with a tracer and returns its trace. A
 // transaction its block rejected never executed, and is refused.
 func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, config *tracers.TraceConfig) (any, error) {
-	stored, err := receiptFor(ctx, api.store, hash)
+	found, err := transactionReceipt(ctx, api.txs.backend, hash)
 	if err != nil {
 		return nil, err
 	}
-	if stored == nil {
-		return nil, &invalidParamsError{error: errTraceTxNotFound}
+	receipt, ok := found.Get()
+	if !ok {
+		return nil, rpcerr.ResourceNotFound(errTraceTxNotFound)
 	}
-	if !executed(stored) {
-		return nil, &invalidParamsError{error: errTraceTxNotExecuted}
+	if !executed(&receipt.Receipt) {
+		return nil, rpcerr.InvalidParams(errTraceTxNotExecuted)
 	}
 	// The tracer's lookup has no ctx and reports any failure as not found.
 	if _, _, _, _, _, err := api.txs.GetTransaction(ctx, hash); err != nil {
@@ -103,7 +102,7 @@ func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 }
 
 // TraceCall traces args as a call against the committed state after the block blockNrOrHash names,
-// or for a latest tag, the latest committed state, with config's state and block overrides applied.
+// a head tag naming the request's pinned head, with config's state and block overrides applied.
 func (api *debugAPI) TraceCall(ctx context.Context, args export.TransactionArgs, blockNrOrHash ethrpc.BlockNumberOrHash, config *tracers.TraceCallConfig) (any, error) {
 	if config == nil {
 		config = &tracers.TraceCallConfig{}
@@ -111,8 +110,12 @@ func (api *debugAPI) TraceCall(ctx context.Context, args export.TransactionArgs,
 	if err := api.overrides.check(config.StateOverrides); err != nil {
 		return nil, err
 	}
-	if number, ok := blockNrOrHash.Number(); ok && isLatestTag(number) {
-		ctx = withLatestState(ctx)
+	if number, ok := blockNrOrHash.Number(); ok {
+		resolved, err := api.traceBlockNumber(ctx, number)
+		if err != nil {
+			return nil, err
+		}
+		blockNrOrHash = ethrpc.BlockNumberOrHashWithNumber(resolved)
 	}
 	return api.trace(ctx, &config.TraceConfig, func(ctx context.Context, _ *tracers.TraceConfig) (any, error) {
 		return api.calls.TraceCall(ctx, args, &blockNrOrHash, config)
@@ -121,6 +124,10 @@ func (api *debugAPI) TraceCall(ctx context.Context, args export.TransactionArgs,
 
 // TraceBlockByNumber traces every transaction of the block at number that executed.
 func (api *debugAPI) TraceBlockByNumber(ctx context.Context, number ethrpc.BlockNumber, config *tracers.TraceConfig) (any, error) {
+	number, err := api.traceBlockNumber(ctx, number)
+	if err != nil {
+		return nil, err
+	}
 	return api.trace(ctx, config, func(ctx context.Context, config *tracers.TraceConfig) (any, error) {
 		return api.tracers.TraceBlockByNumber(ctx, number, config)
 	})
@@ -133,30 +140,57 @@ func (api *debugAPI) TraceBlockByHash(ctx context.Context, hash common.Hash, con
 	})
 }
 
+// traceBlockNumber returns number as the trace backend reads it, with earliest and 0x0 resolved to
+// the earliest block whose receipts are held. It rejects a height below the chain's first block or
+// above the latest committed block.
+func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNumber) (ethrpc.BlockNumber, error) {
+	kind, err := classifyBlockNumber(number)
+	if err != nil {
+		return 0, err
+	}
+	switch kind {
+	case headBlock:
+		return number, nil
+	case earliestBlock:
+		return ethrpc.BlockNumber(earliestHeight(ctx, api.txs.backend)), nil
+	}
+	if number.Int64() < firstBlockHeight(api.txs.backend) {
+		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, number))
+	}
+	head, err := committedHead(ctx, api.txs.backend)
+	if err != nil {
+		return 0, err
+	}
+	if number.Int64() > head {
+		return 0, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, number, head))
+	}
+	return number, nil
+}
+
 // GetRawHeader implements debug_getRawHeader, matching v2: Sei serves no raw header.
 func (*debugAPI) GetRawHeader(context.Context, ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "debug_getRawHeader is not supported on Sei EVM RPC"}
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawHeader is not supported on Sei EVM RPC"))
 }
 
 // GetRawBlock implements debug_getRawBlock, matching v2: Sei serves no raw block.
 func (*debugAPI) GetRawBlock(context.Context, ethrpc.BlockNumberOrHash) (hexutil.Bytes, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "debug_getRawBlock is not supported on Sei EVM RPC"}
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawBlock is not supported on Sei EVM RPC"))
 }
 
 // GetRawReceipts implements debug_getRawReceipts, matching v2: Sei serves no raw receipts.
 func (*debugAPI) GetRawReceipts(context.Context, ethrpc.BlockNumberOrHash) ([]hexutil.Bytes, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "debug_getRawReceipts is not supported on Sei EVM RPC"}
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawReceipts is not supported on Sei EVM RPC"))
 }
 
 // GetRawTransaction implements debug_getRawTransaction, matching v2: Sei serves no raw transaction.
 func (*debugAPI) GetRawTransaction(context.Context, common.Hash) (hexutil.Bytes, error) {
-	return nil, &evmrpc.ErrEVMNotSupported{Msg: "debug_getRawTransaction is not supported on Sei EVM RPC"}
+	return nil, rpcerr.MethodNotSupported(errors.New("debug_getRawTransaction is not supported on Sei EVM RPC"))
 }
 
 // trace runs one trace under config, once the config is accepted and a trace slot is free, bounded
 // by the trace timeout. A nil config is the default struct logger's. A trace whose state failed a
 // read is refused.
-func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run func(context.Context, *tracers.TraceConfig) (any, error)) (any, error) {
+func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run func(context.Context, *tracers.TraceConfig) (any, error)) (result any, err error) {
 	if config == nil {
 		config = &tracers.TraceConfig{}
 	}
@@ -169,16 +203,34 @@ func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run
 	}
 	defer done()
 	ctx, states := withTracedStates(ctx)
-	result, err := run(ctx, config)
-	// An interrupted trace can come back as a partial result, which must not be served.
-	if expired := ctx.Err(); expired != nil {
-		return nil, expired
+	defer func() {
+		// Geth reads the sender before installing its panic handler. Later read
+		// failures can come back as the trace of a failed transaction.
+		failed := states.failure()
+		if p := recover(); p != nil {
+			if cause, ok := p.(error); !ok || !errors.Is(failed, cause) {
+				panic(p)
+			}
+		}
+		if expired := ctx.Err(); expired != nil {
+			result, err = nil, expired
+			return
+		}
+		if failed != nil {
+			result, err = nil, failed
+		}
+		err = translateStateError(err)
+	}()
+	return run(ctx, config)
+}
+
+// translateStateError returns err as the RPC reports it: unavailable state with the code of a pruned
+// block, and any other error, including one that already carries a code, unchanged.
+func translateStateError(err error) error {
+	if _, coded := err.(ethrpc.Error); coded {
+		return err
 	}
-	// go-ethereum serves a read that failed mid-trace as the trace of a failed transaction.
-	if failed := states.failure(); failed != nil {
-		return nil, failed
-	}
-	return result, err
+	return TranslateBlockError(err, utils.None[int64]())
 }
 
 // beginTrace takes a trace slot and bounds the trace by the trace timeout, returning the function
@@ -190,7 +242,7 @@ func (api *debugAPI) beginTrace(ctx context.Context) (context.Context, func(), e
 		case api.slots <- struct{}{}:
 			release = func() { <-api.slots }
 		default:
-			return nil, nil, errTraceBusy
+			return nil, nil, rpcerr.LimitExceeded(errTraceBusy)
 		}
 	}
 	if api.timeout <= 0 {
@@ -207,7 +259,7 @@ func (api *debugAPI) beginTrace(ctx context.Context) (context.Context, func(), e
 // output at the configured size.
 func (api *debugAPI) prepareTraceConfig(config *tracers.TraceConfig) error {
 	if err := validateTracer(config); err != nil {
-		return &invalidParamsError{error: err}
+		return rpcerr.InvalidParams(err)
 	}
 	if config.Tracer != nil || api.maxStructLogBytes <= 0 {
 		return nil

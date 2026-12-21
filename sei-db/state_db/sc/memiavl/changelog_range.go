@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
@@ -56,23 +57,36 @@ func ReplayTreeChangelog(
 	treeName string,
 	fn func(version int64, changeSet proto.ChangeSet) error,
 ) (TreeChangelogRange, error) {
+	return ReplayTreesChangelog(dir, targetVersion, []string{treeName}, func(version int64, _ string, changeSet proto.ChangeSet) error {
+		return fn(version, changeSet)
+	})
+}
+
+// ReplayTreesChangelog is ReplayTreeChangelog for every tree in treeNames, in one read of the
+// changelog. fn also receives the name of the tree each changeset belongs to.
+func ReplayTreesChangelog(
+	dir string,
+	targetVersion int64,
+	treeNames []string,
+	fn func(version int64, treeName string, changeSet proto.ChangeSet) error,
+) (TreeChangelogRange, error) {
 	snapshotDir, err := treeChangelogSnapshotDir(dir, targetVersion)
 	if err != nil {
 		return TreeChangelogRange{}, err
 	}
-	r, err := replayTreeChangelogFrom(dir, snapshotDir, targetVersion, treeName, fn)
+	r, err := replayTreeChangelogFrom(dir, snapshotDir, targetVersion, treeNames, fn)
 	if err != nil {
 		return TreeChangelogRange{}, SnapshotPrunedError(snapshotDir, err)
 	}
 	return r, nil
 }
 
-// replayTreeChangelogFrom is ReplayTreeChangelog from the snapshot at snapshotDir.
+// replayTreeChangelogFrom is ReplayTreesChangelog from the snapshot at snapshotDir.
 func replayTreeChangelogFrom(
 	dir, snapshotDir string,
 	targetVersion int64,
-	treeName string,
-	fn func(version int64, changeSet proto.ChangeSet) error,
+	treeNames []string,
+	fn func(version int64, treeName string, changeSet proto.ChangeSet) error,
 ) (TreeChangelogRange, error) {
 	metadata, err := readMetadata(snapshotDir)
 	if err != nil {
@@ -105,7 +119,7 @@ func replayTreeChangelogFrom(
 	if endVersion < r.StartVersion {
 		return r, nil
 	}
-	if err := replayTreeChangeSets(stream, span, r.StartVersion, endVersion, treeName, fn); err != nil {
+	if err := replayTreeChangeSets(stream, span, r.StartVersion, endVersion, treeNames, fn); err != nil {
 		return TreeChangelogRange{}, err
 	}
 	r.Version = endVersion
@@ -191,14 +205,15 @@ func (s changelogSpan) String() string {
 	return fmt.Sprintf("the changelog holds versions %d to %d", s.firstVersion, s.lastVersion)
 }
 
-// replayTreeChangeSets passes the changesets of treeName in versions startVersion to endVersion
-// to fn. It refuses an entry whose version does not match its index, and an upgrade of treeName.
+// replayTreeChangeSets passes the changesets of treeNames in versions startVersion to endVersion
+// to fn. It refuses an entry whose version does not match its index, and an upgrade of a tree in
+// treeNames.
 func replayTreeChangeSets(
 	stream wal.ChangelogWAL,
 	span changelogSpan,
 	startVersion, endVersion int64,
-	treeName string,
-	fn func(version int64, changeSet proto.ChangeSet) error,
+	treeNames []string,
+	fn func(version int64, treeName string, changeSet proto.ChangeSet) error,
 ) error {
 	// #nosec G115 -- replayEnd placed both versions inside the span, so both indexes are positive
 	startIndex, endIndex := uint64(startVersion-span.delta), uint64(endVersion-span.delta)
@@ -208,16 +223,18 @@ func replayTreeChangeSets(
 			return fmt.Errorf("changelog entry at index %d has version %d, want %d", index, entry.Version, want)
 		}
 		for _, upgrade := range entry.Upgrades {
-			if upgrade.Name == treeName || upgrade.RenameFrom == treeName {
-				return fmt.Errorf("changelog version %d upgrades tree %q (name=%q rename_from=%q delete=%t)",
-					entry.Version, treeName, upgrade.Name, upgrade.RenameFrom, upgrade.Delete)
+			for _, name := range []string{upgrade.Name, upgrade.RenameFrom} {
+				if name != "" && slices.Contains(treeNames, name) {
+					return fmt.Errorf("changelog version %d upgrades tree %q (name=%q rename_from=%q delete=%t)",
+						entry.Version, name, upgrade.Name, upgrade.RenameFrom, upgrade.Delete)
+				}
 			}
 		}
 		for _, cs := range entry.Changesets {
-			if cs.Name != treeName {
+			if !slices.Contains(treeNames, cs.Name) {
 				continue
 			}
-			if err := fn(entry.Version, cs.Changeset); err != nil {
+			if err := fn(entry.Version, cs.Name, cs.Changeset); err != nil {
 				return err
 			}
 		}

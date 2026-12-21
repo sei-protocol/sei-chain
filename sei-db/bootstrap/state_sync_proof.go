@@ -1,11 +1,14 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -19,58 +22,94 @@ import (
 const stateSyncProofSweepInterval = 10 * time.Second
 
 // StartStateSyncProofExport starts writing state sync proof files for retained FlatKV
-// checkpoints. isClosingRoad reports whether a road is the last road of an epoch. Close stops it.
-// It returns an error when the export already started or the manager is closed.
-func (m *GigaStorageManager) StartStateSyncProofExport(isClosingRoad func(types.RoadIndex) bool) error {
+// checkpoints. Close stops it. It returns an error when the export already started or the manager is closed.
+func (m *GigaStorageManager) StartStateSyncProofExport() error {
 	return m.stateSyncProofExport.start(func() *stateSyncProofExportLoop {
-		exporter := statesyncproof.NewExporter(stateSyncProofExportConfig(m.cfg, m.blockStore, isClosingRoad))
+		exporter := statesyncproof.NewExporter(stateSyncProofExportConfig(m.cfg, m.blockStore, m.appHashBuilder))
 		return startStateSyncProofExportLoop(exporter, stateSyncProofSweepInterval)
 	})
 }
 
 // stateSyncProofExportConfig returns the export config of the stores cfg describes: proof files go to
-// the state sync proof dir of cfg.HomePath, and checkpoints come from the FlatKV dir.
+// the state sync proof dir of cfg.HomePath, checkpoints come from the FlatKV dir, and app hash records
+// come from appHashBuilder.
 func stateSyncProofExportConfig(
 	cfg *config.GigaStorageConfig,
 	blockStore *blockstore.Store,
-	isClosingRoad func(types.RoadIndex) bool,
+	appHashBuilder builder.AppHashBuilder,
 ) statesyncproof.ExportConfig {
 	flatKVDir := cfg.FlatKVConfig.DataDir
 	return statesyncproof.ExportConfig{
 		Dir: dbutils.GetStateSyncProofPath(cfg.HomePath),
-		CheckpointRoads: func() ([]types.RoadIndex, error) {
+		CheckpointRoads: func() ([]types.RoadHeight, error) {
 			return checkpointRoads(flatKVDir)
 		},
 		BlockStore: blockStore,
 		// The AppQC may not be flushed yet. A crash can then lose it from BlockStore, but a proof file
 		// written before the crash stays valid, because the file holds a verifiable AppQC.
-		LastAppQC:     func() utils.Option[types.RoadIndex] { return lastAppQC(blockStore.Status()) },
-		IsClosingRoad: isClosingRoad,
+		LastAppQC: func() utils.Option[types.RoadHeight] { return lastAppQC(blockStore.Status()) },
+		AppHashData: func(road types.RoadHeight) (utils.Option[*apphash.AppHashData], error) {
+			return appHashDataOf(appHashBuilder, road)
+		},
 	}
 }
 
-// checkpointRoads returns the road indices of the FlatKV checkpoints retained in dir.
-func checkpointRoads(dir string) ([]types.RoadIndex, error) {
+// appHashDataOf returns the app hash record of road from b. It returns None when b has not
+// published the record yet, and an error wrapping types.ErrPruned when b has pruned it.
+func appHashDataOf(b builder.AppHashBuilder, road types.RoadHeight) (utils.Option[*apphash.AppHashData], error) {
+	none := utils.None[*apphash.AppHashData]()
+	lowest, highest, ok, err := b.Bounds()
+	if err != nil {
+		return none, err
+	}
+	height := uint64(road)
+	if !ok || height > highest {
+		return none, nil
+	}
+	if height < lowest {
+		return none, prunedError(height, lowest)
+	}
+	// GetAppHash blocks until the record is published, and the bounds check above says it is.
+	record, err := b.GetAppHash(context.Background(), height)
+	if err != nil {
+		// b may prune the record after the bounds check above.
+		if nowLowest, _, ok, boundsErr := b.Bounds(); boundsErr == nil && ok && height < nowLowest {
+			return none, prunedError(height, nowLowest)
+		}
+		return none, err
+	}
+	return utils.Some(record), nil
+}
+
+// prunedError returns the error, wrapping types.ErrPruned, of an app hash record of block height
+// that is below lowest, the lowest available block.
+func prunedError(height, lowest uint64) error {
+	return fmt.Errorf("app hash of block %d is below the lowest available block %d: %w",
+		height, lowest, types.ErrPruned)
+}
+
+// checkpointRoads returns the road heights of the FlatKV checkpoints retained in dir.
+func checkpointRoads(dir string) ([]types.RoadHeight, error) {
 	versions, err := flatkv.SnapshotVersions(dir)
 	if err != nil {
 		return nil, err
 	}
-	roads := make([]types.RoadIndex, 0, len(versions))
+	roads := make([]types.RoadHeight, 0, len(versions))
 	for _, version := range versions {
 		if version < 0 {
 			return nil, fmt.Errorf("checkpoint version %d is negative", version)
 		}
-		roads = append(roads, types.RoadIndex(version)) //nolint:gosec // checked above.
+		roads = append(roads, types.RoadHeight(version)) //nolint:gosec // checked above.
 	}
 	return roads, nil
 }
 
 // lastAppQC returns the road of the latest AppQC in a BlockStore with the given status, or None
 // when it holds none.
-func lastAppQC(status utils.Option[blockstore.SuffixRange]) utils.Option[types.RoadIndex] {
+func lastAppQC(status utils.Option[blockstore.SuffixRange]) utils.Option[types.RoadHeight] {
 	suffix, ok := status.Get()
 	if !ok || suffix.NextAppQC <= suffix.First {
-		return utils.None[types.RoadIndex]()
+		return utils.None[types.RoadHeight]()
 	}
 	return utils.Some(suffix.NextAppQC - 1)
 }

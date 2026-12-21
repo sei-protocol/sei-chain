@@ -218,5 +218,5 @@ func FuzzChainIDSetOverridesEveryOtherLayer(f *testing.F) {
 	})
 }
 
-// The mismatch panic itself, and the default-home path in its message, are pinned by
-// TestStartChainIDMismatchPanics — which drives start's RunE far enough to trip it.
+// The mismatch error and the default-home path in its message are checked by
+// TestStartChainIDMismatchReturnsError, which drives start's RunE through the comparison.

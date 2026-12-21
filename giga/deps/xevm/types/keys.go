@@ -63,6 +63,7 @@ var (
 	EvmOnlyBlockBloomPrefix         = []byte{0x1d}
 	ZeroStorageCleanupCheckpointKey = []byte{0x1e}
 	BlockHashPrefix                 = []byte{0x20}
+	EVMForkActivationTimePrefix     = []byte{0x22}
 )
 
 var (

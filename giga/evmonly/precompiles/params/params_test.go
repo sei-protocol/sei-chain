@@ -79,6 +79,26 @@ func TestKeys(t *testing.T) {
 		{"gov", "tallyparams.veto_threshold", KindDec, "uint256"},
 		{"gov", "tallyparams.expedited_quorum", KindDec, "uint256"},
 		{"gov", "tallyparams.expedited_threshold", KindDec, "uint256"},
+		{"staking", "UnbondingTime", KindDuration, "uint64"},
+		{"staking", "MaxValidators", KindInt, "uint32"},
+		{"staking", "MaxEntries", KindInt, "uint32"},
+		{"staking", "MaxVotingPower", KindDec, "uint256"},
+		{"staking", "MaxVotingPowerEnforcementThreshold", KindInt, "uint256"},
+		{"staking", "CreateValidatorEnabled", KindBool, "bool"},
+		{"evm", "KeyMaxDynamicBaseFeeUpwardAdjustment", KindDec, "uint256"},
+		{"evm", "KeyMaxDynamicBaseFeeDownwardAdjustment", KindDec, "uint256"},
+		{"evm", "KeyMinFeePerGas", KindDec, "uint256"},
+		{"evm", "KeyBaseFeeLag", KindInt, "uint32"},
+		{"distribution", "withdrawaddrenabled", KindBool, "bool"},
+		{"distribution", "daoaddress", KindAddress, "address"},
+		{"autobahn", "epoch_length", KindInt, "uint64"},
+		{"autobahn", "view_timeout", KindDuration, "uint64"},
+		{"autobahn", "road_interval", KindDuration, "uint64"},
+		{"autobahn", "lane_range_cap", KindInt, "uint64"},
+		{"autobahn", "lane_buffer_cap", KindInt, "uint64"},
+		{"autobahn", "max_gas", KindInt, "uint64"},
+		{"autobahn", "max_gas_wanted", KindInt, "uint64"},
+		{"autobahn", "max_txs", KindInt, "uint64"},
 	}, Keys())
 }
 
@@ -350,4 +370,156 @@ func TestABIKeepsV2Methods(t *testing.T) {
 		require.Contains(t, retiredMethods, m.Sig)
 		require.Equal(t, m.ID, ABI.Methods[m.Name].ID, m.Sig)
 	}
+}
+
+// testStaking is x/staking's default params.
+var testStaking = Staking{
+	UnbondingTime:                      1_814_400_000_000_000,
+	MaxValidators:                      35,
+	MaxEntries:                         7,
+	MaxVotingPowerRatio:                big.NewInt(200_000_000_000_000_000),
+	MaxVotingPowerEnforcementThreshold: big.NewInt(1_000_000),
+}
+
+func TestStakingValuesRoundTrip(t *testing.T) {
+	v := testStaking.values()
+	require.Len(t, v, len(stakingSubspace.params), "values() has one entry per declared staking param")
+	for _, p := range stakingSubspace.params {
+		require.Contains(t, v, p.key)
+	}
+	require.Equal(t, testStaking, stakingFrom(v), "Staking, the table, stakingFrom and values() agree")
+}
+
+func TestWriteStakingRefusesOnceWritten(t *testing.T) {
+	state := newMemState()
+	require.False(t, HasStaking(state))
+	require.NoError(t, WriteStaking(state, testStaking))
+	require.True(t, HasStaking(state))
+	require.Equal(t, testStaking, ReadStaking(state))
+	require.ErrorIs(t, WriteStaking(state, testStaking), errStakingWritten)
+}
+
+func TestStakingBounds(t *testing.T) {
+	for name, edit := range map[string]func(*Staking){
+		"zero unbonding time":      func(s *Staking) { s.UnbondingTime = 0 },
+		"unbonding time too long":  func(s *Staking) { s.UnbondingTime = MaxPeriod + 1 },
+		"no validators":            func(s *Staking) { s.MaxValidators = 0 },
+		"more than a committee":    func(s *Staking) { s.MaxValidators = MaxBondedValidators + 1 },
+		"no entries":               func(s *Staking) { s.MaxEntries = 0 },
+		"zero voting power ratio":  func(s *Staking) { s.MaxVotingPowerRatio = new(big.Int) },
+		"voting power ratio above": func(s *Staking) { s.MaxVotingPowerRatio = new(big.Int).Add(decOne, big.NewInt(1)) },
+	} {
+		s := testStaking
+		edit(&s)
+		require.Error(t, s.Validate(), name)
+		state := newMemState()
+		require.Error(t, WriteStaking(state, s), name)
+		require.False(t, HasStaking(state), "%s: nothing is written", name)
+	}
+	s := testStaking
+	s.MaxValidators = MaxBondedValidators
+	s.MaxVotingPowerRatio = decOne
+	s.MaxVotingPowerEnforcementThreshold = new(big.Int)
+	require.NoError(t, s.Validate())
+}
+
+func TestApplyChangesAStakingParam(t *testing.T) {
+	state := newMemState()
+	require.NoError(t, WriteStaking(state, testStaking))
+	require.NoError(t, Apply(state, []Change{{"staking", "MaxValidators", word(50)}}))
+	want := testStaking
+	want.MaxValidators = 50
+	require.Equal(t, want, ReadStaking(state))
+	require.ErrorIs(t, Apply(state, []Change{{"staking", "MaxValidators", word(uint64(MaxBondedValidators) + 1)}}), errInvalidValue)
+	require.Equal(t, want, ReadStaking(state), "a change failing the whole-struct check writes nothing")
+}
+
+// testDistribution is x/distribution's default withdrawaddrenabled, with a DAO
+// address.
+var testDistribution = Distribution{
+	WithdrawAddrEnabled: true,
+	DAOAddress:          common.HexToAddress("0x00000000000000000000000000000000000da0da"),
+}
+
+func TestDistributionValuesRoundTrip(t *testing.T) {
+	v := testDistribution.values()
+	require.Len(t, v, len(distributionSubspace.params), "values() has one entry per declared distribution param")
+	for _, p := range distributionSubspace.params {
+		require.Contains(t, v, p.key)
+	}
+	require.Equal(t, testDistribution, distributionFrom(v), "Distribution, the table, distributionFrom and values() agree")
+}
+
+func TestWriteDistributionRefusesOnceWritten(t *testing.T) {
+	state := newMemState()
+	require.False(t, HasDistribution(state))
+	require.NoError(t, WriteDistribution(state, testDistribution))
+	require.True(t, HasDistribution(state))
+	require.Equal(t, testDistribution, ReadDistribution(state))
+	require.ErrorIs(t, WriteDistribution(state, testDistribution), errDistributionWritten)
+}
+
+func TestDistributionRequiresADAOAddress(t *testing.T) {
+	d := testDistribution
+	d.DAOAddress = common.Address{}
+	require.Error(t, d.Validate())
+	state := newMemState()
+	require.Error(t, WriteDistribution(state, d))
+	require.False(t, HasDistribution(state), "nothing is written")
+
+	d = testDistribution
+	d.WithdrawAddrEnabled = false
+	require.NoError(t, d.Validate())
+}
+
+func TestApplyChangesDistributionParams(t *testing.T) {
+	state := newMemState()
+	require.NoError(t, WriteDistribution(state, testDistribution))
+	dao := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	require.NoError(t, Apply(state, []Change{
+		{"distribution", "withdrawaddrenabled", word(0)},
+		{"distribution", "daoaddress", common.BytesToHash(dao.Bytes()).Bytes()},
+	}))
+	want := testDistribution
+	want.WithdrawAddrEnabled = false
+	want.DAOAddress = dao
+	require.Equal(t, want, ReadDistribution(state), "the bool and the address share a slot and keep each other")
+
+	require.ErrorIs(t, Apply(state, []Change{{"distribution", "daoaddress", word(0)}}), errInvalidValue)
+	require.ErrorIs(t, Apply(state, []Change{{"distribution", "withdrawaddrenabled", word(2)}}), errInvalidValue)
+	tooWide := common.BigToHash(new(big.Int).Lsh(big.NewInt(1), 160)).Bytes()
+	require.ErrorIs(t, Apply(state, []Change{{"distribution", "daoaddress", tooWide}}), errInvalidValue)
+	require.Equal(t, want, ReadDistribution(state), "a rejected change writes nothing")
+}
+
+func TestDistributionParamsChangeOnlyOnceWritten(t *testing.T) {
+	state := newMemState()
+	dao := common.BytesToHash(testDistribution.DAOAddress.Bytes()).Bytes()
+	changes := []Change{{"distribution", "daoaddress", dao}}
+	require.ErrorIs(t, Check(state, changes), errNotWritten)
+	require.ErrorIs(t, Apply(state, changes), errNotWritten)
+	require.False(t, HasDistribution(state), "a param change does not write distribution's params first")
+
+	require.NoError(t, WriteDistribution(state, testDistribution))
+	require.NoError(t, Apply(state, changes))
+}
+
+func TestApplyTurnsCreateValidatorOnAndOff(t *testing.T) {
+	state := newMemState()
+	require.NoError(t, WriteStaking(state, testStaking))
+	require.False(t, ReadStaking(state).CreateValidatorEnabled)
+
+	require.NoError(t, Apply(state, []Change{{"staking", "CreateValidatorEnabled", word(1)}}))
+	want := testStaking
+	want.CreateValidatorEnabled = true
+	require.Equal(t, want, ReadStaking(state))
+	out, err := call(t, state, ParamMethod, "staking", "CreateValidatorEnabled")
+	require.NoError(t, err)
+	require.Equal(t, word(1), out[0])
+
+	require.ErrorIs(t, Apply(state, []Change{{"staking", "CreateValidatorEnabled", word(2)}}), errInvalidValue)
+	require.Equal(t, want, ReadStaking(state), "a bool takes only 0 or 1")
+
+	require.NoError(t, Apply(state, []Change{{"staking", "CreateValidatorEnabled", word(0)}}))
+	require.Equal(t, testStaking, ReadStaking(state))
 }

@@ -65,6 +65,7 @@ var (
 	NonceBumpPrefix                 = []byte{0x1f} // transient
 	BlockHashPrefix                 = []byte{0x20}
 	BalanceKeyPrefix                = []byte{0x21}
+	EVMForkActivationTimePrefix     = []byte{0x22}
 )
 
 var (

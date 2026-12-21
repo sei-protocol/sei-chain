@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/hkdf"
 	"golang.org/x/crypto/nacl/box"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -93,7 +94,8 @@ func newRecvState(cipher cipher.AEAD) *recvState {
 
 var _ Conn = (*SecretConnection)(nil)
 
-type Challenge [32]byte
+// Challenge is the shared 32-byte authentication challenge of a secret connection.
+type Challenge = atypes.SessionKey
 
 // SecretConnection implements Conn.
 // It is an implementation of the STS protocol.

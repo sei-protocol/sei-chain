@@ -7,7 +7,8 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -28,8 +29,8 @@ func newOverrideLimits(limits gigaconfig.RPCConfig) overrideLimits {
 
 // callOverrides returns the overrides a call's optional state and block override arguments name,
 // refusing a state override larger than l allows.
-func (l overrideLimits) callOverrides(state *export.StateOverride, block *export.BlockOverrides) (evmonly.CallOverrides, error) {
-	var overrides evmonly.CallOverrides
+func (l overrideLimits) callOverrides(state *export.StateOverride, block *export.BlockOverrides) (abevm.CallOverrides, error) {
+	var overrides abevm.CallOverrides
 	if err := l.check(state); err != nil {
 		return overrides, err
 	}
@@ -42,21 +43,21 @@ func (l overrideLimits) callOverrides(state *export.StateOverride, block *export
 	return overrides, nil
 }
 
-// check refuses, as invalid params, a state override naming more accounts, or setting more slots of
-// one account, than l allows.
+// check returns a limit exceeded error for a state override naming more accounts, or setting more
+// slots of one account, than l allows.
 func (l overrideLimits) check(state *export.StateOverride) error {
 	if state == nil {
 		return nil
 	}
 	if l.accounts > 0 && len(*state) > l.accounts {
-		return &invalidParamsError{error: fmt.Errorf("%w (%d > %d)", errStateOverrideTooManyAccounts, len(*state), l.accounts)}
+		return rpcerr.LimitExceeded(fmt.Errorf("%w (%d > %d)", errStateOverrideTooManyAccounts, len(*state), l.accounts))
 	}
 	if l.slots <= 0 {
 		return nil
 	}
 	for address, account := range *state {
 		if slots := max(len(account.State), len(account.StateDiff)); slots > l.slots {
-			return &invalidParamsError{error: fmt.Errorf("%w for %s (%d > %d)", errStateOverrideTooManySlots, address, slots, l.slots)}
+			return rpcerr.LimitExceeded(fmt.Errorf("%w for %s (%d > %d)", errStateOverrideTooManySlots, address, slots, l.slots))
 		}
 	}
 	return nil

@@ -40,10 +40,15 @@ func (s Scope) SpawnBg(t func() error) {
 // Scope gets automatically canceled when all the main tasks return.
 func (s Scope) Spawn(t func() error) {
 	s.main.Add(1)
-	s.SpawnBg(func() error {
+	s.all.Add(1)
+	go func() {
+		defer s.all.Done()
 		defer s.main.Done()
-		return t()
-	})
+		// Cancel before Done, or Run may cancel the background tasks first and return their ctx error instead.
+		if err := t(); err != nil {
+			s.Cancel(err)
+		}
+	}()
 }
 
 // Cancels the scope.
@@ -64,7 +69,7 @@ type JoinHandle[R any] struct {
 }
 
 // Spawn1 is the same as Scope.Spawn, but allows awaiting completion of a task and getting its result.
-func Spawn1[R any](s Scope, t func() (R, error)) JoinHandle[R] {
+func (s Scope) Spawn1[R any](t func() (R, error)) JoinHandle[R] {
 	result := utils.NewAtomicSend[*R](nil)
 	s.Spawn(func() error {
 		v, err := t()

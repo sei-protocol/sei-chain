@@ -4,11 +4,16 @@ package pb
 import (
 	runtime "github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils/runtime"
 	utils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	pb "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp/pb"
 	reflect "reflect"
 )
 
 func (*Timestamp) MaxSize() int {
 	return 22
+}
+
+func (*NodePublicKey) MaxSize() int {
+	return 34
 }
 
 func (*PublicKey) MaxSize() int {
@@ -23,20 +28,24 @@ func (*Signature) MaxSize() int {
 	return 102
 }
 
-func (*BlockHeader) MaxSize() int {
-	return 128
+func (*LaneBlockHeader) MaxSize() int {
+	return 139
 }
 
 func (*Payload) MaxSize() int {
 	return 2056046
 }
 
-func (*Block) MaxSize() int {
-	return 2056181
+func (*LaneBlock) MaxSize() int {
+	return 2056192
+}
+
+func (*LaneVote) MaxSize() int {
+	return 153
 }
 
 func (*LaneQC) MaxSize() int {
-	return 10531
+	return 10556
 }
 
 func (*LaneRange) MaxSize() int {
@@ -48,107 +57,111 @@ func (*View) MaxSize() int {
 }
 
 func (*RoadBlockHeader) MaxSize() int {
-	return 10746
+	return 10791
 }
 
 func (*Proposal) MaxSize() int {
-	return 10760
+	return 10805
 }
 
 func (*PrepareVote) MaxSize() int {
-	return 10760
+	return 10805
 }
 
 func (*CommitVote) MaxSize() int {
-	return 10760
+	return 10805
 }
 
 func (*FullProposal) MaxSize() int {
-	return 1111402
+	return 1115103
 }
 
 func (*PrepareQC) MaxSize() int {
-	return 21163
+	return 21208
 }
 
 func (*CommitQC) MaxSize() int {
-	return 21163
+	return 21208
 }
 
 func (*FullCommitQC) MaxSize() int {
-	return 152167
+	return 305212
 }
 
 func (*TimeoutVote) MaxSize() int {
-	return 46
+	return 57
 }
 
 func (*TimeoutQC) MaxSize() int {
-	return 36667
+	return 37812
 }
 
 func (*FullTimeoutVote) MaxSize() int {
-	return 21322
+	return 21378
 }
 
 func (*AppQC) MaxSize() int {
-	return 10458
+	return 10469
 }
 
 func (*AppProposal) MaxSize() int {
-	return 56
+	return 67
 }
 
 func (*Msg) MaxSize() int {
-	return 2056185
+	return 2056196
 }
 
 func (*SignedProposal) MaxSize() int {
-	return 10867
+	return 10912
 }
 
 func (*SignedPrepareVote) MaxSize() int {
-	return 10867
+	return 10912
 }
 
 func (*SignedCommitVote) MaxSize() int {
-	return 10867
+	return 10912
 }
 
 func (*SignedTimeoutVote) MaxSize() int {
-	return 152
+	return 163
 }
 
 func (*SignedAppVote) MaxSize() int {
-	return 162
+	return 173
 }
 
-func (*SignedBlock) MaxSize() int {
-	return 2056289
+func (*SignedLaneBlock) MaxSize() int {
+	return 2056300
 }
 
-func (*SignedBlockHeader) MaxSize() int {
-	return 235
+func (*SignedLaneVote) MaxSize() int {
+	return 260
 }
 
 func (*SignedAppProposal) MaxSize() int {
-	return 162
+	return 173
 }
 
 func (*ConsensusMsg) MaxSize() int {
-	return 1111406
+	return 1115107
 }
 
 func (*Committee) MaxSize() int {
-	return 6200
+	return 6211
 }
 
 func (*Epoch) MaxSize() int {
-	return 6236
+	return 6337
+}
+
+func (*EpochParams) MaxSize() int {
+	return 88
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 2056347632
+	return 4112707947
 }
 
 func (*EpochMember) MaxSize() int {
@@ -157,6 +170,26 @@ func (*EpochMember) MaxSize() int {
 
 func (*LaneBlockPos) MaxSize() int {
 	return 22
+}
+
+func (*Challenge) MaxSize() int {
+	return 47
+}
+
+func (*SignedChallenge) MaxSize() int {
+	return 153
+}
+
+func (*ValidatorAddr) MaxSize() int {
+	return 306
+}
+
+func (*ValidatorAddrAnnouncement) MaxSize() int {
+	return 331
+}
+
+func (*SignedValidatorAddrAnnouncement) MaxSize() int {
+	return 438
 }
 
 func init() {
@@ -200,6 +233,11 @@ func init() {
 		3: {MaxCount: 1},
 	})
 
+	// Register the wireguard.Schema generated for autobahn.NodePublicKey.
+	runtime.MustRegister[*NodePublicKey](runtime.Schema{
+		1: {MaxCount: 1, MaxSize: 32},
+	})
+
 	// Register the wireguard.Schema generated for autobahn.PublicKey.
 	runtime.MustRegister[*PublicKey](runtime.Schema{
 		1: {MaxCount: 1, MaxSize: 32},
@@ -217,9 +255,10 @@ func init() {
 		2: {MaxCount: 1, MaxSize: 64},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.BlockHeader.
-	runtime.MustRegister[*BlockHeader](runtime.Schema{
-		5: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneID]())},
+	// Register the wireguard.Schema generated for autobahn.LaneBlockHeader.
+	runtime.MustRegister[*LaneBlockHeader](runtime.Schema{
+		5: {MaxCount: 1},
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneID]())},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1, MaxSize: 32},
 		4: {MaxCount: 1, MaxSize: 32},
@@ -233,15 +272,21 @@ func init() {
 		6: {MaxCount: 2000, MaxTotalSize: 2048000},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.Block.
-	runtime.MustRegister[*Block](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*BlockHeader]())},
+	// Register the wireguard.Schema generated for autobahn.LaneBlock.
+	runtime.MustRegister[*LaneBlock](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Payload]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.LaneVote.
+	runtime.MustRegister[*LaneVote](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.LaneQC.
 	runtime.MustRegister[*LaneQC](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*BlockHeader]())},
+		4: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneVote]())},
 		2: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
@@ -255,17 +300,19 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.View.
 	runtime.MustRegister[*View](runtime.Schema{
-		1: {MaxCount: 1},
+		4: {MaxCount: 1},
 		2: {MaxCount: 1},
 		3: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.RoadBlockHeader.
 	runtime.MustRegister[*RoadBlockHeader](runtime.Schema{
+		7: {MaxCount: 1},
 		3: {MaxCount: 1},
-		4: {MaxCount: 1},
+		5: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Timestamp]())},
 		2: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*LaneRange]())},
+		6: {MaxCount: 1, MaxSize: 32},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.Proposal.
@@ -309,11 +356,12 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.FullCommitQC.
 	runtime.MustRegister[*FullCommitQC](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitQC]())},
-		2: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*BlockHeader]())},
+		3: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlockHeader]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.TimeoutVote.
 	runtime.MustRegister[*TimeoutVote](runtime.Schema{
+		3: {MaxCount: 1},
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*View]())},
 		2: {MaxCount: 1},
 	})
@@ -332,18 +380,12 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.PersistedInner.
 	runtime.MustRegister[*PersistedInner](runtime.Schema{
-		9:  {MaxCount: 1},
+		12: {MaxCount: 1},
 		2:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*PrepareQC]())},
 		3:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*TimeoutQC]())},
 		10: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*SignedCommitVote]())},
 		11: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*SignedPrepareVote]())},
 		6:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*FullTimeoutVote]())},
-	})
-
-	// Register the wireguard.Schema generated for autobahn.PersistedAvailPruneAnchor.
-	runtime.MustRegister[*PersistedAvailPruneAnchor](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppQC]())},
-		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitQC]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.AppQC.
@@ -354,20 +396,23 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.AppProposal.
 	runtime.MustRegister[*AppProposal](runtime.Schema{
+		8: {MaxCount: 1},
 		4: {MaxCount: 1},
-		2: {MaxCount: 1},
+		7: {MaxCount: 1},
 		3: {MaxCount: 1, MaxSize: 32},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.Msg.
 	runtime.MustRegister[*Msg](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Block]())},
-		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*BlockHeader]())},
-		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Proposal]())},
-		8: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*PrepareVote]())},
-		9: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitVote]())},
-		6: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*TimeoutVote]())},
-		7: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppProposal]())},
+		10: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
+		12: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneVote]())},
+		3:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Proposal]())},
+		8:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*PrepareVote]())},
+		9:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*CommitVote]())},
+		6:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*TimeoutVote]())},
+		7:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppProposal]())},
+		13: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
+		14: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.SignedProposal.
@@ -400,15 +445,15 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.SignedBlock.
-	runtime.MustRegister[*SignedBlock](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Block]())},
+	// Register the wireguard.Schema generated for autobahn.SignedLaneBlock.
+	runtime.MustRegister[*SignedLaneBlock](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.SignedBlockHeader.
-	runtime.MustRegister[*SignedBlockHeader](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*BlockHeader]())},
+	// Register the wireguard.Schema generated for autobahn.SignedLaneVote.
+	runtime.MustRegister[*SignedLaneVote](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*LaneVote]())},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
@@ -429,6 +474,7 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.Committee.
 	runtime.MustRegister[*Committee](runtime.Schema{
+		2: {MaxCount: 1},
 		1: {MaxCount: 100, Nested: utils.Some(reflect.TypeFor[*EpochMember]())},
 	})
 
@@ -438,18 +484,32 @@ func init() {
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Committee]())},
 		3: {MaxCount: 1},
 		4: {MaxCount: 1},
+		5: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*EpochParams]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.EpochParams.
+	runtime.MustRegister[*EpochParams](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+		3: {MaxCount: 1},
+		4: {MaxCount: 1},
+		5: {MaxCount: 1},
+		6: {MaxCount: 1},
+		7: {MaxCount: 1},
+		8: {MaxCount: 1},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.StateSyncProof.
 	runtime.MustRegister[*StateSyncProof](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*FullCommitQC]())},
-		2: {MaxCount: 1000, Nested: utils.Some(reflect.TypeFor[*Block]())},
+		4: {MaxCount: 2000, Nested: utils.Some(reflect.TypeFor[*LaneBlock]())},
 		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*AppQC]())},
+		5: {MaxCount: 1, MaxSize: 256},
 	})
 
-	// Register the wireguard.Schema generated for autobahn.PersistedEpochRegistry.
-	runtime.MustRegister[*PersistedEpochRegistry](runtime.Schema{
-		3: {Nested: utils.Some(reflect.TypeFor[*Epoch]())},
+	// Register the wireguard.Schema generated for autobahn.EpochRegistry.
+	runtime.MustRegister[*EpochRegistry](runtime.Schema{
+		1: {Nested: utils.Some(reflect.TypeFor[*Epoch]())},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.EpochMember.
@@ -460,8 +520,40 @@ func init() {
 
 	// Register the wireguard.Schema generated for autobahn.LaneBlockPos.
 	runtime.MustRegister[*LaneBlockPos](runtime.Schema{
-		1: {MaxCount: 1},
+		3: {MaxCount: 1},
 		2: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.Challenge.
+	runtime.MustRegister[*Challenge](runtime.Schema{
+		3: {MaxCount: 1},
+		1: {MaxCount: 1, MaxSize: 32},
+		2: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.SignedChallenge.
+	runtime.MustRegister[*SignedChallenge](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Challenge]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddr.
+	runtime.MustRegister[*ValidatorAddr](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*NodePublicKey]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.HostPort]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.ValidatorAddrAnnouncement.
+	runtime.MustRegister[*ValidatorAddrAnnouncement](runtime.Schema{
+		5: {MaxCount: 1},
+		1: {MaxCount: 1},
+		4: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddr]())},
+	})
+
+	// Register the wireguard.Schema generated for autobahn.SignedValidatorAddrAnnouncement.
+	runtime.MustRegister[*SignedValidatorAddrAnnouncement](runtime.Schema{
+		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*ValidatorAddrAnnouncement]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*Signature]())},
 	})
 
 }

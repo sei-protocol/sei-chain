@@ -21,15 +21,15 @@ func (*PingResp) MaxSize() int {
 }
 
 func (*LaneVote) MaxSize() int {
-	return 238
+	return 263
 }
 
 func (*LaneProposal) MaxSize() int {
-	return 2056293
+	return 2056304
 }
 
 func (*AppVote) MaxSize() int {
-	return 165
+	return 176
 }
 
 func (*StreamLaneProposalsReq) MaxSize() int {
@@ -53,7 +53,7 @@ func (*GetBlockReq) MaxSize() int {
 }
 
 func (*GetBlockResp) MaxSize() int {
-	return 2056185
+	return 2056196
 }
 
 func (*StreamFullCommitQCsReq) MaxSize() int {
@@ -62,6 +62,10 @@ func (*StreamFullCommitQCsReq) MaxSize() int {
 
 func (*StreamAppQCsReq) MaxSize() int {
 	return 11
+}
+
+func (*ValidatorAddrMsg) MaxSize() int {
+	return 452
 }
 
 func init() {
@@ -76,12 +80,12 @@ func init() {
 
 	// Register the wireguard.Schema generated for p2p.giga.LaneVote.
 	runtime.MustRegister[*LaneVote](runtime.Schema{
-		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.SignedBlockHeader]())},
+		4: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.SignedLaneVote]())},
 	})
 
 	// Register the wireguard.Schema generated for p2p.giga.LaneProposal.
 	runtime.MustRegister[*LaneProposal](runtime.Schema{
-		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.SignedBlock]())},
+		3: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.SignedLaneBlock]())},
 	})
 
 	// Register the wireguard.Schema generated for p2p.giga.AppVote.
@@ -91,7 +95,7 @@ func init() {
 
 	// Register the wireguard.Schema generated for p2p.giga.StreamLaneProposalsReq.
 	runtime.MustRegister[*StreamLaneProposalsReq](runtime.Schema{
-		1: {MaxCount: 1},
+		3: {MaxCount: 1},
 		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.LaneID]())},
 	})
 
@@ -111,7 +115,7 @@ func init() {
 
 	// Register the wireguard.Schema generated for p2p.giga.GetBlockResp.
 	runtime.MustRegister[*GetBlockResp](runtime.Schema{
-		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.Block]())},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.LaneBlock]())},
 	})
 
 	// Register the wireguard.Schema generated for p2p.giga.StreamFullCommitQCsReq.
@@ -122,6 +126,12 @@ func init() {
 	// Register the wireguard.Schema generated for p2p.giga.StreamAppQCsReq.
 	runtime.MustRegister[*StreamAppQCsReq](runtime.Schema{
 		1: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for p2p.giga.ValidatorAddrMsg.
+	runtime.MustRegister[*ValidatorAddrMsg](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.SignedValidatorAddrAnnouncement]())},
 	})
 
 }

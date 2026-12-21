@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 )
 
@@ -35,8 +36,8 @@ func (id NodeID) AddressString(protocolHostPort string) string {
 }
 
 // NodeIDFromPubKey creates a node ID from a given PubKey address.
-func NodeIDFromPubKey(pubKey crypto.PubKey) NodeID {
-	return NodeID(hex.EncodeToString(pubKey.Address()))
+func NodeIDFromPubKey(pubKey atypes.NodePublicKey) NodeID {
+	return NodeID(hex.EncodeToString(pubKey.ED25519().Address()))
 }
 
 // Bytes converts the node ID to its binary byte representation.

@@ -50,39 +50,40 @@ chain binary embeds), so specs can never drift from the deployed interface.
 | Precompile | Spec |
 |---|---|
 | bank (0x…1001) | `precompiles/bank.spec.ts` |
-| json (0x…1003) | `precompiles/json.spec.ts` |
+| json (0x…1003) | `precompiles/json.spec.ts` (retirement assertion) |
 | addr (0x…1004) | `precompiles/addr.spec.ts` |
 | staking (0x…1005) | `precompiles/staking.spec.ts` |
 | gov (0x…1006) | `precompiles/gov.spec.ts` |
 | distribution (0x…1007) | `precompiles/distribution.spec.ts` |
 | oracle (0x…1008) | `precompiles/oracle.spec.ts` (retirement assertion) |
-| pointerview (0x…100A) | `precompiles/pointerview.spec.ts` |
+| pointerview (0x…100A) | `precompiles/pointerview.spec.ts` (retirement assertion for the CW lookups) |
 | pointer (0x…100b) | `precompiles/pointer.spec.ts` (retirement assertion) |
 | auth (0x…100D) | `precompiles/auth.spec.ts` |
-| authz (0x…100E) | `precompiles/authz.spec.ts` |
+| authz (0x…100E) | `precompiles/authz.spec.ts` (retirement assertion) |
 | evidence (0x…100F) | `precompiles/evidence.spec.ts` |
-| p256 (0x…1011) | `precompiles/p256.spec.ts` |
+| p256 (0x…1011) | `precompiles/p256.spec.ts` (retirement assertion) |
 | mint (0x…1012) | `precompiles/mint.spec.ts` |
 | params (0x…1013) | `precompiles/params.spec.ts` |
 | slashing (0x…1014) | `precompiles/slashing.spec.ts` |
 | upgrade (0x…1015) | `precompiles/upgrade.spec.ts` |
 
 Phase 3 (PLT-372) covers the v6.7 non-wasm precompiles and the post-phase-2
-methods on bank/staking/gov/distribution (query surface + scoped authz).
-Wasm-gated flows (wasmd, solo CW claims) stay in a later `wasm/` spec dir
+methods on bank/staking/gov/distribution (query surface).
+Wasm-gated flows (wasmd) stay in a later `wasm/` spec dir
 behind a live `isWasmEnabled()` check. The ibc precompile and the
 unregistered feegrant precompile (0x…1010) are out of scope.
 
 Hard-won facts encoded in these specs (read before writing a new one):
 
 - **Exact Go error strings never reach `eth_call`** — precompile errors are
-  rewritten to a bare `execution reverted` (the oracle retirement error is the
-  one exception, carrying real `Error(string)` data). To assert an exact
-  string, mine a failing tx with an explicit `gasLimit` and read it back via
-  the `eth_getVMError` RPC (`expectVmError` in `utils/precompileUtils.ts`).
+  rewritten to a bare `execution reverted` (the oracle, authz, p256, json and
+  pointerview CW lookup retirement errors are the exceptions, carrying real
+  `Error(string)` data), and no RPC serves them for mined txs either. To assert
+  that a call fails, mine it with an explicit `gasLimit` and check its status
+  (`expectMinedFailure` in `utils/precompileUtils.ts`).
 - **Mining a tx auto-associates its sender**, so "unassociated caller" errors
   can only be exercised via `eth_call`/`staticCall`, never a real tx.
-- **Guard tables differ per precompile** — e.g. json and pointerview accept
+- **Guard tables differ per precompile** — e.g. pointerview accepts
   DELEGATECALL, staking/gov/distribution reject it precompile-wide, and
   `distribution.rewards` accepts value (no non-payable check). Don't
   generalize dispatch tests; copy the per-method guards from the Go source.

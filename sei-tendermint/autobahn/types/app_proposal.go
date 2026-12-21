@@ -15,22 +15,27 @@ type AppHash []byte
 // AppProposal .
 type AppProposal struct {
 	utils.ReadOnly
+	chainID    ChainID
 	epochIndex EpochIndex
-	roadIndex  RoadIndex
+	height     RoadHeight
 	appHash    AppHash
 }
 
-// NewAppProposal creates a new AppProposal.
-func NewAppProposal(view View, appHash AppHash) *AppProposal {
+// NewAppProposal creates a new AppProposal of chainID.
+func NewAppProposal(chainID ChainID, view View, appHash AppHash) *AppProposal {
 	return &AppProposal{
-		roadIndex:  view.Index,
-		appHash:    appHash,
+		chainID:    chainID,
 		epochIndex: view.EpochIndex,
+		height:     view.Height,
+		appHash:    appHash,
 	}
 }
 
-// Index returns the road index of the proposal.
-func (m *AppProposal) Index() RoadIndex { return m.roadIndex }
+// ChainID returns the chain ID of the chain the proposal belongs to.
+func (m *AppProposal) ChainID() ChainID { return m.chainID }
+
+// Height returns the road height of the proposal.
+func (m *AppProposal) Height() RoadHeight { return m.height }
 
 // AppHash .
 func (m *AppProposal) AppHash() AppHash { return m.appHash }
@@ -38,10 +43,19 @@ func (m *AppProposal) AppHash() AppHash { return m.appHash }
 // EpochIndex returns the epoch this proposal belongs to.
 func (m *AppProposal) EpochIndex() EpochIndex { return m.epochIndex }
 
-// Verify verifies that the AppProposal is consistent with the CommitQC.
-func (m *AppProposal) Verify(qc *CommitQC) error {
-	if got, want := m.Index(), qc.Index(); got != want {
-		return fmt.Errorf("roadIndex() = %v, want %v", got, want)
+// Verify checks the AppProposal against the chain ID of the committee c and against qc, the
+// CommitQC of its height.
+func (m *AppProposal) Verify(c *Committee, qc *CommitQC) error {
+	if err := m.verifyChainID(c); err != nil {
+		return err
+	}
+	return m.VerifyView(qc)
+}
+
+// VerifyView checks that the AppProposal is for the height and epoch of qc.
+func (m *AppProposal) VerifyView(qc *CommitQC) error {
+	if got, want := m.Height(), qc.Height(); got != want {
+		return fmt.Errorf("Height() = %v, want %v", got, want)
 	}
 	if got, want := m.EpochIndex(), qc.View().EpochIndex; got != want {
 		return fmt.Errorf("epoch_index = %d, want %d", got, want)
@@ -50,18 +64,27 @@ func (m *AppProposal) Verify(qc *CommitQC) error {
 	return nil
 }
 
+// verifyChainID checks the chain ID of the AppProposal against the committee c.
+func (m *AppProposal) verifyChainID(c *Committee) error {
+	if err := m.chainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
+	return nil
+}
+
 // AppProposalConv is a protobuf converter for AppProposal.
 var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 	Encode: func(m *AppProposal) *pb.AppProposal {
 		return &pb.AppProposal{
-			RoadIndex:  new(uint64(m.roadIndex)),
+			Height:     new(uint64(m.height)),
 			AppHash:    m.appHash,
 			EpochIndex: new(uint64(m.epochIndex)),
+			ChainId:    new(uint64(m.chainID)),
 		}
 	},
 	Decode: func(m *pb.AppProposal) (*AppProposal, error) {
-		if m.RoadIndex == nil {
-			return nil, fmt.Errorf("road_index: missing")
+		if m.Height == nil {
+			return nil, fmt.Errorf("height: missing")
 		}
 		if m.EpochIndex == nil {
 			return nil, fmt.Errorf("epoch_index: missing")
@@ -69,9 +92,13 @@ var AppProposalConv = protoutils.Conv[*AppProposal, *pb.AppProposal]{
 		if len(m.AppHash) == 0 {
 			return nil, fmt.Errorf("app_hash: missing")
 		}
+		if m.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
+		}
 		return &AppProposal{
+			chainID:    ChainID(*m.ChainId),
 			epochIndex: EpochIndex(*m.EpochIndex),
-			roadIndex:  RoadIndex(*m.RoadIndex),
+			height:     RoadHeight(*m.Height),
 			appHash:    AppHash(m.AppHash),
 		}, nil
 	},

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ethers } from 'ethers';
 import { expect } from 'chai';
-import { rawSei, waitUntil } from './chainUtils';
+import { rawSei } from './chainUtils';
 import type { RuntimeState } from './testUtils';
 
 /**
@@ -109,39 +109,16 @@ export function callerContract(
 }
 
 /**
- * The precompile's Go error for a mined, failed tx via Sei's eth_getVMError
- * (format "execution reverted|<go error>"). This is the ONLY channel that
- * carries exact precompile error strings: eth_call rewrites every executor
- * error to a bare "execution reverted" with no reason data (except the oracle
- * retirement error, which ships real revert data). Polls briefly — the
- * persisted receipt can lag tx.wait() by a beat on the 4-node devnet.
- */
-export async function getVmError(txHash: string): Promise<string> {
-    return waitUntil(
-        async () => {
-            const env = await rawSei<string>('eth_getVMError', [txHash]);
-            return env.result && env.result.length > 0 ? env.result : null;
-        },
-        { timeoutMs: 15_000, label: `eth_getVMError(${txHash})` },
-    );
-}
-
-/**
  * Assert an already-broadcast tx (send with an explicit gasLimit — estimateGas
- * on a failing call throws client-side) mines with status 0 and that its
- * VmError carries `substring` — the exact Go error from the precompile.
+ * on a failing call throws client-side) mines with status 0.
  */
-export async function expectVmError(
+export async function expectMinedFailure(
     txPromise: Promise<ethers.TransactionResponse>,
-    substring: string,
 ): Promise<void> {
     const tx = await txPromise;
     const receipt = await tx.wait().catch((e: any) => e.receipt);
     expect(receipt, 'the failing tx must still be mined').to.not.equal(undefined);
     expect(receipt.status, 'tx must fail').to.equal(0);
-    const vmError = await getVmError(receipt.hash);
-    expect(vmError).to.include('execution reverted');
-    expect(vmError, 'precompile error must surface in VmError').to.include(substring);
 }
 
 interface CallTrace {

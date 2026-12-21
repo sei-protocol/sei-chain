@@ -11,8 +11,6 @@ import (
 )
 
 var (
-	meter = otel.Meter("wasm_keeper")
-
 	// contractLatencyBuckets (seconds) for contract instantiate/execute/migrate/sudo latency.
 	contractLatencyBuckets = metric.WithExplicitBucketBoundaries(
 		0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0,
@@ -24,15 +22,30 @@ var (
 		0.000025, 0.000050, 0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.010, 0.020, 0.050, 0.075, 0.1, 0.25, 0.5, 1, 10,
 	)
 
-	wasmKeeperMetrics = struct {
-		contractInstantiateDuration metric.Float64Histogram
-		contractExecuteDuration     metric.Float64Histogram
-		contractMigrateDuration     metric.Float64Histogram
-		contractSudoDuration        metric.Float64Histogram
-		contractQuerySmartDuration  metric.Float64Histogram
-		contractQueryRawDuration    metric.Float64Histogram
-		contractQuerySmartGasUsed   metric.Int64Histogram
-	}{
+	// queryGasBuckets (SDK gas) for the runtime gas of a smart query, from a trivial query
+	// (~100s) up to queries run inside a transaction, which the tx gas limit bounds.
+	queryGasBuckets = metric.WithExplicitBucketBoundaries(
+		50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000,
+		500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000,
+	)
+
+	wasmKeeperMetrics = newKeeperMetrics(otel.Meter("wasm_keeper"))
+)
+
+// keeperMetrics holds the OTel instruments the wasm keeper records to.
+type keeperMetrics struct {
+	contractInstantiateDuration metric.Float64Histogram
+	contractExecuteDuration     metric.Float64Histogram
+	contractMigrateDuration     metric.Float64Histogram
+	contractSudoDuration        metric.Float64Histogram
+	contractQuerySmartDuration  metric.Float64Histogram
+	contractQueryRawDuration    metric.Float64Histogram
+	contractQuerySmartGasUsed   metric.Int64Histogram
+}
+
+// newKeeperMetrics returns the wasm keeper instruments created on meter.
+func newKeeperMetrics(meter metric.Meter) *keeperMetrics {
+	return &keeperMetrics{
 		contractInstantiateDuration: must(meter.Float64Histogram(
 			"wasm_contract_instantiate_duration",
 			metric.WithDescription("Duration of wasm contract instantiate operations"),
@@ -73,9 +86,10 @@ var (
 			"wasm_contract_query_smart_gas_used",
 			metric.WithDescription("Gas used by wasm contract smart query invocations"),
 			metric.WithUnit("{gas}"),
+			queryGasBuckets,
 		)),
 	}
-)
+}
 
 func must[V any](v V, err error) V {
 	if err != nil {
@@ -108,6 +122,7 @@ func recordContractQueryRawDuration(ctx context.Context, start time.Time) {
 	wasmKeeperMetrics.contractQueryRawDuration.Record(ctx, time.Since(start).Seconds())
 }
 
+// recordContractQuerySmartGasUsed records the SDK gas a smart query's contract execution used.
 func recordContractQuerySmartGasUsed(ctx context.Context, gasUsed uint64) {
 	wasmKeeperMetrics.contractQuerySmartGasUsed.Record(ctx, int64(gasUsed)) //nolint:gosec
 }

@@ -109,10 +109,21 @@ func GetBlockStorePath(homePath string) string {
 	return filepath.Join(homePath, "data", "ledger", "block")
 }
 
+// GetAutobahnBlockDBPath returns the path of the block DB under an Autobahn persistent state dir.
+func GetAutobahnBlockDBPath(stateDir string) string {
+	return filepath.Join(stateDir, "blockdb")
+}
+
 // GetAppHashVaultPath returns the path for the giga app hash vault, which sits alongside the block store under
 // data/ledger.
 func GetAppHashVaultPath(homePath string) string {
 	return filepath.Join(homePath, "data", "ledger", "app_hash")
+}
+
+// GetAppHashLogPath returns the path for the giga app hash builder's hash log, which sits alongside the app hash
+// vault under data/ledger.
+func GetAppHashLogPath(homePath string) string {
+	return filepath.Join(homePath, "data", "ledger", "app_hash_log")
 }
 
 func GetChangelogPath(dbPath string) string {
