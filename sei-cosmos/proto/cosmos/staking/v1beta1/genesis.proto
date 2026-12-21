@@ -3,6 +3,7 @@ package cosmos.staking.v1beta1;
 
 import "cosmos/staking/v1beta1/staking.proto";
 import "gogoproto/gogo.proto";
+import "google/protobuf/duration.proto";
 
 option go_package = "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types";
 
@@ -49,6 +50,20 @@ message GenesisState {
   // key_commit_cutoff_height, when nonzero, makes keys committed at or after it
   // ineligible for activation.
   int64 key_commit_cutoff_height = 10;
+
+  // key_transition is a passed key transition waiting for its switch time.
+  KeyTransition key_transition = 11;
+
+  // cons_pub_key_type_removals are the schemes key transitions have removed.
+  repeated ConsPubKeyTypeRemoval cons_pub_key_type_removals = 12 [(gogoproto.nullable) = false];
+
+  // key_transition_notice_floor holds a reduced key transition notice off.
+  KeyTransitionNoticeFloor key_transition_notice_floor = 13 [(gogoproto.nullable) = false];
+
+  // min_key_transition_notice is the least key transition notice; zero means
+  // the default of one day.
+  google.protobuf.Duration min_key_transition_notice = 14
+      [(gogoproto.nullable) = false, (gogoproto.stdduration) = true];
 }
 
 // LastValidatorPower required for validator set update logic.

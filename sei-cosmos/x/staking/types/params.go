@@ -30,6 +30,13 @@ const (
 	// value by not adding the staking module to the application module manager's
 	// SetOrderBeginBlockers.
 	DefaultHistoricalEntries uint32 = 10000
+
+	// DefaultMinKeyTransitionNotice is the least key transition notice when
+	// genesis sets none.
+	DefaultMinKeyTransitionNotice = 24 * time.Hour
+
+	minDefaultKeyTransitionNotice = 7 * 24 * time.Hour
+	maxDefaultKeyTransitionNotice = 22 * 24 * time.Hour
 )
 
 var (
@@ -40,6 +47,7 @@ var (
 var (
 	KeyUnbondingTime                      = []byte("UnbondingTime")
 	KeyMaxValidators                      = []byte("MaxValidators")
+	KeyKeyTransitionNotice                = []byte("KeyTransitionNotice")
 	KeyMaxEntries                         = []byte("MaxEntries")
 	KeyMaxVotingPower                     = []byte("MaxVotingPower")
 	KeyMaxVotingPowerEnforcementThreshold = []byte("MaxVotingPowerEnforcementThreshold")
@@ -88,6 +96,7 @@ func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
 		paramtypes.NewParamSetPair(KeyHistoricalEntries, &p.HistoricalEntries, validateHistoricalEntries),
 		paramtypes.NewParamSetPair(KeyBondDenom, &p.BondDenom, validateBondDenom),
 		paramtypes.NewParamSetPair(KeyMinCommissionRate, &p.MinCommissionRate, validateMinCommissionRate),
+		paramtypes.NewParamSetPair(KeyKeyTransitionNotice, &p.KeyTransitionNotice, validateKeyTransitionNotice),
 	}
 }
 
@@ -158,6 +167,10 @@ func (p Params) Validate() error {
 	}
 
 	if err := validateMaxVotingPowerRatio(p.MaxVotingPowerRatio); err != nil {
+		return err
+	}
+
+	if err := validateKeyTransitionNotice(p.KeyTransitionNotice); err != nil {
 		return err
 	}
 
@@ -291,4 +304,33 @@ func validateMinCommissionRate(i interface{}) error {
 		return fmt.Errorf("minimum commission rate cannot be greater than 100%%: %s", v)
 	}
 	return nil
+}
+
+func validateKeyTransitionNotice(i interface{}) error {
+	v, ok := i.(time.Duration)
+	if !ok {
+		return fmt.Errorf("invalid parameter type: %T", i)
+	}
+	if v < 0 {
+		return fmt.Errorf("negative key transition notice %s", v)
+	}
+	return nil
+}
+
+// MinKeyTransitionNotice returns min when it is nonzero, and otherwise
+// DefaultMinKeyTransitionNotice.
+func MinKeyTransitionNotice(min time.Duration) time.Duration {
+	if min != 0 {
+		return min
+	}
+	return DefaultMinKeyTransitionNotice
+}
+
+// KeyTransitionNotice returns notice when it is nonzero, and otherwise twice
+// unbondingTime, bounded to between 7 and 22 days.
+func KeyTransitionNotice(notice, unbondingTime time.Duration) time.Duration {
+	if notice != 0 {
+		return notice
+	}
+	return min(maxDefaultKeyTransitionNotice, max(2*unbondingTime, minDefaultKeyTransitionNotice))
 }

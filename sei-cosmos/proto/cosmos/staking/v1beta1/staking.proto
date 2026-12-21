@@ -335,6 +335,13 @@ message Params {
     (gogoproto.nullable) = false,
     (gogoproto.jsontag) = "max_voting_power_enforcement_threshold"
   ];
+  // key_transition_notice is the least time between a key transition proposal
+  // passing and a scheme it removes leaving, or zero for the default.
+  google.protobuf.Duration key_transition_notice = 9 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdduration) = true,
+    (gogoproto.moretags) = "yaml:\"key_transition_notice\""
+  ];
 }
 
 // ConsPubKeyCommitment is a consensus key a validator has committed to, and the
@@ -350,6 +357,43 @@ message ValidatorConsPubKeyCommitments {
   string validator_address = 1;
   repeated ConsPubKeyCommitment commitments = 2 [(gogoproto.nullable) = false];
   uint64 sequence = 3;
+}
+
+// KeyTransitionProposal sets the consensus key schemes validators may use from
+// switch_time, or cancels the scheduled key transition when pub_key_types is empty.
+message KeyTransitionProposal {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+  option (gogoproto.goproto_stringer) = false;
+
+  string title = 1;
+  string description = 2;
+  repeated string pub_key_types = 3;
+  google.protobuf.Timestamp switch_time = 4 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
+}
+
+// KeyTransition is a passed KeyTransitionProposal waiting for its switch time.
+message KeyTransition {
+  repeated string pub_key_types = 1;
+  google.protobuf.Timestamp switch_time = 2 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
+  // widened is whether both the old and new schemes are allowed, one block
+  // before the switch.
+  bool widened = 3;
+}
+
+// ConsPubKeyTypeRemoval is a consensus key scheme a key transition removed, and
+// the first height signed by a validator set without it.
+message ConsPubKeyTypeRemoval {
+  string pub_key_type = 1;
+  int64 height = 2;
+}
+
+// KeyTransitionNoticeFloor is the key transition notice in force until
+// until_time after a reduction, and the notice of the last block.
+message KeyTransitionNoticeFloor {
+  google.protobuf.Duration last = 1 [(gogoproto.nullable) = false, (gogoproto.stdduration) = true];
+  google.protobuf.Duration floor = 2 [(gogoproto.nullable) = false, (gogoproto.stdduration) = true];
+  google.protobuf.Timestamp until_time = 3 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
 }
 
 // ConsPubKeyRotationHistory maps a rotated-away consensus address to its
