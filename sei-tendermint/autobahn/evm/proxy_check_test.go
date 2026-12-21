@@ -200,6 +200,84 @@ func TestParseTxsPreservesOrder(t *testing.T) {
 	require.ErrorIs(t, err, ethtypes.ErrInvalidSig)
 }
 
+func TestParseValidTxsDropsRejectedTransactions(t *testing.T) {
+	key := utils.OrPanic1(crypto.GenerateKey())
+	unprotected := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{}), ethtypes.HomesteadSigner{}, key))
+	wrongChain := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(2)}), ethtypes.LatestSignerForChainID(big.NewInt(2)), key))
+	raw := make([]RawTx, 2*minTxsPerHashWorker+1)
+	// The rejected transactions sit at both ends and in different claims of the decode workers.
+	rejected := map[int]struct {
+		raw RawTx
+		err utils.Option[error]
+	}{
+		0:             {raw: RawTx{1}},
+		claimSize + 4: {raw: utils.OrPanic1(unprotected.MarshalBinary())},
+		2*claimSize + 8: {
+			raw: utils.OrPanic1(ethtypes.NewTx(&ethtypes.BlobTx{ChainID: uint256.NewInt(1)}).MarshalBinary()),
+			err: utils.Some(ethtypes.ErrTxTypeNotSupported),
+		},
+		4*claimSize + 6: {raw: utils.OrPanic1(wrongChain.MarshalBinary()), err: utils.Some(ethtypes.ErrInvalidChainId)},
+		len(raw) - 1: {
+			raw: utils.OrPanic1(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(1)}).MarshalBinary()),
+			err: utils.Some(ethtypes.ErrInvalidSig),
+		},
+	}
+	var wantHashes []common.Hash
+	var wantDropped []int
+	for i := range raw {
+		if bad, ok := rejected[i]; ok {
+			raw[i] = bad.raw
+			wantDropped = append(wantDropped, i)
+			continue
+		}
+		tx := signedProxyTestTx(uint64(i))
+		raw[i] = utils.OrPanic1(tx.MarshalBinary())
+		wantHashes = append(wantHashes, tx.Hash())
+	}
+	sender := proxyTestSender(signedProxyTestTx(0))
+	for _, workers := range []int{1, 4} {
+		for _, cached := range []bool{false, true} {
+			t.Run(fmt.Sprintf("workers=%d/cached=%t", workers, cached), func(t *testing.T) {
+				signer := newTestSigner(1, workers)
+				if cached {
+					// Admission fills the cache the same way, after a parse of the transaction alone.
+					for i := 0; i < len(raw); i += 2 {
+						if parsed, err := signer.ParseTx(raw[i]); err == nil {
+							signer.Remember(parsed.EvmTx())
+						}
+					}
+				}
+
+				txs, dropped := signer.ParseValidTxs(raw)
+
+				var gotHashes []common.Hash
+				for _, tx := range txs {
+					gotHashes = append(gotHashes, tx.Hash())
+					require.Equal(t, sender, tx.Sender())
+				}
+				require.Equal(t, wantHashes, gotHashes)
+				var gotDropped []int
+				for _, d := range dropped {
+					gotDropped = append(gotDropped, d.Index)
+					require.Error(t, d.Err)
+					if err, ok := rejected[d.Index].err.Get(); ok {
+						require.ErrorIs(t, d.Err, err)
+					}
+				}
+				require.Equal(t, wantDropped, gotDropped)
+			})
+		}
+	}
+}
+
+func TestParseValidTxsDropsEveryTransactionOfAnAllBadInput(t *testing.T) {
+	txs, dropped := newTestSigner(1, 4).ParseValidTxs([]RawTx{{1}, {1}})
+	require.Empty(t, txs)
+	require.Equal(t, 2, len(dropped))
+	require.Equal(t, 0, dropped[0].Index)
+	require.Equal(t, 1, dropped[1].Index)
+}
+
 func BenchmarkParseTxs(b *testing.B) {
 	for _, count := range []int{64, 1024} {
 		for _, cached := range []bool{false, true} {

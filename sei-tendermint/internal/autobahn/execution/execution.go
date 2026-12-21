@@ -164,9 +164,11 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	for i, tx := range blockTxs {
 		raw[i] = tx
 	}
-	txs, err := e.cfg.Signer.ParseTxs(raw)
-	if err != nil {
-		return executedBlock{}, fmt.Errorf("decode block transactions: %w", err)
+	// The parser decides from the transaction bytes and the chain ID alone, so every node drops the
+	// same transactions and executes the rest of the block.
+	txs, dropped := e.cfg.Signer.ParseValidTxs(raw)
+	if len(dropped) > 0 {
+		reportDroppedTxs(b, dropped)
 	}
 
 	e.cfg.Signer.ForgetTxs(txs)
@@ -181,6 +183,30 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 		return executedBlock{}, fmt.Errorf("app.FinalizeBlock(): %w", err)
 	}
 	return executedBlock{height: header.Height(), gasUsed: resp.GasUsed, timestamp: header.Timestamp()}, nil
+}
+
+// reportDroppedTxs logs the transactions of b that the parser dropped, and counts them.
+func reportDroppedTxs(b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
+	first := dropped[0]
+	logger.Warn("Dropped unparseable transactions from a committed block",
+		"height", b.Header().Height(),
+		"count", len(dropped),
+		"first_index", first.Index,
+		"first_lane", laneOfTx(b, first.Index),
+		"first_err", first.Err)
+	metrics.DroppedTxsParse.Add(int64(len(dropped)))
+}
+
+// laneOfTx returns the lane of the lane block that holds the transaction at index i of b.Txs().
+func laneOfTx(b *atypes.RoadBlock, i int) atypes.LaneID {
+	for _, block := range b.LaneBlocks() {
+		n := len(block.Payload().Txs())
+		if i < n {
+			return block.Header().Lane()
+		}
+		i -= n
+	}
+	panic(fmt.Sprintf("transaction index beyond the %d transactions of the road block", len(b.Txs())))
 }
 
 // publishExecuted records b in the executed-block window, the gas metric and the head block

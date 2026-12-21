@@ -82,9 +82,29 @@ func (s *Signer) ParseTx(raw RawTx) (EvmTxRaw, error) {
 	return EvmTxRaw{tx: tx, sender: sender, raw: raw}, nil
 }
 
+// DroppedTx is a transaction that a check rejected.
+type DroppedTx struct {
+	// Index is the position of the transaction in the list that the check received.
+	Index int
+	// Err is the reason the transaction was rejected.
+	Err error
+}
+
 // ParseTxs parses replay-protected transactions, reusing cached senders or recovering them.
-// Results follow input order.
+// Results follow input order. It fails when any transaction is rejected, and reports the one with
+// the lowest index.
 func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
+	txs, dropped := s.ParseValidTxs(raw)
+	if len(dropped) > 0 {
+		return nil, fmt.Errorf("parse tx %d: %w", dropped[0].Index, dropped[0].Err)
+	}
+	return txs, nil
+}
+
+// ParseValidTxs parses replay-protected transactions as ParseTxs does, but drops each rejected
+// transaction instead of failing. It returns the parsed transactions in input order, and one
+// DroppedTx per rejected transaction in index order.
+func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 	if len(raw) == 0 {
 		return []EvmTx{}, nil
 	}
@@ -93,31 +113,39 @@ func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 	cached, useCache := s.cache.Get()
 	decoded := make([]*ethtypes.Transaction, len(raw))
 	resolved := make([]EvmTx, len(raw))
+	// Each index has its own slot, so the result does not depend on the worker count.
+	errs := make([]error, len(raw))
 	var missing []bool
 	if useCache {
 		missing = make([]bool, len(raw))
 	}
 	hashWorkers := min(workers, (len(raw)+minTxsPerHashWorker-1)/minTxsPerHashWorker)
-	err := forEach(len(raw), hashWorkers, func(i int) error {
+	forEach(len(raw), hashWorkers, func(i int) {
 		tx := new(ethtypes.Transaction)
 		if err := tx.UnmarshalBinary(raw[i]); err != nil {
-			return err
+			errs[i] = err
+			return
 		}
 		if err := s.Admits(tx); err != nil {
-			return err
+			errs[i] = err
+			return
 		}
 		tx.Hash()
 		decoded[i] = tx
-		return nil
 	})
-	if err != nil {
-		return nil, err
+	missingCount := 0
+	for _, tx := range decoded {
+		if tx != nil {
+			missingCount++
+		}
 	}
-	missingCount := len(raw)
 	if useCache {
 		// Hashing, validation, allocation, and recovery stay outside the cache lock.
 		for senders := range cached.Lock() {
 			for i, tx := range decoded {
+				if tx == nil {
+					continue
+				}
 				if sender, ok := senders.get(tx.Hash()).Get(); ok {
 					resolved[i] = EvmTx{tx: tx, sender: sender}
 					missingCount--
@@ -128,24 +156,41 @@ func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 		}
 	}
 	if missingCount == 0 {
-		return resolved, nil
+		return keepParsed(resolved, errs)
 	}
 	// Signature recovery remains parallel even for small batches of cache misses.
-	err = forEach(len(raw), min(workers, missingCount), func(i int) error {
-		if useCache && !missing[i] {
-			return nil
+	forEach(len(raw), min(workers, missingCount), func(i int) {
+		if decoded[i] == nil || (useCache && !missing[i]) {
+			return
 		}
 		sender, err := ethtypes.Sender(signer, decoded[i])
 		if err != nil {
-			return err
+			errs[i] = err
+			return
 		}
 		resolved[i] = EvmTx{tx: decoded[i], sender: sender}
-		return nil
 	})
-	if err != nil {
-		return nil, err
+	return keepParsed(resolved, errs)
+}
+
+// keepParsed returns the entries of resolved whose error is nil, and a DroppedTx for each other one.
+func keepParsed(resolved []EvmTx, errs []error) ([]EvmTx, []DroppedTx) {
+	var dropped []DroppedTx
+	for i, err := range errs {
+		if err != nil {
+			dropped = append(dropped, DroppedTx{Index: i, Err: err})
+		}
 	}
-	return resolved, nil
+	if len(dropped) == 0 {
+		return resolved, nil
+	}
+	txs := make([]EvmTx, 0, len(resolved)-len(dropped))
+	for i, tx := range resolved {
+		if errs[i] == nil {
+			txs = append(txs, tx)
+		}
+	}
+	return txs, dropped
 }
 
 // Admits checks replay protection, chain ID, transaction-type support, and that the fees and cost
