@@ -87,7 +87,7 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 		}
 	}
 	if m.receiptDB != nil {
-		head := uint64(m.receiptDB.LatestVersion()) //nolint:gosec // heights are never negative
+		head := m.receiptDB.LatestVersion()
 		if !standsAtHeight(head) {
 			return fmt.Errorf("the receipt store stands at block %d", head)
 		}

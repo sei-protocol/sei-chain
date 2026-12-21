@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"math/big"
 	"math/rand"
-	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -12,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // randomHashableReceipts returns count random receipts. About a quarter of them create a contract and have no
@@ -143,151 +141,6 @@ func specHashableReceipts() []HashableReceipt {
 			effectiveGasPrice: big.NewInt(1_000_000_000),
 		},
 	}
-}
-
-// hashableReceiptOf returns ConvertToHashableReceipt(), failing the test on an error.
-func hashableReceiptOf(t *testing.T, receipt *evmtypes.Receipt) HashableReceipt {
-	t.Helper()
-
-	hashable, err := ConvertToHashableReceipt(receipt)
-	require.NoError(t, err)
-	return hashable
-}
-
-// convertFromHashableReceipt converts a HashableReceipt to a receipt laid out as the Giga executor writes receipts to
-// the receipt store. The fields HashableReceipt leaves out are zero. The price must fit in 64 bits. The result shares
-// each log's data with hashable.
-func convertFromHashableReceipt(hashable HashableReceipt) *evmtypes.Receipt {
-	receipt := &evmtypes.Receipt{
-		TxHashHex:         hashable.txHash.Hex(),
-		GasUsed:           hashable.gasUsed,
-		TxType:            uint32(hashable.txType),
-		From:              hashable.from.Hex(),
-		EffectiveGasPrice: hashable.EffectiveGasPrice().Uint64(),
-		Logs:              make([]*evmtypes.Log, len(hashable.logs)),
-	}
-	if hashable.succeeded {
-		receipt.Status = 1
-	}
-	if to, ok := hashable.to.Get(); ok {
-		receipt.To = to.Hex()
-	}
-	if contractAddress, ok := hashable.contractAddress.Get(); ok {
-		receipt.ContractAddress = contractAddress.Hex()
-	}
-	for i, log := range hashable.logs {
-		topics := make([]string, len(log.topics))
-		for j, topic := range log.topics {
-			topics[j] = topic.Hex()
-		}
-		receipt.Logs[i] = &evmtypes.Log{Address: log.address.Hex(), Topics: topics, Data: log.data}
-	}
-	return receipt
-}
-
-// with64BitPrices returns receipts with each price reduced to its low 64 bits, as the receipt protobuf holds it.
-func with64BitPrices(receipts []HashableReceipt) []HashableReceipt {
-	for i := range receipts {
-		price := receipts[i].EffectiveGasPrice()
-		receipts[i].effectiveGasPrice = new(big.Int).SetUint64(price.Uint64())
-	}
-	return receipts
-}
-
-func TestHashableReceiptRoundTripsThroughEVMReceipt(t *testing.T) {
-	receipts := specHashableReceipts()
-	rng := rand.New(rand.NewSource(11))
-	for count := range 18 {
-		receipts = append(receipts, with64BitPrices(randomHashableReceipts(rng, count))...)
-	}
-	for i, receipt := range receipts {
-		require.Equal(t, receipt, hashableReceiptOf(t, convertFromHashableReceipt(receipt)), "receipt %d", i)
-	}
-}
-
-func TestConvertFromHashableReceiptWritesFieldsAsTheExecutorDid(t *testing.T) {
-	receipts := specHashableReceipts()
-
-	succeeded := convertFromHashableReceipt(receipts[0])
-	require.Equal(t, uint32(1), succeeded.Status)
-	require.Equal(t, repeatedHash(0xaa).Hex(), succeeded.TxHashHex)
-	require.Equal(t, repeatedAddress(0x44).Hex(), succeeded.From)
-	require.Equal(t, repeatedAddress(0x55).Hex(), succeeded.To)
-	require.Empty(t, succeeded.ContractAddress)
-	require.Equal(t, repeatedAddress(0x11).Hex(), succeeded.Logs[0].Address)
-	require.Equal(t, []string{repeatedHash(0x22).Hex()}, succeeded.Logs[0].Topics)
-
-	failed := convertFromHashableReceipt(receipts[1])
-	require.Equal(t, uint32(0), failed.Status)
-
-	creation := convertFromHashableReceipt(receipts[2])
-	require.Empty(t, creation.To)
-	require.Equal(t, repeatedAddress(0x77).Hex(), creation.ContractAddress)
-}
-
-func TestConvertToHashableReceiptRejectsMalformedReceipts(t *testing.T) {
-	testCases := map[string]func(receipt *evmtypes.Receipt){
-		"status above 1":     func(receipt *evmtypes.Receipt) { receipt.Status = 2 },
-		"tx type above 255":  func(receipt *evmtypes.Receipt) { receipt.TxType = 256 },
-		"tx hash without 0x": func(receipt *evmtypes.Receipt) { receipt.TxHashHex = receipt.TxHashHex[2:] },
-		"short tx hash":      func(receipt *evmtypes.Receipt) { receipt.TxHashHex = receipt.TxHashHex[:64] },
-		"empty tx hash":      func(receipt *evmtypes.Receipt) { receipt.TxHashHex = "" },
-		"empty from":         func(receipt *evmtypes.Receipt) { receipt.From = "" },
-		"short from":         func(receipt *evmtypes.Receipt) { receipt.From = receipt.From[:40] },
-		"to not hex":         func(receipt *evmtypes.Receipt) { receipt.To = "0xzz" },
-		"contract too long": func(receipt *evmtypes.Receipt) {
-			receipt.ContractAddress = repeatedHash(1).Hex()
-		},
-		"log address not hex": func(receipt *evmtypes.Receipt) {
-			receipt.Logs[0].Address = "0x" + strings.Repeat("z", 40)
-		},
-		"nil log":            func(receipt *evmtypes.Receipt) { receipt.Logs[0] = nil },
-		"log topic too long": func(receipt *evmtypes.Receipt) { receipt.Logs[0].Topics[0] += "00" },
-		"five topics": func(receipt *evmtypes.Receipt) {
-			receipt.Logs[0].Topics = make([]string, maxLogTopics+1)
-			for i := range receipt.Logs[0].Topics {
-				receipt.Logs[0].Topics[i] = repeatedHash(0x22).Hex()
-			}
-		},
-	}
-	for name, corrupt := range testCases {
-		t.Run(name, func(t *testing.T) {
-			receipt := convertFromHashableReceipt(specHashableReceipts()[0])
-			corrupt(receipt)
-			_, err := ConvertToHashableReceipt(receipt)
-			require.Error(t, err)
-		})
-	}
-	t.Run("nil receipt", func(t *testing.T) {
-		_, err := ConvertToHashableReceipt(nil)
-		require.Error(t, err)
-	})
-}
-
-func TestConvertToHashableReceiptIgnoresHexCase(t *testing.T) {
-	want := specHashableReceipts()[0]
-	want.from = repeatedAddress(0xab)
-	receipt := convertFromHashableReceipt(want)
-	receipt.TxHashHex = "0x" + strings.ToUpper(receipt.TxHashHex[2:])
-	receipt.From = strings.ToLower(receipt.From)
-	require.Equal(t, want, hashableReceiptOf(t, receipt))
-}
-
-// ConvertToHashableReceipt() drops every protobuf field that HashableReceipt does not hold.
-func TestConvertToHashableReceiptIgnoresFieldsTheHashLeavesOut(t *testing.T) {
-	want := specHashableReceipts()[0]
-	receipt := convertFromHashableReceipt(want)
-	receipt.VmError = "execution reverted"
-	receipt.CumulativeGasUsed = 1 << 40
-	receipt.BlockNumber = 9
-	receipt.TransactionIndex = 4
-	receipt.LogsBloom = []byte{0xff}
-	receipt.PreExecutionFailure = true
-	for _, log := range receipt.Logs {
-		log.Index = 11
-		log.Synthetic = true
-	}
-	require.Equal(t, want, hashableReceiptOf(t, receipt))
 }
 
 // newSpecReceiptWithPrice returns the first receipt of specHashableReceipts() built by NewHashableReceipt() with price

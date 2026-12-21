@@ -78,7 +78,7 @@ func TestOldestStateHoldAgeFollowsTheRequestsHoldingState(t *testing.T) {
 // be indexed, including a wait its deadline cut short.
 func TestReceiptWaitRecordsEachDispatchWait(t *testing.T) {
 	reader := bindTestHeadMetrics(t)
-	indexed := utils.NewAtomicSend[int64](6)
+	indexed := utils.NewAtomicSend[uint64](6)
 	pins := newHeadPins(&testBackend{
 		blockNumberUpdates: indexed.Subscribe,
 		holdState:          func() (int64, func()) { return 7, func() {} },

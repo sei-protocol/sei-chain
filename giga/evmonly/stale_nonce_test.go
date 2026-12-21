@@ -96,7 +96,7 @@ func TestExecutorStaleNoncesDoNotAbortBlock(t *testing.T) {
 	}
 }
 
-func TestReceiptRecordsOmitRejectedAttempts(t *testing.T) {
+func TestConvertBlockReceiptsOmitsRejectedAttempts(t *testing.T) {
 	result := &BlockResult{
 		Txs: []TxResult{
 			{},
@@ -107,13 +107,17 @@ func TestReceiptRecordsOmitRejectedAttempts(t *testing.T) {
 		},
 	}
 	for i := range result.Txs {
-		result.Receipts = append(result.Receipts, &ethtypes.Receipt{TransactionIndex: uint(i)})
+		hash := common.Hash{byte(i + 1)}
+		result.Txs[i].Hash = hash
+		result.Receipts = append(result.Receipts, &ethtypes.Receipt{
+			TxHash:            hash,
+			TransactionIndex:  uint(i),
+			EffectiveGasPrice: big.NewInt(1),
+		})
 	}
-	records, err := receiptRecords(finalizeReceiptTestBlock(t, 1, result))
+	receipts, err := convertBlockReceipts(finalizeReceiptTestBlock(t, 1, result))
 	require.NoError(t, err)
-	require.Len(t, records, 2)
-	for i, record := range records {
-		require.Equal(t, uint32(i), record.Receipt.TransactionIndex)
-		require.Empty(t, record.Receipt.VmError)
-	}
+	require.Len(t, receipts, 2)
+	require.Equal(t, common.Hash{1}, receipts[0].TxHash())
+	require.Equal(t, common.Hash{5}, receipts[1].TxHash())
 }

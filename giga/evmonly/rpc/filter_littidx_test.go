@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
-	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
@@ -37,19 +36,19 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 
 	const height = 5
 	// tx0 emits one log, tx1 two and tx2 one, numbered 0..3 across the block.
-	records := receipttest.NewReceiptRecords(t, height, []receipthash.HashableReceipt{
+	receipts := []receipthash.HashableReceipt{
 		filterReceipt(t, height, 0, filterLog(filterContractB, 0, filterTopicY)),
 		filterReceipt(t, height, 1,
 			filterLog(filterContractA, 1, filterTopicX),
 			filterLog(filterContractA, 2, filterTopicY),
 		),
 		filterReceipt(t, height, 2, filterLog(filterContractA, 3, filterTopicX)),
-	})
-	for h := int64(1); h < height; h++ {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
 	}
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height), records))
-	require.Equal(t, int64(height), store.LatestVersion())
+	for h := uint64(1); h < height; h++ {
+		require.NoError(t, store.SetReceipts(ctx, h, nil, nil))
+	}
+	require.NoError(t, store.SetReceipts(ctx, height, nil, receipts))
+	require.Equal(t, uint64(height), store.LatestVersion())
 
 	api := &filterAPI{backend: withStore(filterFixtureBackend(t, height), store)}
 	logs, err := api.GetLogs(t.Context(), filters.FilterCriteria{
@@ -112,8 +111,8 @@ func TestGetLogsLittIdxRefusesBlocksBeforeFirstWrite(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	const first, head = 4, 6
-	for h := int64(first); h <= head; h++ {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
+	for h := uint64(first); h <= head; h++ {
+		require.NoError(t, store.SetReceipts(ctx, h, nil, nil))
 	}
 
 	api := &filterAPI{backend: withStore(filterFixtureBackend(t, head), store)}
@@ -138,8 +137,8 @@ func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
 	cfg.AsyncWriteBuffer = 0
 	store, err := littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
-	for h := int64(4); h <= 6; h++ {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(h), nil))
+	for h := uint64(4); h <= 6; h++ {
+		require.NoError(t, store.SetReceipts(ctx, h, nil, nil))
 	}
 	require.NoError(t, store.Close())
 
@@ -148,7 +147,7 @@ func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
 	store, err = littidx.NewReceiptStore(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(target+1), nil))
+	require.NoError(t, store.SetReceipts(ctx, target+1, nil, nil))
 
 	api := &filterAPI{backend: withStore(filterFixtureBackend(t, target+1), store)}
 	_, err = api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(target), ToBlock: big.NewInt(target)})

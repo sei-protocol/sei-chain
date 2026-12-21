@@ -190,7 +190,7 @@ func (r runningValidator) stop(ctx context.Context) error {
 
 // waitForBlock waits until v has executed EVM block height.
 func (v *stakingNetworkValidator) waitForBlock(ctx context.Context, height atypes.RoadHeight) error {
-	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head int64) bool { return atypes.RoadHeight(head) >= height }) //nolint:gosec // block numbers are non-negative
+	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head uint64) bool { return atypes.RoadHeight(head) >= height })
 	return err
 }
 
@@ -247,7 +247,7 @@ func (v *stakingNetworkValidator) stagedOperations(ctx context.Context, delegato
 	var queryErr error
 	// The block that stages it is not known in advance, and committed state
 	// trails the receipt head, so each new block reads the state again.
-	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(int64) bool {
+	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(uint64) bool {
 		staged, queryErr = stagedOperations(ctx, v.app, delegator)
 		return queryErr != nil || len(staged) > 0
 	}); err != nil {

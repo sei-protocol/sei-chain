@@ -65,7 +65,7 @@ func (fx *pollFixture) index(t *testing.T, height uint64) {
 		Address: filterContractA,
 		Topics:  []common.Hash{filterTopicX},
 	}))
-	require.NoError(t, fx.store.SetLatestVersion(int64(height))) //nolint:gosec // test heights are small
+	require.NoError(t, fx.store.SetLatestVersion(height))
 }
 
 func logBlocks(logs []*ethtypes.Log) []uint64 {
@@ -288,7 +288,7 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 				}
 				storeReceipts(t, store, height, filterReceipt(t, height, 0, logs...))
 			}
-			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
+			require.NoError(t, store.SetLatestVersion(tc.head))
 			api := &filterAPI{backend: withStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}
 			id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1)})
 			require.NoError(t, err)

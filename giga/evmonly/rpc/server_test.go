@@ -219,7 +219,7 @@ func TestHeadOfAnEndedRequestFails(t *testing.T) {
 // A dispatch's head resolves once the receipt store has indexed the block of the state its request
 // holds. A dispatch whose deadline ends that wait fails, and the request's later dispatches still wait.
 func TestHeadWaitsForTheHeldBlockToBeIndexed(t *testing.T) {
-	indexed := utils.NewAtomicSend[int64](6)
+	indexed := utils.NewAtomicSend[uint64](6)
 	pins := newHeadPins(&testBackend{
 		blockNumberUpdates: indexed.Subscribe,
 		holdState:          func() (int64, func()) { return 7, func() {} },

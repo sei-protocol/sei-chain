@@ -4,80 +4,53 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
-	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-func receiptRecords(block finalizedBlock) ([]receipttypes.ReceiptRecord, error) {
-	records := make([]receipttypes.ReceiptRecord, len(block.receipts))
+// convertBlockReceipts returns a finalized block's receipts as the receipt store takes them, in execution order.
+func convertBlockReceipts(block finalizedBlock) ([]receipthash.HashableReceipt, error) {
+	receipts := make([]receipthash.HashableReceipt, len(block.receipts))
 	for i := range block.receipts {
-		record, err := encodeReceiptRecord(block, i)
+		receipt, err := convertBlockReceipt(block, i)
 		if err != nil {
 			return nil, err
 		}
-		records[i] = record
+		receipts[i] = receipt
 	}
-	return records, nil
+	return receipts, nil
 }
 
-// encodeReceiptRecord builds the stored receipt for transaction i of a finalized block.
-func encodeReceiptRecord(block finalizedBlock, i int) (receipttypes.ReceiptRecord, error) {
-	ethReceipt := block.receipts[i]
+// convertBlockReceipt returns the receipt of transaction i of a finalized block as the receipt store takes it.
+func convertBlockReceipt(block finalizedBlock, i int) (receipthash.HashableReceipt, error) {
 	tx := block.txs[i]
-	transactionIndex, ok := utils.SafeCast[uint32](ethReceipt.TransactionIndex)
-	if !ok {
-		return receipttypes.ReceiptRecord{}, fmt.Errorf("receipt %d transaction index %d exceeds uint32", i, ethReceipt.TransactionIndex)
+	to := utils.None[common.Address]()
+	if recipient := tx.To(); recipient != nil {
+		to = utils.Some(*recipient)
 	}
-	status, ok := utils.SafeCast[uint32](ethReceipt.Status)
-	if !ok {
-		return receipttypes.ReceiptRecord{}, fmt.Errorf("receipt %d status %d exceeds uint32", i, ethReceipt.Status)
+	receipt, err := receipthash.ConvertEthReceiptToHashableReceipt(block.receipts[i], tx.Sender(), to)
+	if err != nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("convert receipt %d: %w", i, err)
 	}
-	stored := &evmtypes.Receipt{
-		TxType:            uint32(ethReceipt.Type),
-		CumulativeGasUsed: ethReceipt.CumulativeGasUsed,
-		TxHashHex:         ethReceipt.TxHash.Hex(),
-		GasUsed:           ethReceipt.GasUsed,
-		BlockNumber:       block.context.Number,
-		TransactionIndex:  transactionIndex,
-		Status:            status,
-		From:              tx.Sender().Hex(),
-		Logs:              evmtypes.NewLogsFromEth(ethReceipt.Logs),
-		LogsBloom:         append([]byte(nil), ethReceipt.Bloom[:]...),
-	}
-	if ethReceipt.EffectiveGasPrice != nil {
-		stored.EffectiveGasPrice = ethReceipt.EffectiveGasPrice.Uint64()
-	}
-	if to := tx.To(); to != nil {
-		stored.To = to.Hex()
-	}
-	if ethReceipt.ContractAddress != (common.Address{}) {
-		stored.ContractAddress = ethReceipt.ContractAddress.Hex()
-	}
-	var reward *big.Int
-	if ethReceipt.EffectiveGasPrice != nil {
-		reward = receiptmetrics.PriorityFee(ethReceipt.EffectiveGasPrice, block.context.BaseFee)
-	}
-	return receipttypes.ReceiptRecord{
-		TxHash: ethReceipt.TxHash, Receipt: stored, Reward: reward,
-	}, nil
+	return receipt, nil
 }
 
-// receiptRecordsParallel builds a finalized block's receipt records across the executor's worker pool.
-func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBlock) ([]receipttypes.ReceiptRecord, error) {
+// convertBlockReceiptsParallel converts a finalized block's receipts across the executor's worker pool.
+func (e *Executor) convertBlockReceiptsParallel(
+	ctx context.Context,
+	block finalizedBlock,
+) ([]receipthash.HashableReceipt, error) {
 	count := len(block.receipts)
 	if e.occPool == nil || e.closed.Load() || count < occParallelReceiptThreshold {
-		return receiptRecords(block)
+		return convertBlockReceipts(block)
 	}
-	records := make([]receipttypes.ReceiptRecord, count)
+	receipts := make([]receipthash.HashableReceipt, count)
 	chunk := occChunkSize(count, e.cfg.OCCWorkers)
 	ranges := occRanges(count, chunk)
 	err := e.occPool.Run(ctx, len(ranges), func(workerCtx context.Context, workerID int, workers int) error {
@@ -86,25 +59,25 @@ func (e *Executor) receiptRecordsParallel(ctx context.Context, block finalizedBl
 				if err := workerCtx.Err(); err != nil {
 					return err
 				}
-				record, err := encodeReceiptRecord(block, i)
+				receipt, err := convertBlockReceipt(block, i)
 				if err != nil {
 					return err
 				}
-				records[i] = record
+				receipts[i] = receipt
 			}
 		}
 		return nil
 	})
 	if errors.Is(err, errOCCWorkerPoolClosed) {
-		return receiptRecords(block)
+		return convertBlockReceipts(block)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return records, nil
+	return receipts, nil
 }
 
-// occParallelReceiptThreshold is the block size below which fanning receipt encoding out costs more
+// occParallelReceiptThreshold is the block size below which fanning receipt conversion out costs more
 // than it saves.
 const occParallelReceiptThreshold = 64
 

@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 type subscribeAPI struct {
@@ -88,7 +89,7 @@ func (api *subscribeAPI) streamLogs(
 	defer cancel()
 	head := api.backend.ReceiptHead()
 	for {
-		if _, err := head.Wait(ctx, func(latest int64) bool { return latest >= 0 && uint64(latest) >= cursor }); err != nil {
+		if _, err := head.Wait(ctx, func(latest uint64) bool { return latest >= cursor }); err != nil {
 			return
 		}
 		logs, next, err := api.logs.pollLogs(ctx, crit, cursor)
@@ -167,7 +168,7 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	}()
 	// The cursor is taken before the stream goroutine starts so a block committed
 	// in between is not skipped.
-	last := max(api.backend.ReceiptHead().Load(), firstBlockHeight(api.backend)-1)
+	last := max(utils.Clamp[int64](api.backend.ReceiptHead().Load()), firstBlockHeight(api.backend)-1)
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
 	go func() {

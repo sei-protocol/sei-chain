@@ -2,14 +2,14 @@ package gigasim
 
 import (
 	"encoding/binary"
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // The receipt store refuses a block carrying one transaction hash twice, so a hash has to be unique
@@ -38,9 +38,9 @@ func TestSyntheticTxHashesAreUniqueAcrossPositions(t *testing.T) {
 	}
 }
 
-// TestBuiltRecordKeysOnItsOwnReceiptHash pins a record's key to the hash written into its body. The
-// store keys on TxHash and stores ReceiptBytes as the body.
-func TestBuiltRecordKeysOnItsOwnReceiptHash(t *testing.T) {
+// TestBuiltReceiptCarriesItsPositionsHash pins a built receipt to the synthetic hash of its position, and to the
+// gas and the Transfer log of an ERC20 transfer.
+func TestBuiltReceiptCarriesItsPositionsHash(t *testing.T) {
 	t.Parallel()
 
 	const count = 8
@@ -51,27 +51,18 @@ func TestBuiltRecordKeysOnItsOwnReceiptHash(t *testing.T) {
 	for index := range count {
 		require.NoError(t, buffer.build(index, rand, txn, 3))
 
-		record := buffer.records[index]
-		require.NotNil(t, record.Receipt)
-		require.Len(t, record.Receipt.Logs, 1)
-		require.Len(t, record.Receipt.Logs[0].Topics, 3)
-		encoded, err := record.Receipt.Marshal()
-		require.NoError(t, err)
-		require.Equal(t, encoded, record.ReceiptBytes, "the stored body must be the receipt it is stored with")
-
-		var decoded evmtypes.Receipt
-		require.NoError(t, decoded.Unmarshal(record.ReceiptBytes))
-		require.Equal(t, uint64(3), decoded.BlockNumber)
-		require.Equal(t, uint32(index), decoded.TransactionIndex)
-		require.Equal(t, uint64(50_000), decoded.GasUsed)
-		require.Equal(t, uint64(50_000*(index+1)), decoded.CumulativeGasUsed)
-		require.Equal(t, record.TxHash, common.HexToHash(decoded.TxHashHex))
-		require.Equal(t, record.Receipt.LogsBloom, decoded.LogsBloom)
+		var want common.Hash
+		writeSyntheticTxHash(want[:], rand, 3, index)
+		receipt := &buffer.receipts[index]
+		require.Equal(t, want, receipt.TxHash())
+		require.Equal(t, uint64(50_000), receipt.GasUsed())
+		require.Len(t, receipt.Logs(), 1)
+		require.Len(t, receipt.Logs()[0].Topics(), 3)
 	}
 }
 
-// TestReceiptRecordsItsDrawnFields pins a receipt to the type, gas price, and amount drawn for it, to
-// the parties of the transfer, and to the logs bloom of its logs.
+// TestReceiptRecordsItsDrawnFields pins a receipt to the type, gas price, and amount drawn for it, and to the
+// parties of the transfer.
 func TestReceiptRecordsItsDrawnFields(t *testing.T) {
 	t.Parallel()
 
@@ -85,47 +76,28 @@ func TestReceiptRecordsItsDrawnFields(t *testing.T) {
 	require.NoError(t, buffer.build(0, rand, native, 3))
 	require.NoError(t, buffer.build(1, rand, erc20, 3))
 
-	gotNative := buffer.records[0].Receipt
-	require.Equal(t, native.drawn.txType, gotNative.TxType)
-	require.Equal(t, native.drawn.gasPrice, gotNative.EffectiveGasPrice)
-	require.Equal(t, addressHex(addressFromKey(native.srcAccount)), gotNative.From)
-	require.Equal(t, addressHex(addressFromKey(native.dstAccount)), gotNative.To)
-	require.Empty(t, gotNative.ContractAddress)
-	require.Empty(t, gotNative.Logs)
-	require.Equal(t, make([]byte, ethtypes.BloomByteLength), gotNative.LogsBloom,
-		"a receipt without logs carries the empty bloom")
+	gotNative := &buffer.receipts[0]
+	require.Equal(t, native.drawn.txType, gotNative.TxType())
+	require.Equal(t, new(big.Int).SetUint64(native.drawn.gasPrice), gotNative.EffectiveGasPrice())
+	require.Equal(t, common.BytesToAddress(addressFromKey(native.srcAccount)), gotNative.From())
+	require.Equal(t, tmutils.Some(common.BytesToAddress(addressFromKey(native.dstAccount))), gotNative.To())
+	require.False(t, gotNative.ContractAddress().IsPresent())
+	require.Empty(t, gotNative.Logs())
 
-	got := buffer.records[1].Receipt
-	require.Equal(t, erc20.drawn.txType, got.TxType)
-	require.Equal(t, erc20.drawn.gasPrice, got.EffectiveGasPrice)
-	require.Equal(t, addressHex(addressFromKey(erc20.srcAccount)), got.From)
-	contract := addressHex(addressFromKey(erc20.erc20Contract))
-	require.Equal(t, contract, got.To)
-	require.Equal(t, contract, got.ContractAddress)
-	require.Len(t, got.LogsBloom, ethtypes.BloomByteLength)
-	bloom := ethtypes.BytesToBloom(got.LogsBloom)
-	require.True(t, bloom.Test(addressFromKey(erc20.erc20Contract)), "the bloom must hold the emitting contract")
-	for _, topic := range got.Logs[0].Topics {
-		require.True(t, bloom.Test(common.HexToHash(topic).Bytes()), "the bloom must hold topic %s", topic)
-	}
+	got := &buffer.receipts[1]
+	require.Equal(t, erc20.drawn.txType, got.TxType())
+	require.Equal(t, new(big.Int).SetUint64(erc20.drawn.gasPrice), got.EffectiveGasPrice())
+	require.Equal(t, common.BytesToAddress(addressFromKey(erc20.srcAccount)), got.From())
+	contract := common.BytesToAddress(addressFromKey(erc20.erc20Contract))
+	require.Equal(t, tmutils.Some(contract), got.To())
+	require.Equal(t, tmutils.Some(contract), got.ContractAddress())
 
 	var amount [hashLen]byte
 	binary.BigEndian.PutUint64(amount[hashLen-8:], erc20.drawn.amount)
-	require.Equal(t, amount[:], got.Logs[0].Data)
-
-	var decoded evmtypes.Receipt
-	require.NoError(t, decoded.Unmarshal(buffer.records[1].ReceiptBytes))
-	require.Equal(t, got.LogsBloom, decoded.LogsBloom)
-	require.Equal(t, got.From, decoded.From)
-	require.Equal(t, got.To, decoded.To)
-	require.Equal(t, got.ContractAddress, decoded.ContractAddress)
-	require.Equal(t, got.EffectiveGasPrice, decoded.EffectiveGasPrice)
-	require.Equal(t, got.TxType, decoded.TxType)
-	require.Equal(t, amount[:], decoded.Logs[0].Data)
+	require.Equal(t, amount[:], got.Logs()[0].Data())
 }
 
-// TestNativeTransferReceiptRecordsTheFixedGas pins a native transfer's receipt to the fixed 21,000 gas,
-// with CumulativeGasUsed the running sum.
+// TestNativeTransferReceiptRecordsTheFixedGas pins a native transfer's receipt to the fixed 21,000 gas.
 func TestNativeTransferReceiptRecordsTheFixedGas(t *testing.T) {
 	t.Parallel()
 
@@ -138,15 +110,14 @@ func TestNativeTransferReceiptRecordsTheFixedGas(t *testing.T) {
 	for index := range 2 {
 		require.NoError(t, buffer.build(index, rand, txn, 3))
 
-		built := buffer.records[index].Receipt
-		require.Equal(t, uint64(21_000), built.GasUsed)
-		require.Equal(t, uint64(21_000*(index+1)), built.CumulativeGasUsed)
-		require.Empty(t, built.Logs)
+		built := &buffer.receipts[index]
+		require.Equal(t, uint64(21_000), built.GasUsed())
+		require.Empty(t, built.Logs())
 	}
 }
 
 // TestErc20ReceiptRecordsTheConfiguredGas pins an ERC20 transfer's receipt to Erc20GasPerTransaction,
-// the gas the block's totals and gigasim_gas_used_total count, with CumulativeGasUsed their running sum.
+// the gas the block's totals and gigasim_gas_used_total count, and to its Transfer log.
 func TestErc20ReceiptRecordsTheConfiguredGas(t *testing.T) {
 	t.Parallel()
 
@@ -160,20 +131,21 @@ func TestErc20ReceiptRecordsTheConfiguredGas(t *testing.T) {
 		txn := testErc20Transfer(index+1, index+100, index+1000)
 		require.NoError(t, buffer.build(index, rand, txn, 3))
 
-		built := buffer.records[index].Receipt
-		require.Equal(t, uint64(43_210), built.GasUsed)
-		require.Equal(t, uint64(43_210*(index+1)), built.CumulativeGasUsed)
-		require.Len(t, built.Logs, 1)
-		sender := indexedAddressTopic(addressFromKey(txn.srcAccount))
-		recipient := indexedAddressTopic(addressFromKey(txn.dstAccount))
-		require.Equal(t, addressHex(addressFromKey(txn.erc20Contract)), built.Logs[0].Address)
-		require.Equal(t, transferEventTopic, built.Logs[0].Topics[0])
-		require.Equal(t, txHashHex(sender[:]), built.Logs[0].Topics[1])
-		require.Equal(t, txHashHex(recipient[:]), built.Logs[0].Topics[2])
+		built := &buffer.receipts[index]
+		require.Equal(t, uint64(43_210), built.GasUsed())
+		require.Len(t, built.Logs(), 1)
+		log := &built.Logs()[0]
+		require.Equal(t, common.BytesToAddress(addressFromKey(txn.erc20Contract)), log.Address())
+		require.Equal(t, []common.Hash{
+			transferEventTopic,
+			indexedAddressTopic(addressFromKey(txn.srcAccount)),
+			indexedAddressTopic(addressFromKey(txn.dstAccount)),
+		}, log.Topics())
 	}
-	require.NotEqual(t, buffer.records[0].Receipt.Logs[0].Address, buffer.records[1].Receipt.Logs[0].Address)
-	require.NotEqual(t, buffer.records[0].Receipt.Logs[0].Topics[1], buffer.records[1].Receipt.Logs[0].Topics[1])
-	require.NotEqual(t, buffer.records[0].Receipt.Logs[0].Topics[2], buffer.records[1].Receipt.Logs[0].Topics[2])
+	first, second := &buffer.receipts[0].Logs()[0], &buffer.receipts[1].Logs()[0]
+	require.NotEqual(t, first.Address(), second.Address())
+	require.NotEqual(t, first.Topics()[1], second.Topics()[1])
+	require.NotEqual(t, first.Topics()[2], second.Topics()[2])
 }
 
 // testErc20Transfer is an ERC20 transfer between the numbered accounts of the numbered contract.

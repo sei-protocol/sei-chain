@@ -63,7 +63,7 @@ type mockAppState struct {
 	lastBlockAppHash []byte
 	nextTransition   mockAppTransition
 	// finalized is the height of the last block whose FinalizeBlock has finished.
-	finalized utils.AtomicSend[int64]
+	finalized utils.AtomicSend[uint64]
 }
 
 // MockApp is an in-memory Autobahn application for EVM transaction load tests.
@@ -72,7 +72,7 @@ type MockApp struct {
 	chainConfig *params.ChainConfig
 	state       utils.RWMutex[*mockAppState]
 	// finalized follows state.finalized, so FinalizeBlock waits for its turn without the lock.
-	finalized utils.AtomicRecv[int64]
+	finalized utils.AtomicRecv[uint64]
 	// storage receives an empty block for each finalized block. None disables storage writes.
 	storage utils.Option[*bootstrap.GigaStorageManager]
 	// epochRegistry is the registry Commit advances. None means Commit leaves it alone.
@@ -85,7 +85,7 @@ func NewMockApp(app abevm.Application) *MockApp {
 	state := &mockAppState{
 		nextNonce:      map[common.Address]uint64{},
 		nextTransition: mockAppTransitionInitialize,
-		finalized:      utils.NewAtomicSend[int64](0),
+		finalized:      utils.NewAtomicSend[uint64](0),
 	}
 	return &MockApp{
 		app:         app,
@@ -111,7 +111,7 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 		state.lastBlockHeight = initialHeight - 1
 		state.lastBlockAppHash = nil
 		state.nextTransition = mockAppTransitionFinalize
-		state.finalized.Store(state.lastBlockHeight)
+		state.finalized.Store(utils.Clamp[uint64](state.lastBlockHeight))
 		return nil
 	}
 	panic("unreachable")
@@ -120,12 +120,12 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 func (app *MockApp) RestoreBlockTime(time.Time) {}
 
 // EvmBlockNumber returns the receipt head, or finalized head without storage.
-func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	if storage, ok := app.storage.Get(); ok {
 		if receipts := storage.ReceiptDB(); receipts != nil {
 			return receipts.Head()
 		}
-		head := utils.NewAtomicSend[int64](0)
+		head := utils.NewAtomicSend[uint64](0)
 		return head.Subscribe()
 	}
 	return app.finalized
@@ -184,7 +184,7 @@ func (app *MockApp) EvmStorage(common.Address, common.Hash) common.Hash { return
 
 // EvmHoldState holds nothing, since this app keeps no EVM state, and returns the block head.
 func (app *MockApp) EvmHoldState() (int64, func()) {
-	return app.EvmBlockNumber().Load(), func() {}
+	return utils.Clamp[int64](app.EvmBlockNumber().Load()), func() {}
 }
 
 func (app *MockApp) EvmBalanceAt(common.Address, int64) (uint256.Int, error) {
@@ -279,7 +279,7 @@ func (app *MockApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockRe
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
-	if _, err := app.finalized.Wait(ctx, func(h int64) bool { return h+1 >= utils.Clamp[int64](req.Height) }); err != nil {
+	if _, err := app.finalized.Wait(ctx, func(h uint64) bool { return h+1 >= uint64(req.Height) }); err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
 	// A cancel must not abort a block after some stores have taken its writes.
@@ -298,7 +298,7 @@ func (app *MockApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockRe
 	}
 	for state := range app.state.Lock() {
 		state.nextTransition = mockAppTransitionFinalize
-		state.finalized.Store(height)
+		state.finalized.Store(utils.Clamp[uint64](height))
 	}
 	return response, nil
 }
@@ -331,7 +331,8 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, height int64) error {
 	}
 	if receiptDB := storage.ReceiptDB(); receiptDB != nil {
 		receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: height}, false).WithContext(ctx)
-		if err := receiptDB.SetReceipts(receiptCtx, nil); err != nil {
+		//nolint:gosec // height is at least 1
+		if err := receiptDB.SetReceipts(receiptCtx, uint64(height), nil, nil); err != nil {
 			return fmt.Errorf("store the receipts of block %d: %w", height, err)
 		}
 	}

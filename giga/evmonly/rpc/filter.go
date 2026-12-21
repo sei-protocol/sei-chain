@@ -122,9 +122,7 @@ func indexedRange(ctx context.Context, backend Backend) (uint64, uint64, error) 
 	if err != nil {
 		return 0, 0, err
 	}
-	if stored := backend.LatestReceiptVersion(); stored >= 0 {
-		latest = min(latest, stored)
-	}
+	latest = min(latest, utils.Clamp[int64](backend.LatestReceiptVersion()))
 	earliest := uint64(earliestHeight(ctx, backend)) //nolint:gosec // never below the first block
 	return earliest, utils.Clamp[uint64](latest), nil
 }

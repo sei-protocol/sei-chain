@@ -42,7 +42,7 @@ var noRPCLimits = gigaconfig.RPCConfig{
 }
 
 type testBackend struct {
-	blockNumberUpdates func() utils.AtomicRecv[int64]
+	blockNumberUpdates func() utils.AtomicRecv[uint64]
 	waitForEvmBlock    func(context.Context, int64) (*abevm.EvmBlock, error)
 	baseFee            func() *big.Int
 	block              func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error)
@@ -102,8 +102,7 @@ func storeReceipts(
 	receipts ...receipthash.HashableReceipt,
 ) {
 	t.Helper()
-	records := receipttest.NewReceiptRecords(t, height, receipts)
-	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), records))
+	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), height, nil, receipts))
 }
 
 // builtTransaction returns the signed transaction builder builds, its encoding, and its receipt.
@@ -118,17 +117,37 @@ func builtTransaction(
 	return tx, raw, receipt
 }
 
-// receiptRecordAt returns receipt as a record at txIndex in block blockNumber, its logs numbered from 0.
-func receiptRecordAt(
-	t *testing.T,
-	receipt receipthash.HashableReceipt,
-	blockNumber uint64,
-	txIndex uint32,
-	cumulativeGasUsed uint64,
-) receipttypes.ReceiptRecord {
+// fillerReceipts returns count receipts of transfers that each used gasUsed gas and emitted no logs, for a test to
+// write ahead of the receipt it reads. Their nonces lie above any other test transaction's, so their hashes are
+// distinct.
+func fillerReceipts(t *testing.T, count int, gasUsed uint64) []receipthash.HashableReceipt {
 	t.Helper()
-	indexed := receipthash.NewIndexedReceipt(receipt, blockNumber, txIndex, cumulativeGasUsed, 0)
-	return receipttest.NewReceiptRecord(t, &indexed)
+	receipts := make([]receipthash.HashableReceipt, count)
+	for i := range receipts {
+		//nolint:gosec // G115: small test counts.
+		builder := receipttest.NewDummyReceiptBuilder(1_000_000 + uint64(i))
+		builder.GasLimit, builder.GasUsed = max(builder.GasLimit, gasUsed), gasUsed
+		_, receipts[i] = builder.Build(t)
+	}
+	return receipts
+}
+
+// txReceipt returns the receipt of a successful tx sent by from that used gasUsed gas and emitted no logs.
+func txReceipt(
+	t *testing.T,
+	tx *ethtypes.Transaction,
+	from common.Address,
+	gasUsed uint64,
+) receipthash.HashableReceipt {
+	t.Helper()
+	to := utils.None[common.Address]()
+	if recipient := tx.To(); recipient != nil {
+		to = utils.Some(*recipient)
+	}
+	receipt, err := receipthash.NewHashableReceipt(true, tx.Hash(), gasUsed, tx.Type(), from, to,
+		utils.None[common.Address](), big.NewInt(0), nil)
+	require.NoError(t, err)
+	return receipt
 }
 
 // withStore sets backend's store and returns backend, for a one-line API construction.
@@ -173,11 +192,11 @@ func (b *testBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (re
 	return b.store.GetBlockStats(receiptContext(ctx), blockNumber)
 }
 
-// LatestReceiptVersion answers -1 when store is unset, so a store-less backend always resolves
+// LatestReceiptVersion answers 0 when store is unset, so a store-less backend always resolves
 // as having nothing indexed.
-func (b *testBackend) LatestReceiptVersion() int64 {
+func (b *testBackend) LatestReceiptVersion() uint64 {
 	if b.store == nil {
-		return -1
+		return 0
 	}
 	return b.store.LatestVersion()
 }
@@ -187,12 +206,12 @@ func (b *testBackend) EarliestBlock(context.Context) uint64 {
 	if b.store == nil {
 		return 0
 	}
-	return utils.Clamp[uint64](b.store.EarliestVersion())
+	return b.store.EarliestVersion()
 }
 
-func (b *testBackend) ReceiptHead() utils.AtomicRecv[int64] {
+func (b *testBackend) ReceiptHead() utils.AtomicRecv[uint64] {
 	if b.store == nil {
-		send := utils.NewAtomicSend(int64(-1))
+		send := utils.NewAtomicSend(uint64(0))
 		return send.Subscribe()
 	}
 	return b.store.Head()
@@ -332,7 +351,7 @@ func (b *testBackend) EvmHoldState() (int64, func()) {
 	if b.holdState != nil {
 		return b.holdState()
 	}
-	return b.EvmBlockNumber().Load(), func() {}
+	return utils.Clamp[int64](b.EvmBlockNumber().Load()), func() {}
 }
 
 func (b *testBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
@@ -375,13 +394,13 @@ func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm
 	return nil, ctx.Err()
 }
 
-func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (b *testBackend) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	if b.blockNumberUpdates != nil {
 		return b.blockNumberUpdates()
 	}
-	var height int64
+	var height uint64
 	if b.blockNumber != nil {
-		height = utils.Clamp[int64](b.blockNumber())
+		height = b.blockNumber()
 	}
 	head := utils.NewAtomicSend(height)
 	return head.Subscribe()

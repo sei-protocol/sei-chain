@@ -3,7 +3,9 @@ package rpc
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,9 +17,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -45,14 +45,19 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 			builder2.GasUsed = 22_500
 			_, raw2, receipt2 := builtTransaction(t, builder2)
 			store := evmonly.NewMemoryReceiptStore()
-			var records []receipttypes.ReceiptRecord
+			byBlock := map[uint64][]receipthash.HashableReceipt{}
 			if tc.first {
-				records = append(records, receiptRecordAt(t, receipt1, 9, 0, 21_000))
+				byBlock[9] = append(byBlock[9], receipt1)
 			}
 			if tc.lastHeight != 0 {
-				records = append(records, receiptRecordAt(t, receipt2, tc.lastHeight, 1, 43_500))
+				byBlock[tc.lastHeight] = append(byBlock[tc.lastHeight], receipt2)
 			}
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+			if _, ok := byBlock[9]; !ok {
+				byBlock[9] = nil
+			}
+			for _, height := range slices.Sorted(maps.Keys(byBlock)) {
+				storeReceipts(t, store, height, byBlock[height]...)
+			}
 			trailing := raw2
 			if tc.replayFirst {
 				trailing = raw1
@@ -125,8 +130,8 @@ func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
 func TestBlockGasRPCsSkipUnavailableReceiptHeights(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		latest   int64
-		earliest int64
+		latest   uint64
+		earliest uint64
 	}{
 		{name: "pending", latest: 8},
 		{name: "pruned", latest: 10, earliest: 10},

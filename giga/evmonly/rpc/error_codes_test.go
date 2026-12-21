@@ -174,9 +174,8 @@ func TestUnavailableTraceStateErrorCodesOnTheWire(t *testing.T) {
 		return nil, nil, unavailable
 	}
 	store := evmonly.NewMemoryReceiptStore()
-	for _, height := range []int64{4, 5} {
-		require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height), nil))
-	}
+	storeReceipts(t, store, 4)
+	storeReceipts(t, store, 5)
 	client := dialStore(t, backend, store, noRPCLimits)
 	addr := common.Address{1}
 	call := map[string]any{"to": addr}

@@ -21,7 +21,6 @@ import (
 	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
@@ -44,7 +43,7 @@ func TestFinalizeBlockRecordsExecutedTxHashes(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
-	require.Equal(t, int64(3), abevm.NewProxy(app).EvmBlockNumber().Load())
+	require.Equal(t, uint64(3), abevm.NewProxy(app).EvmBlockNumber().Load())
 	hashes, err := store.GetBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
@@ -74,7 +73,7 @@ func TestFinalizeBlockRecordsEmptyBlocks(t *testing.T) {
 	hashes, err = store.GetBlockTxHashes(4)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
-	pinner, ok := store.(receiptdb.VersionPinner)
+	pinner, ok := store.(interface{ SetLatestVersion(version uint64) error })
 	require.True(t, ok)
 	require.NoError(t, pinner.SetLatestVersion(6))
 	hashes, err = store.GetBlockTxHashes(6)

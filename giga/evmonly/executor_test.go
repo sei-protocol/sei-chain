@@ -21,9 +21,9 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
@@ -44,11 +44,16 @@ type failingReceiptStore struct {
 	err error
 }
 
-func (s *failingReceiptStore) SetReceipts(ctx sdk.Context, records []receipttypes.ReceiptRecord) error {
+func (s *failingReceiptStore) SetReceipts(
+	ctx sdk.Context,
+	blockNumber uint64,
+	baseFee *big.Int,
+	receipts []receipthash.HashableReceipt,
+) error {
 	if s.err != nil {
 		return s.err
 	}
-	return s.MemoryReceiptStore.SetReceipts(ctx, records)
+	return s.MemoryReceiptStore.SetReceipts(ctx, blockNumber, baseFee, receipts)
 }
 
 func (s *recordingResultSink) StoreBlockResult(_ context.Context, height uint64, result *BlockResult, release func()) error {
@@ -219,6 +224,9 @@ func TestExecutorPooledResultRelease(t *testing.T) {
 	sink.releases[0]()
 	first.Release()
 
+	// Block 2 runs on the same state as block 1, so it carries a transfer of its own rather than
+	// repeating block 1's.
+	req.Txs = []abevm.RawTx{signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(8), nil)}
 	req.Context.Number = 2
 	second, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -286,6 +294,9 @@ func TestExecutorPooledResultReleaseIsConcurrentIdempotent(t *testing.T) {
 	}
 	wg.Wait()
 
+	// Block 2 runs on the same state as block 1, so it carries a transfer of its own rather than
+	// repeating block 1's.
+	req.Txs = []abevm.RawTx{signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(8), nil)}
 	req.Context.Number = 2
 	next, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -310,6 +321,9 @@ func TestExecutorPooledResultExhaustionAllocatesWithoutBlocking(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, BlockResultPoolStats{Capacity: 1}, executor.ResultPoolStats())
 
+	// Block 2 runs on the same state as block 1, so it carries a transfer of its own rather than
+	// repeating block 1's.
+	req.Txs = []abevm.RawTx{signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(8), nil)}
 	req.Context.Number = 2
 	overflow, err := executor.ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
