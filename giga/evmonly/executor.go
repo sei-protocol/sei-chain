@@ -25,6 +25,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	abevmmetrics "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -285,15 +286,24 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 const occParallelNoncePrefetchThreshold = 64
 
 func (b PreparedBlock) orderTxs(source StateReader) OrderedBlock {
-	txs := b.Txs
-	if !b.TxsOrdered {
-		txs = abevm.CanonicalOrder{
-			BaseFee: b.Context.BaseFee,
-			Nonces:  readSenderNonces(txs, source),
-			Txs:     txs,
-		}.Run()
+	if b.TxsOrdered {
+		return OrderedBlock{Context: b.Context, Txs: b.Txs}
 	}
-	return OrderedBlock{Context: b.Context, Txs: txs}
+	order, ok := b.canonicalOrder()
+	if !ok {
+		return OrderedBlock{Context: b.Context, Txs: []abevm.EvmTx{}}
+	}
+	order.Nonces = readSenderNonces(b.Txs, source)
+	return OrderedBlock{Context: b.Context, Txs: order.Run()}
+}
+
+func (b PreparedBlock) canonicalOrder() (abevm.CanonicalOrder, bool) {
+	baseFee, ok := utils.Uint256FromBig(b.Context.BaseFee)
+	if !ok {
+		abevmmetrics.TxsRejectedInvalidFee.Add(int64(len(b.Txs)))
+		return abevm.CanonicalOrder{}, false
+	}
+	return abevm.CanonicalOrder{BaseFee: baseFee, Txs: b.Txs}, true
 }
 
 // orderTxs puts req's transactions in canonical execution order against source,
@@ -303,13 +313,13 @@ func (e *Executor) orderTxs(ctx context.Context, req PreparedBlock, source State
 	if req.TxsOrdered || len(req.Txs) == 0 {
 		return OrderedBlock{Context: req.Context, Txs: req.Txs}, nil
 	}
-	order := abevm.CanonicalOrder{
-		BaseFee: req.Context.BaseFee,
-		Txs:     req.Txs,
-		OnPhase: utils.Some(func(phase abevm.OrderPhase) {
-			e.blockPhases.SetPhase(string(phase))
-		}),
+	order, ok := req.canonicalOrder()
+	if !ok {
+		return OrderedBlock{Context: req.Context, Txs: []abevm.EvmTx{}}, nil
 	}
+	order.OnPhase = utils.Some(func(phase abevm.OrderPhase) {
+		e.blockPhases.SetPhase(string(phase))
+	})
 	if e.occPool == nil || e.closed.Load() || len(req.Txs) < occParallelNoncePrefetchThreshold {
 		e.blockPhases.SetPhase(phaseOrderNonceFetch)
 		order.Nonces = readSenderNonces(req.Txs, source)

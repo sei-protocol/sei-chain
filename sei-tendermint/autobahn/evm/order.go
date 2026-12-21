@@ -3,7 +3,6 @@ package evm
 import (
 	"cmp"
 	"encoding/binary"
-	"math/big"
 	"math/bits"
 	"slices"
 	"unsafe"
@@ -78,7 +77,7 @@ has (nonce 0, tip 4) followed by (nonce 1, tip 10), the tip sequence is
 `5, 4, 10, 1`.
 */
 type CanonicalOrder struct {
-	BaseFee *big.Int
+	BaseFee uint256.Int
 	// Nonces contains the parent-state nonce for every sender in Txs.
 	Nonces map[common.Address]uint64
 	Txs    []EvmTx
@@ -132,15 +131,10 @@ func (a nTipHash) Cmp(b nTipHash) int {
 
 func (o CanonicalOrder) Run() []EvmTx {
 	o.setPhase(OrderMetadata)
-	baseFee, validBaseFee := utils.Uint256FromBig(o.BaseFee)
-	if !validBaseFee {
-		metrics.TxsRejectedInvalidFee.Add(int64(len(o.Txs)))
-		return []EvmTx{}
-	}
 	keys := make([]nTipHash, len(o.Txs))
 	ord := make([]int, 0, len(o.Txs))
 	for i, tx := range o.Txs {
-		tip, ok := tx.EffectiveGasTip(baseFee)
+		tip, ok := tx.EffectiveGasTip(o.BaseFee)
 		if !ok {
 			metrics.TxsRejectedInvalidFee.Add(1)
 			continue
