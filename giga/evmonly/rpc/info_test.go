@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,7 +32,9 @@ import (
 func TestBlockNumber(t *testing.T) {
 	backend := &testBackend{blockNumber: func() uint64 { return 42 }}
 	api := &infoAPI{backend: backend}
-	require.Equal(t, hexutil.Uint64(42), api.BlockNumber(t.Context()))
+	number, err := api.BlockNumber(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Uint64(42), number)
 }
 
 func TestBlockNumberEndToEnd(t *testing.T) {
@@ -283,21 +286,22 @@ func TestSyncingMeasuresIdlenessOnTheLiveHead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		live := int64(100)
 		produced := time.Now().Add(time.Hour)
-		api := &infoAPI{backend: &testBackend{
+		backend := &testBackend{
 			blockNumber: func() uint64 { return uint64(live) },
 			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 				return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
 			},
 			highestFinalizedBlock: live,
-		}}
+			holdState:             func() (int64, func()) { return 100, func() {} },
+		}
+		api := &infoAPI{backend: backend}
 		got, err := api.Syncing(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, false, got)
 
 		time.Sleep(3*time.Second + 150*time.Millisecond)
 		live++
-		pinned := context.WithValue(t.Context(), headPinKey{}, func() int64 { return 100 })
-		got, err = api.Syncing(pinned)
+		got, err = api.Syncing(newHeadPins(backend).attach(t.Context()))
 
 		require.NoError(t, err)
 		require.Equal(t, false, got)
@@ -637,6 +641,47 @@ func TestFeeHistoryRejectsAnUncommittedExplicitHeight(t *testing.T) {
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	_, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(5), nil)
 	require.ErrorContains(t, err, "not yet available")
+}
+
+// eth_feeHistory at a head tag ends at the head its request pins, even when the receipt store
+// indexes that head's block while the request waits for it.
+func TestFeeHistoryEndsAtAPinnedHeadIndexedDuringItsWait(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	setBlockReceipt(t, store, 6, 10, 100)
+	backend := withStore(testInfoBackend(1000, 1), store)
+	backend.holdState = func() (int64, func()) { return 7, func() {} }
+	indexHeldBlock := sync.OnceFunc(func() { setBlockReceipt(t, store, 7, 20, 100) })
+	backend.blockNumberUpdates = func() utils.AtomicRecv[int64] {
+		indexHeldBlock()
+		return store.Head()
+	}
+	api := &infoAPI{backend: backend}
+
+	result, err := api.FeeHistory(newHeadPins(backend).attach(t.Context()), 1, ethrpc.LatestBlockNumber, nil)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(7), result.OldestBlock.ToInt())
+	require.Equal(t, []float64{0.02}, result.GasUsedRatio)
+}
+
+// eth_maxPriorityFeePerGas and eth_gasPrice read the block at the head their request pins, not a
+// newer one the receipt store has indexed since.
+func TestFeeSuggestionsReadThePinnedHead(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	// gasLimit 1000: block 7 is congested at 90%, and block 8 is not at 10%.
+	setBlockReceipt(t, store, 7, 900, 500)
+	setBlockReceipt(t, store, 8, 100, 300)
+	backend := withStore(testGasPriceBackend(1000, 100), store)
+	backend.holdState = func() (int64, func()) { return 7, func() {} }
+	backend.blockNumberUpdates = store.Head
+	api := &infoAPI{backend: backend}
+	ctx := newHeadPins(backend).attach(t.Context())
+
+	fee, err := api.MaxPriorityFeePerGas(ctx)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(500), fee.ToInt())
+	price, err := api.GasPrice(ctx)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(600), price.ToInt())
 }
 
 func TestFeeHistoryUsesStoredGasUsedRatio(t *testing.T) {

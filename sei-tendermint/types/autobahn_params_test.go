@@ -56,6 +56,7 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 		want AutobahnParams
 	}{
 		{"empty", `{}`, AutobahnParams{}},
+		{"evm chain id only", `{"evm_chain_id":"713700"}`, AutobahnParams{EVMChainID: utils.Some(jsonutil.Uint64(713700))}},
 		{"epoch only", `{"epoch_length":"3"}`, AutobahnParams{EpochLength: utils.Some(jsonutil.Uint64(3))}},
 		{"view only", `{"view_timeout":"3s"}`, AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(3 * time.Second))}},
 		{"road only", `{"road_interval":"500ms"}`, AutobahnParams{RoadInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond))}},
@@ -82,6 +83,9 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 func TestAutobahnParamsInvalidOverrides(t *testing.T) {
 	for _, raw := range []string{
 		`{"view_timeout":"0s"}`,
+		`{"evm_chain_id":"0"}`,
+		`{"evm_chain_id":"-1"}`,
+		`{"evm_chain_id":713700}`,
 		`{"view_timeout":"100ms","road_interval":"100ms"}`,
 		`{"road_interval":"-1ns"}`,
 		`{"epoch_length":"0"}`,
@@ -231,4 +235,16 @@ func TestGenesisAutobahnGasFallback(t *testing.T) {
 		require.Equal(t, defaults.MaxGas(), ep.MaxGas())
 		require.Equal(t, defaults.MaxGasWanted(), ep.MaxGasWanted())
 	})
+}
+
+func TestAutobahnParamsGetEVMChainID(t *testing.T) {
+	_, err := (AutobahnParams{}).GetEVMChainID()
+	require.Error(t, err)
+
+	_, err = (AutobahnParams{EVMChainID: utils.Some(jsonutil.Uint64(0))}).GetEVMChainID()
+	require.Error(t, err)
+
+	id, err := (AutobahnParams{EVMChainID: utils.Some(jsonutil.Uint64(713700))}).GetEVMChainID()
+	require.NoError(t, err)
+	require.Equal(t, uint64(713700), id)
 }

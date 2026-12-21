@@ -32,7 +32,7 @@ func genEqualStakeCommittee(rng utils.Rng, n int) *atypes.Committee {
 	for range n {
 		weights[atypes.GenPublicKey(rng)] = 1
 	}
-	return utils.OrPanic1(atypes.NewCommittee(weights))
+	return utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, weights))
 }
 
 // committeeWithout returns committee c without validator v.
@@ -43,7 +43,7 @@ func committeeWithout(c *atypes.Committee, v atypes.PublicKey) *atypes.Committee
 			weights[lane.Validator] = c.Weight(lane.Validator)
 		}
 	}
-	return utils.OrPanic1(atypes.NewCommittee(weights))
+	return utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, weights))
 }
 
 // committeeWith returns committee c with validator v added at weight 1.
@@ -52,7 +52,7 @@ func committeeWith(c *atypes.Committee, v atypes.PublicKey) *atypes.Committee {
 	for lane := range c.Lanes().All() {
 		weights[lane.Validator] = c.Weight(lane.Validator)
 	}
-	return utils.OrPanic1(atypes.NewCommittee(weights))
+	return utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, weights))
 }
 
 // committeeWithWeightsPlusOne returns committee c with each weight raised by one.
@@ -61,7 +61,7 @@ func committeeWithWeightsPlusOne(c *atypes.Committee) *atypes.Committee {
 	for lane := range c.Lanes().All() {
 		weights[lane.Validator] = c.Weight(lane.Validator) + 1
 	}
-	return utils.OrPanic1(atypes.NewCommittee(weights))
+	return utils.OrPanic1(atypes.NewCommittee(atypes.TestChainID, weights))
 }
 
 // lanesOf returns the validators of c, except down, as a lane map for Pick.

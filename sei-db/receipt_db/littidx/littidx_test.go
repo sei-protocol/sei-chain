@@ -209,22 +209,30 @@ func litTxHash(block uint64, txIndex uint32) common.Hash {
 	return h
 }
 
-// litReceipt builds a receipt with one log carrying the given address and topics.
+// litSender is the account that sends every transaction of a test receipt.
+var litSender = common.HexToAddress("0x5e5de4")
+
+// litReceipt builds a receipt with one log carrying the given address and topics. Its cumulative gas used and log
+// index are those of the receipt at txIndex in a block of such receipts.
 func litReceipt(block uint64, txIndex uint32, addr common.Address, topics ...common.Hash) receipttypes.ReceiptRecord {
 	topicHex := make([]string, 0, len(topics))
 	for _, topic := range topics {
 		topicHex = append(topicHex, topic.Hex())
 	}
+	bloom := ethtypes.CreateBloom(&ethtypes.Receipt{Logs: []*ethtypes.Log{{Address: addr, Topics: topics}}})
 	txHash := litTxHash(block, txIndex)
 	return receipttypes.ReceiptRecord{
 		TxHash: txHash,
 		Receipt: &types.Receipt{
-			TxHashHex:        txHash.Hex(),
-			BlockNumber:      block,
-			TransactionIndex: txIndex,
-			GasUsed:          21000,
+			TxHashHex:         txHash.Hex(),
+			BlockNumber:       block,
+			TransactionIndex:  txIndex,
+			GasUsed:           21000,
+			CumulativeGasUsed: uint64(txIndex+1) * 21000,
+			From:              litSender.Hex(),
+			LogsBloom:         bloom[:],
 			Logs: []*types.Log{
-				{Address: addr.Hex(), Topics: topicHex, Data: []byte{0xde, 0xad}, Index: 0},
+				{Address: addr.Hex(), Topics: topicHex, Data: []byte{0xde, 0xad}, Index: txIndex},
 			},
 		},
 	}
@@ -422,10 +430,15 @@ func TestLittIdxMultiLogReceipt(t *testing.T) {
 
 	addr := common.HexToAddress("0xbeef")
 	topic := common.HexToHash("0xfeed")
+	// Every log carries addr and topic, so the bloom over one of them is the receipt's.
+	bloom := ethtypes.CreateBloom(&ethtypes.Receipt{
+		Logs: []*ethtypes.Log{{Address: addr, Topics: []common.Hash{topic}}},
+	})
 	rec := receipttypes.ReceiptRecord{
 		TxHash: litTxHash(7, 0),
 		Receipt: &types.Receipt{
-			TxHashHex: litTxHash(7, 0).Hex(), BlockNumber: 7, TransactionIndex: 0,
+			TxHashHex: litTxHash(7, 0).Hex(), BlockNumber: 7, TransactionIndex: 0, From: litSender.Hex(),
+			LogsBloom: bloom[:],
 			Logs: []*types.Log{
 				{Address: addr.Hex(), Topics: []string{topic.Hex()}, Index: 0},
 				{Address: addr.Hex(), Topics: []string{topic.Hex()}, Index: 1},
@@ -452,6 +465,10 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdef")
+	// Every log carries addr and topic, so the bloom over one of them is each receipt's.
+	bloom := ethtypes.CreateBloom(&ethtypes.Receipt{
+		Logs: []*ethtypes.Log{{Address: addr, Topics: []common.Hash{topic}}},
+	})
 	// mk stores a transaction whose first log has block-wide index first, numbering its logs as the executor does.
 	mk := func(txIndex uint32, first uint32, nLogs int) receipttypes.ReceiptRecord {
 		logs := make([]*types.Log, nLogs)
@@ -466,6 +483,8 @@ func TestLittIdxBlockWideLogIndex(t *testing.T) {
 				TxHashHex:        txHash.Hex(),
 				BlockNumber:      8,
 				TransactionIndex: txIndex,
+				From:             litSender.Hex(),
+				LogsBloom:        bloom[:],
 				Logs:             logs,
 			},
 		}

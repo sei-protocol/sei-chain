@@ -194,6 +194,11 @@ func (app *Proxy) EvmStorage(addr common.Address, key common.Hash) (common.Hash,
 	return app.app.EvmStorage(addr, key), nil
 }
 
+func (app *Proxy) EvmHoldState() (int64, func()) {
+	defer proxymetrics.Observe("evm_hold_state", "sync")()
+	return app.app.EvmHoldState()
+}
+
 func (app *Proxy) EvmBalanceAt(addr common.Address, height int64) (uint256.Int, error) {
 	defer proxymetrics.Observe("evm_balance_at", "sync")()
 	return app.app.EvmBalanceAt(addr, height)
@@ -214,8 +219,16 @@ func (app *Proxy) EvmStorageAt(addr common.Address, key common.Hash, height int6
 	return app.app.EvmStorageAt(addr, key, height)
 }
 
-// EpochRegistry returns the wrapped application's retained epoch window.
+// EpochRegistry returns the wrapped application's retained epoch window. It returns
+// ErrWrongChainID when the committees of the window are not of the application's EVM chain ID.
 func (app *Proxy) EpochRegistry() (*types.EpochRegistry, error) {
 	defer proxymetrics.Observe("epoch_registry", "sync")()
-	return app.app.EpochRegistry()
+	registry, err := app.app.EpochRegistry()
+	if err != nil {
+		return nil, err
+	}
+	if err := registry.VerifyChainID(types.ChainID(app.app.EvmChainID())); err != nil {
+		return nil, err
+	}
+	return registry, nil
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	errorutils "github.com/sei-protocol/sei-chain/sei-db/common/errors"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
@@ -367,25 +368,24 @@ func (s *littReceiptStore) GetBlockReceipts(blockNumber uint64) (tmutils.Option[
 	if !exists {
 		return tmutils.None[[]receipttypes.ReceiptRecord](), nil
 	}
-	receipts, err := deserializeBlockValue(value)
+	entries, err := deserializeBlockValue(value)
 	if err != nil {
 		return tmutils.None[[]receipttypes.ReceiptRecord](),
 			fmt.Errorf("decode receipts for block %d: %w", blockNumber, err)
 	}
-	records := make([]receipttypes.ReceiptRecord, len(receipts))
-	for i, receipt := range receipts {
-		data, err := decodeReceiptData(receipt.record)
+	records := make([]receipttypes.ReceiptRecord, len(entries))
+	for i, entry := range entries {
+		receipt, err := decodeReceiptRecord(entry.record)
 		if err != nil {
 			return tmutils.None[[]receipttypes.ReceiptRecord](),
-				fmt.Errorf("decode receipt %s: %w", receipt.txHash, err)
+				fmt.Errorf("decode receipt %s: %w", entry.txHash, err)
 		}
-		// gogoproto Unmarshal copies all byte and string fields, so it is safe over LittDB's shared buffer.
-		var parsed types.Receipt
-		if err := parsed.Unmarshal(data.Body); err != nil {
+		proto, err := convertToReceiptProto(&receipt)
+		if err != nil {
 			return tmutils.None[[]receipttypes.ReceiptRecord](),
-				fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
+				fmt.Errorf("convert receipt %s: %w", entry.txHash, err)
 		}
-		records[i] = receipttypes.ReceiptRecord{TxHash: receipt.txHash, Receipt: &parsed}
+		records[i] = receipttypes.ReceiptRecord{TxHash: entry.txHash, Receipt: proto}
 	}
 	return tmutils.Some(records), nil
 }
@@ -429,27 +429,24 @@ func (s *littReceiptStore) SetEarliestVersion(version int64) error {
 func (s *littReceiptStore) GetReceipt(_ sdk.Context, txHash common.Hash) (*types.Receipt, error) {
 	val, exists, err := s.receipts.Get(txHash[:])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read receipt %s: %w", txHash, err)
 	}
 	if !exists {
 		return nil, receiptdb.ErrNotFound
 	}
-	data, err := decodeReceiptData(val)
+	receipt, err := decodeReceiptRecord(val)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode receipt %s: %w", txHash, err)
 	}
-	var r types.Receipt
-	// gogoproto Unmarshal copies all byte/string fields, so it is safe over
-	// litt's cache-shared buffer.
-	if err := r.Unmarshal(data.Body); err != nil {
-		return nil, err
-	}
-	// Enforce the KeepRecent floor: litt expires values lazily via TTL, so a
-	// pruned block may still be physically present.
-	if s.belowRetentionFloor(r.BlockNumber) {
+	if s.belowRetentionFloor(receipt.BlockNumber) {
+		// litt expires values lazily via TTL, so a pruned block may still be physically present.
 		return nil, receiptdb.ErrNotFound
 	}
-	return &r, nil
+	proto, err := convertToReceiptProto(&receipt)
+	if err != nil {
+		return nil, fmt.Errorf("convert receipt %s: %w", txHash, err)
+	}
+	return proto, nil
 }
 
 func (s *littReceiptStore) belowRetentionFloor(blockNumber uint64) bool {
@@ -685,40 +682,37 @@ func (s *littReceiptStore) writeBlock(
 	}
 
 	s.writePhases.SetPhase("encode_values")
-	receipts := make([]blockReceipt, 0, len(records))
-	for _, record := range records {
-		body, err := record.MarshaledReceipt()
-		if err != nil {
-			return nil, err
-		}
-		receipts = append(receipts, blockReceipt{
-			txHash: record.TxHash,
-			record: encodeReceiptData(receiptData{
-				Header: TxHeader{
-					BlockNumber: blockNumber,
-					Offset:      record.TxOffset,
-					Length:      record.TxLength,
-				},
-				Body: body,
-			}),
-		})
+	hashable, err := convertToHashableReceipts(records)
+	if err != nil {
+		return nil, fmt.Errorf("convert the receipts of block %d: %w", blockNumber, err)
 	}
-	value, recordOffsets := serializeBlockValue(receipts)
+	indexed, err := receipthash.NewIndexedReceipts(blockNumber, hashable)
+	if err != nil {
+		return nil, fmt.Errorf("index the receipts of block %d: %w", blockNumber, err)
+	}
+	if err := requireRecordsMatchIndexedReceipts(records, indexed); err != nil {
+		return nil, fmt.Errorf("check the receipts of block %d: %w", blockNumber, err)
+	}
+	entries := make([]blockReceipt, len(indexed))
+	for i := range indexed {
+		entries[i] = blockReceipt{txHash: indexed[i].Receipt.TxHash(), record: encodeReceiptRecord(&indexed[i])}
+	}
+	value, recordOffsets := serializeBlockValue(entries)
 
 	// One secondary key aliases the block's hash list, and each tx hash aliases its own receipt record.
-	secondaryKeys := make([]*litttypes.SecondaryKey, 0, 1+len(receipts))
+	secondaryKeys := make([]*litttypes.SecondaryKey, 0, 1+len(entries))
 	secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
 		Key:    blockTxHashesKey(blockNumber),
 		Offset: 0,
-		Length: blockTxHashesLen(len(receipts)),
+		Length: blockTxHashesLen(len(entries)),
 	})
-	for i, receipt := range receipts {
+	for i, entry := range entries {
 		txHash := make([]byte, common.HashLength)
-		copy(txHash, receipt.txHash[:])
+		copy(txHash, entry.txHash[:])
 		secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
 			Key:    txHash,
 			Offset: recordOffsets[i],
-			Length: uint32(len(receipt.record)), //nolint:gosec // receipt sizes fit within uint32
+			Length: uint32(len(entry.record)), //nolint:gosec // receipt sizes fit within uint32
 		})
 	}
 
@@ -728,8 +722,8 @@ func (s *littReceiptStore) writeBlock(
 	}
 
 	s.writePhases.SetPhase("stage_tag_keys")
-	if err := s.stageTagKeys(batch, blockNumber, records); err != nil {
-		return nil, err
+	if err := s.stageTagKeys(batch, indexed); err != nil {
+		return nil, fmt.Errorf("stage the tag keys of block %d: %w", blockNumber, err)
 	}
 
 	s.writePhases.SetPhase("stage_block_stats")

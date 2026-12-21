@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,11 @@ const (
 	readerConns = 8
 	// lookupTimeout bounds one lookup, its wait for a connection included.
 	lookupTimeout = 2 * time.Second
+	// Bound the first pass by the leading sort key of both changes tables.
+	preloadBlocks = 32
+	// A handful of misses can use indexed point reads without scanning a long
+	// history. Batch larger sets to avoid a round trip for every key.
+	batchMisses = 16
 )
 
 // txByHashFilter selects the earliest transaction with hash {hash} that transaction_hash_locator places at or below
@@ -147,6 +153,70 @@ LIMIT 1`
 
 // codeQuery returns the bytecode whose hash is {hash}.
 const codeQuery = `SELECT code FROM ` + tableCode + ` WHERE code_hash = unhex({hash:String}) LIMIT 1`
+
+// blockStartAccountsQuery returns the recent prior state of accounts touched by block {number}.
+const blockStartAccountsQuery = `WITH keys AS (
+    SELECT address FROM ` + tableAccountChanges + ` WHERE block_number = {number:UInt64}
+    UNION DISTINCT
+    SELECT address FROM ` + tableStorageChanges + ` WHERE block_number = {number:UInt64}
+)
+SELECT k.address AS address, p.prior_block AS prior_block,
+    p.data.1 AS nonce, p.data.2 AS balance, p.data.3 AS code_hash
+FROM keys AS k
+LEFT JOIN (
+    SELECT address, max(block_number) AS prior_block, argMax((nonce, balance, code_hash), block_number) AS data
+    FROM ` + tableAccountChanges + `
+    WHERE block_number >= {start:UInt64} AND block_number < {number:UInt64} AND address IN (SELECT address FROM keys)
+    GROUP BY address
+) AS p ON p.address = k.address
+SETTINGS join_use_nulls = 0`
+
+// blockStartSlotsQuery returns the recent prior state of storage slots written by block {number}.
+const blockStartSlotsQuery = `WITH keys AS (
+    SELECT DISTINCT address, slot FROM ` + tableStorageChanges + ` WHERE block_number = {number:UInt64}
+)
+SELECT k.address AS address, k.slot AS slot, p.prior_block AS prior_block, p.prior_value AS value
+FROM keys AS k
+LEFT JOIN (
+    SELECT address, slot, max(block_number) AS prior_block, argMax(value, block_number) AS prior_value
+    FROM ` + tableStorageChanges + `
+    WHERE block_number >= {start:UInt64} AND block_number < {number:UInt64} AND (address, slot) IN (SELECT address, slot FROM keys)
+    GROUP BY address, slot
+) AS p ON p.address = k.address AND p.slot = k.slot
+SETTINGS join_use_nulls = 0`
+
+// olderChangesQuery looks up prior block numbers in the account or storage history table.
+const olderChangesQuery = `WITH keys AS (
+    SELECT identity, BLAKE3(identity) AS key,
+        reinterpretAsUInt64(reverse(substring(key, 1, 8))) AS key_hi,
+        reinterpretAsUInt64(reverse(substring(key, 9, 8))) AS key_lo
+    FROM missing
+)
+SELECT k.identity AS identity, h.newest AS newest
+FROM keys AS k
+LEFT JOIN (
+    SELECT k_hi, k_lo, max(block_number) AS newest FROM %s
+    WHERE block_number < {start:UInt64} AND (k_hi, k_lo) IN (SELECT key_hi, key_lo FROM keys)
+    GROUP BY k_hi, k_lo
+) AS h ON h.k_hi = k.key_hi AND h.k_lo = k.key_lo
+SETTINGS join_use_nulls = 0`
+
+// olderAccountValues and olderSlotValues read exact change rows located by a history batch.
+const olderAccountValues = `SELECT address, block_number AS prior_block, nonce, balance, code_hash
+FROM ` + tableAccountChanges + `
+WHERE (block_number, address) IN (SELECT height, identity FROM prior)`
+
+const olderSlotValues = `SELECT address, slot, block_number AS prior_block, value
+FROM ` + tableStorageChanges + `
+WHERE (block_number, address, slot) IN (
+    SELECT height, toFixedString(substring(identity, 1, 20), 20), toFixedString(substring(identity, 21), 32) FROM prior
+)`
+
+// codesQuery returns one copy of each requested bytecode.
+const codesQuery = `SELECT code_hash, code
+FROM ` + tableCode + `
+WHERE code_hash IN (SELECT hash FROM requested)
+LIMIT 1 BY code_hash`
 
 // Reader reads the blocks the archive has committed. It is safe for concurrent use.
 type Reader struct {
@@ -1109,4 +1179,239 @@ func (r *Reader) readStorage(ctx context.Context, addr common.Address, slot comm
 // hashFromU256 returns v as a 256-bit big-endian value.
 func hashFromU256(v proto.UInt256) common.Hash {
 	return (&uint256.Int{v.Low.Low, v.Low.High, v.High.Low, v.High.High}).Bytes32()
+}
+
+// BlockStart returns a partial snapshot of the state before block number for replay.
+func (r *Reader) BlockStart(ctx context.Context, number uint64) (*archive.State, error) {
+	ctx, cancel := context.WithTimeout(ctx, rangeTimeout)
+	defer cancel()
+	if number < r.first || number > r.LatestBlock() {
+		return nil, archive.ErrNotFound
+	}
+	state := &archive.State{
+		Accounts: map[common.Address]gigatypes.Account{},
+		Slots:    map[archive.Slot]common.Hash{},
+		Code:     map[common.Hash][]byte{},
+	}
+	if number == r.first {
+		// The archive does not hold the state after block number-1.
+		return state, nil
+	}
+	start := r.first
+	if number-start > preloadBlocks {
+		start = number - preloadBlocks
+	}
+	if err := r.readBlockStartAccounts(ctx, start, number, state.Accounts); err != nil {
+		return nil, err
+	}
+	if err := r.readBlockStartSlots(ctx, start, number, state.Slots); err != nil {
+		return nil, err
+	}
+	if err := r.readCodes(ctx, state); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+// historyBatch locates older changes for keys missing from the recent window.
+// Keys are addresses or the concatenation of address and slot.
+type historyBatch struct {
+	table       string
+	keys        *proto.ColFixedStr
+	valuesQuery string
+	empty       func([]byte)
+}
+
+func (b historyBatch) add(key []byte, fromGenesis bool) {
+	if fromGenesis {
+		// A miss is a known empty value only when the search covered the entire chain.
+		b.empty(key)
+		return
+	}
+	b.keys.Append(key)
+}
+
+// preload reads the recent window, then batches any large set of unresolved keys.
+func (r *Reader) preload(ctx context.Context, start, number uint64, recent ch.Query, misses historyBatch) error {
+	recent.Parameters = ch.Parameters(map[string]any{"number": number, "start": start})
+	if err := r.client.Do(ctx, recent); err != nil {
+		return err
+	}
+	if misses.keys.Rows() < batchMisses || start == r.first {
+		return nil
+	}
+	prior, err := r.olderChanges(ctx, start, misses)
+	if err != nil || len(prior) == 0 {
+		return err
+	}
+	return r.client.Do(ctx, ch.Query{
+		Body:          misses.valuesQuery,
+		ExternalTable: "prior",
+		ExternalData:  prior,
+		Result:        recent.Result,
+		OnResult:      recent.OnResult,
+	})
+}
+
+// olderChanges returns the last change before start for each key with an archived change.
+func (r *Reader) olderChanges(ctx context.Context, start uint64, batch historyBatch) (proto.Input, error) {
+	// Pass keys as external data so the history aggregation runs once, even
+	// though the change values also need a filter on (block_number, key).
+	identity, found := fixedString(batch.keys.Size), fixedString(batch.keys.Size)
+	var newest, heights proto.ColUInt64
+	err := r.client.Do(ctx, ch.Query{
+		Body: fmt.Sprintf(olderChangesQuery, batch.table),
+		// An inactive key may itself have a long history. Budget two default
+		// index granules per key and fall back to point reads on overflow.
+		Settings: []ch.Setting{
+			{Key: "max_rows_to_read", Value: strconv.Itoa(batch.keys.Rows() * 2 * 8192)},
+			{Key: "read_overflow_mode", Value: "throw"},
+		},
+		Parameters:    ch.Parameters(map[string]any{"start": start}),
+		ExternalTable: "missing",
+		ExternalData:  proto.Input{{Name: "identity", Data: batch.keys}},
+		Result:        proto.Results{{Name: "identity", Data: identity}, {Name: "newest", Data: &newest}},
+		OnResult: func(context.Context, proto.Block) error {
+			for i, height := range newest {
+				if height != 0 {
+					found.Append(identity.Row(i))
+					heights.Append(height)
+				} else if r.first == r.chainFirst {
+					batch.empty(identity.Row(i))
+				}
+			}
+			return nil
+		},
+	})
+	if errors.Is(err, proto.ErrTooManyRows) {
+		return nil, nil
+	}
+	if err != nil || len(heights) == 0 {
+		return nil, err
+	}
+	return proto.Input{{Name: "identity", Data: found}, {Name: "height", Data: &heights}}, nil
+}
+
+func (r *Reader) readBlockStartAccounts(ctx context.Context, start, number uint64, accounts map[common.Address]gigatypes.Account) error {
+	var (
+		address    = fixedString(20)
+		priorBlock proto.ColUInt64
+		nonce      proto.ColUInt64
+		balance    proto.ColUInt256
+		codeHash   proto.ColFixedStr32
+	)
+	misses := historyBatch{
+		table:       tableAccountHistory,
+		keys:        fixedString(common.AddressLength),
+		valuesQuery: olderAccountValues,
+		empty: func(key []byte) {
+			accounts[common.BytesToAddress(key)] = gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}
+		},
+	}
+	err := r.preload(ctx, start, number, ch.Query{
+		Body: blockStartAccountsQuery,
+		Result: proto.Results{
+			{Name: "address", Data: address},
+			{Name: "prior_block", Data: &priorBlock},
+			{Name: "nonce", Data: &nonce},
+			{Name: "balance", Data: &balance},
+			{Name: "code_hash", Data: &codeHash},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range priorBlock {
+				if priorBlock[i] != 0 {
+					accounts[common.BytesToAddress(address.Row(i))] = gigatypes.Account{
+						Balance: hashFromU256(balance[i]), Nonce: nonce[i], CodeHash: codeHash[i],
+					}
+				} else {
+					misses.add(address.Row(i), start == r.chainFirst)
+				}
+			}
+			return nil
+		},
+	}, misses)
+	if err != nil {
+		return fmt.Errorf("read the accounts archived block %d executed against: %w", number, err)
+	}
+	return nil
+}
+
+func (r *Reader) readBlockStartSlots(ctx context.Context, start, number uint64, slots map[archive.Slot]common.Hash) error {
+	var (
+		address    = fixedString(20)
+		slot       proto.ColFixedStr32
+		priorBlock proto.ColUInt64
+		value      proto.ColFixedStr32
+	)
+	misses := historyBatch{
+		table:       tableStorageHistory,
+		keys:        fixedString(common.AddressLength + common.HashLength),
+		valuesQuery: olderSlotValues,
+		empty: func(key []byte) {
+			slots[archive.Slot{Address: common.BytesToAddress(key[:common.AddressLength]), Key: common.BytesToHash(key[common.AddressLength:])}] = common.Hash{}
+		},
+	}
+	err := r.preload(ctx, start, number, ch.Query{
+		Body: blockStartSlotsQuery,
+		Result: proto.Results{
+			{Name: "address", Data: address},
+			{Name: "slot", Data: &slot},
+			{Name: "prior_block", Data: &priorBlock},
+			{Name: "value", Data: &value},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range priorBlock {
+				key := archive.Slot{Address: common.BytesToAddress(address.Row(i)), Key: slot[i]}
+				if priorBlock[i] != 0 {
+					slots[key] = value[i]
+				} else {
+					var identity [common.AddressLength + common.HashLength]byte
+					copy(identity[:], key.Address[:])
+					copy(identity[common.AddressLength:], key.Key[:])
+					misses.add(identity[:], start == r.chainFirst)
+				}
+			}
+			return nil
+		},
+	}, misses)
+	if err != nil {
+		return fmt.Errorf("read the slots archived block %d executed against: %w", number, err)
+	}
+	return nil
+}
+
+// readCodes adds the archived bytecode of the preloaded accounts to state.Code.
+func (r *Reader) readCodes(ctx context.Context, state *archive.State) error {
+	var hashes proto.ColFixedStr32
+	seen := make(map[common.Hash]bool, len(state.Accounts))
+	for _, account := range state.Accounts {
+		if account.CodeHash != gigatypes.EmptyCodeHash && !seen[account.CodeHash] {
+			seen[account.CodeHash] = true
+			hashes.Append(account.CodeHash)
+		}
+	}
+	if len(hashes) == 0 {
+		return nil
+	}
+	var (
+		codeHash proto.ColFixedStr32
+		code     proto.ColStr
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:          codesQuery,
+		ExternalTable: "requested",
+		ExternalData:  proto.Input{{Name: "hash", Data: &hashes}},
+		Result:        proto.Results{{Name: "code_hash", Data: &codeHash}, {Name: "code", Data: &code}},
+		OnResult: func(context.Context, proto.Block) error {
+			for i := range codeHash {
+				// The column reuses its buffer for the next block of rows.
+				state.Code[codeHash[i]] = append([]byte{}, code.RowBytes(i)...)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("read the code of %d archived accounts: %w", len(hashes), err)
+	}
+	return nil
 }

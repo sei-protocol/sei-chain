@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -20,6 +21,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
@@ -101,9 +103,17 @@ func writeLedgerBlock(t *testing.T, rng utils.Rng, blockStore *blockstore.Store,
 // with a BUD hasher that discards what it is given.
 func openStandaloneStateDB(t *testing.T, cfg *config.GigaStorageConfig) *giga.StateDB {
 	t.Helper()
-	stateDB, err := openStateDB(t.Context(), cfg, bud.NewNoOpBUDHasher(), nil)
+	stateDB, err := openStateDB(t.Context(), cfg, bud.NewNoOpBUDHasher(), newEmptyDataLake(t))
 	require.NoError(t, err)
 	return stateDB
+}
+
+// newEmptyDataLake returns a data lake that stores nothing.
+func newEmptyDataLake(t *testing.T) *datalake.GigaDataLake {
+	t.Helper()
+	lake, err := datalake.NewGigaDataLake(t.Context(), datalake.GigaDataLakeConfig{}, 0, 0, 0)
+	require.NoError(t, err)
+	return lake
 }
 
 // commitStateBlocks commits evmBlock(block, block) to stateDB for blocks from through through.
@@ -203,9 +213,12 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 		records := []receipttypes.ReceiptRecord{{
 			TxHash: txHash,
 			Receipt: &evmtypes.Receipt{
-				TxHashHex:   txHash.Hex(),
-				BlockNumber: block,
-				GasUsed:     21000,
+				TxHashHex:         txHash.Hex(),
+				BlockNumber:       block,
+				GasUsed:           21000,
+				CumulativeGasUsed: 21000,
+				From:              common.HexToAddress("0x5e5de4").Hex(),
+				LogsBloom:         make([]byte, ethtypes.BloomByteLength),
 			},
 		}}
 		//nolint:gosec // small test heights
@@ -222,7 +235,7 @@ func canonicalHashes(t *testing.T, through byte) (stateHashes [][32]byte, budHas
 	disableSS(cfg)
 	budHasher, err := bud.NewStandardBUDHasher(t.Context(), bud.DefaultBUDHasherConfig(), recordBUDHash(&budHashes))
 	require.NoError(t, err)
-	stateDB, err := openStateDB(t.Context(), cfg, budHasher, nil)
+	stateDB, err := openStateDB(t.Context(), cfg, budHasher, newEmptyDataLake(t))
 	require.NoError(t, err)
 	_, err = stateDB.RegisterHashListener(recordStateHash(&stateHashes))
 	require.NoError(t, err)

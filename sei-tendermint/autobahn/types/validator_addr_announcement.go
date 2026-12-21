@@ -11,17 +11,30 @@ import (
 type ValidatorAddrAnnouncement struct {
 	Version uint64
 	ValidatorAddr
+	ChainID ChainID
+}
+
+// Verify checks that the announcement names the chain of the committee c.
+func (m ValidatorAddrAnnouncement) Verify(c *Committee) error {
+	if err := m.ChainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
+	return nil
 }
 
 // ValidatorAddrAnnouncementConv is a protobuf converter for ValidatorAddrAnnouncement.
 var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *pb.ValidatorAddrAnnouncement]{
 	Encode: func(m ValidatorAddrAnnouncement) *pb.ValidatorAddrAnnouncement {
 		return &pb.ValidatorAddrAnnouncement{
+			ChainId: new(uint64(m.ChainID)),
 			Version: new(m.Version),
 			Addr:    ValidatorAddrConv.Encode(m.ValidatorAddr),
 		}
 	},
 	Decode: func(m *pb.ValidatorAddrAnnouncement) (ValidatorAddrAnnouncement, error) {
+		if m.ChainId == nil {
+			return ValidatorAddrAnnouncement{}, fmt.Errorf("chain_id: missing")
+		}
 		if m.Version == nil {
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("version: missing")
 		}
@@ -30,6 +43,7 @@ var ValidatorAddrAnnouncementConv = protoutils.Conv[ValidatorAddrAnnouncement, *
 			return ValidatorAddrAnnouncement{}, fmt.Errorf("addr: %w", err)
 		}
 		return ValidatorAddrAnnouncement{
+			ChainID:       ChainID(*m.ChainId),
 			Version:       *m.Version,
 			ValidatorAddr: addr,
 		}, nil

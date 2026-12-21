@@ -27,9 +27,16 @@ import (
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
+// Current-state tags read the nonce after the head.
 func TestGetTransactionCountCurrentState(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	backend := &testBackend{transactionCount: func(common.Address) uint64 { return 7 }}
+	backend := &testBackend{
+		blockNumber: func() uint64 { return 9 },
+		transactionCountAt: func(_ common.Address, height int64) (uint64, error) {
+			require.Equal(t, int64(9), height)
+			return 7, nil
+		},
+	}
 	api := &txAPI{backend: backend}
 
 	for _, tag := range []ethrpc.BlockNumberOrHash{
@@ -49,10 +56,6 @@ func TestGetTransactionCountPending(t *testing.T) {
 	t.Run("backend nonce", func(t *testing.T) {
 		ctx := t.Context()
 		api := &txAPI{backend: &testBackend{
-			transactionCount: func(common.Address) uint64 {
-				t.Fatal("pending nonce read committed state")
-				return 0
-			},
 			pendingNonce: func(gotCtx context.Context, got common.Address) (uint64, error) {
 				require.Equal(t, ctx, gotCtx)
 				require.Equal(t, address, got)
@@ -66,10 +69,6 @@ func TestGetTransactionCountPending(t *testing.T) {
 	t.Run("backend error", func(t *testing.T) {
 		want := errors.New("nonce unavailable")
 		api := &txAPI{backend: &testBackend{
-			transactionCount: func(common.Address) uint64 {
-				t.Fatal("failed pending nonce read committed state")
-				return 0
-			},
 			pendingNonce: func(context.Context, common.Address) (uint64, error) { return 0, want },
 		}}
 		got, err := api.GetTransactionCount(t.Context(), address, pending)
@@ -82,10 +81,6 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	api := &txAPI{backend: &testBackend{
 		blockNumber: func() uint64 { return 9 },
-		transactionCount: func(common.Address) uint64 {
-			t.Fatal("a numbered block read the latest state")
-			return 0
-		},
 		transactionCountAt: func(got common.Address, height int64) (uint64, error) {
 			require.Equal(t, address, got)
 			return uint64(height), nil //nolint:gosec // test heights are small
@@ -103,7 +98,7 @@ func TestGetTransactionCountReadsNumberedBlocksFromHistory(t *testing.T) {
 
 func TestGetTransactionCountEndToEnd(t *testing.T) {
 	address := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	backend := &testBackend{transactionCount: func(common.Address) uint64 { return 3 }}
+	backend := &testBackend{transactionCountAt: func(common.Address, int64) (uint64, error) { return 3, nil }}
 	handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 	require.NoError(t, err)
 	t.Cleanup(handler.Stop)

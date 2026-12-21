@@ -45,7 +45,7 @@ func (api *subscribeAPI) Logs(ctx context.Context, crit *filters.FilterCriteria)
 		// The stream ends on eth_unsubscribe, when the connection drops, or once a bounded query
 		// is delivered, and its slot frees with it.
 		defer api.limits.releaseLogs(connection)
-		api.streamLogs(context.WithoutCancel(ctx), notifier, rpcSub, criteria, cursor)
+		api.streamLogs(streamContext(ctx), notifier, rpcSub, criteria, cursor)
 	}()
 	return rpcSub, nil
 }
@@ -113,6 +113,12 @@ func (api *subscribeAPI) streamLogs(
 	}
 }
 
+// streamContext returns the context a subscription stream started from the dispatch under ctx runs
+// under: ctx's values, without its cancellation or its pinned head.
+func streamContext(ctx context.Context) context.Context {
+	return unpinned(context.WithoutCancel(ctx))
+}
+
 // subscriptionContext returns a context derived from ctx that is cancelled once subErr closes,
 // which happens on eth_unsubscribe and when the connection drops, or once cancel is called.
 func subscriptionContext(ctx context.Context, subErr <-chan error) (context.Context, context.CancelFunc) {
@@ -165,7 +171,7 @@ func (api *subscribeAPI) NewHeads(ctx context.Context) (*ethrpc.Subscription, er
 	// The request ctx is canceled as soon as eth_subscribe returns; the stream
 	// lives until rpcSub.Err() closes instead.
 	go func() {
-		if err := api.streamHeads(context.WithoutCancel(ctx), notifier, rpcSub, last); err != nil {
+		if err := api.streamHeads(streamContext(ctx), notifier, rpcSub, last); err != nil {
 			logger.Error("newHeads: stream failed; closing connection", "subscription", rpcSub.ID, "err", err)
 			client.Close()
 		}

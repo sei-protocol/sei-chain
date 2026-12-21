@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
-	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
+	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
@@ -59,15 +59,22 @@ func newDiscardingBUDHasher(t *testing.T) bud.BUDHasher {
 
 func newTestStateDB(t *testing.T) (gigatypes.StateDB, *fakeStateWAL, *flatkv.CommitStore) {
 	t.Helper()
-	return newTestStateDBWithDataLake(t, nil)
+	return newTestStateDBWithDataLake(t, newEmptyDataLake(t))
 }
 
-// newTestStateDBWithDataLake builds a StateDB as newTestStateDB() does, which also writes each block it commits to
-// stateChangesDataLake.
+// newEmptyDataLake returns a data lake that stores nothing.
+func newEmptyDataLake(t *testing.T) *datalake.GigaDataLake {
+	t.Helper()
+	lake, err := datalake.NewGigaDataLake(t.Context(), datalake.GigaDataLakeConfig{}, 0, 0, 0)
+	require.NoError(t, err)
+	return lake
+}
+
+// newTestStateDBWithDataLake builds a StateDB as newTestStateDB() does, which also writes the state changes of each
+// block it commits to dataLake.
 func newTestStateDBWithDataLake(
 	t *testing.T,
-	// Nil stores no state changes.
-	stateChangesDataLake *statelake.StateChangesDataLake,
+	dataLake *datalake.GigaDataLake,
 ) (*StateDB, *fakeStateWAL, *flatkv.CommitStore) {
 	t.Helper()
 
@@ -81,10 +88,10 @@ func newTestStateDBWithDataLake(
 
 	wal := &fakeStateWAL{}
 	stateDB := &StateDB{
-		wal:                  wal,
-		budHasher:            newDiscardingBUDHasher(t),
-		liveStateDB:          liveStateDB,
-		stateChangesDataLake: stateChangesDataLake,
+		wal:         wal,
+		budHasher:   newDiscardingBUDHasher(t),
+		liveStateDB: liveStateDB,
+		dataLake:    dataLake,
 	}
 	return stateDB, wal, liveStateDB
 }

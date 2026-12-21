@@ -121,12 +121,21 @@ func newInner(anchor data.Anchor, genesisTimestamp time.Time, loaded *loadedStat
 func (i *inner) restoreBlocks(blocks map[types.LaneID][]persist.LoadedBlock) error {
 	for lane, ls := range i.lanes {
 		q := ls.blocks
+		// setAnchor keeps only the lanes of the anchor epochs, so one of them has lane.
+		ep := i.anchor.Epochs[0]
+		if !ep.Committee().HasLane(lane) {
+			ep = i.anchor.Epochs[1]
+		}
 		for _, b := range blocks[lane] {
 			if b.Height < q.next {
 				continue
 			}
 			if b.Height != q.next {
 				return fmt.Errorf("lane %s: non-contiguous persisted blocks: expected %d, got %d", lane, q.next, b.Height)
+			}
+			// The node votes for a restored block, so a block of another chain must not load.
+			if err := b.Proposal.Msg().Verify(ep); err != nil {
+				return fmt.Errorf("lane %s: persisted block %d: %w", lane, b.Height, err)
 			}
 			// We check the parent hash only for the blocks above the anchor, because:
 			// * node can cast LaneVote for the block of the lane without checking the parent hash,

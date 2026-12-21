@@ -33,7 +33,12 @@ func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 }
 
 func genesisAt(initialHeight int64) *types.GenesisDoc {
-	return &types.GenesisDoc{InitialHeight: initialHeight}
+	return &types.GenesisDoc{
+		InitialHeight: initialHeight,
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+		}),
+	}
 }
 
 func TestBuildGigaStorageConfigStartsTheBuilderAtTheGenesisHeight(t *testing.T) {
@@ -94,15 +99,25 @@ func TestMakeEVMApplicationEVMOnlyUsesExecutionConfig(t *testing.T) {
 func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
 	validator := makeValidator([]byte("chain-id-validator"), []byte("chain-id-node"), "localhost:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{validator})
-	fc.EVMChainID = 713701
+	genDoc := &types.GenesisDoc{
+		InitialHeight: 1,
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(713701)),
+		}),
+	}
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),
-	}, gigaconfig.DefaultConfig, genesisAt(1))
+	}, gigaconfig.DefaultConfig, genDoc)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 
 	require.Equal(t, uint64(713701), app.EvmChainID())
+
+	_, _, _, err = makeEVMApplication(storageContext(t), &config.Config{
+		AutobahnConfigFile: writeAutobahnConfig(t, fc),
+	}, gigaconfig.DefaultConfig, &types.GenesisDoc{InitialHeight: 1})
+	require.Error(t, err)
 }
 
 func TestMakeEVMApplicationRemovesTheStagingDirOfAStoppedImport(t *testing.T) {

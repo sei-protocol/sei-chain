@@ -38,6 +38,7 @@ func ParseLaneBlockHeaderHash(bytes []byte) (LaneBlockHeaderHash, error) {
 // LaneBlockHeader identifies a lane block and its parent and payload hashes.
 type LaneBlockHeader struct {
 	utils.ReadOnly
+	chainID     ChainID
 	lane        LaneID
 	height      LaneHeight
 	parentHash  LaneBlockHeaderHash
@@ -61,8 +62,11 @@ func (h *LaneBlockHeader) Next() LaneHeight { return h.height + 1 }
 
 // Verify verifies the LaneBlockHeader against the committee.
 func (h *LaneBlockHeader) Verify(c *Committee) error {
+	if err := h.chainID.Verify(c.ChainID()); err != nil {
+		return fmt.Errorf("chain_id: %w", err)
+	}
 	if !c.HasLane(h.lane) {
-		return fmt.Errorf("%q is not a lane", h.lane)
+		return fmt.Errorf("%q: %w", h.lane, ErrNotALane)
 	}
 	return nil
 }
@@ -100,8 +104,9 @@ type LaneBlock struct {
 	payload *Payload
 }
 
-// NewLaneBlock creates a new LaneBlock.
+// NewLaneBlock creates a new LaneBlock of chainID.
 func NewLaneBlock(
+	chainID ChainID,
 	lane LaneID,
 	height LaneHeight,
 	parentHash LaneBlockHeaderHash,
@@ -109,6 +114,7 @@ func NewLaneBlock(
 ) *LaneBlock {
 	return &LaneBlock{
 		header: &LaneBlockHeader{
+			chainID:     chainID,
 			lane:        lane,
 			height:      height,
 			parentHash:  parentHash,
@@ -203,6 +209,7 @@ var LaneBlockHeaderConv = protoutils.Conv[*LaneBlockHeader, *pb.LaneBlockHeader]
 			Height:      new(uint64(h.height)),
 			ParentHash:  h.parentHash[:],
 			PayloadHash: h.payloadHash[:],
+			ChainId:     new(uint64(h.chainID)),
 		}
 	},
 	Decode: func(h *pb.LaneBlockHeader) (*LaneBlockHeader, error) {
@@ -221,7 +228,11 @@ var LaneBlockHeaderConv = protoutils.Conv[*LaneBlockHeader, *pb.LaneBlockHeader]
 		if h.Height == nil {
 			return nil, fmt.Errorf("height: missing")
 		}
+		if h.ChainId == nil {
+			return nil, fmt.Errorf("chain_id: missing")
+		}
 		return &LaneBlockHeader{
+			chainID:     ChainID(*h.ChainId),
 			lane:        lane,
 			height:      LaneHeight(*h.Height),
 			parentHash:  LaneBlockHeaderHash(parentHash),

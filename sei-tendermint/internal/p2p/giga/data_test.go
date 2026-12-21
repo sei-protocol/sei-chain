@@ -78,9 +78,9 @@ func (e *testEnv) AddNode(t testing.TB, key types.SecretKey) *testNode {
 			return n.consensus.Avail().TestWaitForLaneQCs(ctx, spec)
 		},
 		Key: key,
-		ViewTimeout: func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
-			if _, ok := e.nodes[spec.Epoch.Committee().Leader(view)]; ok {
-				return consensus.TestViewTimeout(ctx, spec, view)
+		ViewTimeout: func(ctx context.Context, spec types.ViewSpec) error {
+			if _, ok := e.nodes[spec.Epoch.Committee().Leader(spec.View())]; ok {
+				return consensus.TestViewTimeout(ctx, spec)
 			}
 			return nil
 		},
@@ -652,7 +652,7 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 				if err := state.PushAppHash(ctx, qc.Height(), hash); err != nil {
 					return err
 				}
-				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(qc.QC().View(), hash))); err != nil {
+				if err := state.PushAppQC(ctx, data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc.QC().View(), hash))); err != nil {
 					return err
 				}
 			}
@@ -693,5 +693,51 @@ func TestBlockFetcherDrainsBeforeUsingSmallerEpochLimit(t *testing.T) {
 			return nil
 		}))
 		require.Equal(t, nextQC.Height()+1, state.NextFullBlock())
+	})
+}
+
+func TestFetchBlockExponentialBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rng := utils.TestRng()
+		committee, keys := types.GenCommittee(rng, 2)
+		registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 1, 108_000))
+		state := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, blockstore.NewTestStore(t)))
+		service := NewFullNodeService(state, NewValidatorAddrs(state, true))
+		lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
+		qc, laneBlocks := data.TestCommitQCOnLane(registry.MustEpoch(0), keys, utils.None[*types.CommitQC](), lane)
+		require.NoError(t, state.PushPartialBlock(t.Context(), qc, nil))
+
+		wantDelays := []time.Duration{
+			0,
+			50 * time.Millisecond,
+			100 * time.Millisecond,
+			200 * time.Millisecond,
+			400 * time.Millisecond,
+			800 * time.Millisecond,
+			1 * time.Second,
+			1 * time.Second,
+		}
+		var gotDelays []time.Duration
+		require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
+			sc.SpawnBg(func() error { return utils.IgnoreCancel(service.runBlockFetcher(ctx)) })
+			last := time.Now()
+			for i := range wantDelays {
+				request, err := utils.Recv(ctx, service.getBlockReqs)
+				if err != nil {
+					return err
+				}
+				now := time.Now()
+				gotDelays = append(gotDelays, now.Sub(last))
+				last = now
+				if i == len(wantDelays)-1 {
+					if err := state.PushBlock(ctx, request.n, laneBlocks[0]); err != nil {
+						return err
+					}
+				}
+				close(request.done)
+			}
+			return nil
+		}))
+		require.Equal(t, wantDelays, gotDelays)
 	})
 }

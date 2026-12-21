@@ -70,8 +70,12 @@ type syncProgress struct {
 }
 
 // BlockNumber returns the latest height available for EVM block queries.
-func (api *infoAPI) BlockNumber(ctx context.Context) hexutil.Uint64 {
-	return utils.Clamp[hexutil.Uint64](committedHead(ctx, api.backend))
+func (api *infoAPI) BlockNumber(ctx context.Context) (hexutil.Uint64, error) {
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return 0, err
+	}
+	return utils.Clamp[hexutil.Uint64](head), nil
 }
 
 // ChainId returns the EVM chain ID this Autobahn shard is configured for.
@@ -93,7 +97,10 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
 	// current is read before the live head, so the highest block, taken from the live head, is never
 	// below it.
-	current := committedHead(ctx, api.backend)
+	current, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
 	live, err := api.observeLiveHead(ctx)
 	if err != nil {
 		return nil, err
@@ -186,8 +193,12 @@ const defaultPriorityFeePerGas = 1_000_000_000
 // admission floor, or the next block's base fee plus the latest congested block's median priority
 // fee when that's higher and available.
 func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
+	current, err := receiptHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
 	margin := suggestedGasPrice(api.backend.EvmMinGasPrice())
-	if reward, ok := api.congestionReward(ctx); ok {
+	if reward, ok := api.congestionReward(ctx, current); ok {
 		if price := reward.Add(reward, api.backend.EvmNextBaseFee()); price.Cmp(margin) >= 0 {
 			return (*hexutil.Big)(price), nil
 		}
@@ -195,10 +206,9 @@ func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
 	return (*hexutil.Big)(margin), nil
 }
 
-// congestionReward returns the latest block's median priority fee, once its gasUsedRatio exceeds
+// congestionReward returns block current's median priority fee, once its gasUsedRatio exceeds
 // gasPriceCongestionThresholdPercent.
-func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
-	current := api.backend.LatestReceiptVersion()
+func (api *infoAPI) congestionReward(ctx context.Context, current int64) (*big.Int, bool) {
 	if current <= 0 {
 		return nil, false
 	}
@@ -222,7 +232,10 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 
 // MaxPriorityFeePerGas returns the suggested priority fee for the latest block.
 func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, error) {
-	current := api.backend.LatestReceiptVersion()
+	current, err := receiptHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
 	if current <= 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
@@ -294,9 +307,9 @@ func (api *infoAPI) FeeHistory(ctx context.Context, blockCount gmath.HexOrDecima
 
 // resolveEndHeight turns lastBlock's tag or explicit height into a concrete, committed height.
 func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.BlockNumber) (int64, error) {
-	current := api.backend.LatestReceiptVersion()
-	if head, ok := pinnedHead(ctx).Get(); ok {
-		current = min(current, head)
+	current, err := receiptHead(ctx, api.backend)
+	if err != nil {
+		return 0, err
 	}
 	kind, err := classifyBlockNumber(lastBlock)
 	if err != nil {

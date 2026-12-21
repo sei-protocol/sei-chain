@@ -9,10 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -29,7 +28,7 @@ import (
 // by the tx hash carried in the key. The kind byte keeps the address and each
 // topic position in disjoint keyspaces (criteria are positional).
 // firstLogIndex is the receipt's block-wide first log index. Reads do not use
-// it, since each log's index is stored in its receipt; it stays in the key so
+// it, since each receipt record carries its own; it stays in the key so
 // existing indexes keep their layout. Pruning a block range is a single range
 // tombstone (see deleteIndexRange).
 const (
@@ -51,8 +50,8 @@ const (
 // hash to look it up in litt.
 type littTagRef struct {
 	// firstLogIndex is decoded from the key and not used by reads, which take
-	// each log's index from its receipt. It stays in the key for compatibility
-	// with existing indexes.
+	// it from the receipt record. It stays in the key for compatibility with
+	// existing indexes.
 	firstLogIndex uint32
 	txHash        common.Hash
 }
@@ -198,41 +197,30 @@ func prefixSuccessor(prefix []byte) []byte {
 	return nil
 }
 
-// stageTagKeys writes the tag keys for every log in the block (records already
-// sorted by transaction index) onto the index batch. Values are nil — all
-// information is in the key — so re-staging the same data (crash replay) is
-// idempotent.
-func (s *littReceiptStore) stageTagKeys(
-	batch dbtypes.Batch,
-	blockNumber uint64,
-	records []receipttypes.ReceiptRecord,
-) error {
+// stageTagKeys writes the tag keys for every log of a block's receipts, in block order, onto the index batch.
+// Values are nil — all information is in the key — so re-staging the same data (crash replay) is idempotent.
+func (s *littReceiptStore) stageTagKeys(batch dbtypes.Batch, receipts []receipthash.IndexedReceipt) error {
 	scratch := make([]byte, 0, littTagKeyMaxLen)
-	firstLogIndex := uint32(0)
-	for _, record := range records {
-		txIndex := record.Receipt.TransactionIndex
-		txHash := record.TxHash
-		for _, lg := range record.Receipt.Logs {
-			addr := common.HexToAddress(lg.Address)
-			scratch = appendLittTagKey(
-				scratch[:0], blockNumber, tagKindAddress, addr[:], txIndex, firstLogIndex, txHash)
+	for i := range receipts {
+		receipt := &receipts[i]
+		txHash := receipt.Receipt.TxHash()
+		for _, lg := range receipt.Receipt.Logs() {
+			address := lg.Address()
+			scratch = appendLittTagKey(scratch[:0], receipt.BlockNumber, tagKindAddress, address[:],
+				receipt.TransactionIndex, receipt.FirstLogIndex, txHash)
 			if err := batch.Set(scratch, nil); err != nil {
-				return err
+				return fmt.Errorf("stage an address tag key: %w", err)
 			}
-			for p, topic := range lg.Topics {
-				if p >= maxIndexedTopics {
-					break
-				}
-				th := common.HexToHash(topic)
-				kind := tagKindTopic0 + byte(p) //nolint:gosec // p < maxIndexedTopics
-				scratch = appendLittTagKey(
-					scratch[:0], blockNumber, kind, th[:], txIndex, firstLogIndex, txHash)
+			for p, topic := range lg.Topics() {
+				//nolint:gosec // NewHashableLog() bounds p below maxIndexedTopics
+				kind := tagKindTopic0 + byte(p)
+				scratch = appendLittTagKey(scratch[:0], receipt.BlockNumber, kind, topic[:],
+					receipt.TransactionIndex, receipt.FirstLogIndex, txHash)
 				if err := batch.Set(scratch, nil); err != nil {
-					return err
+					return fmt.Errorf("stage a topic tag key: %w", err)
 				}
 			}
 		}
-		firstLogIndex += uint32(len(record.Receipt.Logs)) //nolint:gosec // log counts fit within uint32
 	}
 	return nil
 }
@@ -473,15 +461,11 @@ func (s *littReceiptStore) candidateBlockLogs(
 		if !exists {
 			continue
 		}
-		data, err := decodeReceiptData(bz)
+		receipt, err := decodeReceiptRecord(bz)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode receipt %s: %w", ref.txHash, err)
 		}
-		stored := &types.Receipt{}
-		if err := stored.Unmarshal(data.Body); err != nil {
-			return nil, err
-		}
-		logs, err = appendReceiptLogs(ctx, logs, stored, crit, budget)
+		logs, err = appendReceiptLogs(ctx, logs, &receipt, crit, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -507,23 +491,18 @@ func (s *littReceiptStore) wholeBlockLogs(
 	if !exists {
 		return nil, nil
 	}
-	receipts, err := deserializeBlockValue(value)
+	entries, err := deserializeBlockValue(value)
 	if err != nil {
 		return nil, fmt.Errorf("decode receipts for block %d: %w", block, err)
 	}
 
 	var logs []*ethtypes.Log
-	for _, receipt := range receipts {
-		data, err := decodeReceiptData(receipt.record)
+	for _, entry := range entries {
+		receipt, err := decodeReceiptRecord(entry.record)
 		if err != nil {
-			return nil, fmt.Errorf("decode receipt %s: %w", receipt.txHash, err)
+			return nil, fmt.Errorf("decode receipt %s: %w", entry.txHash, err)
 		}
-		// gogoproto Unmarshal copies all byte and string fields, so it is safe over LittDB's shared buffer.
-		stored := &types.Receipt{}
-		if err := stored.Unmarshal(data.Body); err != nil {
-			return nil, fmt.Errorf("unmarshal receipt %s: %w", receipt.txHash, err)
-		}
-		logs, err = appendReceiptLogs(ctx, logs, stored, crit, budget)
+		logs, err = appendReceiptLogs(ctx, logs, &receipt, crit, budget)
 		if err != nil {
 			return nil, err
 		}
@@ -531,23 +510,22 @@ func (s *littReceiptStore) wholeBlockLogs(
 	return logs, nil
 }
 
-// appendReceiptLogs appends the logs of stored that crit matches to logs, charging each to budget. Its only errors
+// appendReceiptLogs appends the logs of receipt that crit matches to logs, charging each to budget. Its only errors
 // are ctx's and the budget's, returned as they are: the RPC layer shows the budget's message to the caller.
 func appendReceiptLogs(
 	ctx context.Context,
 	logs []*ethtypes.Log,
-	stored *types.Receipt,
+	receipt *receipthash.IndexedReceipt,
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	for _, rawLog := range stored.Logs {
+	for _, lg := range receipthash.ConvertToEthLogs(receipt) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if budget.Tripped() {
 			return nil, budget.Err()
 		}
-		lg := logfilter.ConvertLog(rawLog, stored)
 		if !logfilter.MatchLogForQuery(ctx, lg, crit) {
 			continue
 		}
