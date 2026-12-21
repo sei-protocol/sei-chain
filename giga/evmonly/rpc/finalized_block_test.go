@@ -75,7 +75,7 @@ func TestFinalizedBlockTransactionLookupsAfterRejection(t *testing.T) {
 				require.Equal(t, expected.Hash(), atIndex.Hash)
 				receipt, err := txs.GetTransactionReceipt(t.Context(), expected.Hash())
 				require.NoError(t, err)
-				require.Equal(t, hexutil.Uint64(i), receipt["transactionIndex"])
+				require.Equal(t, uint(i), decodeReceipt(t, receipt).TransactionIndex)
 				found, traced, _, _, index, err := traces.GetTransaction(t.Context(), expected.Hash())
 				require.NoError(t, err)
 				require.True(t, found)

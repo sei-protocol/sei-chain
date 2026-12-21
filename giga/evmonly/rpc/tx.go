@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
-	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -48,7 +48,7 @@ func (api *txAPI) GetTransactionCount(ctx context.Context, address common.Addres
 
 // GetTransactionReceipt returns the receipt of hash's transaction, or nil when no finalized block
 // holds it.
-func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (map[string]any, error) {
+func (api *txAPI) GetTransactionReceipt(ctx context.Context, hash common.Hash) (json.RawMessage, error) {
 	found, err := transactionReceipt(ctx, api.backend, hash)
 	receipt, ok := found.Get()
 	if err != nil || !ok {
@@ -129,41 +129,4 @@ func decodeBlockTx(raw abevm.RawTx, blockNumber int64, index int) (*ethtypes.Tra
 		return nil, fmt.Errorf("decode transaction at block %d index %d: %w", blockNumber, index, err)
 	}
 	return ethtx, nil
-}
-
-// encodeReceipt returns receipt, held by the block with blockHash, as eth_getTransactionReceipt encodes it.
-func encodeReceipt(receipt *receipthash.IndexedReceipt, blockHash common.Hash) map[string]any {
-	logs := receipthash.ConvertToEthLogs(receipt)
-	for _, log := range logs {
-		log.BlockHash = blockHash
-	}
-	var status uint64
-	if receipt.Receipt.Succeeded() {
-		status = ethtypes.ReceiptStatusSuccessful
-	}
-	var contractAddress *common.Address
-	if address, ok := receipt.Receipt.ContractAddress().Get(); ok {
-		contractAddress = &address
-	}
-	var to *common.Address
-	if address, ok := receipt.Receipt.To().Get(); ok {
-		to = &address
-	}
-
-	return map[string]any{
-		"blockHash":         blockHash,
-		"blockNumber":       hexutil.Uint64(receipt.BlockNumber),
-		"contractAddress":   contractAddress,
-		"cumulativeGasUsed": hexutil.Uint64(receipt.CumulativeGasUsed),
-		"effectiveGasPrice": (*hexutil.Big)(receipt.Receipt.EffectiveGasPrice()),
-		"from":              receipt.Receipt.From(),
-		"gasUsed":           hexutil.Uint64(receipt.Receipt.GasUsed()),
-		"logs":              logs,
-		"logsBloom":         receipt.LogsBloom,
-		"status":            hexutil.Uint64(status),
-		"to":                to,
-		"transactionHash":   receipt.Receipt.TxHash(),
-		"transactionIndex":  hexutil.Uint64(receipt.TransactionIndex),
-		"type":              hexutil.Uint64(receipt.Receipt.TxType()),
-	}
 }

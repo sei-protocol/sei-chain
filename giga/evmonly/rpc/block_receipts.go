@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -22,7 +23,7 @@ var (
 // height, or a block whose receipts are not yet
 // indexed, and an error for a pruned height or pruned receipts. Current-state
 // tags resolve to the latest block whose receipts are indexed.
-func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) ([]map[string]any, error) {
+func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.BlockNumberOrHash) (json.RawMessage, error) {
 	block, err := api.resolveReceiptsBlock(ctx, blockNrOrHash)
 	if err != nil || block == nil {
 		return nil, err
@@ -47,12 +48,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 		}
 		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
-	blockHash := block.Hash
-	receipts := make([]map[string]any, len(stored))
-	for i := range stored {
-		receipts[i] = encodeReceipt(&stored[i], blockHash)
-	}
-	return receipts, nil
+	return encodeBlockReceipts(stored, block.Hash), nil
 }
 
 // resolveReceiptsBlock returns the block blockNrOrHash names, or a nil block
