@@ -28,6 +28,12 @@ var (
 	defaultMinSelfDelegation       = "1"
 )
 
+// DefaultConsKeyGas is the gas limit the consensus key commands use when --gas
+// is not given. It covers the costliest of them: an SLH-DSA-SHA2-128s active
+// key committing to another SLH-DSA-SHA2-128s key, a transaction carrying two
+// of the largest signatures.
+const DefaultConsKeyGas uint64 = 2_000_000
+
 // NewTxCmd returns a root CLI command handler for all x/staking transaction commands.
 func NewTxCmd() *cobra.Command {
 	stakingTxCmd := &cobra.Command{
@@ -44,6 +50,9 @@ func NewTxCmd() *cobra.Command {
 		NewDelegateCmd(),
 		NewRedelegateCmd(),
 		NewUnbondCmd(),
+		NewCommitConsPubKeyCmd(),
+		NewDecommitConsPubKeyCmd(),
+		NewActivateConsPubKeyCmd(),
 	)
 
 	return stakingTxCmd
@@ -79,6 +88,8 @@ func NewCreateValidatorCmd() *cobra.Command {
 	cmd.Flags().String(FlagIP, "", fmt.Sprintf("The node's public IP. It takes effect only when used in combination with --%s", flags.FlagGenerateOnly))
 	cmd.Flags().String(FlagP2PPort, "", fmt.Sprintf("The node's public port. It takes effect only when used in combination with --%s", flags.FlagGenerateOnly))
 	cmd.Flags().String(FlagNodeID, "", "The node's ID")
+	cmd.Flags().String(flagKeyFile, "", "Validator key file holding the --pubkey key, to prove possession of a key of a committable scheme")
+	cmd.Flags().Uint64(flagKeySequence, 0, "Validator key operation sequence to sign with --key-file (default: read from the chain)")
 	flags.AddTxFlagsToCmd(cmd)
 
 	_ = cmd.MarkFlagRequired(flags.FlagFrom)
@@ -333,6 +344,16 @@ func newBuildCreateValidatorMsg(clientCtx client.Context, txf tx.Factory, fs *fl
 	if err != nil {
 		return txf, nil, err
 	}
+	keyFile, _ := fs.GetString(flagKeyFile)
+	var nonce uint64
+	if keyFile != "" {
+		if nonce, err = flagConsKeySequence(fs, clientCtx, sdk.ValAddress(valAddr)); err != nil {
+			return txf, nil, err
+		}
+	}
+	if err := proveCreateValidatorConsPubKey(msg, clientCtx.ChainID, keyFile, nonce); err != nil {
+		return txf, nil, err
+	}
 	if err := msg.ValidateBasic(); err != nil {
 		return txf, nil, err
 	}
@@ -394,6 +415,8 @@ type TxCreateValidatorConfig struct {
 	MinSelfDelegation       string
 
 	PubKey cryptotypes.PubKey
+	// ConsKeyFile is the validator key file holding PubKey's private key.
+	ConsKeyFile string
 
 	IP              string
 	P2PPort         string
@@ -543,6 +566,10 @@ func BuildCreateValidatorMsg(clientCtx client.Context, config TxCreateValidatorC
 		sdk.ValAddress(valAddr), config.PubKey, amount, description, commissionRates, minSelfDelegation,
 	)
 	if err != nil {
+		return txBldr, msg, err
+	}
+	// A validator in genesis is its operator's first.
+	if err := proveCreateValidatorConsPubKey(msg, config.ChainID, config.ConsKeyFile, 0); err != nil {
 		return txBldr, msg, err
 	}
 	if generateOnly {

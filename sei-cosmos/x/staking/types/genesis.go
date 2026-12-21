@@ -42,5 +42,12 @@ func (g GenesisState) UnpackInterfaces(c codectypes.AnyUnpacker) error {
 			return err
 		}
 	}
+	for i := range g.ConsPubKeyCommitments {
+		for j := range g.ConsPubKeyCommitments[i].Commitments {
+			if err := g.ConsPubKeyCommitments[i].Commitments[j].UnpackInterfaces(c); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }

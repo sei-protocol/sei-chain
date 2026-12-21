@@ -8,6 +8,7 @@ import (
 	gogotypes "github.com/gogo/protobuf/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 
+	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
 )
@@ -31,6 +32,8 @@ func (k Keeper) BlockValidatorUpdates(ctx sdk.Context) []abci.ValidatorUpdate {
 
 	// unbond all mature validators from the unbonding queue
 	k.UnbondAllMatureValidators(ctx)
+
+	k.PruneRotationHistory(ctx)
 
 	// Remove all mature unbonding delegations from the ubd queue.
 	matureUnbonds := k.DequeueAllMatureUBDQueue(ctx, ctx.BlockHeader().Time)
@@ -120,6 +123,8 @@ func (k Keeper) ApplyAndReturnValidatorSetUpdates(ctx sdk.Context) (updates []ab
 		return nil, err
 	}
 
+	k.switchIneligibleKeys(ctx, maxValidators)
+
 	// Iterate over validators, highest power to lowest.
 	iterator := k.ValidatorsPowerStoreIterator(ctx)
 	defer func() { _ = iterator.Close() }()
@@ -169,8 +174,15 @@ func (k Keeper) ApplyAndReturnValidatorSetUpdates(ctx sdk.Context) (updates []ab
 		newPower := validator.ConsensusPower(powerReduction)
 		newPowerBytes := k.cdc.MustMarshal(&gogotypes.Int64Value{Value: newPower})
 
+		// a rotated key replaces the old one even when power is unchanged
+		oldPk, rotated := k.takePendingConsPubKeyRotation(ctx, valAddr)
+		if rotated {
+			updates = append(updates, zeroPowerUpdate(oldPk))
+			k.emitApplyRotation(ctx, valAddr, oldPk, validator)
+		}
+
 		// update the validator set if power has changed
-		if !found || !bytes.Equal(oldPowerBytes, newPowerBytes) {
+		if rotated || !found || !bytes.Equal(oldPowerBytes, newPowerBytes) {
 			updates = append(updates, validator.ABCIValidatorUpdate(powerReduction))
 
 			k.SetLastValidatorPower(ctx, valAddr, newPower)
@@ -195,7 +207,13 @@ func (k Keeper) ApplyAndReturnValidatorSetUpdates(ctx sdk.Context) (updates []ab
 		}
 		amtFromBondedToNotBonded = amtFromBondedToNotBonded.Add(validator.GetTokens())
 		k.DeleteLastValidatorPower(ctx, validator.GetOperator())
-		updates = append(updates, validator.ABCIValidatorUpdateZero())
+		if oldPk, rotated := k.takePendingConsPubKeyRotation(ctx, validator.GetOperator()); rotated {
+			// Tendermint knows this validator only by its key before the rotation.
+			updates = append(updates, zeroPowerUpdate(oldPk))
+			k.emitApplyRotation(ctx, validator.GetOperator(), oldPk, validator)
+		} else {
+			updates = append(updates, validator.ABCIValidatorUpdateZero())
+		}
 	}
 
 	// Update the pools based on the recent updates in the validator set:
@@ -394,4 +412,65 @@ func sortNoLongerBonded(last validatorsByAddr) ([][]byte, error) {
 	})
 
 	return noLongerBonded, nil
+}
+
+// switchIneligibleKeys gives every validator among the first maxValidators of
+// the power index whose active key is not eligible under the allowed schemes
+// and the key commit cutoff its earliest eligible committed key, and jails,
+// without slashing, those that have none, so that no update for an ineligible
+// key reaches Tendermint.
+func (k Keeper) switchIneligibleKeys(ctx sdk.Context, maxValidators uint32) {
+	handled := map[string]bool{}
+	for {
+		ineligible := k.ineligibleBondable(ctx, maxValidators)
+		if len(ineligible) == 0 {
+			return
+		}
+		for _, validator := range ineligible {
+			// Each pass switches a validator to an eligible key or jails it, so one
+			// that is ineligible again would loop forever.
+			if handled[validator.OperatorAddress] {
+				panic(fmt.Sprintf("validator %s is still ineligible after its key switch", validator.OperatorAddress))
+			}
+			handled[validator.OperatorAddress] = true
+			pk, err := validator.ConsPubKey()
+			if err != nil {
+				panic(err)
+			}
+			k.switchOrJail(ctx, validator, allowedPubKeyTypes(ctx, pk), k.KeyCommitCutoffHeight(ctx))
+		}
+	}
+}
+
+// ineligibleBondable returns the validators among the first maxValidators of
+// the power index whose active key is not eligible.
+func (k Keeper) ineligibleBondable(ctx sdk.Context, maxValidators uint32) []types.Validator {
+	var ineligible []types.Validator
+	iterator := k.ValidatorsPowerStoreIterator(ctx)
+	defer func() { _ = iterator.Close() }()
+	for count := uint32(0); iterator.Valid() && count < maxValidators; iterator.Next() {
+		validator := k.mustGetValidator(ctx, sdk.ValAddress(iterator.Value()))
+		if validator.PotentialConsensusPower(k.PowerReduction(ctx)) == 0 {
+			break
+		}
+		active, err := k.activeKey(ctx, validator)
+		if err != nil {
+			panic(err)
+		}
+		if !k.isEligible(ctx, active) {
+			ineligible = append(ineligible, validator)
+		}
+		count++
+	}
+	return ineligible
+}
+
+func (k Keeper) emitApplyRotation(ctx sdk.Context, valAddr sdk.ValAddress, oldPk cryptotypes.PubKey, validator types.Validator) {
+	newConsAddr, err := validator.GetConsAddr()
+	if err != nil {
+		panic(err)
+	}
+	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeApplyConsPubKeyRotation,
+		valAddr.String(), sdk.GetConsAddress(oldPk).String(), newConsAddr.String(),
+	))
 }

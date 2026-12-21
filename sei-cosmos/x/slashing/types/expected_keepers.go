@@ -52,6 +52,10 @@ type StakingKeeper interface {
 
 	// MaxValidators returns the maximum amount of bonded validators
 	MaxValidators(sdk.Context) uint32
+
+	// IsActiveConsPubKeyEligible reports whether a validator's active consensus
+	// key is eligible under the allowed schemes and the key commit cutoff.
+	IsActiveConsPubKeyEligible(sdk.Context, sdk.ValAddress) (bool, error)
 }
 
 // StakingHooks event hooks for staking validator object (noalias)

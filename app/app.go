@@ -554,6 +554,7 @@ func New(
 	// NOTE: stakingKeeper above is passed by reference, so that it will contain these hooks
 	stakingHooks := stakingtypes.NewMultiStakingHooks(app.DistrKeeper.Hooks(), app.SlashingKeeper.Hooks())
 	app.StakingKeeper = *stakingKeeper.SetHooks(&stakingHooks)
+	app.StakingKeeper.SetTombstoneChecker(app.SlashingKeeper)
 
 	// ... other modules keepers
 
