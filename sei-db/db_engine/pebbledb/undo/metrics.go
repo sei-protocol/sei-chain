@@ -68,8 +68,8 @@ var (
 			metric.WithUnit("{bucket}"),
 		)),
 		pruneFailures: must(meter.Int64Counter(
-			"pebble_undo_prune_failures",
-			metric.WithDescription("Background prune passes that failed to drop the history below the pruning height"),
+			"ss_prune_failures",
+			metric.WithDescription("Prune passes of the historical state store that failed to drop history below the pruning height"),
 			metric.WithUnit("{count}"),
 		)),
 	}

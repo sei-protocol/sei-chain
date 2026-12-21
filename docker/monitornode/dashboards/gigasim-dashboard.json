@@ -3060,8 +3060,8 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum(increase(pebble_undo_prune_failures_total[15m]))",
-                        "legendFormat": "undo prune failures",
+                        "expr": "sum(increase(ss_prune_failures_total[15m]))",
+                        "legendFormat": "SS prune failures",
                         "range": true
                       },
                       "version": "v0"
