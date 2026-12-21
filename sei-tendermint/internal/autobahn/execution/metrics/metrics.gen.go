@@ -12,6 +12,7 @@ var Global = newMetrics()
 func init() {
 	prometheus.MustRegister(
 		Global.gasUsed,
+		Global.headBlockTimestampSeconds,
 	)
 }
 
@@ -23,9 +24,19 @@ func newMetrics() *metrics {
 			Name:      "gas_used",
 			Help:      "gas used by executed blocks",
 		}, nil),
+		headBlockTimestampSeconds: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "head_block_timestamp_seconds",
+			Help:      "unix time, in seconds, of the newest block committed to the app",
+		}, nil),
 	}
 }
 
 func (m *metrics) gasUsedAt() *tmprometheus.CounterInt {
 	return m.gasUsed.WithLabelValues()
+}
+
+func (m *metrics) headBlockTimestampSecondsAt() *tmprometheus.GaugeInt {
+	return m.headBlockTimestampSeconds.WithLabelValues()
 }

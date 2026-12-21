@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -20,6 +23,7 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -71,46 +75,277 @@ func TestChainIdEndToEnd(t *testing.T) {
 	require.Equal(t, *big.NewInt(713700), big.Int(got))
 }
 
+// headBlockProducedAgo serves block head as produced age before now, and no block when age is None.
+func headBlockProducedAgo(head int64, age utils.Option[time.Duration]) func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+	return func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		if req.Height == nil || int64(*req.Height) != head {
+			return nil, fmt.Errorf("read block %v, want head %d", req.Height, head)
+		}
+		producedAgo, ok := age.Get()
+		if !ok {
+			return nil, abevm.ErrPruned
+		}
+		return &abevm.EvmBlock{Height: atypes.RoadHeight(head), Time: time.Now().Add(-producedAgo)}, nil
+	}
+}
+
+// testEpochWithTimings returns an epoch with the default parameters but viewTimeout and roadInterval.
+func testEpochWithTimings(t *testing.T, viewTimeout, roadInterval time.Duration) *atypes.Epoch {
+	t.Helper()
+	builder := atypes.DefaultEpochParams().ToBuilder()
+	builder.ViewTimeout = viewTimeout
+	builder.RoadInterval = roadInterval
+	params, err := builder.Build()
+	require.NoError(t, err)
+	return testEpoch(params)
+}
+
 func TestSyncing(t *testing.T) {
+	const head = 100
+	// The default epoch parameters have a 1.5s view timeout and a 150ms road interval, so the node may
+	// be 3s, or 20 blocks, behind the chain.
 	for _, tc := range []struct {
-		name    string
-		highest int64
-		want    any
+		name             string
+		epoch            *atypes.Epoch
+		age              utils.Option[time.Duration]
+		highestFinalized int64
+		want             any
 	}{
-		{name: "finalized blocks the node holds are all indexed", highest: 100, want: false},
-		{name: "head ahead of the finalized blocks the node holds", highest: 90, want: false},
-		{name: "head trails by one block", highest: 101, want: &syncProgress{
-			StartingBlock: 40,
-			CurrentBlock:  100,
-			HighestBlock:  101,
-		}},
+		{name: "head produced just now", age: utils.Some(time.Duration(0)), highestFinalized: head, want: false},
+		{name: "head two view timeouts old", age: utils.Some(3 * time.Second), highestFinalized: head, want: false},
+		{
+			name:             "head just over two view timeouts old",
+			age:              utils.Some(3*time.Second + time.Nanosecond),
+			highestFinalized: head,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head},
+		},
+		{
+			name:             "node cut off from the chain's blocks",
+			age:              utils.Some(79 * time.Second),
+			highestFinalized: head + 2,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 2},
+		},
+		{
+			name:             "recent head behind the finalized blocks the node holds",
+			age:              utils.Some(200 * time.Millisecond),
+			highestFinalized: head + 2,
+			want:             false,
+		},
+		{
+			name:             "head two view timeouts of blocks behind finality",
+			age:              utils.Some(time.Duration(0)),
+			highestFinalized: head + 20,
+			want:             false,
+		},
+		{
+			name:             "head further behind finality",
+			age:              utils.Some(time.Duration(0)),
+			highestFinalized: head + 21,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 21},
+		},
+		{
+			name:             "slower epoch keeps an older head current",
+			epoch:            testEpochWithTimings(t, 10*time.Second, time.Second),
+			age:              utils.Some(20 * time.Second),
+			highestFinalized: head,
+			want:             false,
+		},
+		{
+			name:             "slower epoch reports a head staler than two of its view timeouts",
+			epoch:            testEpochWithTimings(t, 10*time.Second, time.Second),
+			age:              utils.Some(25 * time.Second),
+			highestFinalized: head,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head},
+		},
+		{
+			name:             "shorter road interval keeps a longer backlog current",
+			epoch:            testEpochWithTimings(t, 1500*time.Millisecond, 50*time.Millisecond),
+			age:              utils.Some(time.Duration(0)),
+			highestFinalized: head + 60,
+			want:             false,
+		},
+		{
+			name:             "no head block",
+			age:              utils.None[time.Duration](),
+			highestFinalized: 0,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head},
+		},
+		{
+			name:             "no head block, with finality for later blocks",
+			age:              utils.None[time.Duration](),
+			highestFinalized: head + 7,
+			want:             &syncProgress{StartingBlock: 40, CurrentBlock: head, HighestBlock: head + 7},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := &infoAPI{
-				backend: &testBackend{
-					blockNumber:           func() uint64 { return 100 },
-					highestFinalizedBlock: tc.highest,
-				},
-				startingBlock: 40,
-			}
+			synctest.Test(t, func(t *testing.T) {
+				api := &infoAPI{
+					backend: &testBackend{
+						blockNumber:           func() uint64 { return head },
+						block:                 headBlockProducedAgo(head, tc.age),
+						highestFinalizedBlock: tc.highestFinalized,
+						epoch:                 tc.epoch,
+					},
+					startingBlock: 40,
+				}
 
-			got, err := api.Syncing(t.Context())
+				got, err := api.Syncing(t.Context())
 
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
+			})
 		})
 	}
 }
 
+// A head whose block timestamp runs ahead of this node's clock is still reported stale once it has
+// not advanced for two view timeouts, and current again once it advances.
+func TestSyncingReportsAStalledHeadAheadOfTheLocalClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		head := int64(100)
+		produced := time.Now().Add(time.Hour)
+		api := &infoAPI{
+			backend: &testBackend{
+				blockNumber: func() uint64 { return uint64(head) },
+				block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
+				},
+				highestFinalizedBlock: head,
+			},
+			startingBlock: 40,
+		}
+		syncing := func() any {
+			got, err := api.Syncing(t.Context())
+			require.NoError(t, err)
+			return got
+		}
+
+		require.Equal(t, false, syncing())
+		time.Sleep(3 * time.Second)
+		require.Equal(t, false, syncing(), "a head unchanged for two view timeouts is current")
+		time.Sleep(150 * time.Millisecond)
+		require.Equal(t, &syncProgress{StartingBlock: 40, CurrentBlock: 100, HighestBlock: 100}, syncing())
+		head++
+		require.Equal(t, false, syncing(), "an advancing head is current")
+	})
+}
+
+// A node that is catching up reports progress while its backlog of finalized blocks is long, even
+// though its advancing head keeps it from going idle and its block timestamps run ahead of its clock.
+func TestSyncingReportsABacklogWhileTheHeadAdvances(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		head := int64(100)
+		produced := time.Now().Add(time.Hour)
+		api := &infoAPI{
+			backend: &testBackend{
+				blockNumber: func() uint64 { return uint64(head) },
+				block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
+				},
+				highestFinalizedBlock: 150,
+			},
+			startingBlock: 40,
+		}
+
+		for ; head <= 105; head++ {
+			got, err := api.Syncing(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, &syncProgress{StartingBlock: 40, CurrentBlock: hexutil.Uint64(head), HighestBlock: 150}, got)
+			time.Sleep(time.Second)
+		}
+	})
+}
+
+// Time spent reading the head block neither ages it nor counts the blocks the node finalizes
+// meanwhile as a backlog.
+func TestSyncingExcludesTheHeadBlockReadFromItsLag(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		live := int64(100)
+		backend := &testBackend{
+			blockNumber:           func() uint64 { return uint64(live) },
+			highestFinalizedBlock: live,
+		}
+		backend.block = func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			produced := time.Now()
+			time.Sleep(4 * time.Second)
+			live += 40
+			backend.highestFinalizedBlock = live
+			return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
+		}
+		api := &infoAPI{backend: backend}
+
+		got, err := api.Syncing(t.Context())
+
+		require.NoError(t, err)
+		require.Equal(t, false, got)
+	})
+}
+
+// A request whose pinned head the node has since moved past is judged on the node's live head.
+func TestSyncingMeasuresIdlenessOnTheLiveHead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		live := int64(100)
+		produced := time.Now().Add(time.Hour)
+		backend := &testBackend{
+			blockNumber: func() uint64 { return uint64(live) },
+			block: func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return &abevm.EvmBlock{Height: atypes.RoadHeight(*req.Height), Time: produced}, nil
+			},
+			highestFinalizedBlock: live,
+			holdState:             func() (int64, func()) { return 100, func() {} },
+		}
+		api := &infoAPI{backend: backend}
+		got, err := api.Syncing(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, false, got)
+
+		time.Sleep(3*time.Second + 150*time.Millisecond)
+		live++
+		got, err = api.Syncing(newHeadPins(backend).attach(t.Context()))
+
+		require.NoError(t, err)
+		require.Equal(t, false, got)
+	})
+}
+
+func TestHeadSightingIdle(t *testing.T) {
+	var seen headSighting
+	start := time.Now()
+
+	require.Equal(t, time.Duration(0), seen.idle(100, start), "the first call starts the clock")
+	require.Equal(t, 2*time.Second, seen.idle(100, start.Add(2*time.Second)))
+	require.Equal(t, 3*time.Second, seen.idle(99, start.Add(3*time.Second)), "a lower head does not restart the clock")
+	require.Equal(t, time.Duration(0), seen.idle(101, start.Add(4*time.Second)), "a higher head restarts the clock")
+	require.Equal(t, time.Second, seen.idle(101, start.Add(5*time.Second)))
+}
+
+func TestSyncingFailsWhenTheHeadBlockCannotBeRead(t *testing.T) {
+	errRead := errors.New("block store unavailable")
+	api := &infoAPI{backend: &testBackend{
+		blockNumber: func() uint64 { return 100 },
+		block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+			return nil, errRead
+		},
+	}}
+
+	_, err := api.Syncing(t.Context())
+
+	require.ErrorIs(t, err, errRead)
+}
+
 func TestSyncingEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
-		highest int64
-		want    string
+		age  time.Duration
+		want string
 	}{
-		{highest: 100, want: `false`},
-		{highest: 101, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x65"}`},
+		{age: 0, want: `false`},
+		{age: time.Minute, want: `{"startingBlock":"0x64","currentBlock":"0x64","highestBlock":"0x69"}`},
 	} {
-		backend := &testBackend{blockNumber: func() uint64 { return 100 }, highestFinalizedBlock: tc.highest}
+		backend := &testBackend{
+			blockNumber:           func() uint64 { return 100 },
+			block:                 headBlockProducedAgo(100, utils.Some(tc.age)),
+			highestFinalizedBlock: 105,
+		}
 		handler, err := newHandler(withStore(backend, evmonly.NewMemoryReceiptStore()), noRPCLimits)
 		require.NoError(t, err)
 		t.Cleanup(handler.Stop)
