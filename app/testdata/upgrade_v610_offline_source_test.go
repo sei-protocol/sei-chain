@@ -1,4 +1,4 @@
-//go:build upgrade_v69 && offline_upgrade && upgrade_source
+//go:build upgrade_v610 && offline_upgrade && upgrade_source
 
 package app
 
@@ -31,69 +31,69 @@ import (
 )
 
 const (
-	v69OfflineUpgradeName          = "v6.9"
-	v69OfflineAuthzStore           = "authz"
-	v69OfflineAccountAmount  int64 = 1_000_000_000
-	v69OfflineGrantSpendable int64 = 1_000_000
+	v610OfflineUpgradeName          = "v6.10"
+	v610OfflineAuthzStore           = "authz"
+	v610OfflineAccountAmount  int64 = 1_000_000_000
+	v610OfflineGrantSpendable int64 = 1_000_000
 )
 
-// v69OfflineSourceStores are the retained stores the source phase snapshots so
-// the target phase can prove v6.9 left them as v6.8 committed them.
-var v69OfflineSourceStores = []string{authtypes.StoreKey, "bank", "gov", "params", "upgrade"}
+// v610OfflineSourceStores are the retained stores the source phase snapshots so
+// the target phase can prove v6.10 left them as v6.8 committed them.
+var v610OfflineSourceStores = []string{authtypes.StoreKey, "bank", "gov", "params", "upgrade"}
 
-// v69OfflineDisabledMsgTypeURLsKey is the params-store key of the parameter v6.9
+// v610OfflineDisabledMsgTypeURLsKey is the params-store key of the parameter v6.10
 // stores, which v6.8 does not register.
-var v69OfflineDisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/DisabledMsgTypeURLs")
+var v610OfflineDisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/DisabledMsgTypeURLs")
 
-// v69OfflineNativeDenom is the denom whose pointer, v69OfflineNativePointer, the
-// source phase registers next to the CW pointers that v6.9 deletes.
-const v69OfflineNativeDenom = "uv69offline"
+// v610OfflineNativeDenom is the denom whose pointer, v610OfflineNativePointer, the
+// source phase registers next to the CW pointers that v6.10 deletes.
+const v610OfflineNativeDenom = "uv610offline"
 
-// v69OfflineCW20WrapperCodeID is the code ID the source phase stores for the CW20
-// wrappers, which v6.9 deletes.
-const v69OfflineCW20WrapperCodeID uint64 = 6969
+// v610OfflineCW20WrapperCodeID is the code ID the source phase stores for the CW20
+// wrappers, which v6.10 deletes.
+const v610OfflineCW20WrapperCodeID uint64 = 6969
 
-var v69OfflineNativePointer = common.HexToAddress("0x0000000000000000000000000000000000069d01")
+var v610OfflineNativePointer = common.HexToAddress("0x0000000000000000000000000000000000069d01")
 
-func TestV69OfflineUpgradeSource(t *testing.T) {
+func TestV610OfflineUpgradeSource(t *testing.T) {
 	root := requireOfflineUpgradePhase(t, "source")
 	testApp := openOfflineUpgradeApp(t, root, true)
 	ctx := testApp.GetContextForDeliverTx(nil).WithBlockTime(time.Now().UTC())
-	require.Nil(t, ctx.KVStore(testApp.GetKey(paramstypes.StoreKey)).Get(v69OfflineDisabledMsgTypeURLsKey),
+	require.Nil(t, ctx.KVStore(testApp.GetKey(paramstypes.StoreKey)).Get(v610OfflineDisabledMsgTypeURLsKey),
 		"v6.8 already stores the disabled message type URLs")
-	retained := seedV69OfflineAuthzGrant(t, testApp, ctx)
-	seedV69OfflinePointers(t, testApp, ctx)
-	seedV69OfflineReplacedPointers(t, testApp, ctx)
+	retained := seedV610OfflineAuthzGrant(t, testApp, ctx)
+	seedV610OfflinePointers(t, testApp, ctx)
+	seedV610OfflineReplacedPointers(t, testApp, ctx)
 	upgradeHeight := ctx.BlockHeight() + 2
 	require.NoError(t, testApp.UpgradeKeeper.ScheduleUpgrade(ctx, upgradetypes.Plan{
-		Name: v69OfflineUpgradeName, Height: upgradeHeight,
+		Name: v610OfflineUpgradeName, Height: upgradeHeight,
 	}))
 	commitOfflineUpgradeApp(t, testApp)
 	sourceHeight := testApp.LastBlockHeight()
 	plan, found := committedOfflineUpgradePlan(t, testApp)
 	require.True(t, found, "scheduled upgrade plan was not committed")
-	require.Equal(t, v69OfflineUpgradeName, plan.Name)
+	require.Equal(t, v610OfflineUpgradeName, plan.Name)
 	require.Equal(t, upgradeHeight, plan.Height)
 	moduleVersions := offlineUpgradeModuleVersions(t, testApp)
-	require.Contains(t, moduleVersions, v69OfflineAuthzStore, "v6.8 module version map does not contain authz")
-	require.NotEmpty(t, snapshotCommittedOfflineUpgradeStore(t, testApp, v69OfflineAuthzStore),
+	require.Contains(t, moduleVersions, v610OfflineAuthzStore, "v6.8 module version map does not contain authz")
+	require.NotEmpty(t, snapshotCommittedOfflineUpgradeStore(t, testApp, v610OfflineAuthzStore),
 		"v6.8 did not commit the authz grant")
-	stores := snapshotOfflineUpgradeStores(t, testApp, ctx, v69OfflineSourceStores)
+	stores := snapshotOfflineUpgradeStores(t, testApp, ctx, v610OfflineSourceStores)
 	closeOfflineUpgradeApp(t, testApp)
 	writeOfflineUpgradeArtifact(t, root, offlineUpgradeArtifact{
 		Upgrade: plan.Name, SourceHeight: sourceHeight, UpgradeHeight: upgradeHeight,
 		ModuleVersions: moduleVersions, Stores: stores, Retained: retained,
 	})
-	requireV69OfflineUnupgradedHalt(t, root, sourceHeight, upgradeHeight)
-	copyV69OfflineUpgradeInfo(t, root, upgradeHeight)
+	requireV610OfflineUnupgradedHalt(t, root, sourceHeight, upgradeHeight)
+	copyV610OfflineUpgradeInfo(t, root, upgradeHeight)
 }
 
-// TestV69OfflineUpgradeReopen verifies that v6.8 cannot reopen a database whose
-// authz tree v6.9 deleted.
-func TestV69OfflineUpgradeReopen(t *testing.T) {
+// TestV610OfflineUpgradeReopen verifies that v6.8 cannot reopen a database whose
+// authz tree v6.10 deleted.
+func TestV610OfflineUpgradeReopen(t *testing.T) {
 	root := requireOfflineUpgradePhase(t, "reopen")
 	artifact := readOfflineUpgradeArtifact(t, root)
-	require.Equal(t, v69OfflineUpgradeName, artifact.Upgrade)
+	require.Equal(t, v610OfflineUpgradeName, artifact.Upgrade)
 	require.NotEmpty(t, artifact.UpgradeHash)
 	migrated := offlineUpgradeMigratedDatabase(t, root, artifact)
 	reopenRoot := filepath.Join(root, "reopen")
@@ -108,15 +108,15 @@ func TestV69OfflineUpgradeReopen(t *testing.T) {
 		closeOfflineUpgradeApp(t, testApp)
 	}()
 	require.NotNil(t, recovered, "v6.8 binary reopened a database whose authz tree was deleted")
-	require.Contains(t, fmt.Sprint(recovered), fmt.Sprintf("store %q", v69OfflineAuthzStore),
+	require.Contains(t, fmt.Sprint(recovered), fmt.Sprintf("store %q", v610OfflineAuthzStore),
 		"panic does not name the deleted authz store")
 }
 
-// seedV69OfflineAuthzGrant funds a granter and a grantee and has the granter
+// seedV610OfflineAuthzGrant funds a granter and a grantee and has the granter
 // grant the grantee a send authorization through the v6.8 authz keeper. The
 // grantee is recorded as the sender of a post-upgrade MsgExec that spends the
 // grant, and a third account as the recipient of the send it wraps.
-func seedV69OfflineAuthzGrant(t *testing.T, testApp *App, ctx sdk.Context) offlineUpgradeRetainedState {
+func seedV610OfflineAuthzGrant(t *testing.T, testApp *App, ctx sdk.Context) offlineUpgradeRetainedState {
 	t.Helper()
 	granter := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address())
 	granteeKey := secp256k1.GenPrivKey()
@@ -125,13 +125,13 @@ func seedV69OfflineAuthzGrant(t *testing.T, testApp *App, ctx sdk.Context) offli
 	for _, address := range []sdk.AccAddress{granter, grantee, recipient} {
 		testApp.AccountKeeper.SetAccount(ctx, testApp.AccountKeeper.NewAccountWithAddress(ctx, address))
 	}
-	funds := sdk.NewCoins(sdk.NewInt64Coin("usei", v69OfflineAccountAmount))
+	funds := sdk.NewCoins(sdk.NewInt64Coin("usei", v610OfflineAccountAmount))
 	for _, address := range []sdk.AccAddress{granter, grantee} {
 		require.NoError(t, testApp.BankKeeper.MintCoins(ctx, minttypes.ModuleName, funds))
 		require.NoError(t, testApp.BankKeeper.SendCoinsFromModuleToAccount(ctx, minttypes.ModuleName, address, funds))
 	}
 
-	spendLimit := sdk.NewCoins(sdk.NewInt64Coin("usei", v69OfflineGrantSpendable))
+	spendLimit := sdk.NewCoins(sdk.NewInt64Coin("usei", v610OfflineGrantSpendable))
 	require.NoError(t, testApp.AuthzKeeper.SaveGrant(ctx, grantee, granter,
 		banktypes.NewSendAuthorization(spendLimit), ctx.BlockTime().AddDate(1, 0, 0)))
 	authorization, _ := testApp.AuthzKeeper.GetCleanAuthorization(ctx, grantee, granter, sdk.MsgTypeURL(&banktypes.MsgSend{}))
@@ -145,11 +145,11 @@ func seedV69OfflineAuthzGrant(t *testing.T, testApp *App, ctx sdk.Context) offli
 	}
 }
 
-// seedV69OfflinePointers registers, through the v6.8 keeper, a pointer to a CW20, a
+// seedV610OfflinePointers registers, through the v6.8 keeper, a pointer to a CW20, a
 // CW721 and a CW1155 contract, a CW20, a CW721 and a CW1155 wrapper of an ERC contract,
-// and v69OfflineNativePointer for v69OfflineNativeDenom, and stores
-// v69OfflineCW20WrapperCodeID as the code of the CW20 wrappers.
-func seedV69OfflinePointers(t *testing.T, testApp *App, ctx sdk.Context) {
+// and v610OfflineNativePointer for v610OfflineNativeDenom, and stores
+// v610OfflineCW20WrapperCodeID as the code of the CW20 wrappers.
+func seedV610OfflinePointers(t *testing.T, testApp *App, ctx sdk.Context) {
 	t.Helper()
 	k := &testApp.EvmKeeper
 	for i, pointer := range []struct {
@@ -183,16 +183,16 @@ func seedV69OfflinePointers(t *testing.T, testApp *App, ctx sdk.Context) {
 		require.Equal(t, cwAddress, registered)
 	}
 	codeIDKey := append(append(bytes.Clone(evmtypes.PointerCWCodePrefix), evmtypes.PointerCW20ERC20Prefix...), artifactsutils.GetVersionBz(erc20.CurrentVersion)...)
-	ctx.KVStore(testApp.GetKey(evmtypes.StoreKey)).Set(codeIDKey, binary.BigEndian.AppendUint64(nil, v69OfflineCW20WrapperCodeID))
-	require.Equal(t, v69OfflineCW20WrapperCodeID, k.GetStoredPointerCodeID(ctx, evmtypes.PointerType_ERC20),
+	ctx.KVStore(testApp.GetKey(evmtypes.StoreKey)).Set(codeIDKey, binary.BigEndian.AppendUint64(nil, v610OfflineCW20WrapperCodeID))
+	require.Equal(t, v610OfflineCW20WrapperCodeID, k.GetStoredPointerCodeID(ctx, evmtypes.PointerType_ERC20),
 		"v6.8 does not serve the CW20 wrapper code ID")
-	require.NoError(t, k.SetERC20NativePointer(ctx, v69OfflineNativeDenom, v69OfflineNativePointer))
+	require.NoError(t, k.SetERC20NativePointer(ctx, v610OfflineNativeDenom, v610OfflineNativePointer))
 }
 
-// seedV69OfflineReplacedPointers gives the CW20 contract and the ERC20 contract that
-// seedV69OfflinePointers registered a new pointer and a new wrapper at the same version,
+// seedV610OfflineReplacedPointers gives the CW20 contract and the ERC20 contract that
+// seedV610OfflinePointers registered a new pointer and a new wrapper at the same version,
 // and requires v6.8 to keep the reverse entries of the ones they replace.
-func seedV69OfflineReplacedPointers(t *testing.T, testApp *App, ctx sdk.Context) {
+func seedV610OfflineReplacedPointers(t *testing.T, testApp *App, ctx sdk.Context) {
 	t.Helper()
 	k := &testApp.EvmKeeper
 	store := ctx.KVStore(testApp.GetKey(evmtypes.StoreKey))
@@ -212,16 +212,16 @@ func seedV69OfflineReplacedPointers(t *testing.T, testApp *App, ctx sdk.Context)
 		"v6.8 removed the reverse entry of the CW20 wrapper it replaced")
 }
 
-// requireV69OfflineUnupgradedHalt drives a copy of the pre-upgrade database
-// through the v6.9 plan height.
-func requireV69OfflineUnupgradedHalt(t *testing.T, root string, sourceHeight, upgradeHeight int64) {
+// requireV610OfflineUnupgradedHalt drives a copy of the pre-upgrade database
+// through the v6.10 plan height.
+func requireV610OfflineUnupgradedHalt(t *testing.T, root string, sourceHeight, upgradeHeight int64) {
 	t.Helper()
 	haltRoot := filepath.Join(root, "unupgraded-halt")
 	copyOfflineUpgradeDatabase(t, root, haltRoot)
 
 	testApp := openOfflineUpgradeApp(t, haltRoot, false)
 	require.Equal(t, sourceHeight, testApp.LastBlockHeight())
-	require.False(t, testApp.UpgradeKeeper.HasHandler(v69OfflineUpgradeName), "v6.8 registered a v6.9 upgrade handler")
+	require.False(t, testApp.UpgradeKeeper.HasHandler(v610OfflineUpgradeName), "v6.8 registered a v6.10 upgrade handler")
 
 	var panicked any
 	func() {
@@ -235,21 +235,21 @@ func requireV69OfflineUnupgradedHalt(t *testing.T, root string, sourceHeight, up
 		})
 		require.NoError(t, err, "v6.8 returned from FinalizeBlock without panicking")
 	}()
-	require.NotNil(t, panicked, "v6.8 produced the v6.9 plan height")
+	require.NotNil(t, panicked, "v6.8 produced the v6.10 plan height")
 	msg := fmt.Sprint(panicked)
-	require.Contains(t, msg, `UPGRADE "v6.9" NEEDED`, "halt panic is missing the upgrade name: %v", panicked)
+	require.Contains(t, msg, `UPGRADE "v6.10" NEEDED`, "halt panic is missing the upgrade name: %v", panicked)
 	require.Contains(t, msg, fmt.Sprintf("height: %d", upgradeHeight),
 		"halt panic is missing plan height %d: %v", upgradeHeight, panicked)
-	require.Equal(t, sourceHeight, testApp.LastBlockHeight(), "v6.8 committed the v6.9 plan height")
+	require.Equal(t, sourceHeight, testApp.LastBlockHeight(), "v6.8 committed the v6.10 plan height")
 	closeOfflineUpgradeApp(t, testApp)
 
 	reopened := openOfflineUpgradeApp(t, haltRoot, false)
 	defer closeOfflineUpgradeApp(t, reopened)
 	require.Equal(t, sourceHeight, reopened.LastBlockHeight(),
-		"v6.8 left committed state behind after halting at the v6.9 plan height")
+		"v6.8 left committed state behind after halting at the v6.10 plan height")
 }
 
-func copyV69OfflineUpgradeInfo(t *testing.T, root string, upgradeHeight int64) {
+func copyV610OfflineUpgradeInfo(t *testing.T, root string, upgradeHeight int64) {
 	t.Helper()
 	source := filepath.Join(root, "unupgraded-halt", "home", "data", "upgrade-info.json")
 	info, err := os.Stat(source)
@@ -262,7 +262,7 @@ func copyV69OfflineUpgradeInfo(t *testing.T, root string, upgradeHeight int64) {
 		Height int64  `json:"height"`
 	}
 	require.NoError(t, json.Unmarshal(data, &upgradeInfo))
-	require.Equal(t, v69OfflineUpgradeName, upgradeInfo.Name)
+	require.Equal(t, v610OfflineUpgradeName, upgradeInfo.Name)
 	require.Equal(t, upgradeHeight, upgradeInfo.Height)
 	target := filepath.Join(root, "home", "data", "upgrade-info.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))

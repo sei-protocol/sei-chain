@@ -1,4 +1,4 @@
-//go:build upgrade_v69 && offline_upgrade && upgrade_target
+//go:build upgrade_v610 && offline_upgrade && upgrade_target
 
 package app
 
@@ -38,33 +38,33 @@ import (
 )
 
 const (
-	v69OfflineUpgradeName          = "v6.9"
-	v69OfflinePostUpgradeFee int64 = 200000
-	// v69OfflineParamsVersion is the params consensus version after the upgrade.
-	v69OfflineParamsVersion uint64 = 3
+	v610OfflineUpgradeName          = "v6.10"
+	v610OfflinePostUpgradeFee int64 = 200000
+	// v610OfflineParamsVersion is the params consensus version after the upgrade.
+	v610OfflineParamsVersion uint64 = 3
 )
 
 var (
-	v69OfflineDisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/" + string(paramstypes.ParamStoreKeyDisabledMsgTypeURLs))
-	v69OfflineMigrationRateKey       = []byte(migration.SubspaceName + "/" + string(migration.KeyNumKeysToMigratePerBlock))
-	v69OfflineUpgradeBlockTime       = time.Unix(1_700_000_000, 0).UTC()
+	v610OfflineDisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/" + string(paramstypes.ParamStoreKeyDisabledMsgTypeURLs))
+	v610OfflineMigrationRateKey       = []byte(migration.SubspaceName + "/" + string(migration.KeyNumKeysToMigratePerBlock))
+	v610OfflineUpgradeBlockTime       = time.Unix(1_700_000_000, 0).UTC()
 )
 
-// v69OfflineNativeDenom is the denom whose pointer, v69OfflineNativePointer, the
-// source phase registers next to the CW pointers that v6.9 deletes.
-const v69OfflineNativeDenom = "uv69offline"
+// v610OfflineNativeDenom is the denom whose pointer, v610OfflineNativePointer, the
+// source phase registers next to the CW pointers that v6.10 deletes.
+const v610OfflineNativeDenom = "uv610offline"
 
-var v69OfflineNativePointer = common.HexToAddress("0x0000000000000000000000000000000000069d01")
+var v610OfflineNativePointer = common.HexToAddress("0x0000000000000000000000000000000000069d01")
 
-func TestV69OfflineUpgradeTarget(t *testing.T) {
-	t.Run("fixture", testV69OfflineUpgradeTargetFixture)
-	t.Run("snapshot", testV69OfflineUpgradeTargetSnapshot)
+func TestV610OfflineUpgradeTarget(t *testing.T) {
+	t.Run("fixture", testV610OfflineUpgradeTargetFixture)
+	t.Run("snapshot", testV610OfflineUpgradeTargetSnapshot)
 }
 
-func testV69OfflineUpgradeTargetFixture(t *testing.T) {
+func testV610OfflineUpgradeTargetFixture(t *testing.T) {
 	root := requireOfflineUpgradePhase(t, "target")
 	artifact := readOfflineUpgradeArtifact(t, root)
-	require.Equal(t, v69OfflineUpgradeName, artifact.Upgrade)
+	require.Equal(t, v610OfflineUpgradeName, artifact.Upgrade)
 	require.NotEmpty(t, artifact.Retained.AuthzGranter)
 	require.NotEmpty(t, artifact.Retained.TxSender)
 	require.NotEmpty(t, artifact.Retained.TxSenderKey)
@@ -80,14 +80,14 @@ func testV69OfflineUpgradeTargetFixture(t *testing.T) {
 	copyOfflineUpgradeDatabase(t, root, crashRoot)
 	copyOfflineUpgradeDatabase(t, root, noUpgradeInfoRoot)
 
-	requireV69OfflineRefusesRetainedStore(t, noUpgradeInfoRoot, artifact)
+	requireV610OfflineRefusesRetainedStore(t, noUpgradeInfoRoot, artifact)
 
-	cleanHash := applyV69OfflineUpgradeClean(t, cleanRoot, artifact)
-	crashHash := applyV69OfflineUpgradeCrashReplay(t, crashRoot, artifact)
+	cleanHash := applyV610OfflineUpgradeClean(t, cleanRoot, artifact)
+	crashHash := applyV610OfflineUpgradeCrashReplay(t, crashRoot, artifact)
 	require.Equalf(t, cleanHash, crashHash,
 		"crash-replay application hash diverged from the clean single-pass hash: clean=%x crash-replay=%x",
 		cleanHash, crashHash)
-	recoveredHash := applyV69OfflineUpgradeAfterRefusal(t, noUpgradeInfoRoot, artifact)
+	recoveredHash := applyV610OfflineUpgradeAfterRefusal(t, noUpgradeInfoRoot, artifact)
 	require.Equalf(t, cleanHash, recoveredHash,
 		"the upgrade after restoring upgrade-info.json diverged from the clean hash: clean=%x recovered=%x",
 		cleanHash, recoveredHash)
@@ -98,35 +98,35 @@ func testV69OfflineUpgradeTargetFixture(t *testing.T) {
 
 	txRoot := filepath.Join(root, "post-upgrade-tx")
 	copyOfflineUpgradeDatabase(t, cleanRoot, txRoot)
-	requireV69OfflineAuthzExecRefused(t, txRoot, artifact.Retained)
+	requireV610OfflineAuthzExecRefused(t, txRoot, artifact.Retained)
 }
 
-func applyV69OfflineUpgradeClean(t *testing.T, root string, artifact offlineUpgradeArtifact) []byte {
+func applyV610OfflineUpgradeClean(t *testing.T, root string, artifact offlineUpgradeArtifact) []byte {
 	t.Helper()
 	testApp := openOfflineUpgradeApp(t, root, false)
-	requireV69OfflinePersistedPlanHasHandler(t, testApp, artifact)
+	requireV610OfflinePersistedPlanHasHandler(t, testApp, artifact)
 	require.Equal(t, artifact.ModuleVersions, offlineUpgradeModuleVersions(t, testApp),
-		"v6.9 did not reopen the v6.8 module version map")
+		"v6.10 did not reopen the v6.8 module version map")
 
-	finalizeV69OfflineUpgrade(t, testApp, artifact.UpgradeHeight)
+	finalizeV610OfflineUpgrade(t, testApp, artifact.UpgradeHeight)
 	commitOfflineUpgradeApp(t, testApp)
 	closeOfflineUpgradeApp(t, testApp)
 
 	reopened := openOfflineUpgradeApp(t, root, false)
 	require.Equal(t, artifact.UpgradeHeight, reopened.LastBlockHeight())
-	requireV69OfflineMigrated(t, reopened, artifact)
+	requireV610OfflineMigrated(t, reopened, artifact)
 	hash := committedOfflineUpgradeHash(t, reopened)
 	closeOfflineUpgradeApp(t, reopened)
-	requireV69OfflineTreeDeleted(t, root)
+	requireV610OfflineTreeDeleted(t, root)
 	return hash
 }
 
-func applyV69OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offlineUpgradeArtifact) []byte {
+func applyV610OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offlineUpgradeArtifact) []byte {
 	t.Helper()
 	testApp := openOfflineUpgradeApp(t, root, false)
-	requireV69OfflinePersistedPlanHasHandler(t, testApp, artifact)
+	requireV610OfflinePersistedPlanHasHandler(t, testApp, artifact)
 	require.Equal(t, artifact.SourceHeight, testApp.LastBlockHeight())
-	finalizeV69OfflineUpgrade(t, testApp, artifact.UpgradeHeight)
+	finalizeV610OfflineUpgrade(t, testApp, artifact.UpgradeHeight)
 	closeOfflineUpgradeApp(t, testApp)
 
 	interrupted := openOfflineUpgradeApp(t, root, false)
@@ -134,52 +134,52 @@ func applyV69OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offli
 		"closing without commit left the crash-replay database above the pre-upgrade height")
 	require.Equal(t, artifact.ModuleVersions, offlineUpgradeModuleVersions(t, interrupted),
 		"closing without commit mutated the pre-upgrade version map")
-	finalizeV69OfflineUpgrade(t, interrupted, artifact.UpgradeHeight)
+	finalizeV610OfflineUpgrade(t, interrupted, artifact.UpgradeHeight)
 	commitOfflineUpgradeApp(t, interrupted)
 	closeOfflineUpgradeApp(t, interrupted)
 
 	reopened := openOfflineUpgradeApp(t, root, false)
 	require.Equal(t, artifact.UpgradeHeight, reopened.LastBlockHeight())
-	requireV69OfflineMigrated(t, reopened, artifact)
+	requireV610OfflineMigrated(t, reopened, artifact)
 	hash := committedOfflineUpgradeHash(t, reopened)
 	closeOfflineUpgradeApp(t, reopened)
-	requireV69OfflineTreeDeleted(t, root)
+	requireV610OfflineTreeDeleted(t, root)
 	return hash
 }
 
-// requireV69OfflineMigrated checks a reopened migrated database: the upgrade is
+// requireV610OfflineMigrated checks a reopened migrated database: the upgrade is
 // recorded, the authz version-map entry and store are gone, params is at
 // consensus version 3 with the disabled message type URLs stored as an empty
 // list, the EVM forks activate at the upgrade block's time, the CW pointers are
 // gone while the native pointer remains, and nothing else in the retained stores
 // changed.
-func requireV69OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
+func requireV610OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
-	requireV69OfflineAppliedName(t, testApp, artifact)
-	requireV69OfflineVersionMap(t, testApp, artifact.ModuleVersions)
-	requireV69OfflineStoreDeleted(t, testApp)
-	requireV69OfflineParamsStore(t, testApp, artifact.Stores[paramstypes.StoreKey])
-	requireV69OfflineEVMForksActivated(t, testApp)
-	requireV69OfflinePointers(t, testApp)
-	requireOfflineUpgradeRetainedStoresExcept(t, testApp, artifact.Stores, v69OfflineTouchedKey)
+	requireV610OfflineAppliedName(t, testApp, artifact)
+	requireV610OfflineVersionMap(t, testApp, artifact.ModuleVersions)
+	requireV610OfflineStoreDeleted(t, testApp)
+	requireV610OfflineParamsStore(t, testApp, artifact.Stores[paramstypes.StoreKey])
+	requireV610OfflineEVMForksActivated(t, testApp)
+	requireV610OfflinePointers(t, testApp)
+	requireOfflineUpgradeRetainedStoresExcept(t, testApp, artifact.Stores, v610OfflineTouchedKey)
 }
 
-// requireV69OfflinePointers requires no CW pointer to remain in the registry and the
+// requireV610OfflinePointers requires no CW pointer to remain in the registry and the
 // native pointer the source phase registered to still resolve.
-func requireV69OfflinePointers(t *testing.T, testApp *App) {
+func requireV610OfflinePointers(t *testing.T, testApp *App) {
 	t.Helper()
 	ctx := offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())
-	requireV69OfflineCWPointersDeleted(t, ctx, testApp)
-	pointer, _, exists := testApp.EvmKeeper.GetERC20NativePointer(ctx, v69OfflineNativeDenom)
-	require.True(t, exists, "v6.9 deleted the native pointer")
-	require.Equal(t, v69OfflineNativePointer, pointer)
+	requireV610OfflineCWPointersDeleted(t, ctx, testApp)
+	pointer, _, exists := testApp.EvmKeeper.GetERC20NativePointer(ctx, v610OfflineNativeDenom)
+	require.True(t, exists, "v6.10 deleted the native pointer")
+	require.Equal(t, v610OfflineNativePointer, pointer)
 }
 
-// requireV69OfflineCWPointersDeleted requires the EVM store to hold no registry
+// requireV610OfflineCWPointersDeleted requires the EVM store to hold no registry
 // entry of a pointer to or from a CW20, CW721 or CW1155 contract, no reverse
 // registry entry that maps a pointer back to a CW or ERC contract, and no code ID
 // of a CW wrapper.
-func requireV69OfflineCWPointersDeleted(t *testing.T, ctx sdk.Context, testApp *App) {
+func requireV610OfflineCWPointersDeleted(t *testing.T, ctx sdk.Context, testApp *App) {
 	t.Helper()
 	store := ctx.KVStore(testApp.GetKey(evmtypes.StoreKey))
 	cwPointerPrefixes := [][]byte{evmtypes.PointerCWCodePrefix}
@@ -193,58 +193,58 @@ func requireV69OfflineCWPointersDeleted(t *testing.T, ctx sdk.Context, testApp *
 		iterator := sdk.KVStorePrefixIterator(store, prefix)
 		left := iterator.Valid()
 		require.NoError(t, iterator.Close())
-		require.False(t, left, "v6.9 left an entry of a CW pointer under %x", prefix)
+		require.False(t, left, "v6.10 left an entry of a CW pointer under %x", prefix)
 	}
-	requireV69OfflineReverseRegistryNamesNoContract(t, store)
+	requireV610OfflineReverseRegistryNamesNoContract(t, store)
 }
 
-// requireV69OfflineReverseRegistryNamesNoContract requires no reverse registry entry
+// requireV610OfflineReverseRegistryNamesNoContract requires no reverse registry entry
 // to map a pointer back to a CW contract, which it names by its bech32 address, or to
 // an ERC contract, which it names by 20 address bytes that do not form a denom.
-func requireV69OfflineReverseRegistryNamesNoContract(t *testing.T, store sdk.KVStore) {
+func requireV610OfflineReverseRegistryNamesNoContract(t *testing.T, store sdk.KVStore) {
 	t.Helper()
 	iterator := sdk.KVStorePrefixIterator(store, evmtypes.PointerReverseRegistryPrefix)
 	defer func() { require.NoError(t, iterator.Close()) }()
 	for ; iterator.Valid(); iterator.Next() {
 		pointee := iterator.Value()
 		_, err := sdk.AccAddressFromBech32(string(pointee))
-		require.Error(t, err, "v6.9 left reverse entry %x, which maps back to CW contract %s", iterator.Key(), pointee)
+		require.Error(t, err, "v6.10 left reverse entry %x, which maps back to CW contract %s", iterator.Key(), pointee)
 		ercContract := len(pointee) == common.AddressLength && sdk.ValidateDenom(string(pointee)) != nil
-		require.False(t, ercContract, "v6.9 left reverse entry %x, which maps back to ERC contract %x", iterator.Key(), pointee)
+		require.False(t, ercContract, "v6.10 left reverse entry %x, which maps back to ERC contract %x", iterator.Key(), pointee)
 	}
 }
 
-// requireV69OfflineParamsStore requires the committed params store to hold the
+// requireV610OfflineParamsStore requires the committed params store to hold the
 // entries the source phase recorded, the disabled message type URLs as an empty
 // list, the migration rate, and nothing else.
-func requireV69OfflineParamsStore(t *testing.T, testApp *App, before map[string]string) {
+func requireV610OfflineParamsStore(t *testing.T, testApp *App, before map[string]string) {
 	t.Helper()
 	require.Empty(t, testApp.ParamsKeeper.GetDisabledMsgTypeURLs(offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())))
 	want := maps.Clone(before)
-	want[encodeOfflineUpgradeKey(v69OfflineDisabledMsgTypeURLsKey)] = base64.StdEncoding.EncodeToString([]byte("[]"))
+	want[encodeOfflineUpgradeKey(v610OfflineDisabledMsgTypeURLsKey)] = base64.StdEncoding.EncodeToString([]byte("[]"))
 	// BeginBlock stores the migration rate the first time it finds it unset. The source
 	// phase commits without running a block, so here that is the upgrade block.
-	want[encodeOfflineUpgradeKey(v69OfflineMigrationRateKey)] = base64.StdEncoding.EncodeToString([]byte(`"0"`))
+	want[encodeOfflineUpgradeKey(v610OfflineMigrationRateKey)] = base64.StdEncoding.EncodeToString([]byte(`"0"`))
 	require.Equal(t, want, snapshotCommittedOfflineUpgradeStore(t, testApp, paramstypes.StoreKey),
-		"v6.9 changed the params store beyond storing the disabled message type URLs")
+		"v6.10 changed the params store beyond storing the disabled message type URLs")
 }
 
-// requireV69OfflineEVMForksActivated requires every recorded EVM fork to activate
+// requireV610OfflineEVMForksActivated requires every recorded EVM fork to activate
 // at the upgrade block's time.
-func requireV69OfflineEVMForksActivated(t *testing.T, testApp *App) {
+func requireV610OfflineEVMForksActivated(t *testing.T, testApp *App) {
 	t.Helper()
 	ctx := offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())
 	for _, evmFork := range evmtypes.RecordedEVMForks {
-		require.Equal(t, v69OfflineUpgradeBlockTime.Unix(), testApp.EvmKeeper.GetEVMForkActivationTime(ctx, evmFork), evmFork)
+		require.Equal(t, v610OfflineUpgradeBlockTime.Unix(), testApp.EvmKeeper.GetEVMForkActivationTime(ctx, evmFork), evmFork)
 	}
 }
 
-// v69OfflineTouchedKey reports the retained-store keys the v6.9 upgrade block is
+// v610OfflineTouchedKey reports the retained-store keys the v6.10 upgrade block is
 // specified to change: the plan and done entries of the upgrade store and the
 // authz and params entries of its module version map, the EVM fork activation
 // times, the bank entries block rewards move every block, and the
 // block time gov records every block for proposal deadlines.
-func v69OfflineTouchedKey(storeName string, key []byte) bool {
+func v610OfflineTouchedKey(storeName string, key []byte) bool {
 	switch storeName {
 	case upgradetypes.StoreKey:
 		return bytes.Equal(key, offlineUpgradeModuleVersionKey(retiredauthz.ModuleName)) ||
@@ -253,17 +253,17 @@ func v69OfflineTouchedKey(storeName string, key []byte) bool {
 	case evmtypes.StoreKey:
 		return bytes.HasPrefix(key, evmtypes.EVMForkActivationTimePrefix)
 	case banktypes.StoreKey:
-		return v69OfflineBlockRewardKey(key)
+		return v610OfflineBlockRewardKey(key)
 	case govtypes.StoreKey:
 		return bytes.Equal(key, govtypes.DeadlineBoundaryBlockTimeKey)
 	}
 	return false
 }
 
-// v69OfflineBlockRewardKey reports bank keys that minting and distribution
+// v610OfflineBlockRewardKey reports bank keys that minting and distribution
 // rewrite on every block: the usei supply and the balances of the module
 // accounts rewards flow through.
-func v69OfflineBlockRewardKey(key []byte) bool {
+func v610OfflineBlockRewardKey(key []byte) bool {
 	if bytes.HasPrefix(key, banktypes.SupplyKey) {
 		return string(key[len(banktypes.SupplyKey):]) == sdk.DefaultBondDenom
 	}
@@ -280,7 +280,7 @@ func v69OfflineBlockRewardKey(key []byte) bool {
 	return false
 }
 
-func requireV69OfflinePersistedPlanHasHandler(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
+func requireV610OfflinePersistedPlanHasHandler(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	plan, found := committedOfflineUpgradePlan(t, testApp)
 	require.True(t, found, "committed upgrade plan did not survive the process boundary")
@@ -291,7 +291,7 @@ func requireV69OfflinePersistedPlanHasHandler(t *testing.T, testApp *App, artifa
 		"target binary has no handler for persisted plan name %q", plan.Name)
 }
 
-func requireV69OfflineAppliedName(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
+func requireV610OfflineAppliedName(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	lastName, lastHeight := testApp.UpgradeKeeper.GetLastCompletedUpgrade(
 		offlineUpgradeReadContext(testApp, testApp.LastBlockHeight()))
@@ -301,21 +301,21 @@ func requireV69OfflineAppliedName(t *testing.T, testApp *App, artifact offlineUp
 		"target binary has no handler for applied plan name %q", lastName)
 }
 
-func finalizeV69OfflineUpgrade(t *testing.T, testApp *App, height int64) {
+func finalizeV610OfflineUpgrade(t *testing.T, testApp *App, height int64) {
 	t.Helper()
 	_, err := testApp.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
 		Hash: []byte("offline-upgrade"),
 		Header: &tmproto.Header{
-			ChainID: offlineUpgradeChainID, Height: height, Time: v69OfflineUpgradeBlockTime,
+			ChainID: offlineUpgradeChainID, Height: height, Time: v610OfflineUpgradeBlockTime,
 		},
 	})
 	require.NoError(t, err)
 }
 
-// requireV69OfflineRefusesRetainedStore requires the v6.9 handler to halt a
+// requireV610OfflineRefusesRetainedStore requires the v6.10 handler to halt a
 // node that reaches the upgrade height without upgrade-info.json, which leaves
 // the authz store undeleted.
-func requireV69OfflineRefusesRetainedStore(t *testing.T, root string, artifact offlineUpgradeArtifact) {
+func requireV610OfflineRefusesRetainedStore(t *testing.T, root string, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	require.NoError(t, os.Remove(filepath.Join(root, "home", "data", "upgrade-info.json")))
 	testApp := openOfflineUpgradeApp(t, root, false)
@@ -333,47 +333,47 @@ func requireV69OfflineRefusesRetainedStore(t *testing.T, root string, artifact o
 		_, err := testApp.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
 			Hash: []byte("offline-upgrade"),
 			Header: &tmproto.Header{
-				ChainID: offlineUpgradeChainID, Height: artifact.UpgradeHeight, Time: v69OfflineUpgradeBlockTime,
+				ChainID: offlineUpgradeChainID, Height: artifact.UpgradeHeight, Time: v610OfflineUpgradeBlockTime,
 			},
 		})
 		if err != nil {
 			refusal = err.Error()
 		}
 	}()
-	require.Contains(t, refusal, fmt.Sprintf("store %q was not deleted before the v6.9 upgrade handler ran", retiredauthz.ModuleName))
-	require.Contains(t, refusal, v69OfflineUpgradeInfo(artifact.UpgradeHeight))
+	require.Contains(t, refusal, fmt.Sprintf("store %q was not deleted before the v6.10 upgrade handler ran", retiredauthz.ModuleName))
+	require.Contains(t, refusal, v610OfflineUpgradeInfo(artifact.UpgradeHeight))
 }
 
-// applyV69OfflineUpgradeAfterRefusal writes upgrade-info.json as the refusal
-// tells the operator to, then applies v6.9 and returns the application hash.
-func applyV69OfflineUpgradeAfterRefusal(t *testing.T, root string, artifact offlineUpgradeArtifact) []byte {
+// applyV610OfflineUpgradeAfterRefusal writes upgrade-info.json as the refusal
+// tells the operator to, then applies v6.10 and returns the application hash.
+func applyV610OfflineUpgradeAfterRefusal(t *testing.T, root string, artifact offlineUpgradeArtifact) []byte {
 	t.Helper()
 	target := filepath.Join(root, "home", "data", "upgrade-info.json")
-	require.NoError(t, os.WriteFile(target, []byte(v69OfflineUpgradeInfo(artifact.UpgradeHeight)), 0o600))
-	return applyV69OfflineUpgradeClean(t, root, artifact)
+	require.NoError(t, os.WriteFile(target, []byte(v610OfflineUpgradeInfo(artifact.UpgradeHeight)), 0o600))
+	return applyV610OfflineUpgradeClean(t, root, artifact)
 }
 
-// v69OfflineUpgradeInfo is the upgrade-info.json content naming v6.9 at height.
-func v69OfflineUpgradeInfo(height int64) string {
-	return fmt.Sprintf(`{"name":%q,"height":%d}`, v69OfflineUpgradeName, height)
+// v610OfflineUpgradeInfo is the upgrade-info.json content naming v6.10 at height.
+func v610OfflineUpgradeInfo(height int64) string {
+	return fmt.Sprintf(`{"name":%q,"height":%d}`, v610OfflineUpgradeName, height)
 }
 
-// requireV69OfflineVersionMap requires authz to be the only module version the
+// requireV610OfflineVersionMap requires authz to be the only module version the
 // upgrade removed, with none added, and params to be at consensus version 3.
-func requireV69OfflineVersionMap(t *testing.T, testApp *App, before []string) {
+func requireV610OfflineVersionMap(t *testing.T, testApp *App, before []string) {
 	t.Helper()
 	after := offlineUpgradeModuleVersions(t, testApp)
 	require.Equal(t, []string{retiredauthz.ModuleName}, offlineUpgradeDifference(before, after),
-		"v6.9 removed an unexpected set of module versions")
-	require.Empty(t, offlineUpgradeDifference(after, before), "v6.9 added a module version")
+		"v6.10 removed an unexpected set of module versions")
+	require.Empty(t, offlineUpgradeDifference(after, before), "v6.10 added a module version")
 	require.False(t, offlineUpgradeHasModuleVersion(t, testApp, retiredauthz.ModuleName),
 		"upgrade store still has a version-map entry for authz")
 	versions := testApp.UpgradeKeeper.GetModuleVersionMap(offlineUpgradeReadContext(testApp, testApp.LastBlockHeight()))
-	require.Equal(t, v69OfflineParamsVersion, versions[paramstypes.ModuleName],
-		"v6.9 did not move params to consensus version %d", v69OfflineParamsVersion)
+	require.Equal(t, v610OfflineParamsVersion, versions[paramstypes.ModuleName],
+		"v6.10 did not move params to consensus version %d", v610OfflineParamsVersion)
 }
 
-func requireV69OfflineStoreDeleted(t *testing.T, testApp *App) {
+func requireV610OfflineStoreDeleted(t *testing.T, testApp *App) {
 	t.Helper()
 	require.Nil(t, testApp.GetKey(retiredauthz.ModuleName))
 	for _, key := range testApp.CommitMultiStore().StoreKeys() {
@@ -381,7 +381,7 @@ func requireV69OfflineStoreDeleted(t *testing.T, testApp *App) {
 	}
 }
 
-func requireV69OfflineTreeDeleted(t *testing.T, root string) {
+func requireV610OfflineTreeDeleted(t *testing.T, root string) {
 	t.Helper()
 	store := memiavl.NewCommitStore(filepath.Join(root, "home"), memiavl.DefaultConfig())
 	defer func() {
@@ -397,11 +397,11 @@ func requireV69OfflineTreeDeleted(t *testing.T, root string) {
 	require.Nil(t, store.GetDB().TreeByName(retiredauthz.ModuleName))
 }
 
-// requireV69OfflineAuthzExecRefused delivers the recorded grantee's MsgExec of a
+// requireV610OfflineAuthzExecRefused delivers the recorded grantee's MsgExec of a
 // send from the recorded granter, which v6.8 would have executed under the
 // grant, and requires it to be refused as deprecated without moving any balance
 // or the grantee's sequence.
-func requireV69OfflineAuthzExecRefused(t *testing.T, root string, retained offlineUpgradeRetainedState) {
+func requireV610OfflineAuthzExecRefused(t *testing.T, root string, retained offlineUpgradeRetainedState) {
 	t.Helper()
 	testApp := openOfflineUpgradeApp(t, root, false)
 	upgradeHeight := testApp.LastBlockHeight()
@@ -425,13 +425,13 @@ func requireV69OfflineAuthzExecRefused(t *testing.T, root string, retained offli
 
 	send, err := codectypes.NewAnyWithValue(banktypes.NewMsgSend(granter, recipient, sdk.NewCoins(sdk.NewInt64Coin("usei", 1))))
 	require.NoError(t, err)
-	txBz := signV69OfflineTx(t, testApp, priv, &retiredauthz.MsgExec{Grantee: grantee.String(), Msgs: []*codectypes.Any{send}})
+	txBz := signV610OfflineTx(t, testApp, priv, &retiredauthz.MsgExec{Grantee: grantee.String(), Msgs: []*codectypes.Any{send}})
 	res, err := testApp.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
 		Hash: []byte("offline-upgrade-tx"),
 		Header: &tmproto.Header{
 			ChainID: offlineUpgradeChainID,
 			Height:  upgradeHeight + 1,
-			Time:    v69OfflineUpgradeBlockTime.Add(time.Second),
+			Time:    v610OfflineUpgradeBlockTime.Add(time.Second),
 		},
 		Txs: [][]byte{txBz},
 	})
@@ -454,14 +454,14 @@ func requireV69OfflineAuthzExecRefused(t *testing.T, root string, retained offli
 		"the refused MsgExec advanced the grantee's sequence")
 }
 
-func signV69OfflineTx(t *testing.T, testApp *App, priv *secp256k1.PrivKey, msg sdk.Msg) []byte {
+func signV610OfflineTx(t *testing.T, testApp *App, priv *secp256k1.PrivKey, msg sdk.Msg) []byte {
 	t.Helper()
 	from := sdk.AccAddress(priv.PubKey().Address())
 	txConfig := testApp.GetTxConfig()
 	txBuilder := txConfig.NewTxBuilder()
 	require.NoError(t, txBuilder.SetMsgs(msg))
 	txBuilder.SetGasLimit(1_000_000)
-	txBuilder.SetFeeAmount(sdk.NewCoins(sdk.NewInt64Coin("usei", v69OfflinePostUpgradeFee)))
+	txBuilder.SetFeeAmount(sdk.NewCoins(sdk.NewInt64Coin("usei", v610OfflinePostUpgradeFee)))
 
 	acc := testApp.AccountKeeper.GetAccount(offlineUpgradeReadContext(testApp, testApp.LastBlockHeight()), from)
 	require.NotNil(t, acc, "signer account is missing from the migrated database")
@@ -490,37 +490,37 @@ func signV69OfflineTx(t *testing.T, testApp *App, priv *secp256k1.PrivKey, msg s
 	return bz
 }
 
-// testV69OfflineUpgradeTargetSnapshot applies v6.9 to a real pre-v6.9 node home
+// testV610OfflineUpgradeTargetSnapshot applies v6.10 to a real pre-v6.10 node home
 // and requires the authz version-map entry to be removed, params to move to
 // consensus version 3, nothing else in the module version map to change, the
 // disabled message type URLs to be stored as an empty list, and no entry of a CW
 // pointer to remain in the registry or the reverse registry.
-func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
+func testV610OfflineUpgradeTargetSnapshot(t *testing.T) {
 	home := requireOfflineUpgradeSnapshotHome(t)
-	t.Setenv("UPGRADE_VERSION_LIST", v69OfflineUpgradeName)
+	t.Setenv("UPGRADE_VERSION_LIST", v610OfflineUpgradeName)
 	chainID := readOfflineUpgradeGenesisChainID(t, home)
 
 	// The store loader deletes the authz store only when upgrade-info.json
-	// names v6.9, as it does after the previous binary halts at the plan.
+	// names v6.10, as it does after the previous binary halts at the plan.
 	halted := openOfflineUpgradeSnapshotApp(t, home, chainID)
 	sourceHeight := halted.LastBlockHeight()
-	require.NoError(t, halted.UpgradeKeeper.DumpUpgradeInfoToDisk(sourceHeight+1, v69OfflineUpgradeName))
+	require.NoError(t, halted.UpgradeKeeper.DumpUpgradeInfoToDisk(sourceHeight+1, v610OfflineUpgradeName))
 	closeOfflineUpgradeApp(t, halted)
 
 	testApp := openOfflineUpgradeSnapshotApp(t, home, chainID)
 	require.Equal(t, sourceHeight, testApp.LastBlockHeight())
 	beforeVersions := offlineUpgradeModuleVersions(t, testApp)
 	require.Contains(t, beforeVersions, retiredauthz.ModuleName,
-		"%s is not a pre-v6.9 snapshot: module version map is missing authz", home)
+		"%s is not a pre-v6.10 snapshot: module version map is missing authz", home)
 	wantVersions := testApp.UpgradeKeeper.GetModuleVersionMap(offlineUpgradeContext(testApp, sourceHeight, chainID))
 	delete(wantVersions, retiredauthz.ModuleName)
-	wantVersions[paramstypes.ModuleName] = v69OfflineParamsVersion
+	wantVersions[paramstypes.ModuleName] = v610OfflineParamsVersion
 
-	require.True(t, testApp.UpgradeKeeper.HasHandler(v69OfflineUpgradeName),
-		"v6.9 upgrade handler is not registered; set UPGRADE_VERSION_LIST=v6.9")
+	require.True(t, testApp.UpgradeKeeper.HasHandler(v610OfflineUpgradeName),
+		"v6.10 upgrade handler is not registered; set UPGRADE_VERSION_LIST=v6.10")
 	upgradeHeight := sourceHeight + 1
 	testApp.UpgradeKeeper.ApplyUpgrade(offlineUpgradeContext(testApp, upgradeHeight, chainID), upgradetypes.Plan{
-		Name:   v69OfflineUpgradeName,
+		Name:   v610OfflineUpgradeName,
 		Height: upgradeHeight,
 	})
 	testApp.CommitMultiStore().Commit(true)
@@ -528,10 +528,10 @@ func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
 
 	reopened := openOfflineUpgradeSnapshotApp(t, home, chainID)
 	defer closeOfflineUpgradeApp(t, reopened)
-	requireV69OfflineVersionMap(t, reopened, beforeVersions)
+	requireV610OfflineVersionMap(t, reopened, beforeVersions)
 	ctx := offlineUpgradeContext(reopened, reopened.LastBlockHeight(), chainID)
 	require.Equal(t, wantVersions, reopened.UpgradeKeeper.GetModuleVersionMap(ctx),
-		"v6.9 changed a module version other than removing authz and moving params")
-	require.Equal(t, []byte("[]"), ctx.KVStore(reopened.GetKey(paramstypes.StoreKey)).Get(v69OfflineDisabledMsgTypeURLsKey))
-	requireV69OfflineCWPointersDeleted(t, ctx, reopened)
+		"v6.10 changed a module version other than removing authz and moving params")
+	require.Equal(t, []byte("[]"), ctx.KVStore(reopened.GetKey(paramstypes.StoreKey)).Get(v610OfflineDisabledMsgTypeURLsKey))
+	requireV610OfflineCWPointersDeleted(t, ctx, reopened)
 }
