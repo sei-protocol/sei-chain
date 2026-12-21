@@ -26,9 +26,9 @@ var (
 		metric.WithUnit("{height}"),
 	))
 
-	gcStorePruneFailures = must(gcMeter.Int64Counter(
-		"storage_gc_store_prune_failures",
-		metric.WithDescription("Pruning heights a store refused, by store"),
+	gcStorePruneHeights = must(gcMeter.Int64Counter(
+		"storage_gc_store_prune_heights",
+		metric.WithDescription("Pruning heights handed to a store, by store and by whether the store accepted it"),
 		metric.WithUnit("{count}"),
 	))
 )
@@ -40,9 +40,12 @@ func recordMetrics(rollbackFloor uint64) {
 	gcPruneHeight.Record(ctx, clampToInt64(rollbackFloor))
 }
 
-// recordStorePruneFailure records that store refused the pruning height it was handed.
-func recordStorePruneFailure(store string) {
-	gcStorePruneFailures.Add(context.Background(), 1, metric.WithAttributes(attribute.String("store", store)))
+// recordStorePruneHeight records that store was handed a pruning height, and whether it accepted it.
+func recordStorePruneHeight(store string, err error) {
+	gcStorePruneHeights.Add(context.Background(), 1, metric.WithAttributes(
+		attribute.String("store", store),
+		attribute.Bool("success", err == nil),
+	))
 }
 
 func clampToInt64(v uint64) int64 {

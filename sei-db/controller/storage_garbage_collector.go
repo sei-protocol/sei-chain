@@ -140,8 +140,9 @@ func setPruningHeight(name string, store controllertypes.PrunableStore, pruneHei
 		return nil
 	}
 	logger.Info("setting pruning height", "store", name, "pruneHeight", pruneHeight)
-	if err := store.SetPruningHeight(pruneHeight); err != nil {
-		recordStorePruneFailure(name)
+	err := store.SetPruningHeight(pruneHeight)
+	recordStorePruneHeight(name, err)
+	if err != nil {
 		return fmt.Errorf("failed to set %s pruning height to %d: %w", name, pruneHeight, err)
 	}
 	return nil
