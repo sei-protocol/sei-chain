@@ -82,6 +82,7 @@ if [ "$AUTOBAHN" = "true" ]; then
   # autobahn_evm_alloc.sh writes the genesis accounts; EVM_PREINSTALLS picks
   # the standard contracts added to them, defaulting to all of them.
   EVM_ALLOC_JSON="$HOME/.sei/config/evm_alloc.json"
+  MERGED_ALLOC_JSON="$HOME/.sei/config/evm_alloc_merged.json"
   sh docker/localnode/scripts/autobahn_evm_alloc.sh "$EVM_ALLOC_JSON" ||
     { echo "ERROR: writing the EVM genesis alloc failed" >&2; exit 1; }
   if [ -n "$EVM_PREINSTALLS" ]; then
@@ -89,8 +90,12 @@ if [ "$AUTOBAHN" = "true" ]; then
   else
     set --
   fi
-  seid tendermint gen-evm-alloc --evm-alloc "$EVM_ALLOC_JSON" "$@" --evm-chain-id 713700 --genesis ~/.sei/config/genesis.json ||
+  seid tendermint gen-evm-alloc --evm-alloc "$EVM_ALLOC_JSON" "$@" --evm-chain-id 713700 --output "$MERGED_ALLOC_JSON" ||
     { echo "ERROR: gen-evm-alloc failed" >&2; exit 1; }
+  jq --slurpfile alloc "$MERGED_ALLOC_JSON" '.autobahn.evm_alloc = $alloc[0]' ~/.sei/config/genesis.json > ~/.sei/config/tmp_genesis.json &&
+    mv ~/.sei/config/tmp_genesis.json ~/.sei/config/genesis.json ||
+    { echo "ERROR: patching autobahn.evm_alloc into genesis.json failed" >&2; exit 1; }
+  rm -f "$MERGED_ALLOC_JSON"
 fi
 
 cp ~/.sei/config/genesis.json build/generated/genesis.json

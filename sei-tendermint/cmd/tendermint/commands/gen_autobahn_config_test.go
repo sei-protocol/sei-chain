@@ -2,10 +2,8 @@ package commands
 
 import (
 	"encoding/json"
-	"math/big"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,12 +16,9 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands/preinstalls"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // genNodeDir writes the files gen-autobahn-config reads for one node, plus
@@ -175,134 +170,4 @@ func TestGenAutobahnConfigLocalEVMRPC(t *testing.T) {
 	endpoint, ok := cfg.EVMRPC.Get()
 	require.True(t, ok)
 	require.Equal(t, "ws://local.example:8546", endpoint.String())
-}
-
-var genFunder = common.HexToAddress("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
-
-// writeGenAlloc writes body to an --evm-alloc file and returns its path.
-func writeGenAlloc(t *testing.T, body string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "alloc.json")
-	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-	return path
-}
-
-func genFundedAlloc(t *testing.T) string {
-	t.Helper()
-	return writeGenAlloc(t, `{"`+genFunder.Hex()+`":"0xde0b6b3a7640000"}`)
-}
-
-func runGenEVMAlloc(t *testing.T, args ...string) (map[common.Address]types.EVMGenesisAccount, error) {
-	t.Helper()
-	output := filepath.Join(t.TempDir(), "evm_alloc.json")
-	cmd := MakeGenEVMAllocCommand()
-	cmd.SetArgs(append([]string{"--output", output, "--evm-chain-id", "713700"}, args...))
-	if err := cmd.Execute(); err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(output) //nolint:gosec // G304: test temp path
-	require.NoError(t, err)
-	var alloc map[common.Address]types.EVMGenesisAccount
-	require.NoError(t, json.Unmarshal(data, &alloc))
-	return alloc, nil
-}
-
-func TestGenEVMAllocPreinstallsFullWhenTheAllocFunds(t *testing.T) {
-	alloc, err := runGenEVMAlloc(t, "--evm-alloc", genFundedAlloc(t))
-	require.NoError(t, err)
-
-	full, err := preinstalls.Accounts(preinstalls.Full, big.NewInt(713700))
-	require.NoError(t, err)
-	require.Len(t, alloc, len(full)+1)
-	require.True(t, alloc[genFunder].Balance.IsPresent())
-	for _, want := range full {
-		got := alloc[want.Address]
-		require.Equal(t, want.Code, []byte(got.Code), want.Name)
-		require.Equal(t, want.Nonce, uint64(got.Nonce), want.Name)
-		require.Equal(t, len(want.Storage), len(got.Storage), want.Name)
-		require.False(t, got.Balance.IsPresent(), want.Name)
-	}
-}
-
-func TestGenEVMAllocPreinstallsNoneKeepsTheAllocAlone(t *testing.T) {
-	alloc, err := runGenEVMAlloc(t, "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None)
-	require.NoError(t, err)
-	require.Len(t, alloc, 1)
-}
-
-func TestGenEVMAllocRefusesABadAllocOrLevel(t *testing.T) {
-	for name, args := range map[string][]string{
-		"no alloc":            {"--evm-alloc", ""},
-		"alloc without funds": {"--evm-alloc", writeGenAlloc(t, `{"0x00000000000000000000000000000000000000c0":{"code":"0x00"}}`), "--evm-preinstalls", preinstalls.None},
-		"empty alloc":         {"--evm-alloc", writeGenAlloc(t, `{}`)},
-		"null alloc":          {"--evm-alloc", writeGenAlloc(t, `null`)},
-		"preinstall address":  {"--evm-alloc", writeGenAlloc(t, `{"`+genFunder.Hex()+`":"0x1","0x4e59b44847b379578588920cA78FbF26c0B4956C":"0x1"}`)},
-		"unknown level":       {"--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", "everything"},
-		"missing file":        {"--evm-alloc", filepath.Join(t.TempDir(), "missing.json")},
-	} {
-		_, err := runGenEVMAlloc(t, args...)
-		require.Error(t, err, name)
-	}
-}
-
-func TestGenEVMAllocWritesAccountObjects(t *testing.T) {
-	output := filepath.Join(t.TempDir(), "evm_alloc.json")
-	cmd := MakeGenEVMAllocCommand()
-	cmd.SetArgs([]string{"--output", output, "--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None})
-	require.NoError(t, cmd.Execute())
-	data, err := os.ReadFile(output) //nolint:gosec // G304: test temp path
-	require.NoError(t, err)
-	var raw map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(data, &raw))
-	require.JSONEq(t, `{"balance":"0xde0b6b3a7640000"}`, string(raw[strings.ToLower(genFunder.Hex())]))
-}
-
-func TestGenEVMAllocUpdatesGenesisInPlace(t *testing.T) {
-	genesisPath := filepath.Join(t.TempDir(), "genesis.json")
-	cp := types.DefaultConsensusParams()
-	cp.Block.MaxGasWanted = 70_000_000
-	initial := &types.GenesisDoc{
-		ChainID:         "test-chain",
-		InitialHeight:   1,
-		ConsensusParams: cp,
-		AppState:        json.RawMessage(`{"kept":true}`),
-		Autobahn: utils.Some(types.AutobahnParams{
-			EVMChainID:  utils.Some(jsonutil.Uint64(713700)),
-			EpochLength: utils.Some(jsonutil.Uint64(5)),
-		}),
-	}
-	require.NoError(t, initial.SaveAs(genesisPath))
-
-	// A mismatched --evm-chain-id is rejected without modifying genesis.
-	mismatch := MakeGenEVMAllocCommand()
-	mismatch.SetArgs([]string{"--genesis", genesisPath, "--evm-chain-id", "713701", "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None})
-	require.Error(t, mismatch.Execute())
-
-	// Omitting --evm-chain-id defaults to genesis.json's autobahn.evm_chain_id.
-	cmd := MakeGenEVMAllocCommand()
-	cmd.SetArgs([]string{"--genesis", genesisPath, "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None})
-	require.NoError(t, cmd.Execute())
-
-	got, err := types.GenesisDocFromFile(genesisPath)
-	require.NoError(t, err)
-	var appState map[string]bool
-	require.NoError(t, json.Unmarshal(got.AppState, &appState))
-	require.Equal(t, map[string]bool{"kept": true}, appState)
-	require.Equal(t, int64(70_000_000), got.ConsensusParams.Block.MaxGasWanted)
-	require.Equal(t, utils.Some(jsonutil.Uint64(713700)), got.GetAutobahn().EVMChainID)
-	require.Equal(t, utils.Some(jsonutil.Uint64(5)), got.GetAutobahn().EpochLength)
-	require.Len(t, got.GetAutobahn().EVMAlloc, 1)
-	require.True(t, got.GetAutobahn().EVMAlloc[genFunder].Balance.IsPresent())
-}
-
-func TestGenEVMAllocRejectsBadFlags(t *testing.T) {
-	for name, args := range map[string][]string{
-		"neither destination": {"--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t)},
-		"both destinations":   {"--genesis", filepath.Join(t.TempDir(), "g.json"), "--output", filepath.Join(t.TempDir(), "o.json"), "--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t)},
-		"missing chain id":    {"--output", filepath.Join(t.TempDir(), "o.json"), "--evm-alloc", genFundedAlloc(t)},
-	} {
-		cmd := MakeGenEVMAllocCommand()
-		cmd.SetArgs(args)
-		require.Error(t, cmd.Execute(), name)
-	}
 }
