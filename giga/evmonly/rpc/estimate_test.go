@@ -34,7 +34,7 @@ func TestEstimateGasHappyPath(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(_ context.Context, msg *core.Message, gasCap uint64) (uint64, []byte, error) {
+		estimateGasAt: func(_ context.Context, msg *core.Message, gasCap uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 			gotMsg = msg
 			gotGasCap = gasCap
 			return 21_000, nil, nil
@@ -59,7 +59,7 @@ func TestEstimateGasOmittedGasUsesGasEstimatorDefault(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(_ context.Context, msg *core.Message, _ uint64) (uint64, []byte, error) {
+		estimateGasAt: func(_ context.Context, msg *core.Message, _ uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 			gotMsg = msg
 			return 21_000, nil, nil
 		},
@@ -80,7 +80,7 @@ func TestEstimateGasPreservesExplicitGas(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(_ context.Context, msg *core.Message, _ uint64) (uint64, []byte, error) {
+		estimateGasAt: func(_ context.Context, msg *core.Message, _ uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 			gotMsg = msg
 			return 21_000, nil, nil
 		},
@@ -100,7 +100,7 @@ func TestEstimateGasCapsExplicitGasAboveDefault(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(_ context.Context, msg *core.Message, _ uint64) (uint64, []byte, error) {
+		estimateGasAt: func(_ context.Context, msg *core.Message, _ uint64, _ abevm.BlockRef) (uint64, []byte, error) {
 			gotMsg = msg
 			return 21_000, nil, nil
 		},
@@ -120,7 +120,7 @@ func TestEstimateGasSurfacesRevertReason(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(context.Context, *core.Message, uint64) (uint64, []byte, error) {
+		estimateGasAt: func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 			return 0, revert, vm.ErrExecutionReverted
 		},
 	}
@@ -143,7 +143,7 @@ func TestEstimateGasPassesThroughNonRevertError(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(context.Context, *core.Message, uint64) (uint64, []byte, error) {
+		estimateGasAt: func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 			return 0, nil, wantErr
 		},
 	}
@@ -161,7 +161,7 @@ func TestEstimateGasRunsAgainstAPastBlock(t *testing.T) {
 	for _, tc := range pastBlockSelectors {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
-			backend.estimateGas = func(context.Context, *core.Message, uint64) (uint64, []byte, error) {
+			backend.estimateGasAt = func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 				t.Fatal("a past block's estimate ran against the latest state")
 				return 0, nil, nil
 			}
@@ -209,7 +209,7 @@ func TestEstimateGasDefaultsBlockSelectorToLatest(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(context.Context, *core.Message, uint64) (uint64, []byte, error) {
+		estimateGasAt: func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 			return 21_000, nil, nil
 		},
 	}
@@ -226,7 +226,7 @@ func TestHandlerServesEstimateGas(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		estimateGas: func(context.Context, *core.Message, uint64) (uint64, []byte, error) {
+		estimateGasAt: func(context.Context, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
 			return 21_000, nil, nil
 		},
 	}

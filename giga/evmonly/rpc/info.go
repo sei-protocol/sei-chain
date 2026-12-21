@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	gmath "github.com/ethereum/go-ethereum/common/math"
@@ -13,12 +15,18 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // maxFeeHistoryBlockCount caps a single eth_feeHistory request, matching
 // go-ethereum's own default block-count cap.
 const maxFeeHistoryBlockCount = 1024
+
+// syncedLagViewTimeouts is how many view timeouts behind the chain the node may be while Syncing
+// reports it as synced.
+const syncedLagViewTimeouts = 2
 
 // gasPriceSuggestionNumerator and gasPriceSuggestionDenominator scale the admission floor up for
 // eth_gasPrice's suggestion.
@@ -31,6 +39,27 @@ type infoAPI struct {
 	backend Backend
 	// startingBlock is the indexed head when the server started.
 	startingBlock int64
+	// headSeen records when Syncing first saw the node's live servable head.
+	headSeen headSighting
+}
+
+// headSighting is the highest servable head Syncing has seen, and when it first saw it on this
+// node's monotonic clock. The zero value has seen no head.
+type headSighting struct {
+	mu     sync.Mutex
+	head   int64
+	seenAt time.Time
+}
+
+// idle returns how long Syncing has seen the servable head at head or above, as of now: zero on the
+// first call and whenever head is higher than any head seen before.
+func (s *headSighting) idle(head int64, now time.Time) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seenAt.IsZero() || head > s.head {
+		s.head, s.seenAt = head, now
+	}
+	return now.Sub(s.seenAt)
 }
 
 // syncProgress is the eth_syncing result of a node that is not caught up.
@@ -41,8 +70,12 @@ type syncProgress struct {
 }
 
 // BlockNumber returns the latest height available for EVM block queries.
-func (api *infoAPI) BlockNumber(ctx context.Context) hexutil.Uint64 {
-	return utils.Clamp[hexutil.Uint64](committedHead(ctx, api.backend))
+func (api *infoAPI) BlockNumber(ctx context.Context) (hexutil.Uint64, error) {
+	head, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return 0, err
+	}
+	return utils.Clamp[hexutil.Uint64](head), nil
 }
 
 // ChainId returns the EVM chain ID this Autobahn shard is configured for.
@@ -52,19 +85,93 @@ func (api *infoAPI) ChainId(_ context.Context) *hexutil.Big {
 	return (*hexutil.Big)(new(big.Int).SetUint64(api.backend.EvmChainID()))
 }
 
-// Syncing returns false when the indexed head has reached the highest finalized block the node
-// holds, and the node's sync progress otherwise.
+// Syncing returns false while the node is at most syncedLagViewTimeouts view timeouts behind the
+// chain, and otherwise its sync progress, which names no block above those the node knows are
+// finalized. A node that serves no head block reports progress.
+//
+// The result assumes this node's clock agrees with the timestamps leaders give blocks, and any skew
+// between them shifts the threshold. A node whose clock runs more than the threshold ahead of them
+// reports progress while it keeps up. A node whose clock runs behind them sees a stopped head only by
+// how long Syncing has seen it unchanged, so it reports a stall only once a call finds the same head
+// as a call more than the threshold earlier, which may be well after the head stopped.
 func (api *infoAPI) Syncing(ctx context.Context) (any, error) {
-	current := committedHead(ctx, api.backend)
-	highest := api.backend.HighestFinalizedBlock()
-	if current >= highest {
+	// current is read before the live head, so the highest block, taken from the live head, is never
+	// below it.
+	current, err := committedHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
+	live, err := api.observeLiveHead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	params := api.backend.Epoch().Params()
+	if lag, ok := live.lag(params).Get(); ok && lag <= maxSyncedLag(params) {
 		return false, nil
 	}
 	return &syncProgress{
 		StartingBlock: utils.Clamp[hexutil.Uint64](api.startingBlock),
 		CurrentBlock:  utils.Clamp[hexutil.Uint64](current),
-		HighestBlock:  utils.Clamp[hexutil.Uint64](highest),
+		HighestBlock:  utils.Clamp[hexutil.Uint64](max(live.head, live.finalized)),
 	}, nil
+}
+
+// maxSyncedLag returns how far behind the chain the node may be while Syncing reports it as synced.
+func maxSyncedLag(params *atypes.EpochParams) time.Duration {
+	// A failed leader delays the next block by a view timeout even on a node that receives every
+	// block, and the node only learns of a block it is cut off from by its head growing stale.
+	return syncedLagViewTimeouts * params.ViewTimeout()
+}
+
+// headObservation is the node's live servable head, as of one instant.
+type headObservation struct {
+	head int64
+	// finalized is the highest block the node held finality for.
+	finalized int64
+	// staleness is the longer of the head block's age by its timestamp and how long Syncing had seen
+	// the head unchanged, or None when the node served no block at head.
+	staleness utils.Option[time.Duration]
+}
+
+// lag returns how far behind the chain the node was: as far as its head was stale, or as the blocks
+// after its head up to finalized take to produce at one block per road interval, whichever is longer.
+// It is None when the node served no block at head.
+func (o headObservation) lag(params *atypes.EpochParams) utils.Option[time.Duration] {
+	backlog := time.Duration(max(o.finalized-o.head, 0)) * params.RoadInterval()
+	return o.staleness.Map(func(stale time.Duration) time.Duration { return max(stale, backlog) })
+}
+
+// observeLiveHead returns the node's live servable head as of now.
+func (api *infoAPI) observeLiveHead(ctx context.Context) (headObservation, error) {
+	head, finalized, observedAt := api.backend.EvmBlockNumber().Load(), api.backend.HighestFinalizedBlock(), time.Now()
+	produced, err := headBlockTime(ctx, api.backend, head)
+	if err != nil {
+		return headObservation{}, err
+	}
+	// The head block's timestamp is its leader's clock, which consensus bounds only by the previous
+	// block's, so a chain can run ahead of this node's clock; idleness on the monotonic clock still
+	// grows on a node that stops receiving blocks. Both are measured at observedAt, so a slow block
+	// read does not age a head the node may already have moved past.
+	idle := api.headSeen.idle(head, observedAt)
+	return headObservation{
+		head:      head,
+		finalized: finalized,
+		staleness: produced.Map(func(produced time.Time) time.Duration { return max(observedAt.Sub(produced), idle) }),
+	}, nil
+}
+
+// headBlockTime returns the timestamp of the block at head, or None when the node serves no block at
+// head.
+func headBlockTime(ctx context.Context, backend Backend, head int64) (utils.Option[time.Time], error) {
+	found, err := backend.BlockByNumber(ctx, utils.Some(head))
+	if errors.Is(err, abevm.ErrPruned) {
+		// Before the node indexes its first block its head is 0, which no block has.
+		return utils.None[time.Time](), nil
+	}
+	if err != nil {
+		return utils.None[time.Time](), fmt.Errorf("read head block %d: %w", head, err)
+	}
+	return found.Map(func(block *abevm.EvmBlock) time.Time { return block.Time }), nil
 }
 
 // BlobBaseFee implements eth_blobBaseFee, matching v2: Sei supports no blobs.
@@ -86,8 +193,12 @@ const defaultPriorityFeePerGas = 1_000_000_000
 // admission floor, or the next block's base fee plus the latest congested block's median priority
 // fee when that's higher and available.
 func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
+	current, err := receiptHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
 	margin := suggestedGasPrice(api.backend.EvmMinGasPrice())
-	if reward, ok := api.congestionReward(ctx); ok {
+	if reward, ok := api.congestionReward(ctx, current); ok {
 		if price := reward.Add(reward, api.backend.EvmNextBaseFee()); price.Cmp(margin) >= 0 {
 			return (*hexutil.Big)(price), nil
 		}
@@ -95,10 +206,9 @@ func (api *infoAPI) GasPrice(ctx context.Context) (*hexutil.Big, error) {
 	return (*hexutil.Big)(margin), nil
 }
 
-// congestionReward returns the latest block's median priority fee, once its gasUsedRatio exceeds
+// congestionReward returns block current's median priority fee, once its gasUsedRatio exceeds
 // gasPriceCongestionThresholdPercent.
-func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
-	current := api.backend.LatestReceiptVersion()
+func (api *infoAPI) congestionReward(ctx context.Context, current int64) (*big.Int, bool) {
 	if current <= 0 {
 		return nil, false
 	}
@@ -122,7 +232,10 @@ func (api *infoAPI) congestionReward(ctx context.Context) (*big.Int, bool) {
 
 // MaxPriorityFeePerGas returns the suggested priority fee for the latest block.
 func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, error) {
-	current := api.backend.LatestReceiptVersion()
+	current, err := receiptHead(ctx, api.backend)
+	if err != nil {
+		return nil, err
+	}
 	if current <= 0 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
@@ -194,9 +307,9 @@ func (api *infoAPI) FeeHistory(ctx context.Context, blockCount gmath.HexOrDecima
 
 // resolveEndHeight turns lastBlock's tag or explicit height into a concrete, committed height.
 func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.BlockNumber) (int64, error) {
-	current := api.backend.LatestReceiptVersion()
-	if head, ok := pinnedHead(ctx).Get(); ok {
-		current = min(current, head)
+	current, err := receiptHead(ctx, api.backend)
+	if err != nil {
+		return 0, err
 	}
 	kind, err := classifyBlockNumber(lastBlock)
 	if err != nil {

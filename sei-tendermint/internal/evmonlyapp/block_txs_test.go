@@ -201,10 +201,13 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			for i, raw := range []abevm.RawTx{first, second} {
 				receipt, err := storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), raw.Hash())
 				require.NoError(t, err)
-				require.Equal(t, uint32(i), receipt.TransactionIndex) //nolint:gosec // i indexes two transactions.
+				//nolint:gosec // i indexes two transactions.
+				require.Equal(t, uint32(i), receipt.OrPanic("executed receipt").TransactionIndex)
 			}
-			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), rejectedTx.Hash())
-			require.ErrorIs(t, err, receiptdb.ErrNotFound)
+			receiptCtx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1)
+			rejected, err := storage.ReceiptDB().GetReceipt(receiptCtx, rejectedTx.Hash())
+			require.NoError(t, err)
+			require.False(t, rejected.IsPresent())
 
 			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
 			chain := storage.ChainReader()

@@ -12,6 +12,7 @@ var Global = newMetrics()
 func init() {
 	prometheus.MustRegister(
 		Global.latency,
+		Global.receiveToExecuteLatency,
 		Global.nextBlock,
 		Global.appQCEpoch,
 		Global.txSize,
@@ -27,6 +28,13 @@ func newMetrics() *metrics {
 			Help:      "latency of resource processing up from production to the given stage",
 			Buckets:   prometheus.ExponentialBuckets(0.001, 1.5, 30),
 		}, []string{"resource", "stage"}),
+		receiveToExecuteLatency: tmprometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "receive_to_execute_latency",
+			Help:      "latency of resource processing from the block becoming executable, with it and every earlier block held in full, to its execution",
+			Buckets:   prometheus.ExponentialBuckets(0.005, 1.3, 30),
+		}, []string{"resource"}),
 		nextBlock: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
@@ -50,6 +58,10 @@ func newMetrics() *metrics {
 
 func (m *metrics) latencyAt(resource string, stage string) *tmprometheus.Histogram {
 	return m.latency.WithLabelValues(resource, stage)
+}
+
+func (m *metrics) receiveToExecuteLatencyAt(resource string) *tmprometheus.Histogram {
+	return m.receiveToExecuteLatency.WithLabelValues(resource)
 }
 
 func (m *metrics) nextBlockAt(stage string) *tmprometheus.GaugeInt {

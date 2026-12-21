@@ -44,6 +44,7 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		GenesisTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		Autobahn: utils.Some(tmtypes.AutobahnParams{
 			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			EVMAlloc:   testEVMAlloc,
 		}),
 	}
 	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
@@ -61,7 +62,6 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 		Validators:         []tmcfg.AutobahnValidator{validator},
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMAlloc:           testEVMAlloc,
 	}
 	data, err := json.Marshal(fc)
 	require.NoError(t, err)

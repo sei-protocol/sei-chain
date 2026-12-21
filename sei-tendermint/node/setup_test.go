@@ -72,7 +72,6 @@ func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *con
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMAlloc:           map[common.Address]config.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
 	}
 }
 
@@ -93,6 +92,7 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 		},
 		Autobahn: utils.Some(types.AutobahnParams{
 			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
 		}),
 	}
 	return app, genDoc

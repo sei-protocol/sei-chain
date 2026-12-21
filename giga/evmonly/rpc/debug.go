@@ -89,7 +89,7 @@ func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 	if !ok {
 		return nil, rpcerr.ResourceNotFound(errTraceTxNotFound)
 	}
-	if !executed(receipt.Receipt) {
+	if !executed(&receipt.Receipt) {
 		return nil, rpcerr.InvalidParams(errTraceTxNotExecuted)
 	}
 	// The tracer's lookup has no ctx and reports any failure as not found.
@@ -102,7 +102,7 @@ func (api *debugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 }
 
 // TraceCall traces args as a call against the committed state after the block blockNrOrHash names,
-// or for a latest tag, the latest committed state, with config's state and block overrides applied.
+// a head tag naming the request's pinned head, with config's state and block overrides applied.
 func (api *debugAPI) TraceCall(ctx context.Context, args export.TransactionArgs, blockNrOrHash ethrpc.BlockNumberOrHash, config *tracers.TraceCallConfig) (any, error) {
 	if config == nil {
 		config = &tracers.TraceCallConfig{}
@@ -111,12 +111,9 @@ func (api *debugAPI) TraceCall(ctx context.Context, args export.TransactionArgs,
 		return nil, err
 	}
 	if number, ok := blockNrOrHash.Number(); ok {
-		resolved, latest, err := api.traceBlockNumber(ctx, number)
+		resolved, err := api.traceBlockNumber(ctx, number)
 		if err != nil {
 			return nil, err
-		}
-		if latest {
-			ctx = withLatestState(ctx)
 		}
 		blockNrOrHash = ethrpc.BlockNumberOrHashWithNumber(resolved)
 	}
@@ -127,7 +124,7 @@ func (api *debugAPI) TraceCall(ctx context.Context, args export.TransactionArgs,
 
 // TraceBlockByNumber traces every transaction of the block at number that executed.
 func (api *debugAPI) TraceBlockByNumber(ctx context.Context, number ethrpc.BlockNumber, config *tracers.TraceConfig) (any, error) {
-	number, _, err := api.traceBlockNumber(ctx, number)
+	number, err := api.traceBlockNumber(ctx, number)
 	if err != nil {
 		return nil, err
 	}
@@ -144,26 +141,30 @@ func (api *debugAPI) TraceBlockByHash(ctx context.Context, hash common.Hash, con
 }
 
 // traceBlockNumber returns number as the trace backend reads it, with earliest and 0x0 resolved to
-// the earliest block whose receipts are held, and whether it is a head tag. It rejects a height
-// below the chain's first block or above the latest committed block.
-func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNumber) (ethrpc.BlockNumber, bool, error) {
+// the earliest block whose receipts are held. It rejects a height below the chain's first block or
+// above the latest committed block.
+func (api *debugAPI) traceBlockNumber(ctx context.Context, number ethrpc.BlockNumber) (ethrpc.BlockNumber, error) {
 	kind, err := classifyBlockNumber(number)
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	switch kind {
 	case headBlock:
-		return number, true, nil
+		return number, nil
 	case earliestBlock:
-		return ethrpc.BlockNumber(earliestHeight(ctx, api.txs.backend)), false, nil
+		return ethrpc.BlockNumber(earliestHeight(ctx, api.txs.backend)), nil
 	}
 	if number.Int64() < firstBlockHeight(api.txs.backend) {
-		return 0, false, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, number))
+		return 0, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, number))
 	}
-	if head := committedHead(ctx, api.txs.backend); number.Int64() > head {
-		return 0, false, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, number, head))
+	head, err := committedHead(ctx, api.txs.backend)
+	if err != nil {
+		return 0, err
 	}
-	return number, false, nil
+	if number.Int64() > head {
+		return 0, rpcerr.InvalidParams(fmt.Errorf("%w: block %d, latest %d", errBlockAboveHead, number, head))
+	}
+	return number, nil
 }
 
 // GetRawHeader implements debug_getRawHeader, matching v2: Sei serves no raw header.

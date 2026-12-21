@@ -1,10 +1,14 @@
 package types
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 
-	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
+	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 )
@@ -17,6 +21,14 @@ type AutobahnParams struct {
 	// TODO(PLT-2098): Evaluate moving evm_chain_id out of per-epoch AutobahnParams
 	// to outer GenesisDoc and unifying with App (x/evm) as the single source of truth.
 	EVMChainID utils.Option[jsonutil.Uint64] `json:"evm_chain_id,omitzero"`
+	// EVMAlloc is each listed EVM account's balance, nonce, code and storage at
+	// the chain's initial height, and every other account starts empty. A node
+	// refuses to start without one, or with one that funds no account.
+	// TODO(PLT-2097): Make evm_alloc a required field once JSON encoding is
+	// separated from AutobahnParams and the implicit default AutobahnParams{} is removed.
+	// TODO(PLT-2098): Move evm_alloc out of per-epoch AutobahnParams if
+	// chain-level / non-epoch genesis fields are split out.
+	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
 	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
 	// RoadInterval is the target interval between road blocks and non-full lane blocks.
@@ -73,4 +85,36 @@ func (p AutobahnParams) Validate() error {
 	}
 	_, err := p.GetEpochParams()
 	return err
+}
+
+// EVMGenesisAccount is an evm_alloc entry: an account's balance, nonce, code
+// and storage at the chain's initial height.
+type EVMGenesisAccount struct {
+	Balance utils.Option[hexutil.U256]  `json:"balance,omitzero"`
+	Nonce   hexutil.Uint64              `json:"nonce,omitzero"`
+	Code    hexutil.Bytes               `json:"code,omitempty"`
+	Storage map[common.Hash]common.Hash `json:"storage,omitempty"`
+}
+
+// UnmarshalJSON reads an account object, or a hex string that is the account's
+// balance alone. An object with an unknown field is refused.
+func (a *EVMGenesisAccount) UnmarshalJSON(data []byte) error {
+	// legacy parsing support
+	if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '"' {
+		var balance hexutil.U256
+		if err := json.Unmarshal(trimmed, &balance); err != nil {
+			return err
+		}
+		*a = EVMGenesisAccount{Balance: utils.Some(balance)}
+		return nil
+	}
+	type account EVMGenesisAccount
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var decoded account
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*a = EVMGenesisAccount(decoded)
+	return nil
 }

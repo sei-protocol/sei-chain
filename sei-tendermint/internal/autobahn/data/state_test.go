@@ -11,7 +11,6 @@ import (
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -1533,63 +1532,6 @@ func TestTryBlockServesPartialBlocks(t *testing.T) {
 	opt, err = state.RoadBlockByHash(want.Header().Hash())
 	require.NoError(t, err)
 	require.True(t, opt.IsPresent())
-}
-
-// gathered reads one series from the default registry. A missing label set is 0.
-func gathered(t *testing.T, name string, labels map[string]string) int64 {
-	t.Helper()
-	families, err := prometheus.DefaultGatherer.Gather()
-	require.NoError(t, err)
-	for _, fam := range families {
-		if fam.GetName() != name {
-			continue
-		}
-		for _, m := range fam.GetMetric() {
-			got := map[string]string{}
-			for _, lp := range m.GetLabel() {
-				got[lp.GetName()] = lp.GetValue()
-			}
-			if len(got) != len(labels) {
-				continue
-			}
-			match := true
-			for k, v := range labels {
-				if got[k] != v {
-					match = false
-					break
-				}
-			}
-			if !match {
-				continue
-			}
-			if c := m.GetCounter(); c != nil {
-				return int64(c.GetValue())
-			}
-			return int64(m.GetGauge().GetValue())
-		}
-		return 0
-	}
-	return 0
-}
-
-func TestPushPartialBlock_RecordsNextBlockQC(t *testing.T) {
-	ctx := t.Context()
-	rng := utils.TestRng()
-	registry, keys := epoch.GenRegistry(rng, 3)
-	ep0 := registry.MustEpoch(0)
-	store := newTestBlockStore(t, t.TempDir())
-	qc1, blocks1 := TestCommitQC(rng, ep0, keys, utils.None[*types.CommitQC]())
-	writeToBlockStore(t, store, []*types.FullCommitQC{qc1}, [][]*types.LaneBlock{blocks1})
-
-	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, store)
-	require.Equal(t, int64(qc1.Height()+1), gathered(t, "tendermint_internal_autobahn_data_next_block", map[string]string{"stage": "qc"}))
-
-	qc2, _ := TestCommitQC(rng, ep0, keys, utils.Some(qc1.QC()))
-	require.NoError(t, state.PushPartialBlock(ctx, qc2, nil))
-	require.Equal(t, int64(qc2.Height()+1), gathered(t, "tendermint_internal_autobahn_data_next_block", map[string]string{"stage": "qc"}))
-
-	require.NoError(t, state.PushPartialBlock(ctx, qc2, nil))
-	require.Equal(t, int64(qc2.Height()+1), gathered(t, "tendermint_internal_autobahn_data_next_block", map[string]string{"stage": "qc"}))
 }
 
 func TestLaneBlockInvalidOffset(t *testing.T) {

@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/trie"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
@@ -175,10 +177,11 @@ func (api *blockAPI) resolveBlockByNumber(ctx context.Context, number ethrpc.Blo
 	}
 	switch kind {
 	case headBlock:
-		if head, ok := pinnedHead(ctx).Get(); ok {
-			return fetchBlock(ctx, api.backend, utils.Some(head))
+		head, err := pinnedHead(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return fetchBlock(ctx, api.backend, utils.None[int64]())
+		return fetchBlock(ctx, api.backend, head)
 	case earliestBlock:
 		return fetchBlock(ctx, api.backend, utils.Some(earliestHeight(ctx, api.backend)))
 	}
@@ -366,10 +369,28 @@ func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64
 		"gasUsed":          hexutil.Uint64(gasUsed),
 		"timestamp":        hexutil.Uint64(header.Time),
 		"milliTimestamp":   hexutil.Uint64(block.Time.UnixMilli()), //nolint:gosec // G115: block timestamps are positive.
-		"transactionsRoot": common.Hash{},
+		"transactionsRoot": transactionsRoot(block),
 		"receiptsRoot":     common.Hash{},
 		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee),
 	}
+}
+
+// transactionsRoot returns the Merkle Patricia trie root of block's transactions in order, as an
+// Ethereum header's transactionsRoot commits to them. It is types.EmptyTxsHash for an empty block.
+func transactionsRoot(block *abevm.EvmBlock) common.Hash {
+	return ethtypes.DeriveSha(rawTxList(block.Txs), trie.NewStackTrie(nil))
+}
+
+// rawTxList is a block's encoded transactions as a list types.DeriveSha accepts.
+type rawTxList []abevm.RawTx
+
+func (txs rawTxList) Len() int { return len(txs) }
+
+// EncodeIndex writes transaction i's encoding to w.
+func (txs rawTxList) EncodeIndex(i int, w *bytes.Buffer) {
+	// A block's transactions are their canonical binary encodings, which is what types.Transactions
+	// writes here: a block's transaction is matched to its receipt by the hash of these bytes.
+	w.Write(txs[i])
 }
 
 // blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
@@ -397,8 +418,9 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 			if err != nil {
 				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
 			}
-			records := found.Or(nil)
-			return receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed, receiptmetrics.LogsBloom(records), nil
+			receipts := found.Or(nil)
+			gasUsed := receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed
+			return gasUsed, receiptmetrics.LogsBloom(receipts), nil
 		case err != nil:
 			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
 		}

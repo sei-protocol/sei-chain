@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -224,6 +225,55 @@ func ConvertToHashableReceipt(receipt *evmtypes.Receipt) (HashableReceipt, error
 		to,
 		contractAddress,
 		new(big.Int).SetUint64(receipt.EffectiveGasPrice),
+		logs,
+	)
+	if err != nil {
+		return HashableReceipt{}, fmt.Errorf("converting receipt: %w", err)
+	}
+	return hashable, nil
+}
+
+// ConvertEthReceiptToHashableReceipt converts a go-ethereum receipt to a HashableReceipt. It returns an error if
+// receipt or one of its logs is nil, the status is not 0 or 1, a log has more than 4 topics, or the effective gas
+// price is one NewHashableReceipt() rejects. The result shares each log's topics and data with receipt.
+func ConvertEthReceiptToHashableReceipt(
+	// The receipt to convert.
+	receipt *ethtypes.Receipt,
+	// The account that sent the transaction.
+	from common.Address,
+	// The transaction's recipient. None for a contract creation.
+	to utils.Option[common.Address],
+) (HashableReceipt, error) {
+	if receipt == nil {
+		return HashableReceipt{}, fmt.Errorf("receipt is nil")
+	}
+	if receipt.Status > 1 {
+		return HashableReceipt{}, fmt.Errorf("receipt of tx %s has status %d, want 0 or 1",
+			receipt.TxHash, receipt.Status)
+	}
+	contractAddress := utils.None[common.Address]()
+	if receipt.ContractAddress != (common.Address{}) {
+		contractAddress = utils.Some(receipt.ContractAddress)
+	}
+	logs := make([]HashableLog, len(receipt.Logs))
+	for i, log := range receipt.Logs {
+		if log == nil {
+			return HashableReceipt{}, fmt.Errorf("log %d of tx %s is nil", i, receipt.TxHash)
+		}
+		var err error
+		if logs[i], err = NewHashableLog(log.Address, log.Topics, log.Data); err != nil {
+			return HashableReceipt{}, fmt.Errorf("log %d of tx %s: %w", i, receipt.TxHash, err)
+		}
+	}
+	hashable, err := NewHashableReceipt(
+		receipt.Status == ethtypes.ReceiptStatusSuccessful,
+		receipt.TxHash,
+		receipt.GasUsed,
+		receipt.Type,
+		from,
+		to,
+		contractAddress,
+		receipt.EffectiveGasPrice,
 		logs,
 	)
 	if err != nil {

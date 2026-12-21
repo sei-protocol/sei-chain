@@ -3,7 +3,6 @@ package littidx
 import (
 	"bytes"
 	"encoding/binary"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,9 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	litttypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/types"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -26,15 +23,6 @@ func TestConvertToHashableReceiptsRefusesAReceiptOfAnotherTx(t *testing.T) {
 		Receipt: &evmtypes.Receipt{TxHashHex: common.HexToHash("0xa2").Hex(), From: testSender.Hex()},
 	}})
 	require.ErrorContains(t, err, "holds the receipt of tx")
-}
-
-func TestConvertToReceiptProtoRefusesAPriceWiderThan64Bits(t *testing.T) {
-	price := new(big.Int).Lsh(big.NewInt(1), 64)
-	receipt, err := receipthash.NewHashableReceipt(true, common.HexToHash("0xaa"), 21_000, 2,
-		common.HexToAddress("0x44"), tmutils.None[common.Address](), tmutils.None[common.Address](), price, nil)
-	require.NoError(t, err)
-	_, err = convertToReceiptProto(&receipthash.IndexedReceipt{Receipt: receipt, BlockNumber: 1})
-	require.ErrorContains(t, err, "wider than 64 bits")
 }
 
 // legacyBlockProtos returns the receipt protos the executor stored for block 3 before records held hashable receipts:
@@ -115,7 +103,7 @@ func plantBlock(t *testing.T, s *littReceiptStore, blockNumber uint64, hashes []
 }
 
 // A block an earlier version wrote, one receipt as a version 1 record and the other as a bare proto, reads back
-// through every read path as the protos it was written from.
+// through every read path as the receipts its protos index to.
 func TestLegacyRecordsReadBackUnchanged(t *testing.T) {
 	s, closeFn := setupLittCtxStore(t)
 	defer closeFn()
@@ -130,19 +118,17 @@ func TestLegacyRecordsReadBackUnchanged(t *testing.T) {
 	bareRecord := marshalReceiptProto(t, protos[1])
 	plantBlock(t, s, 3, hashes, [][]byte{v1Record, bareRecord})
 
+	want := []receipthash.IndexedReceipt{IndexedReceiptOf(t, protos[0]), IndexedReceiptOf(t, protos[1])}
 	ctx := newTestCtxAtHeight(3)
 	for i, hash := range hashes {
 		got, err := s.GetReceipt(ctx, hash)
 		require.NoError(t, err)
-		require.Equal(t, protos[i], got)
+		require.Equal(t, want[i], got.OrPanic("planted receipt"))
 	}
 
 	found, err := s.GetBlockReceipts(3)
 	require.NoError(t, err)
-	require.Equal(t, []receipttypes.ReceiptRecord{
-		{TxHash: hashes[0], Receipt: protos[0]},
-		{TxHash: hashes[1], Receipt: protos[1]},
-	}, found.OrPanic("planted block"))
+	require.Equal(t, want, found.OrPanic("planted block"))
 
 	wantLogs := []*ethtypes.Log{
 		{
@@ -181,8 +167,9 @@ func TestLegacyRecordsReadBackUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, wantLogs[1:], filtered)
 
-	_, err = s.GetReceipt(ctx, common.HexToHash("0xa3"))
-	require.ErrorIs(t, err, receiptdb.ErrNotFound)
+	unknown, err := s.GetReceipt(ctx, common.HexToHash("0xa3"))
+	require.NoError(t, err)
+	require.False(t, unknown.IsPresent())
 }
 
 // A block whose records hold the fields its receipts derive passes, and one whose records hold any other

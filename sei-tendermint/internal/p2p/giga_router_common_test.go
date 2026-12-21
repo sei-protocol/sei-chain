@@ -317,6 +317,21 @@ func TestGigaRouterCommon_HighestFinalizedBlockFollowsCommitQCs(t *testing.T) {
 	require.Equal(t, int64(second.Height()), router.HighestFinalizedBlock())
 }
 
+// A node's epoch is that of the road after its certified anchor, not the anchor's own epoch.
+func TestGigaRouterCommon_EpochIsThatOfTheRoadAfterTheAnchor(t *testing.T) {
+	rng := utils.TestRng()
+	keys := []atypes.SecretKey{atypes.GenSecretKey(rng), atypes.GenSecretKey(rng)}
+	current := testEpoch(1, map[atypes.PublicKey]uint64{keys[0].Public(): 1, keys[1].Public(): 1})
+	builder := current.Params().ToBuilder()
+	builder.ViewTimeout = 4 * time.Second
+	builder.RoadInterval = 400 * time.Millisecond
+	params := utils.OrPanic1(builder.Build())
+	next := atypes.NewEpoch(2, current.RoadRange().Next, current.Committee(), params)
+	router := &GigaRouterCommon{data: testDataWithAnchor(t, testCertifiedAnchor(current, next, keys))}
+
+	require.Equal(t, next, router.Epoch())
+}
+
 func testDataState(t *testing.T, committee *atypes.Committee) (*data.State, *epoch.TestRegistry) {
 	t.Helper()
 	return testDataStateOnChain(t, committee, atypes.TestChainID)

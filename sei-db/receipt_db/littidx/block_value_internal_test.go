@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -144,12 +145,8 @@ func TestBlockReadsOpenNoLittIterator(t *testing.T) {
 
 	found, err := reader.GetBlockReceipts(7)
 	require.NoError(t, err)
-	records := found.OrPanic("stored block")
-	require.Len(t, records, 2)
-	require.Equal(t, firstHash, records[0].TxHash)
-	require.Equal(t, first, records[0].Receipt)
-	require.Equal(t, lastHash, records[1].TxHash)
-	require.Equal(t, last, records[1].Receipt)
+	require.Equal(t, []receipthash.IndexedReceipt{IndexedReceiptOf(t, first), IndexedReceiptOf(t, last)},
+		found.OrPanic("stored block"))
 }
 
 func TestBlockReadsEmptyBlock(t *testing.T) {
@@ -164,7 +161,7 @@ func TestBlockReadsEmptyBlock(t *testing.T) {
 
 	found, err := s.GetBlockReceipts(5)
 	require.NoError(t, err)
-	require.Equal(t, []receipttypes.ReceiptRecord{}, found.OrPanic("stored empty block"))
+	require.Equal(t, []receipthash.IndexedReceipt{}, found.OrPanic("stored empty block"))
 }
 
 func TestBlockReadsReturnNoneOutsideTheRetainedRange(t *testing.T) {

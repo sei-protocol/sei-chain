@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -357,4 +358,58 @@ func TestHashableReceiptGettersReturnItsFields(t *testing.T) {
 	require.Equal(t, utils.Some(repeatedAddress(0x77)), receipt.ContractAddress())
 	require.Equal(t, big.NewInt(1_000_000_000), receipt.EffectiveGasPrice())
 	require.Len(t, receipt.Logs(), 1)
+}
+
+// convertToEthReceipt returns hashable as a go-ethereum receipt, sharing its topics, data and price.
+func convertToEthReceipt(hashable HashableReceipt) *ethtypes.Receipt {
+	receipt := &ethtypes.Receipt{
+		Type:              hashable.TxType(),
+		TxHash:            hashable.TxHash(),
+		GasUsed:           hashable.GasUsed(),
+		EffectiveGasPrice: hashable.effectiveGasPrice,
+		ContractAddress:   hashable.ContractAddress().Or(common.Address{}),
+		Logs:              make([]*ethtypes.Log, len(hashable.Logs())),
+	}
+	if hashable.Succeeded() {
+		receipt.Status = ethtypes.ReceiptStatusSuccessful
+	}
+	for i, log := range hashable.Logs() {
+		receipt.Logs[i] = &ethtypes.Log{Address: log.Address(), Topics: log.Topics(), Data: log.Data()}
+	}
+	return receipt
+}
+
+func TestConvertEthReceiptToHashableReceiptKeepsEveryHashedField(t *testing.T) {
+	for i, want := range specHashableReceipts() {
+		got, err := ConvertEthReceiptToHashableReceipt(convertToEthReceipt(want), want.From(), want.To())
+		require.NoError(t, err, "receipt %d", i)
+		require.Equal(t, want, got, "receipt %d", i)
+	}
+}
+
+func TestConvertEthReceiptToHashableReceiptRejectsMalformedReceipts(t *testing.T) {
+	testCases := map[string]func(receipt *ethtypes.Receipt){
+		"status above 1": func(receipt *ethtypes.Receipt) { receipt.Status = 2 },
+		"nil log":        func(receipt *ethtypes.Receipt) { receipt.Logs[0] = nil },
+		"five topics": func(receipt *ethtypes.Receipt) {
+			receipt.Logs[0].Topics = make([]common.Hash, maxLogTopics+1)
+		},
+		"no price": func(receipt *ethtypes.Receipt) { receipt.EffectiveGasPrice = nil },
+		"price wider than 96 bits": func(receipt *ethtypes.Receipt) {
+			receipt.EffectiveGasPrice = new(big.Int).Lsh(big.NewInt(1), maxEffectiveGasPriceBits)
+		},
+	}
+	for name, corrupt := range testCases {
+		t.Run(name, func(t *testing.T) {
+			spec := specHashableReceipts()[0]
+			receipt := convertToEthReceipt(spec)
+			corrupt(receipt)
+			_, err := ConvertEthReceiptToHashableReceipt(receipt, spec.From(), spec.To())
+			require.Error(t, err)
+		})
+	}
+	t.Run("nil receipt", func(t *testing.T) {
+		_, err := ConvertEthReceiptToHashableReceipt(nil, common.Address{}, utils.None[common.Address]())
+		require.Error(t, err)
+	})
 }
