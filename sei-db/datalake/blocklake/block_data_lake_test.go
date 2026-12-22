@@ -267,6 +267,6 @@ func TestPruningTheBlockDataLakeKeepsEveryBlock(t *testing.T) {
 	}
 	require.NoError(t, lake.Flush(t.Context()))
 
-	require.NoError(t, lake.PruneHistory(100))
+	require.NoError(t, lake.SetPruningHeight(100))
 	requireStored(t, lake.blocks, "block", 1, 10)
 }

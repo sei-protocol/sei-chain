@@ -18,7 +18,7 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
-func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
+func TestConvertBlockReceiptsConvertsExecutorResults(t *testing.T) {
 	txHash := common.Hash{1}
 	sender := common.Address{2}
 	recipient := common.Address{3}
@@ -53,89 +53,48 @@ func TestReceiptRecordsConvertExecutorResults(t *testing.T) {
 		}},
 	}
 
-	block := finalizeReceiptTestBlock(t, 11, result)
-	records, err := receiptRecords(block)
+	receipts, err := convertBlockReceipts(finalizeReceiptTestBlock(t, 11, result))
 
 	require.NoError(t, err)
-	require.Len(t, records, 1)
-	require.Equal(t, txHash, records[0].TxHash)
-	stored := records[0].Receipt
-	require.Equal(t, uint32(ethtypes.DynamicFeeTxType), stored.TxType)
-	require.Equal(t, uint64(43_000), stored.CumulativeGasUsed)
-	require.Equal(t, contract.Hex(), stored.ContractAddress)
-	require.Equal(t, txHash.Hex(), stored.TxHashHex)
-	require.Equal(t, uint64(22_000), stored.GasUsed)
-	require.Equal(t, uint64(9), stored.EffectiveGasPrice)
-	require.Equal(t, uint64(11), stored.BlockNumber)
-	require.Equal(t, uint32(0), stored.TransactionIndex)
-	require.Equal(t, uint32(ethtypes.ReceiptStatusFailed), stored.Status)
-	require.Equal(t, sender.Hex(), stored.From)
-	require.Equal(t, recipient.Hex(), stored.To)
-	require.Empty(t, stored.VmError)
-	require.Equal(t, ethReceipt.Bloom[:], stored.LogsBloom)
-	require.Len(t, stored.Logs, 1)
-	require.Equal(t, recipient.Hex(), stored.Logs[0].Address)
-	require.Equal(t, []string{topic.Hex()}, stored.Logs[0].Topics)
-	require.Equal(t, []byte{7}, stored.Logs[0].Data)
-	require.Equal(t, uint32(0), stored.Logs[0].Index)
-	// With no base fee, the reward is the whole effective gas price.
-	require.Equal(t, big.NewInt(9), records[0].Reward)
+	require.Len(t, receipts, 1)
+	receipt := receipts[0]
+	require.Equal(t, txHash, receipt.TxHash())
+	require.False(t, receipt.Succeeded())
+	require.Equal(t, uint8(ethtypes.DynamicFeeTxType), receipt.TxType())
+	require.Equal(t, uint64(22_000), receipt.GasUsed())
+	require.Equal(t, big.NewInt(9), receipt.EffectiveGasPrice())
+	require.Equal(t, sender, receipt.From())
+	require.Equal(t, recipient, receipt.To().OrPanic("recipient"))
+	require.Equal(t, contract, receipt.ContractAddress().OrPanic("created contract"))
+	require.Len(t, receipt.Logs(), 1)
+	log := receipt.Logs()[0]
+	require.Equal(t, recipient, log.Address())
+	require.Equal(t, []common.Hash{topic}, log.Topics())
+	require.Equal(t, []byte{7}, log.Data())
 }
 
-// A record's reward is the effective gas price above the block's base fee, and nil for a
-// transaction priced below it.
-func TestReceiptRecordsRewardThePriorityFee(t *testing.T) {
-	for name, tc := range map[string]struct {
-		baseFee *big.Int
-		want    *big.Int
-	}{
-		"above the base fee": {baseFee: big.NewInt(4), want: big.NewInt(5)},
-		"at the base fee":    {baseFee: big.NewInt(9), want: big.NewInt(0)},
-		"below the base fee": {baseFee: big.NewInt(10), want: nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			txHash := common.Hash{1}
-			result := &BlockResult{
-				Receipts: ethtypes.Receipts{{TxHash: txHash, GasUsed: 1, EffectiveGasPrice: big.NewInt(9)}},
-				Txs:      []TxResult{{Hash: txHash, Sender: common.Address{2}}},
-			}
-
-			block := finalizeReceiptTestBlock(t, 1, result)
-			block.context.BaseFee = tc.baseFee
-			records, err := receiptRecords(block)
-
-			require.NoError(t, err)
-			require.Len(t, records, 1)
-			require.Equal(t, tc.want.String(), records[0].Reward.String())
-		})
-	}
-}
-
-func TestReceiptRecordsLeaveRewardNilWithoutAnEffectiveGasPrice(t *testing.T) {
+func TestConvertBlockReceiptsRejectAMissingEffectiveGasPrice(t *testing.T) {
 	txHash := common.Hash{1}
-	ethReceipt := &ethtypes.Receipt{TxHash: txHash, GasUsed: 1}
 	result := &BlockResult{
-		Receipts: ethtypes.Receipts{ethReceipt},
+		Receipts: ethtypes.Receipts{{TxHash: txHash, GasUsed: 1}},
 		Txs:      []TxResult{{Hash: txHash, Sender: common.Address{2}}},
 	}
 
-	records, err := receiptRecords(finalizeReceiptTestBlock(t, 1, result))
-	require.NoError(t, err)
-	require.Len(t, records, 1)
-	require.Nil(t, records[0].Reward)
+	_, err := convertBlockReceipts(finalizeReceiptTestBlock(t, 1, result))
+	require.ErrorContains(t, err, "no effective gas price")
 }
 
-func TestReceiptRecordsRejectInvalidStatus(t *testing.T) {
+func TestConvertBlockReceiptsRejectInvalidStatus(t *testing.T) {
 	block := finalizeReceiptTestBlock(t, 1, &BlockResult{
-		Receipts: ethtypes.Receipts{{Status: uint64(math.MaxUint32) + 1}},
+		Receipts: ethtypes.Receipts{{Status: uint64(math.MaxUint32) + 1, EffectiveGasPrice: big.NewInt(1)}},
 		Txs:      []TxResult{{}},
 	})
-	_, err := receiptRecords(block)
+	_, err := convertBlockReceipts(block)
 	require.ErrorContains(t, err, "status")
 }
 
-// The pooled and serial paths must encode the same finalized transactions and indexes.
-func TestParallelReceiptRecordsMatchSerial(t *testing.T) {
+// The pooled and serial paths must convert the same finalized transactions.
+func TestParallelReceiptConversionMatchesSerial(t *testing.T) {
 	const txs = 3 * occParallelReceiptThreshold
 	result := &BlockResult{}
 	rejected := 0
@@ -162,15 +121,15 @@ func TestParallelReceiptRecordsMatchSerial(t *testing.T) {
 	defer executor.Close()
 
 	block := finalizeReceiptTestBlock(t, 7, result)
-	serial, err := receiptRecords(block)
+	serial, err := convertBlockReceipts(block)
 	require.NoError(t, err)
-	parallel, err := executor.receiptRecordsParallel(t.Context(), block)
+	parallel, err := executor.convertBlockReceiptsParallel(t.Context(), block)
 	require.NoError(t, err)
 
 	require.Equal(t, serial, parallel)
 	require.Len(t, parallel, txs-rejected, "rejected attempts must store no receipts")
-	for i, record := range parallel {
-		require.Equal(t, result.Txs[3*i].Hash, record.TxHash)
+	for i := range parallel {
+		require.Equal(t, result.Txs[3*i].Hash, parallel[i].TxHash())
 	}
 }
 

@@ -67,7 +67,7 @@ func dialStore(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptSt
 func TestLogErrorCodesOnTheWire(t *testing.T) {
 	// Receipts are indexed through block 9, the head the RPC serves, and pruned below block 6.
 	store := filterFixtureStore(t)
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	limits := noRPCLimits
 	limits.MaxFilters = 2
 	client := dialStore(t, filterFixtureBackend(t, 9), store, limits)
@@ -174,9 +174,8 @@ func TestUnavailableTraceStateErrorCodesOnTheWire(t *testing.T) {
 		return nil, nil, unavailable
 	}
 	store := evmonly.NewMemoryReceiptStore()
-	for _, height := range []int64{4, 5} {
-		require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height), nil))
-	}
+	storeReceipts(t, store, 4)
+	storeReceipts(t, store, 5)
 	client := dialStore(t, backend, store, noRPCLimits)
 	addr := common.Address{1}
 	call := map[string]any{"to": addr}

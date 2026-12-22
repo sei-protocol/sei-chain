@@ -17,6 +17,8 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -26,7 +28,6 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestBlockNumber(t *testing.T) {
@@ -428,20 +429,63 @@ func emptyBlockBackend(gasLimit uint64, minGasPrice int64) *testBackend {
 // setBlockBaseFee writes block blockNumber with no receipts, recording baseFee as its base fee.
 func setBlockBaseFee(t *testing.T, store receiptdb.GigaReceiptStore, blockNumber, baseFee int64) {
 	t.Helper()
-	ctx := receiptdb.WithBlockBaseFee(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(blockNumber), big.NewInt(baseFee))
-	require.NoError(t, store.SetReceipts(ctx, nil))
+	ctx := receiptContext(t.Context())
+	//nolint:gosec // G115: test heights are positive.
+	require.NoError(t, store.SetReceipts(ctx, uint64(blockNumber), big.NewInt(baseFee), nil))
 }
 
-// setBlockReceipt writes one block with a single reward-eligible tx, so its stored BlockStats has
+// setBlockReceipt writes one block with no base fee and a single reward-eligible tx, so its stored BlockStats has
 // GasUsed=gasUsed and every default percentile equal to reward.
 func setBlockReceipt(t *testing.T, store receiptdb.GigaReceiptStore, blockNumber, gasUsed uint64, reward int64) {
 	t.Helper()
-	txHash := [32]byte{byte(blockNumber)}
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash:  txHash,
-		Receipt: &evmtypes.Receipt{TxHashHex: "0x", BlockNumber: blockNumber, GasUsed: gasUsed},
-		Reward:  big.NewInt(reward),
-	}}))
+	storeRewardedBlock(t, store, blockNumber, rewardedReceipt{gasUsed: gasUsed, effectiveGasPrice: reward})
+}
+
+// rewardedReceipt describes a transaction rewardedReceipts() builds.
+type rewardedReceipt struct {
+	// The gas the transaction used.
+	gasUsed uint64
+
+	// The price per unit of gas the transaction paid, in wei. Its reward is this price above the block's base fee,
+	// and a price of 0 makes it not reward-eligible.
+	effectiveGasPrice int64
+}
+
+// storeRewardedBlock writes block blockNumber with no base fee, holding one transaction per receipt, and returns the
+// transactions.
+func storeRewardedBlock(
+	t *testing.T,
+	store receiptdb.GigaReceiptStore,
+	blockNumber uint64,
+	receipts ...rewardedReceipt,
+) []abevm.RawTx {
+	t.Helper()
+	hashables, txs := rewardedReceipts(t, blockNumber, receipts...)
+	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), blockNumber, nil, hashables))
+	return txs
+}
+
+// rewardedReceipts returns the receipts of block blockNumber holding one transaction per receipt, and the
+// transactions.
+func rewardedReceipts(
+	t *testing.T,
+	blockNumber uint64,
+	receipts ...rewardedReceipt,
+) ([]receipthash.HashableReceipt, []abevm.RawTx) {
+	t.Helper()
+	hashables := make([]receipthash.HashableReceipt, len(receipts))
+	txs := make([]abevm.RawTx, len(receipts))
+	for i, receipt := range receipts {
+		builder := receipttest.NewDummyReceiptBuilder(blockNumber<<32 | uint64(i))
+		builder.GasUsed = receipt.gasUsed
+		builder.EffectiveGasPrice = big.NewInt(receipt.effectiveGasPrice)
+		tx, hashable := builder.Build(t)
+		raw, err := tx.MarshalBinary()
+		require.NoError(t, err)
+		hashables[i] = hashable
+		txs[i] = raw
+	}
+	return hashables, txs
 }
 
 func TestGasPriceScalesFloorUp(t *testing.T) {
@@ -458,9 +502,7 @@ func TestGasPriceEscalatesWithCongestion(t *testing.T) {
 	// gasLimit 1000, TotalGasUsed 900 -> 90% > the 80% congestion threshold -> the next base fee
 	// plus the median priority fee, which is above the margin here so the escalation is what's
 	// under test.
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(500)},
-	}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 500})
 	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 100), store)}
 
 	price, err := api.GasPrice(t.Context())
@@ -474,9 +516,7 @@ func TestGasPriceAddsTheMedianToTheBaseFeeNotTheFloor(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	// gasLimit 1000, TotalGasUsed 900 -> congested; the base fee (0) plus the one included tx's
 	// priority fee (2000) clears the margin (1100) over the MinGasPrice floor (1000).
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(2000)},
-	}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 2000})
 	backend := testGasPriceBackend(1000, 1000)
 	backend.nextBaseFee = func() *big.Int { return new(big.Int) }
 	api := &infoAPI{backend: withStore(backend, store)}
@@ -492,9 +532,7 @@ func TestGasPriceFallsBackWhenTheMedianIsBelowTheMargin(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	// gasLimit 1000, TotalGasUsed 900 -> congested, but the base fee (100) plus the one included
 	// tx's priority fee (5) is below the floor's 10% margin (110).
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(5)},
-	}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 5})
 	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 100), store)}
 
 	price, err := api.GasPrice(t.Context())
@@ -508,9 +546,7 @@ func TestGasPriceCongestionNeverAnswersBelowTheMargin(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	// gasLimit 1000, TotalGasUsed 900 -> congested; the base fee (1000) plus the one included tx's
 	// priority fee (99) is one below the floor's own 10% margin (1100).
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}, Reward: big.NewInt(99)},
-	}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 99})
 	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 1000), store)}
 
 	price, err := api.GasPrice(t.Context())
@@ -523,9 +559,7 @@ func TestGasPriceCongestionNeverAnswersBelowTheMargin(t *testing.T) {
 func TestGasPriceNotCongestedAtExactlyTheThreshold(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	// gasLimit 1000, TotalGasUsed 800 -> exactly 80%, not > the threshold.
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 800}, Reward: big.NewInt(500)},
-	}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 800, effectiveGasPrice: 500})
 	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 1_000_000_000), store)}
 
 	price, err := api.GasPrice(t.Context())
@@ -537,9 +571,7 @@ func TestGasPriceFallsBackWhenTheMedianIsntStored(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	// A congested block (90% > the 80% threshold) with no reward-eligible tx, so no percentile
 	// was ever computed for it: GasPrice must fall back rather than guess at one.
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: [32]byte{1}, Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900}},
-	}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900})
 	api := &infoAPI{backend: withStore(testGasPriceBackend(1000, 1_000_000_000), store)}
 
 	price, err := api.GasPrice(t.Context())
@@ -550,41 +582,30 @@ func TestGasPriceFallsBackWhenTheMedianIsntStored(t *testing.T) {
 func TestMaxPriorityFeePerGas(t *testing.T) {
 	tests := []struct {
 		name    string
-		records []receipttypes.ReceiptRecord
+		receipt rewardedReceipt
 		want    int64
 	}{
 		{
-			name: "not congested",
-			records: []receipttypes.ReceiptRecord{{
-				TxHash:  [32]byte{1},
-				Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 800},
-				Reward:  big.NewInt(500),
-			}},
-			want: defaultPriorityFeePerGas,
+			name:    "not congested",
+			receipt: rewardedReceipt{gasUsed: 800, effectiveGasPrice: 500},
+			want:    defaultPriorityFeePerGas,
 		},
 		{
-			name: "congested",
-			records: []receipttypes.ReceiptRecord{{
-				TxHash:  [32]byte{1},
-				Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900},
-				Reward:  big.NewInt(500),
-			}},
-			want: 500,
+			name:    "congested",
+			receipt: rewardedReceipt{gasUsed: 900, effectiveGasPrice: 500},
+			want:    500,
 		},
 		{
-			name: "congested without reward data",
-			records: []receipttypes.ReceiptRecord{{
-				TxHash:  [32]byte{1},
-				Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900},
-			}},
-			want: 0,
+			name:    "congested without reward data",
+			receipt: rewardedReceipt{gasUsed: 900},
+			want:    0,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), tt.records))
+			storeRewardedBlock(t, store, 1, tt.receipt)
 			api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 			got, err := api.MaxPriorityFeePerGas(t.Context())
@@ -596,11 +617,7 @@ func TestMaxPriorityFeePerGas(t *testing.T) {
 
 func TestMaxPriorityFeePerGasRecomputesUnstoredMedian(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash:  [32]byte{1},
-		Receipt: &evmtypes.Receipt{TxHashHex: "0x1", BlockNumber: 1, GasUsed: 900, EffectiveGasPrice: 500},
-		Reward:  big.NewInt(500),
-	}}))
+	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 500})
 	api := &infoAPI{
 		backend: withStore(testInfoBackend(1000, 1), uncachedMedianBlockStatsStore{
 			GigaReceiptStore: store,
@@ -651,7 +668,7 @@ func TestFeeHistoryEndsAtAPinnedHeadIndexedDuringItsWait(t *testing.T) {
 	backend := withStore(testInfoBackend(1000, 1), store)
 	backend.holdState = func() (int64, func()) { return 7, func() {} }
 	indexHeldBlock := sync.OnceFunc(func() { setBlockReceipt(t, store, 7, 20, 100) })
-	backend.blockNumberUpdates = func() utils.AtomicRecv[int64] {
+	backend.blockNumberUpdates = func() utils.AtomicRecv[uint64] {
 		indexHeldBlock()
 		return store.Head()
 	}
@@ -725,7 +742,7 @@ func TestFeeHistoryReportsEachBlocksBaseFee(t *testing.T) {
 func TestFeeHistorySkipsPrunedHeights(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockReceipt(t, store, 3, 10, 100)
-	require.NoError(t, store.PruneHistory(3)) // blocks 1-2 pruned; 3 is the oldest retained
+	require.NoError(t, store.SetPruningHeight(3)) // blocks 1-2 pruned; 3 is the oldest retained
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 
 	result, err := api.FeeHistory(t.Context(), 3, ethrpc.BlockNumber(3), nil)
@@ -741,7 +758,7 @@ func TestFeeHistoryEarliestRespectsThePruneFloor(t *testing.T) {
 	for h := uint64(1); h <= 5; h++ {
 		setBlockReceipt(t, store, h, 10, 100)
 	}
-	require.NoError(t, store.PruneHistory(3)) // blocks 1-2 pruned; 3 is the oldest retained
+	require.NoError(t, store.SetPruningHeight(3)) // blocks 1-2 pruned; 3 is the oldest retained
 
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.EarliestBlockNumber, nil)
@@ -755,7 +772,7 @@ func TestFeeHistoryZeroIsEarliest(t *testing.T) {
 	for h := uint64(1); h <= 5; h++ {
 		setBlockReceipt(t, store, h, 10, 100)
 	}
-	require.NoError(t, store.PruneHistory(3))
+	require.NoError(t, store.SetPruningHeight(3))
 
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), store)}
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(0), nil)
@@ -833,8 +850,8 @@ func TestFeeHistoryPropagatesBlockReceiptReadErrors(t *testing.T) {
 	readErr := errors.New("block receipts unavailable")
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1), stubBlockReceiptsStore{
 		GigaReceiptStore: store,
-		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-			return utils.None[[]receipttypes.ReceiptRecord](), readErr
+		blockReceipts: func(uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
+			return utils.None[[]receipthash.IndexedReceipt](), readErr
 		},
 	})}
 
@@ -874,18 +891,14 @@ func TestFeeHistoryRewardFromStoredPercentiles(t *testing.T) {
 // TestFeeHistoryRecomputesViaBlockRead verifies recomputation uses stored block receipts.
 func TestFeeHistoryRecomputesViaBlockRead(t *testing.T) {
 	baseStore := evmonly.NewMemoryReceiptStore()
-	tx, _ := testSignedTransaction(t)
-	receiptRecord := &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999}
-	require.NoError(t, baseStore.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash:  tx.Hash(),
-		Receipt: receiptRecord,
-		Reward:  big.NewInt(999),
-	}}))
+	storeRewardedBlock(t, baseStore, 1,
+		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
+	stored, err := baseStore.GetBlockReceipts(1)
+	require.NoError(t, err)
 	store := stubBlockReceiptsStore{
 		GigaReceiptStore: baseStore,
-		blockReceipts: func(uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
-			records := []receipttypes.ReceiptRecord{{TxHash: tx.Hash(), Receipt: receiptRecord}}
-			return utils.Some(records), nil
+		blockReceipts: func(uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
+			return stored, nil
 		},
 	}
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1_000_000_000), store)}
@@ -901,15 +914,11 @@ func TestFeeHistoryRecomputesViaBlockRead(t *testing.T) {
 // percentile the cache doesn't cover must be recomputed from receipts, never guessed.
 func TestFeeHistoryRecomputesAnUncachedPercentileFromReceipts(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	tx, raw := testSignedTransaction(t)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash:  tx.Hash(),
-		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999},
-		Reward:  big.NewInt(999),
-	}}))
+	txs := storeRewardedBlock(t, store, 1,
+		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
 	backend := testInfoBackend(1000, 1_000_000_000)
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
+		return &abevm.EvmBlock{Txs: txs}, nil
 	}
 	api := &infoAPI{backend: withStore(backend, store)}
 
@@ -923,16 +932,11 @@ func TestFeeHistoryRecomputesAnUncachedPercentileFromReceipts(t *testing.T) {
 // A recomputed reward is a receipt's priority fee above its block's recorded base fee.
 func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	tx, raw := testSignedTransaction(t)
-	ctx := receiptdb.WithBlockBaseFee(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), big.NewInt(400))
-	require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{
-		TxHash:  tx.Hash(),
-		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 999},
-		Reward:  big.NewInt(599),
-	}}))
+	receipts, txs := rewardedReceipts(t, 1, rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
+	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), 1, big.NewInt(400), receipts))
 	backend := testInfoBackend(1000, 1)
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw}}, nil
+		return &abevm.EvmBlock{Txs: txs}, nil
 	}
 	api := &infoAPI{backend: withStore(backend, store)}
 
@@ -943,19 +947,36 @@ func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 	require.Equal(t, big.NewInt(400), result.BaseFee[0].ToInt())
 }
 
+// A block written without a base fee rewards its receipts above the fallback base fee, even at a cached percentile.
+func TestFeeHistoryRewardsAnUnrecordedBaseFeeBlockAboveTheFallback(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	txs := storeRewardedBlock(t, store, 1,
+		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
+	backend := testInfoBackend(1000, 1)
+	backend.baseFee = func() *big.Int { return big.NewInt(400) }
+	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		return &abevm.EvmBlock{Txs: txs}, nil
+	}
+	api := &infoAPI{backend: withStore(backend, store)}
+
+	// 50 is in receiptmetrics.DefaultRewardPercentiles, so the block's stats cache it.
+	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{50})
+	require.NoError(t, err)
+	require.Equal(t, []*big.Int{big.NewInt(599)}, toBigInts(result.Reward[0]))
+	require.Equal(t, big.NewInt(400), result.BaseFee[0].ToInt())
+}
+
 // TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached guards the coverage rule: a miss on
 // one percentile recomputes the whole row from receipts, not a mix of cached and guessed values.
 func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	tx1, raw1 := testSignedTransactionWithNonce(t, 0)
-	tx2, raw2 := testSignedTransactionWithNonce(t, 1)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx1.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 100}, Reward: big.NewInt(100)},
-		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{TxHashHex: tx2.Hash().Hex(), BlockNumber: 1, GasUsed: 10, EffectiveGasPrice: 300}, Reward: big.NewInt(300)},
-	}))
+	txs := storeRewardedBlock(t, store, 1,
+		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 100},
+		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 300},
+	)
 	backend := testInfoBackend(1000, 1_000_000_000)
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return &abevm.EvmBlock{Txs: []abevm.RawTx{raw1, raw2}}, nil
+		return &abevm.EvmBlock{Txs: txs}, nil
 	}
 	api := &infoAPI{backend: withStore(backend, store)}
 
@@ -972,7 +993,7 @@ func TestFeeHistoryRecomputesWholeRowWhenOnePercentileIsUncached(t *testing.T) {
 // zero reward for every requested percentile.
 func TestFeeHistoryEmptyBlockReturnsZeros(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), nil))
+	storeReceipts(t, store, 1)
 	api := &infoAPI{backend: withStore(testInfoBackend(1000, 1_000_000_000), store)}
 
 	result, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, []float64{25, 50, 75})

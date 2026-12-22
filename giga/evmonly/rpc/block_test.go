@@ -22,6 +22,8 @@ import (
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -31,7 +33,6 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // secondSignedTransaction returns a transaction distinct from
@@ -119,11 +120,6 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 
-	gasUsed, logsBloom, err := blockTotals(t.Context(), api.backend, block)
-	require.Zero(t, gasUsed)
-	require.Zero(t, logsBloom)
-	require.EqualError(t, err, wantErr)
-
 	fields := headerFields(block, &ethtypes.Header{Time: 1}, 0, ethtypes.Bloom{})
 	require.Equal(t, (*hexutil.Big)(new(big.Int).SetUint64(math.MaxInt64+1)), fields["number"])
 }
@@ -172,7 +168,7 @@ func TestGetBlockByNumberEarliestNamesTheEarliestRetainedBlock(t *testing.T) {
 			backend.initialHeight = tc.initialHeight
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(5))
-			require.NoError(t, store.PruneHistory(tc.pruneTo))
+			require.NoError(t, store.SetPruningHeight(tc.pruneTo))
 
 			got, err := (&blockAPI{backend: withStore(backend, store)}).GetBlockByNumber(t.Context(), tc.number, false)
 
@@ -260,30 +256,8 @@ func multiTxBlock(t *testing.T, height int64, blockHash common.Hash, blockTime t
 	require.NoError(t, err)
 
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{
-		{
-			TxHash: tx1.Hash(),
-			Receipt: &evmtypes.Receipt{
-				TxHashHex:         tx1.Hash().Hex(),
-				BlockNumber:       uint64(height), //nolint:gosec // G115: test height is positive.
-				TransactionIndex:  0,
-				From:              sender1.Hex(),
-				GasUsed:           21_000,
-				CumulativeGasUsed: 21_000,
-			},
-		},
-		{
-			TxHash: tx2.Hash(),
-			Receipt: &evmtypes.Receipt{
-				TxHashHex:         tx2.Hash().Hex(),
-				BlockNumber:       uint64(height), //nolint:gosec // G115: test height is positive.
-				TransactionIndex:  1,
-				From:              sender2.Hex(),
-				GasUsed:           22_500,
-				CumulativeGasUsed: 43_500,
-			},
-		},
-	}))
+	//nolint:gosec // G115: test height is positive.
+	storeReceipts(t, store, uint64(height), txReceipt(t, tx1, sender1, 21_000), txReceipt(t, tx2, sender2, 22_500))
 
 	block := &abevm.EvmBlock{
 		Hash:   blockHash,
@@ -560,8 +534,8 @@ func TestEncodeBlockReceiptReadError(t *testing.T) {
 	require.NoError(t, memory.SetLatestVersion(4))
 	store := stubReceiptStore{
 		GigaReceiptStore: memory,
-		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
-			return nil, want
+		get: func(sdk.Context, common.Hash) (utils.Option[receipthash.IndexedReceipt], error) {
+			return utils.None[receipthash.IndexedReceipt](), want
 		},
 	}
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -930,10 +904,7 @@ func TestGetTransactionByBlockAndIndexMatchesGetBlockFullTransactions(t *testing
 	oneTxBlock := &abevm.EvmBlock{Hash: blockHash, Height: 9, Time: blockTime, Txs: []abevm.RawTx{raw}}
 
 	replayStore := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, replayStore.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash:  tx.Hash(),
-		Receipt: &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: 3, TransactionIndex: 7, From: sender.Hex()},
-	}}))
+	storeReceipts(t, replayStore, 3, txReceipt(t, tx, sender, 21_000))
 
 	for _, tc := range []struct {
 		name  string
@@ -990,8 +961,8 @@ func TestGetTransactionByBlockAndIndexSurfacesRenderErrors(t *testing.T) {
 	receiptErr := errors.New("receipt db closed")
 	failingReceipts := stubReceiptStore{
 		GigaReceiptStore: evmonly.NewMemoryReceiptStore(),
-		get: func(sdk.Context, common.Hash) (*evmtypes.Receipt, error) {
-			return nil, receiptErr
+		get: func(sdk.Context, common.Hash) (utils.Option[receipthash.IndexedReceipt], error) {
+			return utils.None[receipthash.IndexedReceipt](), receiptErr
 		},
 	}
 
@@ -1120,7 +1091,9 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 		case subscribed <- struct{}{}:
 		default:
 		}
-		if _, err := receipts.Head().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+		target := utils.Clamp[uint64](height)
+		_, err := receipts.Head().Wait(ctx, func(latest uint64) bool { return latest >= target })
+		if err != nil {
 			return nil, err
 		}
 		return loadBackendBlock(ctx, backend, utils.Some(height))
@@ -1139,7 +1112,7 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 	require.NoError(t, err)
 	defer sub.Unsubscribe()
 	<-subscribed
-	require.NoError(t, receipts.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(head), nil))
+	storeReceipts(t, receipts, uint64(head))
 
 	mixHashes := map[common.Hash]int64{}
 	for number := int64(1); number <= head; number++ {
@@ -1171,23 +1144,20 @@ func TestBlockMixHashIsThePrevRandaoACallReads(t *testing.T) {
 // The logsBloom of eth_getBlockBy* and of a newHeads header is the union of the block's receipt
 // blooms.
 func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
-	tx1, raw1 := testSignedTransaction(t)
-	tx2, raw2 := secondSignedTransaction(t)
 	contract1 := common.HexToAddress("0x1000000000000000000000000000000000000011")
 	contract2 := common.HexToAddress("0x1000000000000000000000000000000000000022")
 	topic := common.HexToHash("0x2a")
+	builder1 := receipttest.NewDummyReceiptBuilder(0)
+	builder1.Logs = []receipttest.DummyLog{{Address: contract1, Topics: []common.Hash{topic}}}
+	_, raw1, receipt1 := builtTransaction(t, builder1)
+	builder2 := receipttest.NewDummyReceiptBuilder(1)
+	builder2.GasUsed = 22_500
+	builder2.Logs = []receipttest.DummyLog{{Address: contract2, Topics: []common.Hash{topic}}}
+	_, raw2, receipt2 := builtTransaction(t, builder2)
 	receiptBloom := func(address common.Address) ethtypes.Bloom {
 		return ethtypes.CreateBloom(&ethtypes.Receipt{Logs: []*ethtypes.Log{{Address: address, Topics: []common.Hash{topic}}}})
 	}
 	bloom1, bloom2 := receiptBloom(contract1), receiptBloom(contract2)
-	records := []receipttypes.ReceiptRecord{
-		{TxHash: tx1.Hash(), Receipt: &evmtypes.Receipt{
-			TxHashHex: tx1.Hash().Hex(), BlockNumber: 9, GasUsed: 21_000, LogsBloom: bloom1[:],
-		}},
-		{TxHash: tx2.Hash(), Receipt: &evmtypes.Receipt{
-			TxHashHex: tx2.Hash().Hex(), BlockNumber: 9, TransactionIndex: 1, GasUsed: 22_500, LogsBloom: bloom2[:],
-		}},
-	}
 	var want ethtypes.Bloom
 	for i := range want {
 		want[i] = bloom1[i] | bloom2[i]
@@ -1208,7 +1178,7 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(8))
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), records))
+	storeReceipts(t, store, 9, receipt1, receipt2)
 	select {
 	case header := <-headers:
 		require.Equal(t, want, header.Bloom)
@@ -1253,7 +1223,9 @@ func (*statslessCountingStore) GetBlockStats(sdk.Context, uint64) (receipttypes.
 	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
 }
 
-func (s *statslessCountingStore) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (s *statslessCountingStore) GetBlockReceipts(
+	blockNumber uint64,
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	s.blockReads++
 	return s.GigaReceiptStore.GetBlockReceipts(blockNumber)
 }

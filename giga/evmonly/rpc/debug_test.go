@@ -25,17 +25,15 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 const (
@@ -52,8 +50,8 @@ var (
 )
 
 // traceChain is a two-block chain served to the debug API: block 1 is empty, and block 2 holds two
-// transfers from one sender around two spent-nonce transactions the block rejected: a duplicate,
-// which stored no receipt, and one with a new hash, which stored a receipt that used no gas.
+// transfers from one sender around a spent-nonce transaction the block rejected, which stored a receipt that used
+// no gas.
 type traceChain struct {
 	sender   common.Address
 	blocks   map[int64]*abevm.EvmBlock
@@ -68,7 +66,6 @@ type traceChain struct {
 func newTraceChain(t *testing.T) *traceChain {
 	t.Helper()
 	first, rawFirst := testSignedTransactionWithNonce(t, 0)
-	_, rawDuplicate := testSignedTransactionWithNonce(t, 0)
 	stale, rawStale := dynamicFeeTransfer(t, 0)
 	second, rawSecond := dynamicFeeTransfer(t, 1)
 	sender, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(traceChainID)), first)
@@ -77,26 +74,18 @@ func newTraceChain(t *testing.T) *traceChain {
 		sender: sender,
 		blocks: map[int64]*abevm.EvmBlock{
 			1: traceResultBlock(1, nil),
-			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawDuplicate, rawStale, rawSecond}),
+			2: traceResultBlock(2, []abevm.RawTx{rawFirst, rawStale, rawSecond}),
 		},
 		executed: []*ethtypes.Transaction{first, second},
 		rejected: stale,
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	stored := func(tx *ethtypes.Transaction, index uint32, gasUsed uint64) receipttypes.ReceiptRecord {
-		return receipttypes.ReceiptRecord{TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
-			TxHashHex:        tx.Hash().Hex(),
-			BlockNumber:      2,
-			TransactionIndex: index,
-			From:             sender.Hex(),
-			GasUsed:          gasUsed,
-		}}
-	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), nil))
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(2), []receipttypes.ReceiptRecord{
-		stored(first, 0, traceTransfer), stored(stale, 2, 0), stored(second, 3, traceTransfer),
-	}))
+	storeReceipts(t, chain.store, 1)
+	storeReceipts(t, chain.store, 2,
+		txReceipt(t, first, sender, traceTransfer),
+		txReceipt(t, stale, sender, 0),
+		txReceipt(t, second, sender, traceTransfer),
+	)
 
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
@@ -183,13 +172,7 @@ func newGenesisTraceChain(t *testing.T) (*traceChain, *ethtypes.Transaction) {
 		executed: []*ethtypes.Transaction{tx},
 		store:    evmonly.NewMemoryReceiptStore(),
 	}
-	ctx := sdk.Context{}.WithContext(t.Context())
-	require.NoError(t, chain.store.SetReceipts(ctx.WithBlockHeight(1), []receipttypes.ReceiptRecord{{
-		TxHash: tx.Hash(),
-		Receipt: &evmtypes.Receipt{
-			TxHashHex: tx.Hash().Hex(), BlockNumber: 1, From: sender.Hex(), GasUsed: traceTransfer,
-		},
-	}}))
+	storeReceipts(t, chain.store, 1, txReceipt(t, tx, sender, traceTransfer))
 
 	chainConfig := *params.AllDevChainProtocolChanges
 	chainConfig.ChainID = big.NewInt(traceChainID)
@@ -793,11 +776,10 @@ func TestDebugRawDataIsNotSupported(t *testing.T) {
 // A failed block read reaches the caller instead of "transaction not found".
 func TestDebugTraceTransactionSurfacesBlockReadError(t *testing.T) {
 	errBlockDown := errors.New("block store down")
-	hash := common.HexToHash("0x01")
+	tx, receipt := receipttest.NewDummyReceiptBuilder(0).Build(t)
+	hash := tx.Hash()
 	store := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(9), []receipttypes.ReceiptRecord{
-		{TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 9, GasUsed: 21_000, CumulativeGasUsed: 21_000}},
-	}))
+	storeReceipts(t, store, 9, receipt)
 	backend := &testBackend{block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return nil, errBlockDown
 	}}

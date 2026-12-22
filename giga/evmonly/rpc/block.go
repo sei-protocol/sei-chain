@@ -398,14 +398,10 @@ func (txs rawTxList) EncodeIndex(i int, w *bytes.Buffer) {
 func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
 	// The totals cover this lane's block; superblocks merging lanes would need
 	// combined totals instead.
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return 0, ethtypes.Bloom{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	if height > backend.LatestReceiptVersion() {
+	number := uint64(block.Height)
+	if number > backend.LatestReceiptVersion() {
 		return 0, ethtypes.Bloom{}, nil
 	}
-	number := uint64(block.Height)
 	execution, ok := block.Execution.Get()
 	if !ok {
 		stats, err := backend.GetBlockStats(ctx, number)
@@ -418,8 +414,9 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 			if err != nil {
 				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
 			}
-			records := found.Or(nil)
-			return receiptmetrics.ComputeBlockStats(records, nil).TotalGasUsed, receiptmetrics.LogsBloom(records), nil
+			receipts := found.Or(nil)
+			gasUsed := receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed
+			return gasUsed, receiptmetrics.LogsBloom(receipts), nil
 		case err != nil:
 			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
 		}
@@ -440,7 +437,7 @@ func loadBackendBlock(ctx context.Context, backend Backend, height utils.Option[
 	found, err := backend.BlockByNumber(ctx, height)
 	if err != nil {
 		if errors.Is(err, abevm.ErrPruned) && !height.IsPresent() {
-			height = utils.Some(backend.EvmBlockNumber().Load())
+			height = utils.Some(utils.Clamp[int64](backend.EvmBlockNumber().Load()))
 		}
 		return nil, TranslateBlockError(err, height)
 	}

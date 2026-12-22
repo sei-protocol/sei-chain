@@ -12,13 +12,14 @@ import (
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 type countingReceiptStore struct {
@@ -26,21 +27,23 @@ type countingReceiptStore struct {
 	reads int
 }
 
-func (s *countingReceiptStore) GetReceipt(ctx sdk.Context, hash common.Hash) (*evmtypes.Receipt, error) {
+func (s *countingReceiptStore) GetReceipt(
+	ctx sdk.Context,
+	hash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	s.reads++
 	return s.GigaReceiptStore.GetReceipt(ctx, hash)
 }
 
 func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
+	builder := receipttest.NewDummyReceiptBuilder(0)
+	builder.Succeeded = false
+	builder.GasUsed = 0
+	tx, raw, receipt := builtTransaction(t, builder)
 	const index = 99
 	store := &countingReceiptStore{GigaReceiptStore: evmonly.NewMemoryReceiptStore()}
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
-			BlockNumber: 9, TransactionIndex: index, CumulativeGasUsed: 42_000,
-			Status: uint32(ethtypes.ReceiptStatusFailed), VmError: "nonce too low",
-		},
-	}}))
+	// Stale receipts ahead of it, which use no gas, put the receipt at index 99.
+	storeReceipts(t, store, 9, append(fillerReceipts(t, index, 0), receipt)...)
 	blockHash := common.HexToHash("0x9")
 	block := &abevm.EvmBlock{
 		Hash:   blockHash,
@@ -74,8 +77,7 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	store.reads = 0
 	gotBlock, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, false)
 	require.NoError(t, err)
-	// Block gas comes from the stored block stats, which count the stale
-	// transaction's zero gas rather than its cumulative total.
+	// Block gas comes from the stored block stats, without reading receipts.
 	require.Zero(t, store.reads)
 	require.Len(t, gotBlock["transactions"], index+1)
 	require.Equal(t, hexutil.Uint64(0), gotBlock["gasUsed"])
@@ -96,14 +98,11 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 }
 
 func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
-	tx, raw := testSignedTransaction(t)
+	builder := receipttest.NewDummyReceiptBuilder(0)
+	builder.EffectiveGasPrice = big.NewInt(7)
+	_, raw, receipt := builtTransaction(t, builder)
 	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, memory.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash: tx.Hash(), Receipt: &evmtypes.Receipt{
-			BlockNumber: 9, TransactionIndex: 0, GasUsed: 21_000, CumulativeGasUsed: 21_000, EffectiveGasPrice: 7,
-		},
-		Reward: big.NewInt(7),
-	}}))
+	storeReceipts(t, memory, 9, receipt)
 	// Block 10 replays the transaction twice and has no receipts of its own.
 	require.NoError(t, memory.SetLatestVersion(10))
 	store := &statslessCountingStore{GigaReceiptStore: memory}

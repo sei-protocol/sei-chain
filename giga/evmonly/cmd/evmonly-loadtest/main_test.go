@@ -21,10 +21,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/cmd/evmonly-loadtest/scenarios"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
@@ -48,7 +48,7 @@ type readOnlyReceiptStore struct {
 	*evmonly.MemoryReceiptStore
 }
 
-func (*readOnlyReceiptStore) SetReceipts(sdk.Context, []receipttypes.ReceiptRecord) error {
+func (*readOnlyReceiptStore) SetReceipts(sdk.Context, uint64, *big.Int, []receipthash.HashableReceipt) error {
 	return nil
 }
 

@@ -19,6 +19,7 @@ import (
 	"math/rand/v2"
 
 	filters "github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -32,10 +33,8 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestMain(m *testing.M) { os.Exit(clickhouse.RunTests(m)) }
@@ -493,20 +492,22 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
 	ctx := sdk.Context{}.WithContext(t.Context())
-	want := make([]*evmtypes.Receipt, len(txs))
+	want := make([]receipthash.IndexedReceipt, len(txs))
 	for i, raw := range txs {
-		want[i], err = local.GetReceipt(ctx, raw.Hash())
+		found, err := local.GetReceipt(ctx, raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
+		want[i] = found.OrPanic("held receipt")
 	}
-	require.NotEmpty(t, want[1].Logs, "the creation logs")
-	require.Zero(t, want[2].Status, "the failed creation")
+	require.NotEmpty(t, want[1].Receipt.Logs(), "the creation logs")
+	require.False(t, want[2].Receipt.Succeeded(), "the failed creation")
 	wantStats, err := local.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
 
-	require.NoError(t, local.PruneHistory(2))
-	_, err = local.GetReceipt(ctx, txs[0].Hash())
-	require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
+	require.NoError(t, local.SetPruningHeight(2))
+	pruned, err := local.GetReceipt(ctx, txs[0].Hash())
+	require.NoError(t, err)
+	require.False(t, pruned.IsPresent(), "the node no longer holds block 1")
 	chain := app.storage.ChainReader()
 	for i, raw := range txs {
 		found, err := chain.TransactionReceipt(t.Context(), raw.Hash())
@@ -514,6 +515,11 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		archived, ok := found.Get()
 		require.True(t, ok, "transaction %d", i)
 		require.Equal(t, block.Hash, archived.BlockHash, "transaction %d", i)
+		if len(want[i].Receipt.Logs()) == 0 {
+			// A receipt without logs has no first log, and one archived receipt does not tell how many logs
+			// precede it in its block.
+			archived.Receipt.FirstLogIndex = want[i].FirstLogIndex
+		}
 		require.Equal(t, want[i], archived.Receipt, "transaction %d", i)
 	}
 	stats, err := chain.GetBlockStats(t.Context(), 1)
@@ -602,30 +608,26 @@ var localKinds = []localKind{
 }
 
 // recordsOf returns the receipts the node writes for block: one per transaction, with the logs it emitted.
-func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
-	var records []receipttypes.ReceiptRecord
-	for j, tx := range block.Txs {
-		bloom := ethtypes.CreateBloom(tx.Receipt)
-		stored := &evmtypes.Receipt{
-			TxHashHex:        tx.Tx.Hash().Hex(),
-			BlockNumber:      block.Number,
-			TransactionIndex: uint32(j), //nolint:gosec // a small test index
-			Status:           1,
-			From:             tx.Sender.Hex(),
-			LogsBloom:        bloom[:],
-		}
+func recordsOf(t *testing.T, block *archive.ExecutedBlock) []receipthash.HashableReceipt {
+	t.Helper()
+	receipts := make([]receipthash.HashableReceipt, 0, len(block.Txs))
+	for _, tx := range block.Txs {
+		logs := make([]receipthash.HashableLog, 0, len(tx.Receipt.Logs))
 		for _, lg := range tx.Receipt.Logs {
-			topics := make([]string, len(lg.Topics))
-			for k, topic := range lg.Topics {
-				topics[k] = topic.Hex()
-			}
-			stored.Logs = append(stored.Logs, &evmtypes.Log{
-				Address: lg.Address.Hex(), Topics: topics, Data: lg.Data, Index: uint32(lg.Index), //nolint:gosec // small test index
-			})
+			log, err := receipthash.NewHashableLog(lg.Address, lg.Topics, lg.Data)
+			require.NoError(t, err)
+			logs = append(logs, log)
 		}
-		records = append(records, receipttypes.ReceiptRecord{TxHash: tx.Tx.Hash(), Receipt: stored})
+		to := utils.None[common.Address]()
+		if recipient := tx.Tx.To(); recipient != nil {
+			to = utils.Some(*recipient)
+		}
+		receipt, err := receipthash.NewHashableReceipt(true, tx.Tx.Hash(), 0, tx.Tx.Type(), tx.Sender, to,
+			utils.None[common.Address](), big.NewInt(0), logs)
+		require.NoError(t, err)
+		receipts = append(receipts, receipt)
 	}
-	return records
+	return receipts
 }
 
 // openMemory returns the reference in-memory store holding blocks.
@@ -633,7 +635,7 @@ func openMemory(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRece
 	store := evmonly.NewMemoryReceiptStore()
 	ctx := sdk.Context{}.WithContext(t.Context())
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx, recordsOf(&blocks[i])))
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
 	}
 	return store
 }
@@ -650,7 +652,7 @@ func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRec
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(blocks[i].Number)), recordsOf(&blocks[i]))) //nolint:gosec // small test heights
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
 	}
 	require.NoError(t, store.Flush())
 	return store

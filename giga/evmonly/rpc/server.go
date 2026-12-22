@@ -26,6 +26,7 @@ import (
 	"github.com/sei-protocol/seilog"
 	"golang.org/x/net/netutil"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/ratelimiter"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
@@ -66,7 +67,7 @@ type Backend interface {
 	// answers only the parent's hash.
 	EvmBlockContext(block abevm.BlockRef, state vm.StateDB) (vm.BlockContext, error)
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[int64]
+	EvmBlockNumber() utils.AtomicRecv[uint64]
 	// HighestFinalizedBlock returns the highest block this node holds proof of finality for, which
 	// EvmBlockNumber trails while the node executes and indexes the blocks up to it.
 	HighestFinalizedBlock() int64
@@ -111,7 +112,7 @@ type Backend interface {
 
 	// GetBlockReceipts returns a block's receipts in execution order. A block that executed no
 	// transactions returns Some(empty); a block whose receipts are not held returns None.
-	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error)
+	GetBlockReceipts(ctx context.Context, blockNumber uint64) (utils.Option[[]receipthash.IndexedReceipt], error)
 	// BlockBloom returns the union of the block's log blooms.
 	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
 	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when
@@ -120,9 +121,9 @@ type Backend interface {
 	// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
 	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
-	LatestReceiptVersion() int64
+	LatestReceiptVersion() uint64
 	// ReceiptHead observes the highest block whose receipts are queryable.
-	ReceiptHead() utils.AtomicRecv[int64]
+	ReceiptHead() utils.AtomicRecv[uint64]
 	// EarliestBlock returns the lowest block whose receipts and logs are held, or 0 when none has
 	// been pruned.
 	EarliestBlock(ctx context.Context) uint64
@@ -285,7 +286,8 @@ func (h *requestHead) load(ctx context.Context) (int64, error) {
 // and records how long it waited.
 func (h *requestHead) awaitIndexed(ctx context.Context, height int64) error {
 	start := time.Now()
-	_, err := h.backend.EvmBlockNumber().Wait(ctx, func(indexed int64) bool { return indexed >= height })
+	target := utils.Clamp[uint64](height)
+	_, err := h.backend.EvmBlockNumber().Wait(ctx, func(indexed uint64) bool { return indexed >= target })
 	headMetrics.receiptWait.Record(ctx, time.Since(start).Seconds())
 	return err
 }
@@ -395,7 +397,7 @@ func committedHead(ctx context.Context, backend Backend) (int64, error) {
 	if height, ok := head.Get(); ok {
 		return height, nil
 	}
-	return backend.EvmBlockNumber().Load(), nil
+	return utils.Clamp[int64](backend.EvmBlockNumber().Load()), nil
 }
 
 // receiptHead returns the highest block whose receipts are queryable, capped at the head the request
@@ -406,7 +408,7 @@ func receiptHead(ctx context.Context, backend Backend) (int64, error) {
 		return 0, err
 	}
 	// Read after the pinned head's block is indexed, so the cap cannot fall below the pinned head.
-	latest := backend.LatestReceiptVersion()
+	latest := utils.Clamp[int64](backend.LatestReceiptVersion())
 	if pinned, ok := head.Get(); ok {
 		latest = min(latest, pinned)
 	}

@@ -22,7 +22,9 @@ func BlockStatsRange(ctx sdk.Context, store GigaReceiptStore, from, to uint64, p
 		switch {
 		case errors.Is(err, ErrNotFound):
 			continue
-		case errors.Is(err, ErrBlockStatsNotSupported), err == nil && !coversRewardPercentiles(stats, percentiles):
+		// Rewards cached without a base fee were computed against zero, not against fallback.
+		case errors.Is(err, ErrBlockStatsNotSupported),
+			err == nil && (stats.BaseFee == nil || !coversRewardPercentiles(stats, percentiles)):
 			stats, err = recomputeBlockStats(store, n, percentiles, stats.BaseFee, fallback)
 		}
 		if err != nil {
@@ -54,13 +56,7 @@ func recomputeBlockStats(store GigaReceiptStore, number uint64, percentiles []fl
 	if baseFee == nil {
 		baseFee = fallback
 	}
-	records := found.Or(nil)
-	for i := range records {
-		if price := records[i].Receipt.EffectiveGasPrice; price != 0 {
-			records[i].Reward = receiptmetrics.PriorityFee(new(big.Int).SetUint64(price), baseFee)
-		}
-	}
-	stats := receiptmetrics.ComputeBlockStats(records, percentiles)
+	stats := receiptmetrics.ComputeIndexedBlockStats(found.Or(nil), baseFee, percentiles)
 	stats.BaseFee = baseFee
 	return stats, nil
 }

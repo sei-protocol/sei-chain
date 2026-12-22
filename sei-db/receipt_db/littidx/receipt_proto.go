@@ -1,99 +1,128 @@
 package littidx
 
 import (
-	"bytes"
 	"fmt"
+	"math"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
-// convertToHashableReceipts returns the receipts of records, in the same order. It returns an error if a receipt does
-// not convert (see receipthash.ConvertToHashableReceipt()), or is the receipt of a tx other than its record's.
-func convertToHashableReceipts(records []receipttypes.ReceiptRecord) ([]receipthash.HashableReceipt, error) {
-	receipts := make([]receipthash.HashableReceipt, len(records))
-	for i := range records {
-		var err error
-		if receipts[i], err = receipthash.ConvertToHashableReceipt(records[i].Receipt); err != nil {
-			return nil, fmt.Errorf("convert the receipt of tx %s: %w", records[i].TxHash, err)
-		}
-		if receipts[i].TxHash() != records[i].TxHash {
-			return nil, fmt.Errorf("record of tx %s holds the receipt of tx %s",
-				records[i].TxHash, receipts[i].TxHash())
+// convertToHashableReceipt converts the receipt proto of a record written before version 2 to a
+// receipthash.HashableReceipt. It returns an error if receipt is nil, a hash or address is not 0x-prefixed hex of its
+// length, the status is not 0 or 1, the tx type does not fit in a byte, or a log is nil or has more than 4 topics. The
+// result shares each log's data with receipt.
+func convertToHashableReceipt(receipt *evmtypes.Receipt) (receipthash.HashableReceipt, error) {
+	if receipt == nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("receipt is nil")
+	}
+	if receipt.Status > 1 {
+		return receipthash.HashableReceipt{}, fmt.Errorf("status is %d, want 0 or 1", receipt.Status)
+	}
+	if receipt.TxType > math.MaxUint8 {
+		return receipthash.HashableReceipt{}, fmt.Errorf("tx type %d does not fit in a byte", receipt.TxType)
+	}
+	txHash, err := parseHash(receipt.TxHashHex)
+	if err != nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("parsing the tx hash: %w", err)
+	}
+	from, err := parseAddress(receipt.From)
+	if err != nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("parsing the sender: %w", err)
+	}
+	to, err := parseOptionalAddress(receipt.To)
+	if err != nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("parsing the recipient: %w", err)
+	}
+	contractAddress, err := parseOptionalAddress(receipt.ContractAddress)
+	if err != nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("parsing the contract address: %w", err)
+	}
+	logs := make([]receipthash.HashableLog, len(receipt.Logs))
+	for i, log := range receipt.Logs {
+		if logs[i], err = convertToHashableLog(log); err != nil {
+			return receipthash.HashableReceipt{}, fmt.Errorf("log %d: %w", i, err)
 		}
 	}
-	return receipts, nil
+	hashable, err := receipthash.NewHashableReceipt(
+		receipt.Status == 1,
+		txHash,
+		receipt.GasUsed,
+		uint8(receipt.TxType), //nolint:gosec // G115 - bounded to a byte above
+		from,
+		to,
+		contractAddress,
+		new(big.Int).SetUint64(receipt.EffectiveGasPrice),
+		logs,
+	)
+	if err != nil {
+		return receipthash.HashableReceipt{}, fmt.Errorf("converting receipt: %w", err)
+	}
+	return hashable, nil
 }
 
-// requireRecordsMatchIndexedReceipts returns an error if a record's receipt holds a transaction index, cumulative gas
-// used, logs bloom or log index other than the one its indexed receipt derives.
-func requireRecordsMatchIndexedReceipts(
-	// A block's records, in block order.
-	records []receipttypes.ReceiptRecord,
-	// The block's receipts as receipthash.NewIndexedReceipts() indexes them, in the same order as records.
-	indexed []receipthash.IndexedReceipt,
-) error {
-	for i := range records {
-		receipt := records[i].Receipt
-		if receipt.TransactionIndex != indexed[i].TransactionIndex {
-			return fmt.Errorf("receipt of tx %s has transaction index %d, but is at index %d of its block",
-				records[i].TxHash, receipt.TransactionIndex, indexed[i].TransactionIndex)
-		}
-		if receipt.CumulativeGasUsed != indexed[i].CumulativeGasUsed {
-			return fmt.Errorf("receipt of tx %s has cumulative gas used %d, but the block's gas sums to %d",
-				records[i].TxHash, receipt.CumulativeGasUsed, indexed[i].CumulativeGasUsed)
-		}
-		if !bytes.Equal(receipt.LogsBloom, indexed[i].LogsBloom[:]) {
-			return fmt.Errorf("receipt of tx %s has a logs bloom other than the one its logs produce",
-				records[i].TxHash)
-		}
-		logIndex := indexed[i].FirstLogIndex
-		for j, log := range receipt.Logs {
-			if log.Index != logIndex {
-				return fmt.Errorf("log %d of tx %s has index %d, but is log %d of the block",
-					j, records[i].TxHash, log.Index, logIndex)
-			}
-			logIndex++
+// convertToHashableLog returns the fields of a log that the receipt hash commits to. It returns an error if log is
+// nil, its address or a topic is not 0x-prefixed hex of its length, or it has more than 4 topics. The result shares
+// log's data.
+func convertToHashableLog(log *evmtypes.Log) (receipthash.HashableLog, error) {
+	if log == nil {
+		return receipthash.HashableLog{}, fmt.Errorf("log is nil")
+	}
+	address, err := parseAddress(log.Address)
+	if err != nil {
+		return receipthash.HashableLog{}, fmt.Errorf("parsing the address: %w", err)
+	}
+	topics := make([]common.Hash, len(log.Topics))
+	for i, topic := range log.Topics {
+		if topics[i], err = parseHash(topic); err != nil {
+			return receipthash.HashableLog{}, fmt.Errorf("parsing topic %d: %w", i, err)
 		}
 	}
-	return nil
+	hashable, err := receipthash.NewHashableLog(address, topics, log.Data)
+	if err != nil {
+		return receipthash.HashableLog{}, fmt.Errorf("converting log: %w", err)
+	}
+	return hashable, nil
 }
 
-// convertToReceiptProto returns receipt as a receipt proto, with each log numbered across the block. It returns an
-// error if the effective gas price does not fit in a uint64.
-func convertToReceiptProto(receipt *receipthash.IndexedReceipt) (*evmtypes.Receipt, error) {
-	effectiveGasPrice := receipt.Receipt.EffectiveGasPrice()
-	if !effectiveGasPrice.IsUint64() {
-		return nil, fmt.Errorf("receipt of tx %s has effective gas price %s, wider than 64 bits",
-			receipt.Receipt.TxHash(), effectiveGasPrice)
+// parseHash parses a 0x-prefixed hex string of exactly 32 bytes.
+func parseHash(encoded string) (common.Hash, error) {
+	decoded, err := hexutil.Decode(encoded)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("decoding %q: %w", encoded, err)
 	}
-	var status uint32
-	if receipt.Receipt.Succeeded() {
-		status = 1
+	if len(decoded) != common.HashLength {
+		return common.Hash{}, fmt.Errorf("%q is %d bytes, want %d", encoded, len(decoded), common.HashLength)
 	}
-	logs := receipthash.ConvertToEthLogs(receipt)
-	proto := &evmtypes.Receipt{
-		TxType:            uint32(receipt.Receipt.TxType()),
-		CumulativeGasUsed: receipt.CumulativeGasUsed,
-		TxHashHex:         receipt.Receipt.TxHash().Hex(),
-		GasUsed:           receipt.Receipt.GasUsed(),
-		EffectiveGasPrice: effectiveGasPrice.Uint64(),
-		BlockNumber:       receipt.BlockNumber,
-		TransactionIndex:  receipt.TransactionIndex,
-		Status:            status,
-		From:              receipt.Receipt.From().Hex(),
-		LogsBloom:         bytes.Clone(receipt.LogsBloom[:]),
+	return common.Hash(decoded), nil
+}
+
+// parseAddress parses a 0x-prefixed hex string of exactly 20 bytes.
+func parseAddress(encoded string) (common.Address, error) {
+	decoded, err := hexutil.Decode(encoded)
+	if err != nil {
+		return common.Address{}, fmt.Errorf("decoding %q: %w", encoded, err)
 	}
-	if to, ok := receipt.Receipt.To().Get(); ok {
-		proto.To = to.Hex()
+	if len(decoded) != common.AddressLength {
+		return common.Address{}, fmt.Errorf("%q is %d bytes, want %d",
+			encoded, len(decoded), common.AddressLength)
 	}
-	if contractAddress, ok := receipt.Receipt.ContractAddress().Get(); ok {
-		proto.ContractAddress = contractAddress.Hex()
+	return common.Address(decoded), nil
+}
+
+// parseOptionalAddress parses an address as parseAddress() does, returning None for an empty string.
+func parseOptionalAddress(encoded string) (utils.Option[common.Address], error) {
+	if encoded == "" {
+		return utils.None[common.Address](), nil
 	}
-	if len(logs) > 0 {
-		// A receipt proto without logs unmarshals with nil logs, and this keeps to that form.
-		proto.Logs = evmtypes.NewLogsFromEth(logs)
+	address, err := parseAddress(encoded)
+	if err != nil {
+		return utils.None[common.Address](), fmt.Errorf("parsing address: %w", err)
 	}
-	return proto, nil
+	return utils.Some(address), nil
 }

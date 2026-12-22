@@ -164,18 +164,16 @@ func TestOpeningAnEmptyStateChangesDataLakeOverAnEmptyStateWALLeavesItEmpty(t *t
 	require.NoError(t, lake.Close())
 }
 
-// The collector keeps the state WAL's blocks the data lake could still lose only if the data lake reports its floor.
-func TestPrunableStoresIncludeTheStateChangesDataLakeOnlyWhenItIsOn(t *testing.T) {
+// The collector keeps the state WAL's blocks the data lake could still lose only if it is handed the data lake.
+func TestTheStateChangesDataLakeIsReportedOnlyWhenItIsOn(t *testing.T) {
 	without, err := NewGigaDataLake(t.Context(), DefaultGigaDataLakeConfig(), 0, 0, 0)
 	require.NoError(t, err)
-	require.Empty(t, without.PrunableStores())
+	require.Nil(t, without.StateChangesDataLake())
 	require.NoError(t, without.Close())
 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	with, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 0)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, with.Close()) }()
-	stores := with.PrunableStores()
-	require.Len(t, stores, 1)
-	require.Same(t, with.stateChangesDataLake, stores[0])
+	require.Same(t, with.stateChangesDataLake, with.StateChangesDataLake())
 }

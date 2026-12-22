@@ -7,7 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 )
 
 // Transaction is a transaction committed in a finalized block, and its place in the chain.
@@ -26,7 +26,7 @@ type Transaction struct {
 
 // Receipt is the receipt of a transaction committed in a finalized block.
 type Receipt struct {
-	Receipt *evmtypes.Receipt
+	Receipt receipthash.IndexedReceipt
 	// BlockHash is the hash of the block holding the transaction.
 	BlockHash common.Hash
 }

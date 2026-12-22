@@ -227,23 +227,8 @@ func (l *BlockDataLake) Close() error {
 	return nil
 }
 
-// Returns the name of the block data lake.
-func (l *BlockDataLake) Name() string {
-	return "BlockDataLake"
-}
-
-// Returns true: the block data lake never prunes itself.
-func (l *BlockDataLake) ExternalPruning() bool {
-	return true
-}
-
-// Does nothing: the block data lake is never pruned.
-func (l *BlockDataLake) PruneHistory(uint64) error {
-	return nil
-}
-
-// Does nothing: the block data lake keeps no snapshots.
-func (l *BlockDataLake) PruneSnapshots(uint64) error {
+// SetPruningHeight does nothing: the block data lake is never pruned.
+func (l *BlockDataLake) SetPruningHeight(uint64) error {
 	return nil
 }
 

@@ -41,6 +41,7 @@ type blockEntry struct {
 	qc     *types.FullCommitQC
 	epoch  *types.Epoch
 	blocks map[uint64]*types.LaneBlock
+	fullAt utils.Option[time.Time]
 }
 
 func (e *blockEntry) IsFull() bool {
@@ -165,6 +166,7 @@ func (i *inner) updateNextFullBlock(m *metrics.Metrics) {
 		if !e.IsFull() {
 			break
 		}
+		e.fullAt = utils.Some(t)
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()
 			m.BlockLatency.Receive.Observe(latency)
@@ -257,6 +259,7 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		persisted:        status,
 		anchor:           utils.NewAtomicSend(Anchor{}),
 	}
+	loadedAt := time.Now()
 	for _, block := range suffix.Blocks {
 		epoch, err := registry.Epoch(block.QC().QC().View().EpochIndex)
 		if err != nil {
@@ -281,7 +284,7 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 			blocks[uint64(offset)] = laneBlock //nolint:gosec // non-negative slice index
 		}
 		inner.byHash[block.Header().Hash()] = n
-		inner.blocks[n] = &blockEntry{qc: block.QC(), epoch: epoch, blocks: blocks}
+		inner.blocks[n] = &blockEntry{qc: block.QC(), epoch: epoch, blocks: blocks, fullAt: utils.Some(loadedAt)}
 		inner.laneBlockCount += uint64(len(block.QC().Headers()))
 		inner.nextPartialBlock += 1
 		inner.nextFullBlock += 1
@@ -640,10 +643,14 @@ func (s *State) PushAppHash(ctx context.Context, n types.RoadHeight, hash types.
 		e := inner.blocks[n]
 		proposal := types.NewAppProposal(s.chainID, e.qc.QC().View(), hash)
 		t := time.Now()
+		fullAt := e.fullAt.OrPanic("executable block without fullAt")
 		for _, b := range e.blocks {
 			latency := t.Sub(b.Payload().CreatedAt()).Seconds()
 			s.metrics.BlockLatency.Execute.Observe(latency)
 			s.metrics.TxLatency.Execute.ObserveWithWeight(latency, uint64(len(b.Payload().Txs())))
+			local := t.Sub(fullAt).Seconds()
+			s.metrics.BlockReceiveToExecute.Observe(local)
+			s.metrics.TxReceiveToExecute.ObserveWithWeight(local, uint64(len(b.Payload().Txs())))
 			if txCount := len(b.Payload().Txs()); txCount > 0 {
 				var totalTxSize int
 				for _, tx := range b.Payload().Txs() {

@@ -35,6 +35,20 @@ func TestNewIndexedReceiptsIndexesEachReceiptWithinItsBlock(t *testing.T) {
 	}, indexed)
 }
 
+func TestNewIndexedReceiptCarriesItsPlaceAndTheBloomOfItsLogs(t *testing.T) {
+	spec := specHashableReceipts()
+	log0, log1 := specHashableLogs()
+
+	require.Equal(t, IndexedReceipt{
+		Receipt:           spec[0],
+		BlockNumber:       7,
+		TransactionIndex:  3,
+		CumulativeGasUsed: 90000,
+		FirstLogIndex:     5,
+		LogsBloom:         gethLogsBloom(log0, log1),
+	}, NewIndexedReceipt(spec[0], 7, 3, 90000, 5))
+}
+
 // gethLogsBloom returns the bloom that go-ethereum computes for a receipt with the given logs.
 func gethLogsBloom(logs ...HashableLog) ethtypes.Bloom {
 	ethLogs := make([]*ethtypes.Log, len(logs))

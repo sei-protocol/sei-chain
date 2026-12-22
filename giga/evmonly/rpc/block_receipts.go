@@ -39,7 +39,7 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	records, ok := found.Get()
+	stored, ok := found.Get()
 	if !ok {
 		earliest, _, err := indexedRange(ctx, api.backend)
 		if err != nil {
@@ -48,9 +48,9 @@ func (api *blockAPI) GetBlockReceipts(ctx context.Context, blockNrOrHash ethrpc.
 		return nil, prunedError(errBlockReceiptsPruned, height, earliest)
 	}
 	blockHash := block.Hash
-	receipts := make([]map[string]any, len(records))
-	for i, record := range records {
-		receipts[i] = encodeReceipt(record.TxHash, record.Receipt, blockHash)
+	receipts := make([]map[string]any, len(stored))
+	for i := range stored {
+		receipts[i] = encodeReceipt(&stored[i], blockHash)
 	}
 	return receipts, nil
 }

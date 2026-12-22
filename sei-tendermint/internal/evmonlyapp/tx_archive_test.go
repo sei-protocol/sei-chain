@@ -25,7 +25,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
@@ -251,10 +250,11 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.Equal(t, "null", string(held.txs[last]), "a transaction neither holds")
 	require.Empty(t, held.raws[last], "a transaction neither holds")
 
-	require.NoError(t, local.PruneHistory(2))
+	require.NoError(t, local.SetPruningHeight(2))
 	for _, tx := range txs {
-		_, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), tx.Hash())
-		require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
+		pruned, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), tx.Hash())
+		require.NoError(t, err)
+		require.False(t, pruned.IsPresent(), "the node no longer holds block 1")
 	}
 	withoutArchive := bootstrap.NewChainReader(app.storage.BlockStore(), local, nil)
 	_, err = withoutArchive.BlockByNumber(t.Context(), utils.Some[int64](1))
@@ -323,11 +323,12 @@ func TestTracesAndCallsOfABlockOnlyTheArchiveHolds(t *testing.T) {
 	awaitArchive(t, app, 4)
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
-	require.NoError(t, local.PruneHistory(4))
+	require.NoError(t, local.SetPruningHeight(4))
 	for height := int64(1); height <= 3; height++ {
 		requireStateNotHeld(t, app, height)
-		_, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), chain.txs[height][0].Hash())
-		require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block %d", height)
+		pruned, err := local.GetReceipt(sdk.Context{}.WithContext(t.Context()), chain.txs[height][0].Hash())
+		require.NoError(t, err)
+		require.False(t, pruned.IsPresent(), "the node no longer holds block %d", height)
 	}
 	client := dialEVMOnlyRPC(t, app)
 	ctx := t.Context()
@@ -455,7 +456,7 @@ func TestMidChainArchiveTracesReportUnavailableState(t *testing.T) {
 	requireStateNotHeld(t, app, 3)
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
-	require.NoError(t, local.PruneHistory(4))
+	require.NoError(t, local.SetPruningHeight(4))
 	client := dialEVMOnlyRPC(t, app)
 
 	// A call on the state after block 3 succeeds even though replaying block 3 needs block 2.

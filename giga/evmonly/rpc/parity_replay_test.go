@@ -17,6 +17,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -187,7 +188,7 @@ func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 // EvmHoldState holds nothing, since the replayed state of every block stays readable, and returns the
 // receipt head.
 func (b *replayBackend) EvmHoldState() (int64, func()) {
-	return b.EvmBlockNumber().Load(), func() {}
+	return utils.Clamp[int64](b.EvmBlockNumber().Load()), func() {}
 }
 
 func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
@@ -216,7 +217,7 @@ func (b *replayBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abe
 	return loadBackendBlock(ctx, b, utils.Some(height))
 }
 
-func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	return b.receipts.Head()
 }
 
@@ -335,7 +336,7 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 
 // HighestFinalizedBlock is the replayed head, the last block the replay holds.
 func (b *replayBackend) HighestFinalizedBlock() int64 {
-	return b.receipts.Head().Load()
+	return utils.Clamp[int64](b.receipts.Head().Load())
 }
 
 // Epoch is an epoch with the default parameters, as the replay runs on no consensus.
@@ -362,11 +363,17 @@ func (b *replayBackend) EvmNonceAt(address common.Address, height int64) (uint64
 	return view.GetNonce(storeAddress(address)), nil
 }
 
-func (b *replayBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+func (b *replayBackend) GetReceipt(
+	ctx context.Context,
+	txHash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	return b.receipts.GetReceipt(receiptContext(ctx), txHash)
 }
 
-func (b *replayBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (b *replayBackend) GetBlockReceipts(
+	_ context.Context,
+	blockNumber uint64,
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	return b.receipts.GetBlockReceipts(blockNumber)
 }
 
@@ -391,9 +398,9 @@ func (b *replayBackend) TransactionReceipt(ctx context.Context, hash common.Hash
 	return storedTransactionReceipt(ctx, b, hash)
 }
 
-func (b *replayBackend) LatestReceiptVersion() int64 { return b.receipts.LatestVersion() }
+func (b *replayBackend) LatestReceiptVersion() uint64 { return b.receipts.LatestVersion() }
 
-func (b *replayBackend) ReceiptHead() utils.AtomicRecv[int64] { return b.receipts.Head() }
+func (b *replayBackend) ReceiptHead() utils.AtomicRecv[uint64] { return b.receipts.Head() }
 
 func (b *replayBackend) FilterLogs(
 	ctx context.Context,

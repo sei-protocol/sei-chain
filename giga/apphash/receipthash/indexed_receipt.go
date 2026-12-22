@@ -51,16 +51,33 @@ func NewIndexedReceipts(
 		}
 		cumulativeGasUsed += receipts[i].GasUsed()
 		logCount += uint64(len(receipts[i].Logs()))
-		indexed[i] = IndexedReceipt{
-			Receipt:           receipts[i],
-			BlockNumber:       blockNumber,
-			TransactionIndex:  transactionIndex,
-			CumulativeGasUsed: cumulativeGasUsed,
-			FirstLogIndex:     firstLogIndex,
-			LogsBloom:         computeLogsBloom(&receipts[i]),
-		}
+		indexed[i] = NewIndexedReceipt(
+			receipts[i], blockNumber, transactionIndex, cumulativeGasUsed, firstLogIndex)
 	}
 	return indexed, nil
+}
+
+// NewIndexedReceipt returns receipt with the given place in its block, carrying the bloom of its logs.
+func NewIndexedReceipt(
+	// The fields of the receipt that the receipt hash commits to.
+	receipt HashableReceipt,
+	// The block that holds the receipt.
+	blockNumber uint64,
+	// The receipt's position among its block's receipts.
+	transactionIndex uint32,
+	// The gas used by this transaction and every one before it in the block.
+	cumulativeGasUsed uint64,
+	// The position among its block's logs of the receipt's first log.
+	firstLogIndex uint32,
+) IndexedReceipt {
+	return IndexedReceipt{
+		Receipt:           receipt,
+		BlockNumber:       blockNumber,
+		TransactionIndex:  transactionIndex,
+		CumulativeGasUsed: cumulativeGasUsed,
+		FirstLogIndex:     firstLogIndex,
+		LogsBloom:         computeLogsBloom(&receipt),
+	}
 }
 
 // computeLogsBloom returns the bloom filter over the addresses and topics of the receipt's logs.
