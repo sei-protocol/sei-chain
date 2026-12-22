@@ -292,7 +292,8 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 }
 
 // admitsAtFork checks tx against the transaction types the executor supports and against signer, the
-// signer of a block's fork rules.
+// signer of a block's fork rules. Its result is part of consensus, so a change to these checks needs
+// a coordinated upgrade.
 func admitsAtFork(signer *abevm.Signer, tx *ethtypes.Transaction) error {
 	if err := validateSupportedTx(tx); err != nil {
 		return err

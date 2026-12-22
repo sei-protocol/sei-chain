@@ -102,7 +102,8 @@ func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 
 // ParseValidTxs parses replay-protected transactions, reusing cached senders or recovering them.
 // It returns the parsed transactions in input order, and one DroppedTx per rejected transaction in
-// index order.
+// index order. Which transactions it rejects is part of consensus, so every node must run the same
+// rules, and a change to them, including a go-ethereum decoding change, needs a coordinated upgrade.
 func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 	if len(raw) == 0 {
 		return []EvmTx{}, nil
@@ -193,7 +194,8 @@ func keepParsed(resolved []EvmTx, errs []error) ([]EvmTx, []DroppedTx) {
 }
 
 // Admits checks replay protection, chain ID, transaction-type support, and that the fees and cost
-// fit in 256 bits.
+// fit in 256 bits. Its result is part of consensus, so a change to these checks needs a coordinated
+// upgrade.
 func (s *Signer) Admits(tx *ethtypes.Transaction) error {
 	if !tx.Protected() {
 		return errors.New("unprotected Ethereum transaction")
