@@ -214,7 +214,7 @@ func makeEVMApplication(
 	if err != nil {
 		return nil, nil, stateSyncStart{}, err
 	}
-	customPrecompiles, err := evmOnlyCustomPrecompiles(committee, validators, alloc.Accounts, giga.Execution.UnsafeSkipUpgrades, epochParams)
+	customPrecompiles, err := evmOnlyCustomPrecompiles(genDoc, validators, alloc.Accounts, giga.Execution.UnsafeSkipUpgrades, epochParams)
 	if err != nil {
 		return nil, nil, stateSyncStart{}, fmt.Errorf("load EVM-only governance and staking: %w", err)
 	}
@@ -292,17 +292,18 @@ func evmOnlyCommitteeWeights(genDoc *tmtypes.GenesisDoc) (abevm.CommitteeWeights
 }
 
 // evmOnlyCustomPrecompiles returns the gov precompile registry when the
-// committee sets evm_governance, skipping upgrade plans at skipUpgradeHeights.
-// With evm_staking it also runs staking from that genesis, and gov weighs votes
-// by staking's bonded set once staking bonds one. Until then, and without
-// evm_staking, each validator's evm_voter votes at that validator's power.
-// With evm_distribution as well, it runs distribution from that genesis.
-func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.CommitteeWeights, alloc map[common.Address]evmonly.GenesisAccount, skipUpgradeHeights []uint64, epochParams *atypes.EpochParams) (utils.Option[precompiles.Registry], error) {
-	governance, ok := fc.EVMGovernance.Get()
+// genesis document sets evm_governance, skipping upgrade plans at
+// skipUpgradeHeights. With evm_staking it also runs staking from that genesis,
+// and gov weighs votes by staking's bonded set once staking bonds one. Until
+// then, and without evm_staking, each validator's evm_voter votes at that
+// validator's power. With evm_distribution as well, it runs distribution from
+// that genesis.
+func evmOnlyCustomPrecompiles(genDoc *tmtypes.GenesisDoc, validators abevm.CommitteeWeights, alloc map[common.Address]evmonly.GenesisAccount, skipUpgradeHeights []uint64, epochParams *atypes.EpochParams) (utils.Option[precompiles.Registry], error) {
+	governance, ok := genDoc.GetAutobahn().EVMGovernance.Get()
 	if !ok {
 		return utils.None[precompiles.Registry](), nil
 	}
-	electorate, err := evmOnlyGenesisElectorate(fc, validators)
+	electorate, err := evmOnlyGenesisElectorate(genDoc, validators)
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
@@ -310,11 +311,11 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
-	stakingGenesis, err := evmOnlyStakingGenesis(fc, validators, alloc)
+	stakingGenesis, err := evmOnlyStakingGenesis(genDoc, alloc)
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
-	distributionGenesis, err := evmOnlyDistributionGenesis(fc)
+	distributionGenesis, err := evmOnlyDistributionGenesis(genDoc)
 	if err != nil {
 		return utils.None[precompiles.Registry](), err
 	}
@@ -328,12 +329,13 @@ func evmOnlyCustomPrecompiles(fc *config.AutobahnFileConfig, validators abevm.Co
 // describes, or None when evm_distribution is absent. It fails when
 // evm_staking is absent, or when distribution's Genesis.Validate refuses that
 // genesis.
-func evmOnlyDistributionGenesis(fc *config.AutobahnFileConfig) (utils.Option[distribution.Genesis], error) {
-	distributionConfig, ok := fc.EVMDistribution.Get()
+func evmOnlyDistributionGenesis(genDoc *tmtypes.GenesisDoc) (utils.Option[distribution.Genesis], error) {
+	autobahn := genDoc.GetAutobahn()
+	distributionConfig, ok := autobahn.EVMDistribution.Get()
 	if !ok {
 		return utils.None[distribution.Genesis](), nil
 	}
-	if !fc.EVMStaking.IsPresent() {
+	if !autobahn.EVMStaking.IsPresent() {
 		return utils.None[distribution.Genesis](), errors.New("evm_distribution needs evm_staking")
 	}
 	genesis := distribution.Genesis{Params: distributionConfig.Params()}
@@ -356,15 +358,15 @@ func evmOnlyDistributionGenesis(fc *config.AutobahnFileConfig) (utils.Option[dis
 
 // evmOnlyStakingGenesis returns the staking genesis evm_staking describes, with
 // each validator staking its evm_stake under its validator_key, or None when
-// evm_staking is absent. It fails when the staked validators do not match the
-// genesis committee, when staking's Genesis.Validate refuses that genesis, or
-// when evm_alloc does not pay a validator's self-delegation.
-func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig, weights abevm.CommitteeWeights, alloc map[common.Address]evmonly.GenesisAccount) (utils.Option[staking.Genesis], error) {
-	stakingConfig, ok := fc.EVMStaking.Get()
+// evm_staking is absent. It fails when staking's Genesis.Validate refuses that
+// genesis, or when evm_alloc does not pay a validator's self-delegation.
+func evmOnlyStakingGenesis(genDoc *tmtypes.GenesisDoc, alloc map[common.Address]evmonly.GenesisAccount) (utils.Option[staking.Genesis], error) {
+	autobahn := genDoc.GetAutobahn()
+	stakingConfig, ok := autobahn.EVMStaking.Get()
 	if !ok {
 		return utils.None[staking.Genesis](), nil
 	}
-	genesis := staking.Genesis{Params: staking.DefaultParams(), Validators: make([]staking.GenesisValidator, 0, len(fc.Validators))}
+	genesis := staking.Genesis{Params: staking.DefaultParams(), Validators: make([]staking.GenesisValidator, 0, len(autobahn.Validators))}
 	if p, ok := stakingConfig.Params.Get(); ok {
 		params, err := p.Staking()
 		if err != nil {
@@ -372,16 +374,11 @@ func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig, weights abevm.Committe
 		}
 		genesis.Params = params
 	}
-	seen := make(map[atypes.PublicKey]struct{}, len(fc.Validators))
-	for _, v := range fc.Validators {
-		if _, ok := weights[v.ValidatorKey]; !ok {
-			return utils.None[staking.Genesis](), fmt.Errorf("validator %s is not in genesis committee", v.ValidatorKey)
-		}
+	for _, v := range autobahn.Validators {
 		stake, ok := v.EVMStake.Get()
 		if !ok {
 			return utils.None[staking.Genesis](), fmt.Errorf("validator %s is missing evm_stake", v.ValidatorKey)
 		}
-		seen[v.ValidatorKey] = struct{}{}
 		genesis.Validators = append(genesis.Validators, staking.GenesisValidator{
 			Operator:          stake.Operator,
 			ConsensusPubkey:   common.BytesToHash(v.ValidatorKey.Bytes()),
@@ -393,11 +390,6 @@ func evmOnlyStakingGenesis(fc *config.AutobahnFileConfig, weights abevm.Committe
 	// committee staking derives starts as the configured one.
 	if err := genesis.Validate(); err != nil {
 		return utils.None[staking.Genesis](), err
-	}
-	for key := range weights {
-		if _, ok := seen[key]; !ok {
-			return utils.None[staking.Genesis](), fmt.Errorf("genesis validator %s is missing evm_stake", key)
-		}
 	}
 	if err := checkEVMAllocPaysSelfDelegations(alloc, genesis.Validators); err != nil {
 		return utils.None[staking.Genesis](), err
@@ -420,10 +412,9 @@ func checkEVMAllocPaysSelfDelegations(alloc map[common.Address]evmonly.GenesisAc
 	return nil
 }
 
-func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abevm.CommitteeWeights) (gov.GenesisElectorate, error) {
+func evmOnlyGenesisElectorate(genDoc *tmtypes.GenesisDoc, weights abevm.CommitteeWeights) (gov.GenesisElectorate, error) {
 	electorate := make(gov.GenesisElectorate, len(weights))
-	seen := make(map[atypes.PublicKey]struct{}, len(weights))
-	for i, validator := range fc.Validators {
+	for i, validator := range genDoc.GetAutobahn().Validators {
 		voter, ok := validator.EVMVoter.Get()
 		if !ok {
 			return nil, fmt.Errorf("validator %d is missing evm_voter", i)
@@ -432,13 +423,7 @@ func evmOnlyGenesisElectorate(fc *config.AutobahnFileConfig, weights abevm.Commi
 		if !ok {
 			return nil, fmt.Errorf("validator %s has no committee weight", validator.ValidatorKey)
 		}
-		seen[validator.ValidatorKey] = struct{}{}
 		electorate[voter] = new(big.Int).SetUint64(weight)
-	}
-	for key := range weights {
-		if _, ok := seen[key]; !ok {
-			return nil, fmt.Errorf("genesis validator %s is missing evm_voter", key)
-		}
 	}
 	return electorate, nil
 }

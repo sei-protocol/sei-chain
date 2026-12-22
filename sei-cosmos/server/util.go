@@ -347,6 +347,7 @@ func AddCommands(
 		ShowAddressCmd(),
 		VersionCmd(),
 		commands.MakeGenAutobahnConfigCommand(),
+		commands.MakeGenAutobahnGenesisCommand(),
 		commands.MakeGenEVMAllocCommand(),
 		commands.MakeGenValidatorCommand(),
 		commands.MakeReindexEventCommand(conf),

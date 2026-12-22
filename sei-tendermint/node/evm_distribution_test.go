@@ -10,24 +10,24 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // rewardsTestDAO is the DAO of the rewards test chains.
 var rewardsTestDAO = common.HexToAddress("0xda0")
 
-// newRewardsTestChain is a stakingTestChain whose autobahn config also sets
+// newRewardsTestChain is a stakingTestChain whose genesis also sets
 // evm_distribution, paying rewardsTestDAO and releasing 1 SEI a second for the
 // 100 seconds from block 1's time.
 func newRewardsTestChain(t *testing.T) *stakingTestChain {
 	t.Helper()
 	start := time.Unix(1_700_000_001, 0)
-	return newStakingTestChainWith(t, func(fc *config.AutobahnFileConfig) {
-		fc.EVMDistribution = utils.Some(config.EVMDistribution{
+	return newStakingTestChainWith(t, func(p *types.AutobahnParams) {
+		p.EVMDistribution = utils.Some(types.EVMDistribution{
 			DAOAddress:           rewardsTestDAO,
-			TokenReleaseSchedule: []config.EVMReleasePeriod{{StartTime: start, EndTime: start.Add(100 * time.Second), Amount: seiAmount(100)}},
+			TokenReleaseSchedule: []types.EVMReleasePeriod{{StartTime: start, EndTime: start.Add(100 * time.Second), Amount: seiAmount(100)}},
 		})
 	})
 }

@@ -12,6 +12,9 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
 
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
@@ -337,4 +340,322 @@ func TestAutobahnParamsValidatorsJSONAndValidate(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+// testSei returns n SEI in wei.
+func testSei(n int64) hexutil.U256 {
+	return hexutil.U256(*new(uint256.Int).Mul(uint256.NewInt(uint64(n)), uint256.NewInt(1_000_000_000_000_000_000))) //nolint:gosec // test amounts are positive
+}
+
+func governedAutobahnParams() AutobahnParams {
+	return AutobahnParams{
+		Validators: []AutobahnGenesisValidator{
+			{
+				ValidatorKey: atypes.TestSecretKey(atypes.NodeID([]byte{0})).Public(),
+				EVMVoter:     utils.Some(common.HexToAddress("0x01")),
+			},
+			{
+				ValidatorKey: atypes.TestSecretKey(atypes.NodeID([]byte{1})).Public(),
+				EVMVoter:     utils.Some(common.HexToAddress("0x02")),
+			},
+		},
+		EVMGovernance: utils.Some(EVMGovernance{Params: NewEVMGovernanceParams(gov.DefaultParams()), StartingProposalID: 7}),
+	}
+}
+
+func TestAutobahnParams_ValidateEVMGovernance(t *testing.T) {
+	valid := governedAutobahnParams()
+	require.NoError(t, valid.Validate())
+	for name, edit := range map[string]func(*AutobahnParams){
+		"voter without governance": func(p *AutobahnParams) { p.EVMGovernance = utils.None[EVMGovernance]() },
+		"governance without validators": func(p *AutobahnParams) {
+			p.Validators = nil
+		},
+		"missing voter": func(p *AutobahnParams) { p.Validators[1].EVMVoter = utils.None[common.Address]() },
+		"zero voter":    func(p *AutobahnParams) { p.Validators[1].EVMVoter = utils.Some(common.Address{}) },
+		"shared voter":  func(p *AutobahnParams) { p.Validators[1].EVMVoter = p.Validators[0].EVMVoter },
+		"invalid params": func(p *AutobahnParams) {
+			g, _ := p.EVMGovernance.Get()
+			g.Params.VotingPeriod = 0
+			p.EVMGovernance = utils.Some(g)
+		},
+		"repeated applied upgrade": func(p *AutobahnParams) {
+			g, _ := p.EVMGovernance.Get()
+			g.AppliedUpgrades = []string{"v6.7", "v6.8", "v6.7"}
+			p.EVMGovernance = utils.Some(g)
+		},
+		"empty applied upgrade": func(p *AutobahnParams) {
+			g, _ := p.EVMGovernance.Get()
+			g.AppliedUpgrades = []string{""}
+			p.EVMGovernance = utils.Some(g)
+		},
+		"negative period": func(p *AutobahnParams) {
+			g, _ := p.EVMGovernance.Get()
+			g.Params.MaxDepositPeriod = jsonutil.Duration(-time.Hour)
+			p.EVMGovernance = utils.Some(g)
+		},
+	} {
+		p := governedAutobahnParams()
+		edit(&p)
+		require.Error(t, p.Validate(), name)
+	}
+}
+
+func TestAutobahnParams_EVMGovernanceJSON(t *testing.T) {
+	plain, err := json.Marshal(AutobahnParams{
+		Validators: []AutobahnGenesisValidator{{ValidatorKey: atypes.TestSecretKey(atypes.NodeID([]byte{0})).Public()}},
+	})
+	require.NoError(t, err)
+	require.NotContains(t, string(plain), "evm_governance")
+	require.NotContains(t, string(plain), "evm_voter")
+
+	want := governedAutobahnParams()
+	encoded, err := json.Marshal(want)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"starting_proposal_id":7`)
+	require.Contains(t, string(encoded), `"voting_period":"48h0m0s"`)
+	var got AutobahnParams
+	require.NoError(t, json.Unmarshal(encoded, &got))
+	require.NoError(t, got.Validate())
+	require.Equal(t, want.EVMGovernance, got.EVMGovernance)
+	require.Equal(t, want.Validators[1].EVMVoter, got.Validators[1].EVMVoter)
+}
+
+func TestEVMGovernanceParams_PeriodsAreDurationStrings(t *testing.T) {
+	var p EVMGovernanceParams
+	require.NoError(t, json.Unmarshal([]byte(`{"voting_period":"1.5h","expedited_voting_period":"90s","max_deposit_period":"2h"}`), &p))
+	require.Equal(t, 90*time.Minute, p.VotingPeriod.Duration())
+	require.Equal(t, 90*time.Second, p.ExpeditedVotingPeriod.Duration())
+	require.Equal(t, 2*time.Hour, p.MaxDepositPeriod.Duration())
+
+	require.Error(t, json.Unmarshal([]byte(`{"voting_period":172800000000000}`), &p), "a bare number is not a duration")
+
+	want := gov.DefaultParams()
+	got, err := NewEVMGovernanceParams(want).Gov()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+// stakedAutobahnParams is governedAutobahnParams with evm_staking at its
+// default params, and its two validators staking 30 and 20 SEI from operators
+// 0xa1 and 0xa2.
+func stakedAutobahnParams() AutobahnParams {
+	p := governedAutobahnParams()
+	for i := range p.Validators {
+		p.Validators[i].EVMStake = utils.Some(EVMGenesisStake{
+			Operator:          common.BigToAddress(big.NewInt(int64(0xa1 + i))),
+			SelfDelegation:    testSei(int64(30 - 10*i)),
+			MinSelfDelegation: testSei(1),
+		})
+	}
+	p.EVMStaking = utils.Some(EVMStaking{})
+	return p
+}
+
+// setEVMStake applies edit to validator i's evm_stake.
+func setEVMStake(p *AutobahnParams, i int, edit func(*EVMGenesisStake)) {
+	stake := p.Validators[i].EVMStake.OrPanic("validator stakes")
+	edit(&stake)
+	p.Validators[i].EVMStake = utils.Some(stake)
+}
+
+func TestAutobahnParams_ValidateEVMStaking(t *testing.T) {
+	valid := stakedAutobahnParams()
+	require.NoError(t, valid.Validate())
+
+	for name, tc := range map[string]struct {
+		edit func(*AutobahnParams)
+		want string
+	}{
+		"stake without staking": {func(p *AutobahnParams) { p.EVMStaking = utils.None[EVMStaking]() }, "sets evm_stake without evm_staking"},
+		"staking without governance": {func(p *AutobahnParams) {
+			p.EVMGovernance = utils.None[EVMGovernance]()
+			for i := range p.Validators {
+				p.Validators[i].EVMVoter = utils.None[common.Address]()
+			}
+		}, "needs evm_governance"},
+		"missing stake": {func(p *AutobahnParams) { p.Validators[1].EVMStake = utils.None[EVMGenesisStake]() }, "missing evm_stake"},
+		// evm_voter votes until staking bonds its first set.
+		"missing voter": {func(p *AutobahnParams) { p.Validators[1].EVMVoter = utils.None[common.Address]() }, "missing evm_voter"},
+		"no operator": {func(p *AutobahnParams) {
+			setEVMStake(p, 1, func(s *EVMGenesisStake) { s.Operator = common.Address{} })
+		}, "operator is the zero address"},
+		"no self-delegation": {func(p *AutobahnParams) {
+			setEVMStake(p, 1, func(s *EVMGenesisStake) { s.SelfDelegation = hexutil.U256{} })
+		}, "self_delegation must be positive"},
+		"no minimum self-delegation": {func(p *AutobahnParams) {
+			setEVMStake(p, 1, func(s *EVMGenesisStake) { s.MinSelfDelegation = hexutil.U256{} })
+		}, "min_self_delegation must be positive"},
+		"invalid params": {func(p *AutobahnParams) {
+			params := NewEVMStakingParams(staking.DefaultParams())
+			params.MaxEntries = 0
+			p.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
+		}, "max_entries"},
+		"missing enforcement threshold": {func(p *AutobahnParams) {
+			params := NewEVMStakingParams(staking.DefaultParams())
+			params.MaxVotingPowerEnforcementThreshold = utils.None[hexutil.U256]()
+			p.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
+		}, "max_voting_power_enforcement_threshold is missing"},
+		"negative unbonding time": {func(p *AutobahnParams) {
+			params := NewEVMStakingParams(staking.DefaultParams())
+			params.UnbondingTime = jsonutil.Duration(-time.Hour)
+			p.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(params)})
+		}, "unbonding_time"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := stakedAutobahnParams()
+			tc.edit(&p)
+			require.ErrorContains(t, p.Validate(), tc.want)
+		})
+	}
+}
+
+func TestEVMStakingParams_RoundTrip(t *testing.T) {
+	want := staking.DefaultParams()
+	got, err := NewEVMStakingParams(want).Staking()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	want.CreateValidatorEnabled = true
+	got, err = NewEVMStakingParams(want).Staking()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+func TestAutobahnParams_EVMStakingJSON(t *testing.T) {
+	plain, err := json.Marshal(governedAutobahnParams())
+	require.NoError(t, err)
+	require.NotContains(t, string(plain), "evm_staking")
+	require.NotContains(t, string(plain), "evm_stake")
+
+	want := stakedAutobahnParams()
+	want.EVMStaking = utils.Some(EVMStaking{Params: utils.Some(NewEVMStakingParams(staking.DefaultParams()))})
+	encoded, err := json.Marshal(want)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"unbonding_time":"504h0m0s"`)
+	require.Contains(t, string(encoded), `"self_delegation":"0x1a055690d9db80000"`)
+	require.Contains(t, string(encoded), `"max_voting_power_ratio":"0x2c68af0bb140000"`)
+	require.NotContains(t, string(encoded), "create_validator_enabled", "creation is off unless the genesis turns it on")
+	var got AutobahnParams
+	require.NoError(t, json.Unmarshal(encoded, &got))
+	require.NoError(t, got.Validate())
+	require.Equal(t, want.EVMStaking, got.EVMStaking)
+	require.Equal(t, want.Validators[1].EVMStake, got.Validators[1].EVMStake)
+
+	params := `{"unbonding_time":"504h","max_validators":35,"max_entries":7,"max_voting_power_ratio":"0x2c68af0bb140000"`
+	var unset AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{"params":`+params+`}}}`), &unset))
+	_, err = unset.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
+	require.Error(t, err, "a params object without the enforcement threshold is refused")
+	var zero AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{"params":`+params+`,"max_voting_power_enforcement_threshold":"0x0"}}}`), &zero))
+	staked, err := zero.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
+	require.NoError(t, err)
+	require.Equal(t, 0, staked.MaxVotingPowerEnforcementThreshold.Sign(), "a zero enforcement threshold is a threshold")
+	require.False(t, staked.CreateValidatorEnabled, "an absent create_validator_enabled is off")
+	var enabled AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{"params":`+params+`,"max_voting_power_enforcement_threshold":"0x0","create_validator_enabled":true}}}`), &enabled))
+	staked, err = enabled.EVMStaking.OrPanic("evm_staking is set").Params.OrPanic("params are set").Staking()
+	require.NoError(t, err)
+	require.True(t, staked.CreateValidatorEnabled)
+
+	var decimal AutobahnParams
+	require.Error(t, json.Unmarshal([]byte(`{"validators":[{"evm_stake":{"self_delegation":30000000000000000000}}]}`), &decimal), "an amount is a hex string")
+
+	var defaulted AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_staking":{}}`), &defaulted))
+	require.Equal(t, utils.Some(EVMStaking{}), defaulted.EVMStaking, "an empty evm_staking enables staking at its default params")
+}
+
+// distributedAutobahnParams is stakedAutobahnParams with evm_distribution
+// paying DAO 0xda0 and releasing 100 SEI over 2025.
+func distributedAutobahnParams() AutobahnParams {
+	p := stakedAutobahnParams()
+	p.EVMDistribution = utils.Some(EVMDistribution{
+		DAOAddress: common.HexToAddress("0xda0"),
+		TokenReleaseSchedule: []EVMReleasePeriod{{
+			StartTime: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+			EndTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			Amount:    testSei(100),
+		}},
+	})
+	return p
+}
+
+// setEVMDistribution applies edit to p's evm_distribution.
+func setEVMDistribution(p *AutobahnParams, edit func(*EVMDistribution)) {
+	d := p.EVMDistribution.OrPanic("evm_distribution is set")
+	edit(&d)
+	p.EVMDistribution = utils.Some(d)
+}
+
+func TestAutobahnParams_ValidateEVMDistribution(t *testing.T) {
+	valid := distributedAutobahnParams()
+	require.NoError(t, valid.Validate())
+
+	for name, tc := range map[string]struct {
+		edit func(*AutobahnParams)
+		want string
+	}{
+		"distribution without staking": {func(p *AutobahnParams) {
+			p.EVMStaking = utils.None[EVMStaking]()
+			for i := range p.Validators {
+				p.Validators[i].EVMStake = utils.None[EVMGenesisStake]()
+			}
+		}, "needs evm_staking"},
+		"no DAO": {func(p *AutobahnParams) {
+			setEVMDistribution(p, func(d *EVMDistribution) { d.DAOAddress = common.Address{} })
+		}, "daoaddress must not be the zero address"},
+		"period before 1970": {func(p *AutobahnParams) {
+			setEVMDistribution(p, func(d *EVMDistribution) {
+				d.TokenReleaseSchedule[0].StartTime = time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+			})
+		}, "token_release_schedule[0]: start_time: 1969-12-31T00:00:00Z is outside 1970 to 2262"},
+		"period after 2262": {func(p *AutobahnParams) {
+			setEVMDistribution(p, func(d *EVMDistribution) {
+				d.TokenReleaseSchedule[0].EndTime = time.Date(2263, 1, 1, 0, 0, 0, 0, time.UTC)
+			})
+		}, "token_release_schedule[0]: end_time: 2263-01-01T00:00:00Z is outside 1970 to 2262"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := distributedAutobahnParams()
+			tc.edit(&p)
+			require.ErrorContains(t, p.Validate(), tc.want)
+		})
+	}
+}
+
+func TestEVMDistribution_Params(t *testing.T) {
+	d := distributedAutobahnParams().EVMDistribution.OrPanic("evm_distribution is set")
+	dao := common.HexToAddress("0xda0")
+	require.Equal(t, chainparams.Distribution{WithdrawAddrEnabled: true, DAOAddress: dao}, d.Params(), "withdraw addresses are on unless the genesis turns them off")
+	d.WithdrawAddrEnabled = utils.Some(false)
+	require.Equal(t, chainparams.Distribution{DAOAddress: dao}, d.Params())
+
+	start, end, err := d.TokenReleaseSchedule[0].UnixNano()
+	require.NoError(t, err)
+	require.Equal(t, uint64(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano()), start)
+	require.Equal(t, uint64(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano()), end)
+}
+
+func TestAutobahnParams_EVMDistributionJSON(t *testing.T) {
+	plain, err := json.Marshal(stakedAutobahnParams())
+	require.NoError(t, err)
+	require.NotContains(t, string(plain), "evm_distribution")
+
+	want := distributedAutobahnParams()
+	encoded, err := json.Marshal(want)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"dao_address":"0x0000000000000000000000000000000000000da0"`)
+	require.Contains(t, string(encoded), `"start_time":"2025-01-01T00:00:00Z"`)
+	require.Contains(t, string(encoded), `"amount":"0x56bc75e2d63100000"`)
+	require.NotContains(t, string(encoded), "withdraw_addr_enabled", "withdraw addresses are on unless the genesis turns them off")
+	var got AutobahnParams
+	require.NoError(t, json.Unmarshal(encoded, &got))
+	require.NoError(t, got.Validate())
+	require.Equal(t, want.EVMDistribution, got.EVMDistribution)
+
+	var off AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_distribution":{"dao_address":"0x0000000000000000000000000000000000000da0","withdraw_addr_enabled":false}}`), &off))
+	require.Equal(t, utils.Some(EVMDistribution{DAOAddress: common.HexToAddress("0xda0"), WithdrawAddrEnabled: utils.Some(false)}), off.EVMDistribution)
 }
