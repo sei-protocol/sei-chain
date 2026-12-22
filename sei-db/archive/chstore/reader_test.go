@@ -113,14 +113,12 @@ func TestTransactionByHashWithoutClickHouse(t *testing.T) {
 // A state read above the archive's head is answered without the server: the archive holds no such block.
 func TestStateReadsAboveTheHeadWithoutClickHouse(t *testing.T) {
 	r := testReader(t, clickhouse.Config{Addr: "127.0.0.1:1", Database: "sei_archive_test"}, 4)
-	_, newest, err := r.AccountAt(t.Context(), common.Address{1}, 5)
+	_, err := r.AccountAt(t.Context(), common.Address{1}, 5, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrNotFound)
-	require.Equal(t, uint64(4), newest)
-	_, newest, err = r.StorageAt(t.Context(), common.Address{1}, common.Hash{2}, 5)
+	_, err = r.StorageAt(t.Context(), common.Address{1}, common.Hash{2}, 5, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrNotFound)
-	require.Equal(t, uint64(4), newest)
 
-	_, _, err = r.AccountAt(t.Context(), common.Address{1}, 4)
+	_, err = r.AccountAt(t.Context(), common.Address{1}, 4, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrUnchanged, "no later committed change at the head")
 	require.NotErrorIs(t, err, archive.ErrNotFound)
 }
@@ -382,23 +380,21 @@ func TestAccountAt(t *testing.T) {
 
 	// The sender changes in every block.
 	sender := testBlock(1).Changes.Accounts[0].Address
-	got, newest, err := r.AccountAt(t.Context(), sender, 2)
+	got, err := r.AccountAt(t.Context(), sender, 2, r.LatestBlock())
 	require.NoError(t, err)
 	require.Equal(t, gigatypes.Account{Balance: common.BigToHash(big.NewInt(900)), Nonce: 6, CodeHash: ethtypes.EmptyCodeHash}, got)
-	require.Equal(t, uint64(3), newest, "the newest committed block")
 
-	got, _, err = r.AccountAt(t.Context(), contractOf(3).Address, 2)
+	got, err = r.AccountAt(t.Context(), contractOf(3).Address, 2, r.LatestBlock())
 	require.NoError(t, err)
 	require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, got, "a creation records the empty account")
 
 	for _, addr := range []common.Address{contractOf(1).Address, {0x99}, contractOf(4).Address} {
-		_, newest, err = r.AccountAt(t.Context(), addr, 2)
+		_, err = r.AccountAt(t.Context(), addr, 2, r.LatestBlock())
 		require.ErrorIs(t, err, archive.ErrUnchanged, "no committed change after block 2")
-		require.Equal(t, uint64(3), newest)
 	}
 
 	for _, block := range []uint64{0, 4} {
-		_, _, err = r.AccountAt(t.Context(), sender, block)
+		_, err = r.AccountAt(t.Context(), sender, block, r.LatestBlock())
 		require.ErrorIs(t, err, archive.ErrNotFound, "block %d is outside the archive", block)
 	}
 }
@@ -413,7 +409,7 @@ func TestAccountAtFailsOnAChangeOfAnotherAccountWithTheSameKey(t *testing.T) {
 		tableAccountHistory, contract.Address[:]))
 	r := testReader(t, cfg, 3)
 
-	_, _, err := r.AccountAt(t.Context(), contract.Address, 1)
+	_, err := r.AccountAt(t.Context(), contract.Address, 1, r.LatestBlock())
 	require.ErrorContains(t, err, "lists a change of account")
 	require.NotErrorIs(t, err, archive.ErrNotFound)
 }
@@ -428,7 +424,7 @@ func TestStorageAtFailsOnAChangeOfAnotherSlotWithTheSameKey(t *testing.T) {
 		tableStorageHistory, written.Address[:], written.Key[:]))
 	r := testReader(t, cfg, 3)
 
-	_, _, err := r.StorageAt(t.Context(), written.Address, written.Key, 1)
+	_, err := r.StorageAt(t.Context(), written.Address, written.Key, 1, r.LatestBlock())
 	require.ErrorContains(t, err, "lists a change of slot")
 	require.NotErrorIs(t, err, archive.ErrNotFound)
 }
@@ -439,7 +435,7 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	w := testWriter(t, cfg)
 	r := testReader(t, cfg, 0)
 	sender := testBlock(5).Changes.Accounts[0].Address
-	_, _, err := r.AccountAt(t.Context(), sender, 5)
+	_, err := r.AccountAt(t.Context(), sender, 5, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
 
 	// The archive starts at block 5, as an exporter opening it records.
@@ -448,18 +444,16 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	r, err = OpenReader(t.Context(), cfg, func() uint64 { return 6 })
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
-	_, _, err = r.AccountAt(t.Context(), sender, 4)
+	_, err = r.AccountAt(t.Context(), sender, 4, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block before the archive's first")
-	got, newest, err := r.AccountAt(t.Context(), sender, 5)
+	got, err := r.AccountAt(t.Context(), sender, 5, r.LatestBlock())
 	require.NoError(t, err)
 	require.Equal(t, uint64(12), got.Nonce, "the nonce block 5 left")
-	require.Equal(t, uint64(6), newest)
 
 	// A later creation gives the prior state even when archival started mid-chain.
-	_, newest, err = r.AccountAt(t.Context(), common.Address{0x99}, 5)
+	_, err = r.AccountAt(t.Context(), common.Address{0x99}, 5, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrUnchanged, "an account no block of the archive changed")
-	require.Equal(t, uint64(6), newest)
-	got, _, err = r.AccountAt(t.Context(), contractOf(6).Address, 5)
+	got, err = r.AccountAt(t.Context(), contractOf(6).Address, 5, r.LatestBlock())
 	require.NoError(t, err)
 	require.Equal(t, gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}, got)
 }
@@ -480,9 +474,8 @@ func TestStorageAt(t *testing.T) {
 	writePart(t, w, testBatch(t, 5, 5), time.Now(), tableStorageUndo)
 	r := testReader(t, cfg, 4)
 	for _, height := range []uint64{1, 2, 3} {
-		got, head, err := r.StorageAt(t.Context(), change.Address, change.Key, height)
+		got, err := r.StorageAt(t.Context(), change.Address, change.Key, height, r.LatestBlock())
 		require.NoError(t, err)
-		require.Equal(t, uint64(4), head)
 		if height == 3 {
 			require.Zero(t, got, "after deletion and before recreation")
 		} else {
@@ -490,9 +483,8 @@ func TestStorageAt(t *testing.T) {
 		}
 	}
 	for _, c := range []gigatypes.StorageChange{testBlock(5).Changes.Storage[0], {Address: change.Address, Key: common.Hash{0x99}}} {
-		_, head, err := r.StorageAt(t.Context(), c.Address, c.Key, 2)
+		_, err := r.StorageAt(t.Context(), c.Address, c.Key, 2, r.LatestBlock())
 		require.ErrorIs(t, err, archive.ErrUnchanged)
-		require.Equal(t, uint64(4), head)
 	}
 }
 
@@ -503,10 +495,10 @@ func TestCode(t *testing.T) {
 	r := testReader(t, cfg, 1)
 	code := contractOf(1).Account.Code
 
-	got, err := r.Code(t.Context(), crypto.Keccak256Hash(code))
+	got, err := r.Code(t.Context(), crypto.Keccak256Hash(code), r.LatestBlock())
 	require.NoError(t, err)
 	require.Equal(t, code, got)
-	_, err = r.Code(t.Context(), common.Hash{0x99})
+	_, err = r.Code(t.Context(), common.Hash{0x99}, r.LatestBlock())
 	require.ErrorIs(t, err, archive.ErrNotFound)
 }
 
@@ -671,19 +663,19 @@ func blockStartFromPointReads(t *testing.T, r *Reader, block archive.ExecutedBlo
 	}
 	for _, change := range block.Changes.Storage {
 		addresses[change.Address] = true
-		value, _, err := r.StorageAt(t.Context(), change.Address, change.Key, block.Number-1)
+		value, err := r.StorageAt(t.Context(), change.Address, change.Key, block.Number-1, r.LatestBlock())
 		if err == nil {
 			want.Slots[archive.Slot{Address: change.Address, Key: change.Key}] = value
 		}
 	}
 	for addr := range addresses {
-		account, _, err := r.AccountAt(t.Context(), addr, block.Number-1)
+		account, err := r.AccountAt(t.Context(), addr, block.Number-1, r.LatestBlock())
 		if err != nil {
 			continue
 		}
 		want.Accounts[addr] = account
 		if account.CodeHash != ethtypes.EmptyCodeHash {
-			code, err := r.Code(t.Context(), account.CodeHash)
+			code, err := r.Code(t.Context(), account.CodeHash, r.LatestBlock())
 			require.NoError(t, err)
 			want.Code[account.CodeHash] = code
 		}
@@ -746,11 +738,11 @@ func TestUndoReadsAcrossPartitions(t *testing.T) {
 	first := uint64(edge - 2)
 	require.Equal(t, first, r.FirstBlock())
 	for n := first; n < edge+2; n++ {
-		got, _, err := r.StorageAt(t.Context(), addr, slot, n)
+		got, err := r.StorageAt(t.Context(), addr, slot, n, r.LatestBlock())
 		require.NoError(t, err)
 		require.Equal(t, common.Hash{byte(n)}, got)
 		sender := testBlock(n).Changes.Accounts[0]
-		account, _, err := r.AccountAt(t.Context(), sender.Address, n)
+		account, err := r.AccountAt(t.Context(), sender.Address, n, r.LatestBlock())
 		require.NoError(t, err)
 		require.Equal(t, sender.Account.Nonce, account.Nonce)
 	}
@@ -764,7 +756,7 @@ func TestAccountAtStopsAtTheFirstOfManyLaterChanges(t *testing.T) {
 	exec(t, cfg, cfg.Database, fmt.Sprintf("INSERT INTO account_undo SELECT number+1, unhex('%x'), number, 0, unhex('%x') FROM numbers(%d)", addr[:], gigatypes.EmptyCodeHash[:], blocks))
 	exec(t, cfg, cfg.Database, "INSERT INTO account_history (address,block_number) SELECT address,block_number FROM account_undo")
 	r := testReader(t, cfg, blocks)
-	got, _, err := r.AccountAt(t.Context(), addr, 10)
+	got, err := r.AccountAt(t.Context(), addr, 10, r.LatestBlock())
 	require.NoError(t, err)
 	require.Equal(t, uint64(10), got.Nonce)
 	var heights proto.ColUInt64
@@ -793,8 +785,7 @@ func TestStorageWindowKeepsCommittedBounds(t *testing.T) {
 	for _, h := range []uint64{1, 2, 3, 259, 1, 2, 516} {
 		hot, _ := r.nearby.Peek(archive.Slot{Address: addr, Key: slot})
 		require.Equal(t, h == 3 || h == 259 || h == 516, hot, "short search at height %d", h)
-		value, head, err := r.StorageAt(t.Context(), addr, slot, h)
-		require.Equal(t, uint64(799), head)
+		value, err := r.StorageAt(t.Context(), addr, slot, h, r.LatestBlock())
 		if h == 516 {
 			require.ErrorIs(t, err, archive.ErrUnchanged)
 			continue

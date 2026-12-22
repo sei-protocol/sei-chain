@@ -172,9 +172,8 @@ func TestStateReads(t *testing.T) {
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 5), time.Now()))
 
 	// The first row strictly after block 3 holds the nonce block 3 left.
-	account, head, err := testReader(t, cfg, 5).AccountAt(t.Context(), testBlock(3).Changes.Accounts[0].Address, 3)
+	account, err := testReader(t, cfg, 5).AccountAt(t.Context(), testBlock(3).Changes.Accounts[0].Address, 3, 5)
 	require.NoError(t, err)
-	require.Equal(t, uint64(5), head)
 	require.Equal(t, uint64(8), account.Nonce)
 	require.Equal(t, []uint64{2}, query(t, cfg, "SELECT count() AS a FROM account_undo WHERE block_number = 2"))
 	require.Equal(t, []uint64{2}, query(t, cfg, "SELECT count() AS a FROM storage_undo WHERE block_number = 2"))

@@ -160,14 +160,25 @@ LIMIT 1 BY code_hash`
 
 // Reader reads the blocks the archive has committed. It is safe for concurrent use.
 type Reader struct {
-	client *clickhouse.Client
-	first  uint64
-	latest func() uint64
+	client   *clickhouse.Client
+	first    uint64
+	latest   func() uint64
+	exporter *Exporter
 	// A slot qualifies for a short first search after two nearby hits.
 	nearby *lru.Cache[archive.Slot, bool]
 }
 
 var _ archive.ArchivalReader = (*Reader)(nil)
+
+// OpenReader opens a reader that can also resolve undo records awaiting export.
+func (e *Exporter) OpenReader(ctx context.Context) (*Reader, error) {
+	r, err := OpenReader(ctx, e.writer.cfg, e.LatestBlock)
+	if err != nil {
+		return nil, err
+	}
+	r.exporter = e
+	return r, nil
+}
 
 // OpenReader opens an initialized archive. latest reports its newest committed block.
 func OpenReader(ctx context.Context, cfg clickhouse.Config, latest func() uint64) (*Reader, error) {
@@ -922,36 +933,26 @@ func (r *Reader) readRewards(ctx context.Context, params []proto.Parameter, rows
 	return finish()
 }
 
-// AccountAt returns the account after block and the committed height through which it was checked.
-func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
-	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	head, err := r.undoHead(block)
-	if err != nil {
-		return gigatypes.Account{}, head, err
-	}
-	changed, err := r.nextChange(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block, head)
-	if err != nil {
-		return gigatypes.Account{}, head, err
-	}
-	account, err := r.readAccount(ctx, addr, changed)
-	return account, head, err
+// AccountAt returns the prior account from its first change in (block, through].
+func (r *Reader) AccountAt(ctx context.Context, addr common.Address, block, through uint64) (gigatypes.Account, error) {
+	return readUndo(ctx, r, block, through, func(ctx context.Context, head uint64) (gigatypes.Account, error) {
+		changed, err := r.nextChange(ctx, accountChangeQuery, map[string]any{"address": hex.EncodeToString(addr[:])}, block, head)
+		if err != nil {
+			return gigatypes.Account{}, err
+		}
+		return r.readAccount(ctx, addr, changed)
+	}, func(b pendingBlock) (gigatypes.Account, bool) { return b.account(addr) })
 }
 
-// StorageAt returns the slot after block and the committed height through which it was checked.
-func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block uint64) (common.Hash, uint64, error) {
-	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	head, err := r.undoHead(block)
-	if err != nil {
-		return common.Hash{}, head, err
-	}
-	changed, err := r.nextStorageChange(ctx, archive.Slot{Address: addr, Key: slot}, block, head)
-	if err != nil {
-		return common.Hash{}, head, err
-	}
-	value, err := r.readStorage(ctx, addr, slot, changed)
-	return value, head, err
+// StorageAt returns the prior slot value from its first change in (block, through].
+func (r *Reader) StorageAt(ctx context.Context, addr common.Address, slot common.Hash, block, through uint64) (common.Hash, error) {
+	return readUndo(ctx, r, block, through, func(ctx context.Context, head uint64) (common.Hash, error) {
+		changed, err := r.nextStorageChange(ctx, archive.Slot{Address: addr, Key: slot}, block, head)
+		if err != nil {
+			return common.Hash{}, err
+		}
+		return r.readStorage(ctx, addr, slot, changed)
+	}, func(b pendingBlock) (common.Hash, bool) { return b.storage(addr, slot) })
 }
 
 const nearbyBlocks = 256
@@ -1079,9 +1080,17 @@ func (r *Reader) readStorage(ctx context.Context, addr common.Address, slot comm
 
 // Code returns the bytecode whose hash is codeHash, or archive.ErrNotFound when the archive holds none. It
 // gives up after lookupTimeout.
-func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error) {
+func (r *Reader) Code(ctx context.Context, codeHash common.Hash, through uint64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
+	if through > r.LatestBlock() {
+		code, _, err := pendingValue(ctx, r.exporter, through, func(b pendingBlock) ([]byte, bool) {
+			return b.code(codeHash)
+		})
+		if !errors.Is(err, archive.ErrUnchanged) {
+			return code, err
+		}
+	}
 	var (
 		code  proto.ColStr
 		out   []byte
@@ -1107,18 +1116,6 @@ func (r *Reader) Code(ctx context.Context, codeHash common.Hash) ([]byte, error)
 		return nil, archive.ErrNotFound
 	}
 	return out, nil
-}
-
-// undoHead returns the inclusive upper bound for changes after block.
-func (r *Reader) undoHead(block uint64) (uint64, error) {
-	head := r.LatestBlock()
-	if block < r.first || block > head {
-		return head, archive.ErrNotFound
-	}
-	if block == head {
-		return head, archive.ErrUnchanged
-	}
-	return head, nil
 }
 
 // hashFromU256 returns v as a 256-bit big-endian value.

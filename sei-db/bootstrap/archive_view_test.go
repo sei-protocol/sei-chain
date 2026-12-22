@@ -237,28 +237,34 @@ func TestArchiveViewConcurrentReads(t *testing.T) {
 	}
 }
 
+// laggingArchive has committed block 3 and received blocks 4 and 5.
+type laggingArchive struct{ *stateArchive }
+
+func (a *laggingArchive) StorageAt(ctx context.Context, addr common.Address, key common.Hash, after, through uint64) (common.Hash, error) {
+	if after == 3 && through == 5 {
+		if key == (common.Hash{1}) {
+			return common.Hash{}, nil
+		}
+		return common.Hash{}, archive.ErrUnchanged
+	}
+	return a.stateArchive.StorageAt(ctx, addr, key, after, through)
+}
+
 func TestArchiveViewWhileExporterLags(t *testing.T) {
 	db := newHeadOnlyStateDB(t)
-	history := &stateArchive{newest: 3, err: archive.ErrUnchanged}
-	db.TrackArchiveTip(history.LatestBlock)
 	addr := common.Address{2}
 	key := common.Hash{1}
 	for i := byte(4); i <= 5; i++ {
 		changes := evmBlock(2, i)
-		changes.Accounts[0].Prior.Nonce = uint64(i - 1)
-		if i == 4 {
-			changes.Accounts[0].Prior.Nonce = 2
-		}
 		changes.Storage = []gigatypes.StorageChange{{Address: addr, Key: key, Value: common.Hash{i}}}
 		require.NoError(t, db.CommitStateChanges(int64(i), changes))
 	}
-	require.Nil(t, db.OpenArchiveTip(4), "the exporter has only committed through block 3")
+	history := &laggingArchive{&stateArchive{newest: 3, err: archive.ErrUnchanged}}
 	view, err := NewStateReader(db, history).ViewAt(t.Context(), 2)
 	require.NoError(t, err)
 	defer view.Close()
-	require.Equal(t, uint64(2), view.GetNonce(addr))
-	require.Zero(t, view.GetStorage(addr, key))
-	require.Equal(t, uint64(1), view.GetNonce(common.Address{1}))
+	require.Zero(t, view.GetStorage(addr, key), "the first pending change replaced zero")
+	require.Zero(t, view.GetStorage(addr, common.Hash{2}), "no change through the live snapshot")
 }
 
 // advancingArchive publishes the change in block 4 just after a search through block 3.
@@ -267,23 +273,22 @@ type advancingArchive struct {
 	advance func()
 }
 
-func (a *advancingArchive) AccountAt(ctx context.Context, addr common.Address, block uint64) (gigatypes.Account, uint64, error) {
-	account, head, err := a.stateArchive.AccountAt(ctx, addr, block)
+func (a *advancingArchive) AccountAt(ctx context.Context, addr common.Address, block, through uint64) (gigatypes.Account, error) {
+	account, err := a.stateArchive.AccountAt(ctx, addr, block, through)
 	if a.reads == 1 {
 		a.advance()
 	}
-	return account, head, err
+	return account, err
 }
 
 func TestArchiveMissRechecksAnAdvancingTip(t *testing.T) {
 	db := newHeadOnlyStateDB(t)
 	history := &advancingArchive{stateArchive: &stateArchive{newest: 3, err: archive.ErrUnchanged}}
-	db.TrackArchiveTip(history.LatestBlock)
 	require.NoError(t, db.CommitStateChanges(4, evmBlock(2, 4)))
 	history.advance = func() {
-		history.newest = 4
+		history.newest = 5
 		history.err = nil
-		history.accounts = map[uint64]gigatypes.Account{2: {Nonce: 2, CodeHash: gigatypes.EmptyCodeHash}}
+		history.accounts = map[uint64]gigatypes.Account{3: {Nonce: 2, CodeHash: gigatypes.EmptyCodeHash}}
 		require.NoError(t, db.CommitStateChanges(5, evmBlock(5, 5)))
 	}
 	nonce, err := NewStateReader(db, history).NonceAt(t.Context(), common.Address{2}, 2)

@@ -369,7 +369,7 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint6
 	if err != nil {
 		return nil, nil, err
 	}
-	reader, err := chstore.OpenReader(ctx, *cfg.ArchiveConfig, exporter.LatestBlock)
+	reader, err := exporter.OpenReader(ctx)
 	if err != nil {
 		return nil, nil, errors.Join(err, exporter.Close())
 	}

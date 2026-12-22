@@ -11,7 +11,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -115,9 +114,9 @@ func (v *archiveView) ReadAccount(addr common.Address) (gigatypes.Account, bool)
 
 func (v *archiveView) account(addr common.Address) (gigatypes.Account, error) {
 	return v.accounts.get(addr, func() (gigatypes.Account, error) {
-		return readArchived(v, func() (gigatypes.Account, uint64, error) {
-			return v.reader.archive.AccountAt(v.ctx, addr, tmutils.Clamp[uint64](v.height))
-		}, func(local giga.ArchiveSnapshot) gigatypes.Account {
+		return readArchived(v, func(after, through uint64) (gigatypes.Account, error) {
+			return v.reader.archive.AccountAt(v.ctx, addr, after, through)
+		}, func(local gigatypes.EVMStateView) gigatypes.Account {
 			account, ok := local.ReadAccount(addr)
 			if !ok {
 				return gigatypes.Account{CodeHash: gigatypes.EmptyCodeHash}
@@ -129,70 +128,41 @@ func (v *archiveView) account(addr common.Address) (gigatypes.Account, error) {
 
 func (v *archiveView) storage(addr common.Address, key common.Hash) (common.Hash, error) {
 	return v.slots.get(archive.Slot{Address: addr, Key: key}, func() (common.Hash, error) {
-		return readArchived(v, func() (common.Hash, uint64, error) {
-			return v.reader.archive.StorageAt(v.ctx, addr, key, tmutils.Clamp[uint64](v.height))
-		}, func(local giga.ArchiveSnapshot) common.Hash { return local.GetStorage(addr, key) })
+		return readArchived(v, func(after, through uint64) (common.Hash, error) {
+			return v.reader.archive.StorageAt(v.ctx, addr, key, after, through)
+		}, func(local gigatypes.EVMStateView) common.Hash { return local.GetStorage(addr, key) })
 	})
 }
 
-// readArchived resolves an undo miss from a local snapshot covered by the search.
-func readArchived[T any](v *archiveView, lookup func() (T, uint64, error), read func(giga.ArchiveSnapshot) T) (T, error) {
-	value, checked, err := lookup()
-	if errors.Is(err, archive.ErrUnchanged) {
-		local, openErr := v.fallbackView(checked)
-		if openErr != nil {
-			return value, openErr
-		}
-		height := tmutils.Clamp[uint64](local.GetBlockHeight())
-		value = func() T {
-			defer local.Close()
-			return read(local)
-		}()
-		if height <= checked {
-			return value, nil
-		}
-		// The exporter advanced between the search and the snapshot. Its head
-		// is monotonic, so one more search covers the copied value.
-		var next T
-		next, checked, err = lookup()
-		if errors.Is(err, archive.ErrUnchanged) {
-			if checked < height {
-				return next, heldNeither(v.height, abevm.ErrPruned)
-			}
-			return value, nil
-		}
-		value = next
-	}
-	if err != nil {
+// readArchived resolves the first change after the requested height, falling back to local state.
+func readArchived[T any](v *archiveView, lookup func(after, through uint64) (T, error), read func(gigatypes.EVMStateView) T) (T, error) {
+	block := tmutils.Clamp[uint64](v.height)
+	head := v.reader.archive.LatestBlock()
+	value, err := lookup(block, head)
+	if !errors.Is(err, archive.ErrUnchanged) {
 		return value, v.archiveError(err)
+	}
+
+	value, height := readLive(v, read)
+	if height < block {
+		return value, heldNeither(v.height, abevm.ErrPruned)
+	}
+	if height > head {
+		// Check only the gap, after releasing the live view. A concurrent batch
+		// commit can move some or all of these blocks into ClickHouse.
+		prior, err := lookup(head, height)
+		if !errors.Is(err, archive.ErrUnchanged) {
+			return prior, v.archiveError(err)
+		}
 	}
 	return value, nil
 }
 
-// fallbackView opens a snapshot at or after the requested height and no later than the committed tip.
-func (v *archiveView) fallbackView(checked uint64) (giga.ArchiveSnapshot, error) {
-	db := v.reader.stateDB
-	if local := db.OpenArchiveTip(v.height); local != nil {
-		return local, nil
-	}
-	height := tmutils.Clamp[int64](checked)
-	// Pebble may still be applying the last archived blocks.
-	if history := db.HistoricalStateDB(); history != nil {
-		if latest := history.GetLatestVersion(); latest >= v.height && latest < height {
-			height = latest
-		}
-	}
-	local, err := v.reader.localViewAt(height)
-	if err == nil {
-		return local, nil
-	}
-	// The asynchronous state commit can trail an archive commit.
-	live := db.OpenView()
-	if live.GetBlockHeight() >= v.height && live.GetBlockHeight() <= height {
-		return live, nil
-	}
-	live.Close()
-	return nil, heldNeither(v.height, err)
+// readLive copies a value and its height from the same live snapshot.
+func readLive[T any](v *archiveView, read func(gigatypes.EVMStateView) T) (T, uint64) {
+	local := v.reader.stateDB.OpenView()
+	defer local.Close()
+	return read(local), tmutils.Clamp[uint64](local.GetBlockHeight())
 }
 
 func (v *archiveView) code(addr common.Address) ([]byte, error) {
@@ -203,10 +173,17 @@ func (v *archiveView) code(addr common.Address) ([]byte, error) {
 	return v.codes.get(account.CodeHash, func() ([]byte, error) {
 		// Bytecode may predate archival. Its hash verifies a local copy even
 		// when the account has since changed balance or nonce.
-		if code := v.localCode(addr, account.CodeHash); code != nil {
+		code, height := readLive(v, func(local gigatypes.EVMStateView) []byte {
+			code := local.GetCode(addr)
+			if len(code) == 0 || crypto.Keccak256Hash(code) != account.CodeHash {
+				return nil
+			}
+			return slices.Clone(code)
+		})
+		if code != nil {
 			return code, nil
 		}
-		code, err := v.reader.archive.Code(v.ctx, account.CodeHash)
+		code, err := v.reader.archive.Code(v.ctx, account.CodeHash, height)
 		if errors.Is(err, archive.ErrNotFound) {
 			return nil, heldNeither(v.height, abevm.ErrPruned)
 		}
@@ -217,21 +194,11 @@ func (v *archiveView) code(addr common.Address) ([]byte, error) {
 	})
 }
 
-func (v *archiveView) localCode(addr common.Address, hash common.Hash) []byte {
-	local, err := v.fallbackView(v.reader.archive.LatestBlock())
-	if err != nil {
-		local = v.reader.stateDB.OpenView()
-	}
-	defer local.Close()
-	code := local.GetCode(addr)
-	if len(code) == 0 || crypto.Keccak256Hash(code) != hash {
-		return nil
-	}
-	return slices.Clone(code)
-}
-
 // archiveError returns the error for a read of the view's state that the archive failed with err.
 func (v *archiveView) archiveError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, archive.ErrNotFound) {
 		return heldNeither(v.height, abevm.ErrPruned)
 	}
