@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	dbm "github.com/tendermint/tm-db"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/abci/example/kvstore"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
 	tmpubsub "github.com/sei-protocol/sei-chain/sei-tendermint/internal/pubsub"
+	sm "github.com/sei-protocol/sei-chain/sei-tendermint/internal/state"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/store"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/test/factory"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/privval"
@@ -111,4 +115,33 @@ func TestReactorDualKeyRotationWithoutRestart(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the validator did not sign with its next key after the rotation")
 	}
+}
+
+// TestRestartSignsWithTheKeyTheValidatorSetHolds covers a node that starts after
+// the validator set moved it to its next key. As at node startup, the signer is
+// set before the state is loaded.
+func TestRestartSignsWithTheKeyTheValidatorSetHolds(t *testing.T) {
+	cfg := configSetup(t)
+	currentKey := crypto.TestEd25519PrivKey([]byte("restart-current"))
+	nextKey := crypto.TestEd25519PrivKey([]byte("restart-next"))
+	dir := t.TempDir()
+	dualPV := privval.NewFilePV(currentKey, filepath.Join(dir, "key.json"), filepath.Join(dir, "state.json"))
+	dualPV.NextKey = utils.Some(privval.FilePVKey{
+		Address: nextKey.Public().Address(),
+		PubKey:  nextKey.Public(),
+		PrivKey: nextKey,
+	})
+	genDoc := factory.GenesisDoc(cfg, time.Now(), []*types.Validator{types.NewValidator(nextKey.Public(), 10)}, factory.ConsensusParams())
+	state, err := sm.MakeGenesisState(genDoc)
+	require.NoError(t, err)
+	thisConfig, err := config.ResetTestRoot(t.TempDir(), "consensus_dual_key_restart_test")
+	require.NoError(t, err)
+
+	cs := newUnloadedState(t, thisConfig, state, kvstore.NewProxy(), store.NewBlockStore(dbm.NewMemDB()))
+	cs.SetPrivValidator(t.Context(), utils.Some[types.PrivValidator](dualPV))
+	require.NoError(t, cs.updateStateFromStore())
+
+	key, ok := cs.privValidatorPubKey.Get()
+	require.True(t, ok)
+	require.Equal(t, nextKey.Public(), key)
 }
