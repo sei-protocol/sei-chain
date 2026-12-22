@@ -172,7 +172,7 @@ func TestCandidateBlockLogsTripsBudgetMidLoopOverLogs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, candidates, 1)
 
-	budget := logfilter.NewLogBudget(1, 0)
+	budget := logfilter.NewLogBudget(1, 0, 0)
 	logs, err := s.candidateBlockLogs(context.Background(), candidates,
 		filters.FilterCriteria{Addresses: []common.Address{addr}}, budget)
 	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
