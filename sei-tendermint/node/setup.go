@@ -143,16 +143,21 @@ func logNodeStartupInfo(state sm.State, pubKey utils.Option[crypto.PubKey], mode
 	}
 }
 
-func onlyValidatorIsUs(state sm.State, pubKey utils.Option[crypto.PubKey]) bool {
-	k, ok := pubKey.Get()
-	if !ok {
-		return false
-	}
+// onlyValidatorIsUs reports whether the sole validator of state signs with one of keys.
+func onlyValidatorIsUs(state sm.State, keys []crypto.PubKey) bool {
 	if state.Validators.Size() != 1 {
 		return false
 	}
 	addr, _, ok := state.Validators.GetByIndex(0)
-	return ok && bytes.Equal(k.Address(), addr)
+	if !ok {
+		return false
+	}
+	for _, k := range keys {
+		if bytes.Equal(k.Address(), addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func createEvidenceReactor(
