@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"time"
 
 	cryptocodec "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/codec"
@@ -28,35 +29,65 @@ func (k Keeper) getRotationHistory(ctx sdk.Context, addr sdk.ConsAddress) (types
 	return h, true
 }
 
-// setRotationHistory records that pk belonged to valAddr, until evidence
-// against it is too old to be submitted.
+// setRotationHistory records that pk belonged to valAddr. Its expiry starts at
+// the last height pk can sign, ValidatorUpdateDelay blocks after this one.
 func (k Keeper) setRotationHistory(ctx sdk.Context, pk cryptotypes.PubKey, valAddr sdk.ValAddress) {
 	addr := sdk.GetConsAddress(pk)
 	h := types.ConsPubKeyRotationHistory{
 		ValidatorAddress: valAddr.String(),
 		PubKeyType:       pk.Type(),
-		ExpiryTime:       ctx.BlockTime().Add(k.UnbondingTime(ctx)),
-		ExpiryHeight:     ctx.BlockHeight(),
 	}
-	if cp := ctx.ConsensusParams(); cp != nil && cp.Evidence != nil {
-		h.ExpiryTime = ctx.BlockTime().Add(cp.Evidence.MaxAgeDuration)
-		h.ExpiryHeight = ctx.BlockHeight() + cp.Evidence.MaxAgeNumBlocks
-	}
+	lastSigned := ctx.BlockHeight() + sdk.ValidatorUpdateDelay
 	store := ctx.KVStore(k.storeKey)
 	store.Set(types.GetConsAddrRotationHistoryKey(addr), k.cdc.MustMarshal(&h))
-	store.Set(types.GetRotationHistoryQueueKey(h.ExpiryTime, addr), addr)
+	store.Set(types.GetRotationHistoryStartKey(addr), sdk.Uint64ToBigEndian(uint64(lastSigned))) //nolint:gosec // block heights are nonnegative
 }
 
-// PruneRotationHistory deletes rotation history whose expiry time and height have both passed.
+// PruneRotationHistory starts the expiry of rotation history whose old key has
+// signed its last block, and deletes history whose expiry time and height have
+// both passed.
 func (k Keeper) PruneRotationHistory(ctx sdk.Context) {
+	k.startRotationHistoryExpiry(ctx)
+	k.deleteExpiredRotationHistory(ctx)
+}
+
+// startRotationHistoryExpiry sets the expiry of each rotation history whose old
+// key's last signing height has been reached, counted from this block.
+func (k Keeper) startRotationHistoryExpiry(ctx sdk.Context) {
 	store := ctx.KVStore(k.storeKey)
-	end := sdk.InclusiveEndBytes(types.GetRotationHistoryQueueKey(ctx.BlockTime(), nil))
-	it := store.Iterator(types.RotationHistoryQueueKey, end)
+	it := sdk.KVStorePrefixIterator(store, types.RotationHistoryStartKey)
+	defer func() { _ = it.Close() }()
+	var started []sdk.ConsAddress
+	for ; it.Valid(); it.Next() {
+		if int64(sdk.BigEndianToUint64(it.Value())) <= ctx.BlockHeight() { //nolint:gosec // stored from a nonnegative int64
+			started = append(started, sdk.ConsAddress(it.Key()[len(types.RotationHistoryStartKey)+1:]))
+		}
+	}
+	maxAge, maxAgeBlocks := k.evidenceMaxAge(ctx)
+	for _, addr := range started {
+		store.Delete(types.GetRotationHistoryStartKey(addr))
+		h, found := k.getRotationHistory(ctx, addr)
+		if !found {
+			continue
+		}
+		h.ExpiryTime = ctx.BlockTime().Add(maxAge)
+		h.ExpiryHeight = ctx.BlockHeight() + maxAgeBlocks
+		store.Set(types.GetConsAddrRotationHistoryKey(addr), k.cdc.MustMarshal(&h))
+		store.Set(types.GetRotationHistoryQueueKey(h.ExpiryTime, addr), addr)
+	}
+}
+
+// deleteExpiredRotationHistory deletes rotation history whose expiry time and
+// height have both passed, and the queue entries of history since replaced.
+func (k Keeper) deleteExpiredRotationHistory(ctx sdk.Context) {
+	store := ctx.KVStore(k.storeKey)
+	// Evidence is valid while its age equals the max age, so only entries before this block's time are due.
+	it := store.Iterator(types.RotationHistoryQueueKey, types.GetRotationHistoryQueueKey(ctx.BlockTime(), nil))
 	defer func() { _ = it.Close() }()
 	var done [][]byte
 	for ; it.Valid(); it.Next() {
 		addr := sdk.ConsAddress(it.Value())
-		if h, found := k.getRotationHistory(ctx, addr); found {
+		if h, found := k.getRotationHistory(ctx, addr); found && bytes.Equal(it.Key(), types.GetRotationHistoryQueueKey(h.ExpiryTime, addr)) {
 			if h.ExpiryHeight >= ctx.BlockHeight() {
 				// Entries are ordered by time only; this one waits for its height.
 				continue
@@ -70,6 +101,33 @@ func (k Keeper) PruneRotationHistory(ctx sdk.Context) {
 	}
 }
 
+// deleteRotationHistory deletes the rotation history of valAddr's rotated-away keys.
+func (k Keeper) deleteRotationHistory(ctx sdk.Context, valAddr sdk.ValAddress) {
+	store := ctx.KVStore(k.storeKey)
+	it := sdk.KVStorePrefixIterator(store, types.ConsAddrRotationHistoryKey)
+	defer func() { _ = it.Close() }()
+	var owned [][]byte
+	for ; it.Valid(); it.Next() {
+		var h types.ConsPubKeyRotationHistory
+		k.cdc.MustUnmarshal(it.Value(), &h)
+		if h.ValidatorAddress == valAddr.String() {
+			owned = append(owned, it.Key())
+		}
+	}
+	for _, key := range owned {
+		store.Delete(key)
+	}
+}
+
+// evidenceMaxAge returns the age in time and in blocks that evidence must both
+// exceed to be too old to submit.
+func (k Keeper) evidenceMaxAge(ctx sdk.Context) (time.Duration, int64) {
+	if cp := ctx.ConsensusParams(); cp != nil && cp.Evidence != nil {
+		return cp.Evidence.MaxAgeDuration, cp.Evidence.MaxAgeNumBlocks
+	}
+	return k.UnbondingTime(ctx), 0
+}
+
 func (k Keeper) getLastConsPubKeyRotation(ctx sdk.Context, valAddr sdk.ValAddress) (time.Time, bool) {
 	bz := ctx.KVStore(k.storeKey).Get(types.GetLastConsPubKeyRotationKey(valAddr))
 	if bz == nil {
@@ -80,6 +138,10 @@ func (k Keeper) getLastConsPubKeyRotation(ctx sdk.Context, valAddr sdk.ValAddres
 		panic(err)
 	}
 	return t, true
+}
+
+func (k Keeper) deleteLastConsPubKeyRotation(ctx sdk.Context, valAddr sdk.ValAddress) {
+	ctx.KVStore(k.storeKey).Delete(types.GetLastConsPubKeyRotationKey(valAddr))
 }
 
 func (k Keeper) setLastConsPubKeyRotation(ctx sdk.Context, valAddr sdk.ValAddress, t time.Time) {
