@@ -2,6 +2,7 @@
 
 # Input parameters
 NODE_ID=${ID:-0}
+CLUSTER_SIZE=${CLUSTER_SIZE:-1}
 
 echo "Preparing genesis file"
 
@@ -29,6 +30,11 @@ override_genesis '.consensus_params["block"]["max_gas"]="35000000"'
 # Set MaxGasWanted to be 2x of MaxGas, similar to mainnet, in order to avoid false-positive gas related issue reports. 
 override_genesis '.consensus_params["block"]["max_gas_wanted"]="70000000"'
 override_genesis '.app_state["staking"]["params"]["unbonding_time"]="10s"'
+
+if [ "$AUTOBAHN" = "true" ]; then
+  # contracts/test/lib.js and integration_test/autobahn sign for this EVM chain ID.
+  override_genesis '.autobahn.evm_chain_id="713700"'
+fi
 
 # Set a token release schedule for the genesis file
 start_date="$(date +"%Y-%m-%d")"
@@ -72,6 +78,37 @@ cp -r build/generated/exported_keys ~/exported_keys
 # collect gentxs
 echo "Collecting all gentx"
 seid collect-gentxs >/dev/null 2>&1
+
+if [ "$AUTOBAHN" = "true" ]; then
+  # autobahn_evm_alloc.sh writes the genesis accounts; EVM_PREINSTALLS picks
+  # the standard contracts added to them, defaulting to all of them.
+  EVM_ALLOC_JSON="$HOME/.sei/config/evm_alloc.json"
+  MERGED_ALLOC_JSON="$HOME/.sei/config/evm_alloc_merged.json"
+  sh docker/localnode/scripts/autobahn_evm_alloc.sh "$EVM_ALLOC_JSON" ||
+    { echo "ERROR: writing the EVM genesis alloc failed" >&2; exit 1; }
+  if [ -n "$EVM_PREINSTALLS" ]; then
+    set -- --evm-preinstalls "$EVM_PREINSTALLS"
+  else
+    set --
+  fi
+  seid tendermint gen-evm-alloc --evm-alloc "$EVM_ALLOC_JSON" "$@" --evm-chain-id 713700 --output "$MERGED_ALLOC_JSON" ||
+    { echo "ERROR: gen-evm-alloc failed" >&2; exit 1; }
+  VALIDATORS_JSON="[]"
+  for i in $(seq 0 $((CLUSTER_SIZE - 1))); do
+    PUBKEY_FILE="build/generated/node_${i}/validator_pubkey.txt"
+    [ -s "$PUBKEY_FILE" ] || { echo "ERROR: missing $PUBKEY_FILE" >&2; exit 1; }
+    VAL_KEY=$(tr -d ' \t\r\n' < "$PUBKEY_FILE")
+    [ -n "$VAL_KEY" ] || { echo "ERROR: empty $PUBKEY_FILE" >&2; exit 1; }
+    VALIDATORS_JSON=$(printf '%s' "$VALIDATORS_JSON" | jq --arg key "$VAL_KEY" '. + [{"validator_key": $key}]') ||
+      { echo "ERROR: building autobahn.validators JSON failed" >&2; exit 1; }
+  done
+  jq --slurpfile alloc "$MERGED_ALLOC_JSON" --argjson validators "$VALIDATORS_JSON" \
+    '.autobahn.evm_alloc = $alloc[0] | .autobahn.validators = $validators' \
+    ~/.sei/config/genesis.json > ~/.sei/config/tmp_genesis.json &&
+    mv ~/.sei/config/tmp_genesis.json ~/.sei/config/genesis.json ||
+    { echo "ERROR: patching autobahn genesis fields into genesis.json failed" >&2; exit 1; }
+  rm -f "$MERGED_ALLOC_JSON"
+fi
 
 cp ~/.sei/config/genesis.json build/generated/genesis.json
 echo "Genesis file has been created successfully"

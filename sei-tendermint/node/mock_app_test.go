@@ -42,7 +42,7 @@ func TestMockAppFinalizeBlockBumpsNoncesAndUsesGasWanted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), app.EvmNonce(addr))
 	require.Equal(t, uint64(52_000), res.GasUsed)
-	require.Equal(t, int64(3), app.EvmBlockNumber().Load())
+	require.Equal(t, uint64(3), app.EvmBlockNumber().Load())
 
 	decoded := utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTx(tx2))
 	_, checkErr := app.CheckTx(decoded.EvmTx())
@@ -373,7 +373,7 @@ func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
 			MockApp: true,
 		},
 		AutobahnConfigFile: autobahnConfigFile,
-	}, gigaconfig.DefaultConfig, genesisAt(1))
+	}, gigaconfig.DefaultConfig, genesisAt(1, validator.ValidatorKey))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 

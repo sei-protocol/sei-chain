@@ -29,6 +29,15 @@ type stateArchive struct {
 	reads    int
 }
 
+func (a *stateArchive) FirstBlock() uint64 { return 1 }
+
+func (a *stateArchive) LatestBlock() uint64 {
+	if a.newest == 0 {
+		return 3
+	}
+	return a.newest
+}
+
 func (a *stateArchive) AccountAt(_ context.Context, _ common.Address, block uint64) (gigatypes.Account, uint64, error) {
 	return heldAt(a, a.accounts, block)
 }

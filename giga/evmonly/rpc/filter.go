@@ -89,11 +89,17 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 			return 0, 0, rpcerr.ResourceNotFound(errUnknownBlock)
 		}
 		height := uint64(block.Height)
-		earliest, latest := indexedRange(ctx, api.backend)
+		earliest, latest, err := indexedRange(ctx, api.backend)
+		if err != nil {
+			return 0, 0, err
+		}
 		return height, height, checkIndexed(height, height, earliest, latest)
 	}
 
-	earliest, latest := indexedRange(ctx, api.backend)
+	earliest, latest, err := indexedRange(ctx, api.backend)
+	if err != nil {
+		return 0, 0, err
+	}
 	fromBlock, err := resolveLogBound(crit.FromBlock, earliest, latest)
 	if err != nil {
 		return 0, 0, err
@@ -109,14 +115,16 @@ func (api *filterAPI) resolveLogRange(ctx context.Context, crit filters.FilterCr
 }
 
 // indexedRange returns the inclusive height range whose receipts and logs are held: from the earliest
-// held block to the lower of the committed head and the last block whose receipts are indexed.
-func indexedRange(ctx context.Context, backend Backend) (uint64, uint64) {
-	latest := committedHead(ctx, backend)
-	if stored := backend.LatestReceiptVersion(); stored >= 0 {
-		latest = min(latest, stored)
+// held block to the lower of the committed head and the last block whose receipts are indexed. It
+// fails when the head the request carrying ctx pins cannot be served to it.
+func indexedRange(ctx context.Context, backend Backend) (uint64, uint64, error) {
+	latest, err := committedHead(ctx, backend)
+	if err != nil {
+		return 0, 0, err
 	}
+	latest = min(latest, utils.Clamp[int64](backend.LatestReceiptVersion()))
 	earliest := uint64(earliestHeight(ctx, backend)) //nolint:gosec // never below the first block
-	return earliest, utils.Clamp[uint64](latest)
+	return earliest, utils.Clamp[uint64](latest), nil
 }
 
 // checkIndexed reports whether [fromBlock, toBlock] lies within [earliest, latest]: a resource

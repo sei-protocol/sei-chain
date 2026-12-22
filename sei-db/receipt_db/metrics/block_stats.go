@@ -6,6 +6,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common/bitutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 )
 
@@ -33,14 +35,24 @@ type rewardEntry struct {
 	gasUsed uint64
 }
 
-// ComputeBlockStats aggregates one block's receipts into TotalGasUsed, TxCount, and a
-// gas-weighted reward-percentile walk over records with a non-nil Reward.
-func ComputeBlockStats(records []receipttypes.ReceiptRecord, percentiles []float64) receipttypes.BlockStats {
-	b := BlockStatsBuilder{entries: make([]rewardEntry, 0, len(records))}
-	for _, r := range records {
-		if r.Receipt != nil {
-			b.Add(r.Receipt.GasUsed, r.Reward)
+// ComputeIndexedBlockStats aggregates one block's receipts into TotalGasUsed, TxCount, and a gas-weighted
+// reward-percentile walk, where each receipt with a nonzero effective gas price rewards its PriorityFee() above
+// baseFee.
+func ComputeIndexedBlockStats(
+	// The block's receipts.
+	receipts []receipthash.IndexedReceipt,
+	// The block's base fee. Nil counts as zero.
+	baseFee *big.Int,
+	// The reward percentiles to compute.
+	percentiles []float64,
+) receipttypes.BlockStats {
+	b := BlockStatsBuilder{entries: make([]rewardEntry, 0, len(receipts))}
+	for i := range receipts {
+		var reward *big.Int
+		if price := receipts[i].Receipt.EffectiveGasPrice(); price.Sign() != 0 {
+			reward = PriorityFee(price, baseFee)
 		}
+		b.Add(receipts[i].Receipt.GasUsed(), reward)
 	}
 	return b.Stats(percentiles)
 }
@@ -90,13 +102,11 @@ func (b *BlockStatsBuilder) Stats(percentiles []float64) receipttypes.BlockStats
 	return stats
 }
 
-// LogsBloom returns the union of records' logs blooms.
-func LogsBloom(records []receipttypes.ReceiptRecord) ethtypes.Bloom {
+// LogsBloom returns the union of the receipts' logs blooms.
+func LogsBloom(receipts []receipthash.IndexedReceipt) ethtypes.Bloom {
 	var bloom ethtypes.Bloom
-	for _, record := range records {
-		if record.Receipt != nil {
-			bitutil.ORBytes(bloom[:], bloom[:], record.Receipt.LogsBloom)
-		}
+	for i := range receipts {
+		bitutil.ORBytes(bloom[:], bloom[:], receipts[i].LogsBloom[:])
 	}
 	return bloom
 }

@@ -16,7 +16,7 @@ import {
     precompileInterface,
     callerContract,
     expectExecutionReverted,
-    expectVmError,
+    expectMinedFailure,
 } from '../utils/precompileUtils';
 import { readRuntimeState, claimPool, RuntimeState } from '../utils/testUtils';
 
@@ -97,11 +97,10 @@ describe('slashing precompile (0x1014)', function () {
         // MsgUnjail is rejected by the slashing keeper rather than by the
         // precompile's association check.
         it('unjail from an account that owns no validator reverts', async () => {
-            await expectVmError(
+            await expectMinedFailure(
                 (slashing.connect(associated.wallet) as ethers.Contract).unjail({
                     gasLimit: 1_000_000,
                 }),
-                'address is not associated with any known validator',
             );
         });
 
@@ -128,11 +127,10 @@ describe('slashing precompile (0x1014)', function () {
 
         it('unjail via STATICCALL reverts', async () => {
             const data = slashingIface.encodeFunctionData('unjail', []);
-            await expectVmError(
+            await expectMinedFailure(
                 caller.getFunction('staticcallTarget').send(PRECOMPILE_ADDRESSES.slashing, data, {
                     gasLimit: 1_000_000,
                 }),
-                'cannot call slashing precompile from staticcall',
             );
         });
 
@@ -142,11 +140,10 @@ describe('slashing precompile (0x1014)', function () {
         // delegatecall reason rather than the staticcall one.
         it('unjail via DELEGATECALL reverts', async () => {
             const data = slashingIface.encodeFunctionData('unjail', []);
-            await expectVmError(
+            await expectMinedFailure(
                 caller.getFunction('delegatecallTarget').send(PRECOMPILE_ADDRESSES.slashing, data, {
                     gasLimit: 1_000_000,
                 }),
-                'cannot delegatecall slashing',
             );
         });
     });

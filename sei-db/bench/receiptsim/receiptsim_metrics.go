@@ -149,13 +149,13 @@ func (m *ReceiptsimMetrics) ReportBlockWritten(
 	// How long the SetReceipts() call blocked.
 	callTime time.Duration,
 	// The store's head after the call.
-	head int64,
+	head uint64,
 ) {
 	ctx := context.Background()
 	m.blocksWrittenTotal.Add(ctx, 1)
 	m.receiptsWrittenTotal.Add(ctx, int64(receipts))
 	m.writeCallSeconds.Record(ctx, callTime.Seconds())
-	m.head.Record(ctx, head)
+	m.head.Record(ctx, clampToInt64(head))
 }
 
 // clampToInt64 converts value to an int64, clamping it to math.MaxInt64.

@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -28,7 +29,6 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var testSender = common.Address{0x5e}
@@ -191,20 +191,36 @@ func encoded(tx *ethtypes.Transaction) []byte {
 	return utils.OrPanic1(tx.MarshalBinary())
 }
 
-// storedReceipt returns tx's receipt as transaction index of block number.
-func storedReceipt(tx *ethtypes.Transaction, number uint64, index uint32) *evmtypes.Receipt {
-	return &evmtypes.Receipt{TxHashHex: tx.Hash().Hex(), BlockNumber: number, TransactionIndex: index,
-		From: testSender.Hex(), Status: 1, GasUsed: 21_000, CumulativeGasUsed: 21_000, EffectiveGasPrice: 9}
+// storedReceipt returns the receipt of tx, a successful transfer from testSender.
+func storedReceipt(t *testing.T, tx *ethtypes.Transaction) receipthash.HashableReceipt {
+	t.Helper()
+	return newTestReceipt(t, tx.Hash(), 21_000, nil)
 }
 
-// storeReceipts records receipts as block height's in store.
-func storeReceipts(t *testing.T, store *evmonly.MemoryReceiptStore, height int64, receipts ...*evmtypes.Receipt) {
+// newTestReceipt returns the receipt of a successful transaction from testSender with hash txHash, which used gasUsed
+// gas at a price of 9 and emitted logs.
+func newTestReceipt(
+	t *testing.T,
+	txHash common.Hash,
+	gasUsed uint64,
+	logs []receipthash.HashableLog,
+) receipthash.HashableReceipt {
 	t.Helper()
-	records := make([]receipttypes.ReceiptRecord, len(receipts))
-	for i, receipt := range receipts {
-		records[i] = receipttypes.ReceiptRecord{TxHash: common.HexToHash(receipt.TxHashHex), Receipt: receipt}
-	}
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height), records))
+	receipt, err := receipthash.NewHashableReceipt(true, txHash, gasUsed, 0, testSender,
+		utils.None[common.Address](), utils.None[common.Address](), big.NewInt(9), logs)
+	require.NoError(t, err)
+	return receipt
+}
+
+// storeReceipts records receipts as block height's in store, in the given order.
+func storeReceipts(
+	t *testing.T,
+	store *evmonly.MemoryReceiptStore,
+	height uint64,
+	receipts ...receipthash.HashableReceipt,
+) {
+	t.Helper()
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), height, nil, receipts))
 }
 
 // writeBlock writes the road block of height, which carries txs, to blocks and returns it.
@@ -267,7 +283,7 @@ func TestChainReaderServesABlockWithTheTransactionsItExecuted(t *testing.T) {
 	executed := writeBlock(t, blocks, 1, raw...)
 	finalized := writeBlock(t, blocks, 2, raw...)
 	// Block 1 executed its third transaction, then its second, and not its first.
-	storeReceipts(t, receipts, 1, storedReceipt(txs[2], 1, 0), storedReceipt(txs[1], 1, 1))
+	storeReceipts(t, receipts, 1, storedReceipt(t, txs[2]), storedReceipt(t, txs[1]))
 	reader := bootstrap.NewChainReader(blocks, receipts, nil)
 	want := evmBlockOf(executed, raw[2], raw[1])
 
@@ -328,7 +344,7 @@ func TestChainReaderRefusesAReceiptItsBlockDoesNotCarry(t *testing.T) {
 	blocks := blockstore.NewTestStore(t)
 	receipts := evmonly.NewMemoryReceiptStore()
 	writeBlock(t, blocks, 1, encoded(transfer(0)))
-	storeReceipts(t, receipts, 1, storedReceipt(transfer(1), 1, 0))
+	storeReceipts(t, receipts, 1, storedReceipt(t, transfer(1)))
 
 	_, err := bootstrap.NewChainReader(blocks, receipts, nil).BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.ErrorContains(t, err, fmt.Sprintf("receipt transaction %s is missing from road block 1", transfer(1).Hash()))
@@ -340,7 +356,7 @@ type failingTxHashes struct {
 	err error
 }
 
-func (s failingTxHashes) GetBlockTxHashes(int64) (utils.Option[[]common.Hash], error) {
+func (s failingTxHashes) GetBlockTxHashes(uint64) (utils.Option[[]common.Hash], error) {
 	return utils.None[[]common.Hash](), s.err
 }
 
@@ -366,7 +382,7 @@ func TestChainReaderReportsABlockItsStoresNoLongerHold(t *testing.T) {
 		writeBlock(t, blocks, 2)
 		storeReceipts(t, receipts, 1)
 		storeReceipts(t, receipts, 2)
-		require.NoError(t, receipts.PruneHistory(2))
+		require.NoError(t, receipts.SetPruningHeight(2))
 		reader := bootstrap.NewChainReader(blocks, receipts, nil)
 
 		_, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
@@ -398,7 +414,7 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	block := writeBlock(t, blocks, 1, raw)
 	writeBlock(t, blocks, 2)
 	// The node has executed blocks 1 and 2, and no block after them.
-	storeReceipts(t, receipts, 1, storedReceipt(transfer(7), 1, 0))
+	storeReceipts(t, receipts, 1, storedReceipt(t, transfer(7)))
 	storeReceipts(t, receipts, 2)
 	hash := common.Hash(block.Header().Hash())
 	archived := &archive.Block{Number: 1, Hash: hash, ParentHash: common.Hash{0xa0}, UnixNano: 1_700_000_000_123_456_789,
@@ -419,7 +435,7 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	require.Zero(t, history.reads, "held, future and non-positive heights are not read from the archive")
 
 	// The node no longer holds block 1.
-	require.NoError(t, receipts.PruneHistory(2))
+	require.NoError(t, receipts.SetPruningHeight(2))
 	want := &abevm.EvmBlock{
 		ParentHash: archived.ParentHash,
 		Hash:       hash,
@@ -516,7 +532,7 @@ func newTxFixture(t *testing.T) *txFixture {
 		ahead:    transfer(4),
 	}
 	f.block = writeBlock(t, f.blocks, 1, encoded(f.held))
-	storeReceipts(t, f.receipts, 1, storedReceipt(f.held, 1, 0))
+	storeReceipts(t, f.receipts, 1, storedReceipt(t, f.held))
 	archiveTx(f.archive, f.held, 1, archivedBlockHash, 0)
 	archiveTx(f.archive, f.pruned, 1, archivedBlockHash, 2)
 	archiveTx(f.archive, f.ahead, 2, common.Hash{0xa2}, 0)
@@ -586,7 +602,7 @@ func TestTransactionLookupsReportFailures(t *testing.T) {
 			f := newTxFixture(t)
 			// The node holds the receipt of a transaction of block 2, and neither it nor the archive holds block 2.
 			late := transfer(2)
-			storeReceipts(t, f.receipts, 2, storedReceipt(late, 2, 0))
+			storeReceipts(t, f.receipts, 2, storedReceipt(t, late))
 			_, err := lookup(t.Context(), f.reader, late.Hash())
 			require.ErrorIs(t, err, abevm.ErrPruned)
 			require.ErrorContains(t, err, "read receipt block 2: ")
@@ -639,24 +655,13 @@ func TestTransactionByHashReportsTheTransactionsPlaceInTheChain(t *testing.T) {
 	}
 }
 
-func TestTransactionByHashRefusesAReceiptItsBlockDoesNotHold(t *testing.T) {
-	blocks := blockstore.NewTestStore(t)
-	receipts := evmonly.NewMemoryReceiptStore()
-	held := transfer(1)
-	writeBlock(t, blocks, 1, encoded(held))
-	storeReceipts(t, receipts, 1, storedReceipt(held, 1, 5))
-
-	_, err := bootstrap.NewChainReader(blocks, receipts, nil).TransactionByHash(t.Context(), held.Hash())
-	require.EqualError(t, err, "receipt transaction index 5 exceeds block 1 transaction count 1")
-}
-
 func TestTransactionByHashRefusesUndecodableBytes(t *testing.T) {
 	blocks := blockstore.NewTestStore(t)
 	receipts := evmonly.NewMemoryReceiptStore()
 	raw := []byte("not-an-rlp-tx")
 	hash := crypto.Keccak256Hash(raw)
 	writeBlock(t, blocks, 1, raw)
-	storeReceipts(t, receipts, 1, &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: 1})
+	storeReceipts(t, receipts, 1, newTestReceipt(t, hash, 0, nil))
 
 	_, err := bootstrap.NewChainReader(blocks, receipts, nil).TransactionByHash(t.Context(), hash)
 	require.ErrorContains(t, err, "decode transaction at block 1 index 0")
@@ -669,11 +674,13 @@ func TestTransactionReceiptReturnsTheReceiptAsItsSourceHoldsIt(t *testing.T) {
 	require.NoError(t, err)
 	want, err := f.receipts.GetReceipt(sdk.Context{}.WithContext(t.Context()), f.held.Hash())
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(&receipttypes.Receipt{Receipt: want, BlockHash: f.blockHash()}), found)
+	require.Equal(t,
+		utils.Some(&receipttypes.Receipt{Receipt: want.OrPanic("held receipt"), BlockHash: f.blockHash()}),
+		found)
 
 	found, err = f.reader.TransactionReceipt(t.Context(), f.pruned.Hash())
 	require.NoError(t, err)
-	archived := bootstrap.StoreReceipt(f.archive.receipts[f.pruned.Hash()])
+	archived := archivedReceipt(t, f.archive.receipts[f.pruned.Hash()])
 	require.Equal(t, utils.Some(&receipttypes.Receipt{Receipt: archived, BlockHash: archivedBlockHash}), found)
 }
 
@@ -682,7 +689,7 @@ func TestTransactionReceiptReturnsTheReceiptAsItsSourceHoldsIt(t *testing.T) {
 func newBlockReceiptsFixture(t *testing.T) (*bootstrap.ChainReader, *testArchive) {
 	t.Helper()
 	receipts := evmonly.NewMemoryReceiptStore()
-	storeReceipts(t, receipts, 3, storedReceipt(transfer(3), 3, 0))
+	storeReceipts(t, receipts, 3, storedReceipt(t, transfer(3)))
 	history := &testArchive{}
 	archiveTx(history, transfer(1), 1, archivedBlockHash, 0)
 	archiveTx(history, transfer(4), 4, common.Hash{0xa4}, 0)
@@ -694,7 +701,7 @@ func TestGetBlockReceiptsReadsTheReceiptStoreBeforeTheArchive(t *testing.T) {
 
 	found, err := reader.GetBlockReceipts(t.Context(), 3)
 	require.NoError(t, err)
-	require.Equal(t, []common.Hash{transfer(3).Hash()}, recordHashes(found.OrPanic("block 3")))
+	require.Equal(t, []common.Hash{transfer(3).Hash()}, receiptHashes(found.OrPanic("block 3")))
 	require.Zero(t, history.reads)
 }
 
@@ -703,8 +710,8 @@ func TestGetBlockReceiptsReadsTheArchiveForTheBlocksTheReceiptStoreDoesNotHold(t
 
 	found, err := reader.GetBlockReceipts(t.Context(), 1)
 	require.NoError(t, err)
-	archived := history.receipts[transfer(1).Hash()]
-	require.Equal(t, utils.Some([]receipttypes.ReceiptRecord{{TxHash: transfer(1).Hash(), Receipt: bootstrap.StoreReceipt(archived)}}), found)
+	archived := archivedReceipt(t, history.receipts[transfer(1).Hash()])
+	require.Equal(t, utils.Some([]receipthash.IndexedReceipt{archived}), found)
 
 	found, err = reader.GetBlockReceipts(t.Context(), 2)
 	require.NoError(t, err)
@@ -731,13 +738,21 @@ func TestGetBlockReceiptsReportsArchiveFailures(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled, "a cancelled request reports its own error")
 }
 
-// recordHashes returns the transaction hashes of records.
-func recordHashes(records []receipttypes.ReceiptRecord) []common.Hash {
-	hashes := make([]common.Hash, len(records))
-	for i, record := range records {
-		hashes[i] = record.TxHash
+// receiptHashes returns the transaction hashes of receipts.
+func receiptHashes(receipts []receipthash.IndexedReceipt) []common.Hash {
+	hashes := make([]common.Hash, len(receipts))
+	for i := range receipts {
+		hashes[i] = receipts[i].Receipt.TxHash()
 	}
 	return hashes
+}
+
+// archivedReceipt returns ConvertArchivedReceipt() of tx, failing the test on an error.
+func archivedReceipt(t *testing.T, tx *archive.Tx) receipthash.IndexedReceipt {
+	t.Helper()
+	receipt, err := bootstrap.ConvertArchivedReceipt(tx)
+	require.NoError(t, err)
+	return receipt
 }
 
 var (
@@ -750,12 +765,15 @@ var (
 const logFloor = 6
 
 // emittingReceipt returns the receipt of a transaction of block number that emitted one log from each of addresses.
-func emittingReceipt(number uint64, addresses ...common.Address) *evmtypes.Receipt {
-	logs := make([]*evmtypes.Log, len(addresses))
+func emittingReceipt(t *testing.T, number uint64, addresses ...common.Address) receipthash.HashableReceipt {
+	t.Helper()
+	logs := make([]receipthash.HashableLog, len(addresses))
 	for i, address := range addresses {
-		logs[i] = &evmtypes.Log{Address: address.Hex(), Index: uint32(i)} //nolint:gosec // small
+		log, err := receipthash.NewHashableLog(address, nil, nil)
+		require.NoError(t, err)
+		logs[i] = log
 	}
-	return &evmtypes.Receipt{TxHashHex: transfer(number).Hash().Hex(), BlockNumber: number, Logs: logs}
+	return newTestReceipt(t, transfer(number).Hash(), 0, logs)
 }
 
 // archivedLog returns the log at index of block number the archive holds, emitted by address.
@@ -774,9 +792,9 @@ func logReader(t *testing.T, receipts receiptdb.GigaReceiptStore, history archiv
 func newLogFixture(t *testing.T, head uint64) (*bootstrap.ChainReader, *evmonly.MemoryReceiptStore, *testArchive) {
 	t.Helper()
 	store := evmonly.NewMemoryReceiptStore()
-	storeReceipts(t, store, 3, emittingReceipt(3, contractA))
-	storeReceipts(t, store, 6, emittingReceipt(6, contractA))
-	storeReceipts(t, store, 8, emittingReceipt(8, contractA, contractB))
+	storeReceipts(t, store, 3, emittingReceipt(t, 3, contractA))
+	storeReceipts(t, store, 6, emittingReceipt(t, 6, contractA))
+	storeReceipts(t, store, 8, emittingReceipt(t, 8, contractA, contractB))
 	require.NoError(t, store.SetLatestVersion(9))
 	require.NoError(t, store.SetEarliestVersion(logFloor))
 	archived := &testArchive{first: 1, head: head, logs: []*ethtypes.Log{
@@ -805,7 +823,7 @@ func TestFilterLogsReadsTheReceiptStoreAtAndAboveItsFloor(t *testing.T) {
 
 func TestFilterLogsReadsAStoreThatHasPrunedNothingWhole(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	storeReceipts(t, store, 1, emittingReceipt(1, contractA))
+	storeReceipts(t, store, 1, emittingReceipt(t, 1, contractA))
 	archived := &testArchive{first: 1, head: 9}
 
 	got, err := logReader(t, store, archived).FilterLogs(t.Context(), 1, 9, everyLog, nil)
@@ -881,7 +899,7 @@ func (s pruningReceiptStore) FilterLogs(
 	crit filters.FilterCriteria,
 	budget *logfilter.LogBudget,
 ) ([]*ethtypes.Log, error) {
-	if err := s.PruneHistory(s.pruneTo); err != nil {
+	if err := s.SetPruningHeight(s.pruneTo); err != nil {
 		return nil, err
 	}
 	return s.MemoryReceiptStore.FilterLogs(ctx, fromBlock, toBlock, crit, budget)
@@ -889,8 +907,8 @@ func (s pruningReceiptStore) FilterLogs(
 
 func TestFilterLogsRefusesARangePrunedDuringTheRead(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
-	storeReceipts(t, store, 5, emittingReceipt(5, contractA))
-	storeReceipts(t, store, 8, emittingReceipt(8, contractA))
+	storeReceipts(t, store, 5, emittingReceipt(t, 5, contractA))
+	storeReceipts(t, store, 8, emittingReceipt(t, 8, contractA))
 	reader := logReader(t, pruningReceiptStore{MemoryReceiptStore: store, pruneTo: 7}, nil)
 
 	_, err := reader.FilterLogs(t.Context(), 5, 9, everyLog, nil)

@@ -696,9 +696,9 @@ function _wrapSignerWithNonceRetry(signer) {
     return signer
 }
 
-// EVM chain ID docker/localnode gives the Autobahn EVM-only executor (the
-// --evm-chain-id of gen-autobahn-config). That chain has no Cosmos accounts, so an
-// EVM address has no Sei address to look up.
+// EVM chain ID docker/localnode gives the Autobahn EVM-only executor
+// (genesis.json autobahn.evm_chain_id and gen-evm-alloc). That chain has no
+// Cosmos accounts, so an EVM address has no Sei address to look up.
 const EVM_ONLY_CHAIN_ID = 713700
 
 // isEvmOnlyChain reports whether the network under test is the Autobahn

@@ -3,6 +3,7 @@ package evmonlyapp
 import (
 	"context"
 	"crypto/ecdsa"
+	"fmt"
 	"math/big"
 	"os"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"math/rand/v2"
 
 	filters "github.com/ethereum/go-ethereum/eth/filters"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
@@ -31,10 +33,8 @@ import (
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestMain(m *testing.M) { os.Exit(clickhouse.RunTests(m)) }
@@ -158,8 +158,7 @@ func TestStateAtAPrunedHeightIsReadFromTheArchive(t *testing.T) {
 	awaitArchive(t, app, 3)
 
 	for height := int64(1); height <= 2; height++ {
-		_, err := app.evmStateAt(height)
-		require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block %d", height)
+		requireStateNotHeld(t, app, height)
 		want := after[height]
 
 		nonce, err := app.EvmNonceAt(sender, height)
@@ -244,11 +243,7 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	contract, slot, funded := common.Address{0xc0}, common.Hash{0x02}, common.Address{0xf0}
-	archiveConfig := emptyArchiveTestConfig(t)
-	// The archive starts at block 3, as one enabled on a node that has executed blocks 1 and 2 does.
-	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
-	require.NoError(t, err)
-	require.NoError(t, exporter.Close())
+	archiveConfig := midChainArchive(t)
 	app := openArchivedTestApp(t, archiveConfig, nil, GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
 		sender:   {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
 		contract: genesisTestContract(),
@@ -280,6 +275,198 @@ func TestStateFromAnArchiveThatStartsAfterTheChain(t *testing.T) {
 	require.ErrorIs(t, err, abevm.ErrPruned, "a block before the archive's first")
 }
 
+func midChainArchive(t *testing.T) clickhouse.Config {
+	t.Helper()
+	archiveConfig := emptyArchiveTestConfig(t)
+	// The archive starts at block 3, as one enabled on a node that has executed blocks 1 and 2 does.
+	exporter, err := chstore.StartExporter(t.Context(), archiveConfig, evmOnlyTestChainID, 3, nil)
+	require.NoError(t, err)
+	require.NoError(t, exporter.Close())
+	return archiveConfig
+}
+
+// requireStateNotHeld requires that app's state DB no longer holds the state after height.
+func requireStateNotHeld(t *testing.T, app *evmOnlyApplication, height int64) {
+	t.Helper()
+	view := app.storage.StateDB().OpenView()
+	defer view.Close()
+	require.NotEqual(t, height, view.GetBlockHeight(), "the node holds the state after block %d", height)
+	_, held := app.storage.StateDB().OpenViewAt(height)
+	require.False(t, held, "the node holds the state after block %d", height)
+}
+
+// newHistoryTestApp returns an initialized application of a chain with alloc, which holds the state after every
+// block it executes and writes to no archive.
+func newHistoryTestApp(t *testing.T, alloc GenesisAlloc) *evmOnlyApplication {
+	t.Helper()
+	storageConfig, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
+	require.NoError(t, err)
+	storageConfig.WithFullNodeMode()
+	storage := openEVMOnlyTestStorage(t, storageConfig)
+	app, err := NewEVMOnlyApplication(
+		evmOnlyTestChainID,
+		storage,
+		openEVMOnlyTestEpochs(t, storage, nil, 1),
+		gigaconfig.DefaultConfig.Execution,
+		utils.None[precompiles.Registry](),
+		alloc,
+		utils.None[string](),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
+	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+	return app.(*evmOnlyApplication)
+}
+
+// counterCode increments slot 0 and returns its new value: PUSH1 0, SLOAD, PUSH1 1, ADD, DUP1, PUSH1 0, SSTORE,
+// PUSH1 0, MSTORE, PUSH1 32, PUSH1 0, RETURN.
+var counterCode = []byte{0x60, 0x00, 0x54, 0x60, 0x01, 0x01, 0x80, 0x60, 0x00, 0x55, 0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3}
+
+// tracedState contains the account and contract values compared during replay.
+type tracedState struct {
+	senderNonce                        uint64
+	senderBalance, recipientBalance    *uint256.Int
+	collectorBalance                   *uint256.Int
+	count                              common.Hash
+	code                               []byte
+	codeHash                           common.Hash
+	recipientExists, nonexistentExists bool
+}
+
+// counterChain increments a contract and transfers one wei in each of the
+// first three blocks. Block four advances the live state beyond them.
+type counterChain struct {
+	alloc                      GenesisAlloc
+	sender, recipient, counter common.Address
+	txs                        [5][]abevm.RawTx // indexed by height
+}
+
+func newCounterChain(t *testing.T) *counterChain {
+	t.Helper()
+	key := newEVMOnlyTestKey()
+	c := &counterChain{
+		sender:    crypto.PubkeyToAddress(key.PublicKey),
+		recipient: common.HexToAddress("0x1000000000000000000000000000000000000001"),
+		counter:   common.Address{0xc0},
+	}
+	c.alloc = GenesisAlloc{InitialHeight: 1, Accounts: map[common.Address]evmonly.GenesisAccount{
+		c.sender:  {Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 70)},
+		c.counter: {Code: counterCode},
+	}}
+	for height := uint64(1); height <= 3; height++ {
+		nonce := 2 * (height - 1)
+		c.txs[height] = []abevm.RawTx{
+			signedArchiveTestTx(t, key, nonce, &c.counter, nil),
+			signedArchiveTestTx(t, key, nonce+1, &c.recipient, nil),
+		}
+	}
+	return c
+}
+
+func (c *counterChain) finalize(t *testing.T, apps ...*evmOnlyApplication) {
+	t.Helper()
+	for height := int64(1); height <= 4; height++ {
+		for _, app := range apps {
+			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height, c.txs[height]...))
+		}
+	}
+}
+
+// readTracedState reads the sender, recipient, counter and fee collector.
+func (c *counterChain) readTracedState(state *abevm.StateHandle) tracedState {
+	return tracedState{
+		senderNonce:       state.GetNonce(c.sender),
+		senderBalance:     state.GetBalance(c.sender),
+		recipientBalance:  state.GetBalance(c.recipient),
+		collectorBalance:  state.GetBalance(evmonly.FeeCollectorAddress),
+		count:             state.GetState(c.counter, common.Hash{}),
+		code:              state.GetCode(c.counter),
+		codeHash:          state.GetCodeHash(c.counter),
+		recipientExists:   state.Exist(c.recipient),
+		nonexistentExists: state.Exist(common.Address{0xaa}),
+	}
+}
+
+// Archive-backed execution at a pruned height must match a node that kept the state.
+func TestExecutionAtAPrunedHeightReadsTheArchive(t *testing.T) {
+	chain := newCounterChain(t)
+	archived := newArchivedTestApp(t, chain.alloc)
+	reference := newHistoryTestApp(t, chain.alloc)
+	chain.finalize(t, archived, reference)
+	awaitArchive(t, archived, 4)
+	reference.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
+	header := func(height int64) abevm.BlockRef {
+		if height == chain.alloc.InitialHeight {
+			return traceTestHeader(height, common.Hash{})
+		}
+		return traceTestHeader(height, evmOnlyTestBlock(archived, height-1).Hash)
+	}
+
+	for height := int64(1); height <= 3; height++ {
+		requireStateNotHeld(t, archived, height)
+		block := header(height)
+		msg := callMessage(chain.sender, &chain.counter)
+
+		want, err := reference.EvmCallAt(t.Context(), msg, block, abevm.CallOverrides{})
+		require.NoError(t, err)
+		require.Equal(t, common.BigToHash(big.NewInt(height+1)).Bytes(), want.ReturnData, "the count after block %d, plus one", height)
+		got, err := archived.EvmCallAt(t.Context(), msg, block, abevm.CallOverrides{})
+		require.NoError(t, err, "call after block %d", height)
+		require.Equal(t, want, got, "call after block %d", height)
+
+		wantGas, wantRevert, err := reference.EvmEstimateGasAt(t.Context(), msg, 0, block, abevm.CallOverrides{})
+		require.NoError(t, err)
+		gotGas, gotRevert, err := archived.EvmEstimateGasAt(t.Context(), msg, 0, block, abevm.CallOverrides{})
+		require.NoError(t, err, "gas estimate after block %d", height)
+		require.Equal(t, wantGas, gotGas, "gas estimate after block %d", height)
+		require.Equal(t, wantRevert, gotRevert, "gas estimate after block %d", height)
+
+		wantList, wantResult, err := reference.EvmCreateAccessListAt(t.Context(), msg, block)
+		require.NoError(t, err)
+		gotList, gotResult, err := archived.EvmCreateAccessListAt(t.Context(), msg, block)
+		require.NoError(t, err, "access list after block %d", height)
+		require.Equal(t, wantList, gotList, "access list after block %d", height)
+		require.Equal(t, wantResult, gotResult, "access list after block %d", height)
+
+		chain.requireSameTracedState(t, fmt.Sprintf("the state after block %d", height),
+			func(app *evmOnlyApplication) (*abevm.StateHandle, error) { return app.EvmStateAt(t.Context(), height) },
+			reference, archived)
+	}
+
+	for height := int64(1); height <= 3; height++ {
+		txs := chain.txs[height]
+		for prefix := 0; prefix <= len(txs); prefix++ {
+			chain.requireSameTracedState(t, fmt.Sprintf("the state before transaction %d of block %d", prefix, height),
+				func(app *evmOnlyApplication) (*abevm.StateHandle, error) {
+					return app.EvmStateBeforeTx(t.Context(), header(height), txs[:prefix])
+				},
+				reference, archived)
+		}
+	}
+
+	_, err := archived.EvmCallAt(t.Context(), callMessage(chain.sender, &chain.counter), traceTestHeader(0, common.Hash{}), abevm.CallOverrides{})
+	require.ErrorIs(t, err, abevm.ErrPruned, "the state before the archive's first block")
+}
+
+// requireSameTracedState compares the replay state on the reference and archive nodes.
+func (c *counterChain) requireSameTracedState(
+	t *testing.T,
+	about string,
+	open func(*evmOnlyApplication) (*abevm.StateHandle, error),
+	reference, archived *evmOnlyApplication,
+) {
+	t.Helper()
+	want, err := open(reference)
+	require.NoError(t, err, about)
+	defer want.Close()
+	got, err := open(archived)
+	require.NoError(t, err, about)
+	defer got.Close()
+	require.Equal(t, c.readTracedState(want), c.readTracedState(got), about)
+	require.NoError(t, want.Error(), about)
+	require.NoError(t, got.Error(), about)
+}
+
 // The archive serves the receipts and stats of a block the node no longer holds as the node served them before.
 func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	key, err := crypto.GenerateKey()
@@ -305,20 +492,22 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	local := app.storage.ReceiptDB()
 	require.NoError(t, local.Flush())
 	ctx := sdk.Context{}.WithContext(t.Context())
-	want := make([]*evmtypes.Receipt, len(txs))
+	want := make([]receipthash.IndexedReceipt, len(txs))
 	for i, raw := range txs {
-		want[i], err = local.GetReceipt(ctx, raw.Hash())
+		found, err := local.GetReceipt(ctx, raw.Hash())
 		require.NoError(t, err, "transaction %d", i)
+		want[i] = found.OrPanic("held receipt")
 	}
-	require.NotEmpty(t, want[1].Logs, "the creation logs")
-	require.Zero(t, want[2].Status, "the failed creation")
+	require.NotEmpty(t, want[1].Receipt.Logs(), "the creation logs")
+	require.False(t, want[2].Receipt.Succeeded(), "the failed creation")
 	wantStats, err := local.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
 	require.NotNil(t, wantStats.BaseFee)
 
-	require.NoError(t, local.PruneHistory(2))
-	_, err = local.GetReceipt(ctx, txs[0].Hash())
-	require.ErrorIs(t, err, receiptdb.ErrNotFound, "the node no longer holds block 1")
+	require.NoError(t, local.SetPruningHeight(2))
+	pruned, err := local.GetReceipt(ctx, txs[0].Hash())
+	require.NoError(t, err)
+	require.False(t, pruned.IsPresent(), "the node no longer holds block 1")
 	chain := app.storage.ChainReader()
 	for i, raw := range txs {
 		found, err := chain.TransactionReceipt(t.Context(), raw.Hash())
@@ -326,6 +515,11 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		archived, ok := found.Get()
 		require.True(t, ok, "transaction %d", i)
 		require.Equal(t, block.Hash, archived.BlockHash, "transaction %d", i)
+		if len(want[i].Receipt.Logs()) == 0 {
+			// A receipt without logs has no first log, and one archived receipt does not tell how many logs
+			// precede it in its block.
+			archived.Receipt.FirstLogIndex = want[i].FirstLogIndex
+		}
 		require.Equal(t, want[i], archived.Receipt, "transaction %d", i)
 	}
 	stats, err := chain.GetBlockStats(t.Context(), 1)
@@ -414,27 +608,26 @@ var localKinds = []localKind{
 }
 
 // recordsOf returns the receipts the node writes for block: one per transaction, with the logs it emitted.
-func recordsOf(block *archive.ExecutedBlock) []receipttypes.ReceiptRecord {
-	var records []receipttypes.ReceiptRecord
-	for j, tx := range block.Txs {
-		stored := &evmtypes.Receipt{
-			TxHashHex:        tx.Tx.Hash().Hex(),
-			BlockNumber:      block.Number,
-			TransactionIndex: uint32(j), //nolint:gosec // a small test index
-			Status:           1,
-		}
+func recordsOf(t *testing.T, block *archive.ExecutedBlock) []receipthash.HashableReceipt {
+	t.Helper()
+	receipts := make([]receipthash.HashableReceipt, 0, len(block.Txs))
+	for _, tx := range block.Txs {
+		logs := make([]receipthash.HashableLog, 0, len(tx.Receipt.Logs))
 		for _, lg := range tx.Receipt.Logs {
-			topics := make([]string, len(lg.Topics))
-			for k, topic := range lg.Topics {
-				topics[k] = topic.Hex()
-			}
-			stored.Logs = append(stored.Logs, &evmtypes.Log{
-				Address: lg.Address.Hex(), Topics: topics, Data: lg.Data, Index: uint32(lg.Index), //nolint:gosec // small test index
-			})
+			log, err := receipthash.NewHashableLog(lg.Address, lg.Topics, lg.Data)
+			require.NoError(t, err)
+			logs = append(logs, log)
 		}
-		records = append(records, receipttypes.ReceiptRecord{TxHash: tx.Tx.Hash(), Receipt: stored})
+		to := utils.None[common.Address]()
+		if recipient := tx.Tx.To(); recipient != nil {
+			to = utils.Some(*recipient)
+		}
+		receipt, err := receipthash.NewHashableReceipt(true, tx.Tx.Hash(), 0, tx.Tx.Type(), tx.Sender, to,
+			utils.None[common.Address](), big.NewInt(0), logs)
+		require.NoError(t, err)
+		receipts = append(receipts, receipt)
 	}
-	return records
+	return receipts
 }
 
 // openMemory returns the reference in-memory store holding blocks.
@@ -442,7 +635,7 @@ func openMemory(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRece
 	store := evmonly.NewMemoryReceiptStore()
 	ctx := sdk.Context{}.WithContext(t.Context())
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx, recordsOf(&blocks[i])))
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
 	}
 	return store
 }
@@ -459,7 +652,7 @@ func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRec
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(blocks[i].Number)), recordsOf(&blocks[i]))) //nolint:gosec // small test heights
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
 	}
 	require.NoError(t, store.Flush())
 	return store

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -14,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
@@ -289,6 +291,54 @@ func alignStores(ctx context.Context, cfg *config.GigaStorageConfig, target uint
 		}
 	}
 	timer.Log("Aligned the stores", "target", target)
+	return nil
+}
+
+// catchUpHistoricalStateDB replays the WAL's blocks after historicalStateDB's latest block, up to liveStateDB's
+// version, into historicalStateDB. It skips a historical state DB that is empty, not behind, or behind further than
+// the WAL reaches.
+func catchUpHistoricalStateDB(
+	liveStateDB gigatypes.LiveStateStore,
+	historicalStateDB gigatypes.HistoricalStateStore,
+	wal statewal.StateWAL,
+) error {
+	if historicalStateDB.GetLatestVersion() == 0 || historicalStateDB.GetLatestVersion() >= liveStateDB.Version() {
+		return nil
+	}
+	walHasBlocks, walFirstBlock, _, err := wal.GetStoredRange()
+	if err != nil {
+		return fmt.Errorf("read state WAL range: %w", err)
+	}
+	//nolint:gosec // block heights are never negative
+	firstBlockToReplay := uint64(historicalStateDB.GetLatestVersion()) + 1
+	if !walHasBlocks || walFirstBlock > firstBlockToReplay {
+		return nil
+	}
+	start := time.Now()
+	//nolint:gosec // block heights are never negative
+	it, err := wal.Iterator(firstBlockToReplay, uint64(liveStateDB.Version()))
+	if err != nil {
+		return fmt.Errorf("iterate the state WAL from block %d to block %d: %w",
+			firstBlockToReplay, liveStateDB.Version(), err)
+	}
+	defer func() { _ = it.Close() }()
+	for {
+		hasNext, err := it.Next()
+		if err != nil {
+			return fmt.Errorf("iterate state WAL: %w", err)
+		}
+		if !hasNext {
+			break
+		}
+		block, mutations := it.Entry()
+		//nolint:gosec // block heights fit in an int64
+		if err := historicalStateDB.ReplayBlock(int64(block), mutations); err != nil {
+			return fmt.Errorf("replay block %d into the historical state DB: %w", block, err)
+		}
+	}
+	logger.Info("Replayed the state WAL into the historical state DB",
+		"from", firstBlockToReplay, "to", liveStateDB.Version(),
+		"elapsed", time.Since(start).Truncate(time.Millisecond))
 	return nil
 }
 

@@ -39,7 +39,7 @@ func (app *Proxy) LastBlockHeight() int64 {
 }
 
 // EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (app *Proxy) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	defer proxymetrics.Observe("evm_block_number", "sync")()
 	return app.app.EvmBlockNumber()
 }
@@ -192,6 +192,11 @@ func (app *Proxy) EvmCode(addr common.Address) ([]byte, error) {
 func (app *Proxy) EvmStorage(addr common.Address, key common.Hash) (common.Hash, error) {
 	defer proxymetrics.Observe("evm_storage", "sync")()
 	return app.app.EvmStorage(addr, key), nil
+}
+
+func (app *Proxy) EvmHoldState() (int64, func()) {
+	defer proxymetrics.Observe("evm_hold_state", "sync")()
+	return app.app.EvmHoldState()
 }
 
 func (app *Proxy) EvmBalanceAt(addr common.Address, height int64) (uint256.Int, error) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -127,11 +128,11 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 	return evmonlyapp.ChainIDRowForTesting(chainID)
 }
 
-// EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records the
-// evm_alloc of fc as the one an EVM-only chain started with at initialHeight. Intended for use in
+// EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records
+// alloc as the evm_alloc an EVM-only chain started with at initialHeight. Intended for use in
 // tests only.
-func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight int64) (string, []byte, []byte) {
-	accounts := fc.EVMGenesisAlloc()
+func EVMOnlyGenesisAllocRowForTesting(alloc map[common.Address]types.EVMGenesisAccount, initialHeight int64) (string, []byte, []byte) {
+	accounts := evmGenesisAlloc(alloc)
 	return evmonlyapp.GenesisAllocRowForTesting(evmonlyapp.GenesisAlloc{InitialHeight: initialHeight, Accounts: accounts})
 }
 

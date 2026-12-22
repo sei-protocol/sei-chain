@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -10,7 +11,9 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
@@ -66,6 +69,38 @@ func TestRecordReceiptsWrittenSkipsRecordsWithoutAReceipt(t *testing.T) {
 	for _, status := range receiptWriteStatuses {
 		require.Equal(t, int64(0), requireReceiptCounter(t, collected, "receipt_store_receipts_written_total",
 			attribute.String("status", status)), "status %s", status)
+	}
+}
+
+// hashableReceipt returns the receipt of a transfer that succeeded or reverted.
+func hashableReceipt(t *testing.T, succeeded bool) receipthash.HashableReceipt {
+	t.Helper()
+	receipt, err := receipthash.NewHashableReceipt(succeeded, common.HexToHash("0x01"), 21_000, 0,
+		common.HexToAddress("0xf1"), utils.Some(common.HexToAddress("0xc1")), utils.None[common.Address](),
+		big.NewInt(1), nil)
+	require.NoError(t, err)
+	return receipt
+}
+
+// RecordHashableReceiptsWritten() counts by outcome, and reports every status, the failed one included.
+func TestRecordHashableReceiptsWrittenLabelsEveryStatus(t *testing.T) {
+	reader := bindTestReceiptMetrics(t)
+	RecordHashableReceiptsWritten(t.Context(), []receipthash.HashableReceipt{
+		hashableReceipt(t, true),
+		hashableReceipt(t, false),
+		hashableReceipt(t, true),
+	})
+
+	collected := collectReceiptMetrics(t, reader)
+	want := map[string]int64{
+		receiptWriteStatusSuccess:  2,
+		receiptWriteStatusReverted: 1,
+		receiptWriteStatusFailed:   0,
+	}
+	for _, status := range receiptWriteStatuses {
+		got := requireReceiptCounter(t, collected, "receipt_store_receipts_written_total",
+			attribute.String("status", status))
+		require.Equal(t, want[status], got, "status %s", status)
 	}
 }
 

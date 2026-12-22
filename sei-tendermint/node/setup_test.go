@@ -63,18 +63,15 @@ func writeAutobahnConfig(t *testing.T, fc *config.AutobahnFileConfig) string {
 	return path
 }
 
-// testEVMChainID is the EVM chain ID that defaultFileConfig() sets.
+// testEVMChainID is the EVM chain ID that test genesis fixtures set.
 const testEVMChainID = 713700
 
 func defaultFileConfig(t testing.TB, validators []config.AutobahnValidator) *config.AutobahnFileConfig {
 	return &config.AutobahnFileConfig{
 		Validators:         validators,
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: t.TempDir(),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMChainID:         testEVMChainID,
-		EVMAlloc:           map[common.Address]config.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
 	}
 }
 
@@ -93,33 +90,31 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 		ConsensusParams: &types.ConsensusParams{
 			Block: types.BlockParams{MaxGas: testGenesisMaxGas},
 		},
-		Autobahn: utils.Some(types.AutobahnParams{}),
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+			Validators: []types.AutobahnGenesisValidator{{ValidatorKey: makeTestValidatorKey([]byte("val-seed")).Public()}},
+		}),
 	}
 	return app, genDoc
 }
 
-func TestLoadAutobahnFileConfig_AcceptsDeprecatedEnableEvmProxy(t *testing.T) {
+func TestLoadAutobahnFileConfig_IgnoresRemovedKeys(t *testing.T) {
 	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
 	want, err := loadAutobahnFileConfig(writeAutobahnConfig(t, fc))
 	require.NoError(t, err)
 
-	for _, enabled := range []bool{true, false} {
-		t.Run(fmt.Sprintf("enable_evm_proxy=%v", enabled), func(t *testing.T) {
-			var fields map[string]any
-			require.NoError(t, json.Unmarshal(utils.OrPanic1(json.Marshal(fc)), &fields))
-			fields["enable_evm_proxy"] = enabled
-			path := filepath.Join(t.TempDir(), "autobahn.json")
-			require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0644))
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(utils.OrPanic1(json.Marshal(fc)), &fields))
+	fields["enable_evm_proxy"] = true
+	fields["max_txs_per_block"] = 5_000
+	path := filepath.Join(t.TempDir(), "autobahn.json")
+	require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0644))
 
-			got, err := loadAutobahnFileConfig(path)
-			require.NoError(t, err)
-			require.Equal(t, utils.Some(enabled), got.EnableEvmProxy)
-			// The key changes no other field of the loaded config.
-			got.EnableEvmProxy = utils.None[bool]()
-			require.Equal(t, want, got)
-		})
-	}
+	got, err := loadAutobahnFileConfig(path)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }
 
 func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
@@ -152,10 +147,8 @@ func TestBuildGigaConfig_EnabledWithValidators(t *testing.T) {
 	fc := &config.AutobahnFileConfig{
 		Validators:         []config.AutobahnValidator{v1, v2, v3},
 		EVMRPC:             utils.Some(config.URL{URL: utils.OrPanic1(url.Parse("ws://localhost:8546"))}),
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: "/tmp/autobahn-state",
 		DialInterval:       jsonutil.Duration(5 * time.Second),
-		EVMChainID:         713700,
 	}
 	cfgFile := writeAutobahnConfig(t, fc)
 
@@ -353,7 +346,7 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: autobahnConfigFile,
-	}, gigaconfig.DefaultConfig, genesisAt(1))
+	}, gigaconfig.DefaultConfig, genesisAt(1, validator.ValidatorKey))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 	require.NotNil(t, manager.BlockStore())
@@ -367,19 +360,22 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 	require.Equal(t, uint64(1), committee.Weight(validator.ValidatorKey))
 }
 
-// TestCreateRouterTakesTheChainIDFromEVMChainID builds the Giga router of each role from an
-// Autobahn config file whose evm_chain_id is not the chain ID of the test fixtures.
+// TestCreateRouterTakesTheChainIDFromEVMChainID builds the Giga router of each role from a
+// genesis document whose evm_chain_id is not the chain ID of the test fixtures.
 func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
 	for _, mode := range []string{config.ModeValidator, config.ModeFull} {
 		t.Run(mode, func(t *testing.T) {
 			valSeed, nodeSeed := []byte("router-validator"), []byte("router-node")
 			fc := defaultFileConfig(t, []config.AutobahnValidator{makeValidator(valSeed, nodeSeed, "localhost:26660")})
-			fc.EVMChainID = uint64(atypes.OtherTestChainID)
 			cfg := config.DefaultConfig()
 			cfg.RootDir = t.TempDir()
 			cfg.Mode = mode
 			cfg.AutobahnConfigFile = writeAutobahnConfig(t, fc)
 			_, genDoc := makeTestGigaDeps()
+			params := genDoc.GetAutobahn()
+			params.EVMChainID = utils.Some(jsonutil.Uint64(atypes.OtherTestChainID))
+			params.Validators = []types.AutobahnGenesisValidator{{ValidatorKey: makeTestValidatorKey(valSeed).Public()}}
+			genDoc.Autobahn = utils.Some(params)
 			app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, manager.Close()) }()

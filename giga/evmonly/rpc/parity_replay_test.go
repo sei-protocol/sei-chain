@@ -17,6 +17,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/parity"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -184,6 +185,12 @@ func (b *replayBackend) EvmBalance(address common.Address) uint256.Int {
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
+// EvmHoldState holds nothing, since the replayed state of every block stays readable, and returns the
+// receipt head.
+func (b *replayBackend) EvmHoldState() (int64, func()) {
+	return utils.Clamp[int64](b.EvmBlockNumber().Load()), func() {}
+}
+
 func (b *replayBackend) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	view, err := b.stateAt(height)
 	if err != nil {
@@ -210,7 +217,7 @@ func (b *replayBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abe
 	return loadBackendBlock(ctx, b, utils.Some(height))
 }
 
-func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (b *replayBackend) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	return b.receipts.Head()
 }
 
@@ -222,12 +229,23 @@ func (b *replayBackend) EvmCall(ctx context.Context, msg *core.Message, _ abevm.
 	return b.executor.Call(ctx, b.tip, msg)
 }
 
-func (*replayBackend) EvmCallAt(context.Context, *core.Message, abevm.BlockRef, abevm.CallOverrides) (*core.ExecutionResult, error) {
-	return nil, errNotReplayed
+func (b *replayBackend) EvmCallAt(ctx context.Context, msg *core.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+	if !b.isTip(block) {
+		return nil, errNotReplayed
+	}
+	return b.EvmCall(ctx, msg, overrides)
 }
 
-func (*replayBackend) EvmEstimateGasAt(context.Context, *core.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
-	return 0, nil, errNotReplayed
+func (b *replayBackend) EvmEstimateGasAt(ctx context.Context, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+	if !b.isTip(block) {
+		return 0, nil, errNotReplayed
+	}
+	return b.EvmEstimateGas(ctx, msg, gasCap, overrides)
+}
+
+// isTip reports whether block is the replay's last, the only block it keeps an execution context for.
+func (b *replayBackend) isTip(block abevm.BlockRef) bool {
+	return uint64(block.Height) == b.tip.Number
 }
 
 func (b *replayBackend) EvmChainConfig() *params.ChainConfig {
@@ -276,16 +294,22 @@ func (b *replayBackend) EvmEstimateGasAfterCalls(ctx context.Context, calls []*c
 	return b.executor.EstimateGasAfterCalls(ctx, b.tip, calls, msg, gasCap)
 }
 
-func (*replayBackend) EvmEstimateGasAfterCallsAt(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef, abevm.CallOverrides) (uint64, []byte, error) {
-	return 0, nil, errNotReplayed
+func (b *replayBackend) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*core.Message, msg *core.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (uint64, []byte, error) {
+	if !b.isTip(block) {
+		return 0, nil, errNotReplayed
+	}
+	return b.EvmEstimateGasAfterCalls(ctx, calls, msg, gasCap, overrides)
 }
 
 func (b *replayBackend) EvmCreateAccessList(ctx context.Context, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	return b.executor.CreateAccessList(ctx, b.tip, msg)
 }
 
-func (*replayBackend) EvmCreateAccessListAt(context.Context, *core.Message, abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	return nil, nil, errNotReplayed
+func (b *replayBackend) EvmCreateAccessListAt(ctx context.Context, msg *core.Message, block abevm.BlockRef) (ethtypes.AccessList, *core.ExecutionResult, error) {
+	if !b.isTip(block) {
+		return nil, nil, errNotReplayed
+	}
+	return b.EvmCreateAccessList(ctx, msg)
 }
 
 func (b *replayBackend) EvmGasLimit() uint64 {
@@ -312,7 +336,12 @@ func (b *replayBackend) EvmTransactionCount(address common.Address) uint64 {
 
 // HighestFinalizedBlock is the replayed head, the last block the replay holds.
 func (b *replayBackend) HighestFinalizedBlock() int64 {
-	return b.receipts.Head().Load()
+	return utils.Clamp[int64](b.receipts.Head().Load())
+}
+
+// Epoch is an epoch with the default parameters, as the replay runs on no consensus.
+func (*replayBackend) Epoch() *atypes.Epoch {
+	return testEpoch(atypes.DefaultEpochParams())
 }
 
 // PeerCount is 0 because the replay runs on no network.
@@ -334,11 +363,17 @@ func (b *replayBackend) EvmNonceAt(address common.Address, height int64) (uint64
 	return view.GetNonce(storeAddress(address)), nil
 }
 
-func (b *replayBackend) GetReceipt(ctx context.Context, txHash common.Hash) (*evmtypes.Receipt, error) {
+func (b *replayBackend) GetReceipt(
+	ctx context.Context,
+	txHash common.Hash,
+) (utils.Option[receipthash.IndexedReceipt], error) {
 	return b.receipts.GetReceipt(receiptContext(ctx), txHash)
 }
 
-func (b *replayBackend) GetBlockReceipts(_ context.Context, blockNumber uint64) (utils.Option[[]receipttypes.ReceiptRecord], error) {
+func (b *replayBackend) GetBlockReceipts(
+	_ context.Context,
+	blockNumber uint64,
+) (utils.Option[[]receipthash.IndexedReceipt], error) {
 	return b.receipts.GetBlockReceipts(blockNumber)
 }
 
@@ -363,9 +398,9 @@ func (b *replayBackend) TransactionReceipt(ctx context.Context, hash common.Hash
 	return storedTransactionReceipt(ctx, b, hash)
 }
 
-func (b *replayBackend) LatestReceiptVersion() int64 { return b.receipts.LatestVersion() }
+func (b *replayBackend) LatestReceiptVersion() uint64 { return b.receipts.LatestVersion() }
 
-func (b *replayBackend) ReceiptHead() utils.AtomicRecv[int64] { return b.receipts.Head() }
+func (b *replayBackend) ReceiptHead() utils.AtomicRecv[uint64] { return b.receipts.Head() }
 
 func (b *replayBackend) FilterLogs(
 	ctx context.Context,

@@ -38,14 +38,6 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	conf := tmcfg.TestConfig().SetRoot(t.TempDir())
 	conf.Mode = tmcfg.ModeFull
 
-	genDoc := &tmtypes.GenesisDoc{
-		ChainID:       testChainID,
-		InitialHeight: 1,
-		GenesisTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-	}
-	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
-	require.NoError(t, genDoc.SaveAs(conf.GenesisFile()))
-
 	address, err := tcp.ParseHostPort("localhost:26660")
 	require.NoError(t, err)
 	validator := tmcfg.AutobahnValidator{
@@ -54,13 +46,24 @@ func newFullnodeHome(t *testing.T) fullnodeHome {
 	}
 	nodeKey := ed25519.TestSecretKey([]byte("validator node")).Public()
 	require.NoError(t, validator.NodeKey.UnmarshalText([]byte("node:"+nodeKey.String())))
+
+	genDoc := &tmtypes.GenesisDoc{
+		ChainID:       testChainID,
+		InitialHeight: 1,
+		GenesisTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Autobahn: utils.Some(tmtypes.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			EVMAlloc:   testEVMAlloc,
+			Validators: []tmtypes.AutobahnGenesisValidator{{ValidatorKey: validator.ValidatorKey}},
+		}),
+	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(conf.GenesisFile()), 0o750))
+	require.NoError(t, genDoc.SaveAs(conf.GenesisFile()))
+
 	fc := &tmcfg.AutobahnFileConfig{
 		Validators:         []tmcfg.AutobahnValidator{validator},
-		MaxTxsPerBlock:     5_000,
 		PersistentStateDir: filepath.Join("data", "autobahn"),
 		DialInterval:       jsonutil.Duration(10 * time.Second),
-		EVMChainID:         testEVMChainID,
-		EVMAlloc:           testEVMAlloc,
 	}
 	data, err := json.Marshal(fc)
 	require.NoError(t, err)

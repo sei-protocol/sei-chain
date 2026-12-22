@@ -17,11 +17,11 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 var (
@@ -129,9 +129,12 @@ func (b *traceBackend) traceHeight(ctx context.Context, number ethrpc.BlockNumbe
 	switch kind {
 	case headBlock:
 		if b.headersOnly {
-			return committedHead(ctx, b.backend), nil
+			return committedHead(ctx, b.backend)
 		}
-		_, latest := indexedRange(ctx, b.backend)
+		_, latest, err := indexedRange(ctx, b.backend)
+		if err != nil {
+			return 0, err
+		}
 		return utils.Clamp[int64](latest), nil
 	case earliestBlock:
 		return earliestHeight(ctx, b.backend), nil
@@ -186,24 +189,31 @@ func tracedBlockRef(block *ethtypes.Block) abevm.BlockRef {
 // indexed receipts.
 func (b *traceBackend) executedTxs(ctx context.Context, block *abevm.EvmBlock) ([]*ethtypes.Transaction, error) {
 	height := uint64(block.Height)
-	if _, latest := indexedRange(ctx, b.backend); height > latest {
+	_, latest, err := indexedRange(ctx, b.backend)
+	if err != nil {
+		return nil, err
+	}
+	if height > latest {
 		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("%w: block %d", errTraceBlockNotIndexed, height))
 	}
 	found, err := b.backend.GetBlockReceipts(ctx, height)
 	if err != nil {
 		return nil, fmt.Errorf("read receipts for block %d: %w", height, err)
 	}
-	records, ok := found.Get()
+	receipts, ok := found.Get()
 	if !ok {
-		earliest, _ := indexedRange(ctx, b.backend)
+		earliest, _, err := indexedRange(ctx, b.backend)
+		if err != nil {
+			return nil, err
+		}
 		return nil, prunedError(errTraceBlockPruned, height, earliest)
 	}
-	txs := make([]*ethtypes.Transaction, 0, len(records))
-	for _, record := range records {
-		if !executed(record.Receipt) {
+	txs := make([]*ethtypes.Transaction, 0, len(receipts))
+	for i := range receipts {
+		if !executed(&receipts[i]) {
 			continue
 		}
-		tx, err := blockTx(block, int(record.Receipt.TransactionIndex))
+		tx, err := blockTx(block, int(receipts[i].TransactionIndex))
 		if err != nil {
 			return nil, err
 		}
@@ -240,7 +250,7 @@ func (b *traceBackend) TxIndexDone() bool {
 
 // StateAtBlock returns the state a traced block's transactions run on, given that block's parent:
 // the start of the block after it. For tracing calls it returns the committed state after block
-// instead, or the latest committed state when ctx is marked by withLatestState.
+// instead.
 func (b *traceBackend) StateAtBlock(ctx context.Context, block *ethtypes.Block, _ vm.SeiStateDB, _ bool, _ bool) (vm.SeiStateDB, tracers.StateReleaseFunc, error) {
 	if b.headersOnly {
 		return b.committedState(ctx, block)
@@ -264,16 +274,9 @@ func (b *traceBackend) blockStartState(ctx context.Context, height int64) (vm.Se
 	return stateDB, release, nil
 }
 
-// committedState returns the committed state after block, or the latest committed state when ctx is
-// marked by withLatestState.
+// committedState returns the committed state after block.
 func (b *traceBackend) committedState(ctx context.Context, block *ethtypes.Block) (vm.SeiStateDB, tracers.StateReleaseFunc, error) {
-	height := block.Number().Int64()
-	if readsLatestState(ctx) {
-		// The height a latest tag resolved to can be passed by the time the state is read, and a node
-		// without state history holds only the newest state.
-		height = ethrpc.LatestBlockNumber.Int64()
-	}
-	stateDB, release, err := b.backend.EvmStateAt(ctx, height)
+	stateDB, release, err := b.backend.EvmStateAt(ctx, block.Number().Int64())
 	trackState(ctx, stateDB)
 	return stateDB, release, err
 }
@@ -380,25 +383,11 @@ func (t *tracedStates) failure() error {
 	return nil
 }
 
-// latestStateKey marks a context whose traced call reads the latest committed state.
-type latestStateKey struct{}
-
-// withLatestState returns ctx marked so that StateAtBlock serves the latest committed state.
-func withLatestState(ctx context.Context) context.Context {
-	return context.WithValue(ctx, latestStateKey{}, true)
-}
-
-// readsLatestState reports whether ctx is marked by withLatestState.
-func readsLatestState(ctx context.Context) bool {
-	latest, _ := ctx.Value(latestStateKey{}).(bool)
-	return latest
-}
-
 // executed reports whether the transaction a stored receipt belongs to ran in the EVM. A transaction
 // the block rejected for a spent nonce stores a receipt that used no gas, while every transaction
 // that ran paid at least its intrinsic gas.
-func executed(receipt *evmtypes.Receipt) bool {
-	return receipt.GasUsed > 0
+func executed(receipt *receipthash.IndexedReceipt) bool {
+	return receipt.Receipt.GasUsed() > 0
 }
 
 // blockTx decodes the transaction at index of block's stored transactions.

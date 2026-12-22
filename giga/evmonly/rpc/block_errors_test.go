@@ -12,19 +12,18 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 	blockHash := common.Hash{1}
-	txHash := common.Hash{2}
+	tx, receipt := receipttest.NewDummyReceiptBuilder(0).Build(t)
+	txHash := tx.Hash()
 	for _, tc := range []struct {
 		name string
 		base utils.Option[int64]
@@ -45,10 +44,7 @@ func TestHandlersPreservePrunedBlockErrors(t *testing.T) {
 				},
 			}
 			store := evmonly.NewMemoryReceiptStore()
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(4), []receipttypes.ReceiptRecord{{
-				TxHash:  txHash,
-				Receipt: &evmtypes.Receipt{TxHashHex: txHash.Hex(), BlockNumber: 4},
-			}}))
+			storeReceipts(t, store, 4, receipt)
 			backend.store = store
 			handler, err := newHandler(backend, noRPCLimits)
 			require.NoError(t, err)
@@ -131,7 +127,7 @@ func TestHandlerPreservesNullForNonPositiveResolvedHead(t *testing.T) {
 	handler, err := newHandler(backend, noRPCLimits)
 	require.NoError(t, err)
 	defer handler.Stop()
-	server := httptest.NewServer(pinHeadPerRequest(backend, handler))
+	server := httptest.NewServer(handler)
 	defer server.Close()
 	client, err := ethrpc.DialHTTP(server.URL)
 	require.NoError(t, err)

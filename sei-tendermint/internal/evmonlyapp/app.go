@@ -34,6 +34,7 @@ import (
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/stateview"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -76,6 +77,8 @@ type evmOnlyApplication struct {
 	// settleFailureLogged is set once a committed-state reader has logged a
 	// failed commit; the failure is latched, so it is logged once.
 	settleFailureLogged atomic.Bool
+	// held are the committed states EvmHoldState holds for reading at their heights.
+	held heldStates
 	// finalizePhases times FinalizeBlock's stages around the executor. It is a
 	// field so each application instance has its own last-phase clock.
 	// FinalizeBlock is serialized by executor, so one timer is enough per app.
@@ -357,11 +360,11 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 }
 
 // EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	if store := a.storage.ReceiptDB(); store != nil {
 		return store.Head()
 	}
-	head := utils.NewAtomicSend[int64](0)
+	head := utils.NewAtomicSend[uint64](0)
 	return head.Subscribe()
 }
 
@@ -576,37 +579,60 @@ func (a *evmOnlyApplication) balance(view gigatypes.StateView, address common.Ad
 	return *new(uint256.Int).SetBytes(balance[:])
 }
 
-// evmStateAt opens the committed EVM state after height. It fails with abevm.ErrPruned when this node no longer
-// holds height.
-func (a *evmOnlyApplication) evmStateAt(height int64) (gigatypes.StateView, error) {
+// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its height
+// until release is called, and returns that height.
+func (a *evmOnlyApplication) EvmHoldState() (height int64, release func()) {
+	// The commit in flight is not waited for, so the held state is the newest one already committed.
+	return a.held.hold(a.storage.StateDB().OpenView())
+}
+
+// stateReader returns the reader of the committed EVM state, which reads a state this application
+// holds from its held view.
+func (a *evmOnlyApplication) stateReader() *bootstrap.StateReader {
+	return a.storage.StateReader().WithHeld(a.held.open)
+}
+
+// evmStateAt opens the committed EVM state after height, as bootstrap.StateReader's ViewAt does.
+func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
 	a.settle()
-	return a.storage.StateReader().ViewAt(height)
+	return a.stateReader().ViewAt(ctx, height)
+}
+
+// blockStartView opens the committed EVM state block number executed against, as bootstrap.StateReader's
+// BlockStartView does.
+func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
+	a.settle()
+	if number == a.alloc.InitialHeight {
+		// Replay applies the genesis allocation and protocol accounts to empty state.
+		return stateview.Empty(number - 1), nil
+	}
+	return a.stateReader().BlockStartView(ctx, number)
 }
 
 // EvmNonceAt returns address's nonce in the committed EVM state after height.
 func (a *evmOnlyApplication) EvmNonceAt(address common.Address, height int64) (uint64, error) {
 	a.settle()
-	return a.storage.StateReader().NonceAt(context.Background(), address, height)
+	return a.stateReader().NonceAt(context.Background(), address, height)
 }
 
 // EvmBalanceAt returns address's balance in the committed EVM state after height.
 func (a *evmOnlyApplication) EvmBalanceAt(address common.Address, height int64) (uint256.Int, error) {
 	a.settle()
-	return a.storage.StateReader().BalanceAt(context.Background(), address, height)
+	return a.stateReader().BalanceAt(context.Background(), address, height)
 }
 
 // EvmCodeAt returns the contract code at address in the committed EVM state after height, or nil when the account
 // held none.
 func (a *evmOnlyApplication) EvmCodeAt(address common.Address, height int64) ([]byte, error) {
 	a.settle()
-	return a.storage.StateReader().CodeAt(context.Background(), address, height)
+	return a.stateReader().CodeAt(context.Background(), address, height)
 }
 
 // EvmStorageAt returns the value at key in address's storage in the committed EVM state after height, or the zero
 // hash when the slot was unset.
 func (a *evmOnlyApplication) EvmStorageAt(address common.Address, key common.Hash, height int64) (common.Hash, error) {
 	a.settle()
-	return a.storage.StateReader().StorageAt(context.Background(), address, key, height)
+	return a.stateReader().StorageAt(context.Background(), address, key, height)
 }
 
 // EvmMinGasPrice returns the minimum effective gas price this application admits a transaction
@@ -785,7 +811,7 @@ func (a *evmOnlyApplication) EvmEstimateGas(ctx context.Context, msg *ethcore.Me
 
 // EvmCallAt executes msg against the committed state after block, with overrides applied.
 func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message, block abevm.BlockRef, overrides abevm.CallOverrides) (_ *ethcore.ExecutionResult, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("call", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "call", block)
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +824,7 @@ func (a *evmOnlyApplication) EvmCallAt(ctx context.Context, msg *ethcore.Message
 // committed EVM state after block, in the context that block executed at, with overrides
 // applied.
 func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("gas estimate", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "gas estimate", block)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -810,7 +836,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.
 // pastExecutionContext returns the executor, the committed EVM state after block, which the
 // caller must close, and the context that block executed at, for a read-only execution. action names
 // the caller for its error messages.
-func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.StateView, evmonly.BlockContext, error) {
+func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.EVMStateView, evmonly.BlockContext, error) {
 	executor, err := a.loadedExecutor(action)
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
@@ -819,19 +845,28 @@ func (a *evmOnlyApplication) pastExecutionContext(action string, block abevm.Blo
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
-	view, err := a.evmStateAt(int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
+	view, err := a.evmStateAt(ctx, int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
 	}
 	return executor, view, a.traceBlockContext(number, block), nil
 }
 
-// recoverPastExecution turns a panic of a read-only execution against view, such as a read of a height
-// pruned during it, into *err. It must be deferred.
-func recoverPastExecution(view gigatypes.StateView, action string, err *error) {
+// recoverPastExecution turns a panic of a read-only execution against view, such as a failed read of
+// the state, into *err. It must be deferred.
+func recoverPastExecution(view gigatypes.EVMStateView, action string, err *error) {
 	if r := recover(); r != nil {
-		*err = fmt.Errorf("EVM-only %s against the state after block %d: %v", action, view.GetBlockHeight(), r)
+		*err = recoveredReadError(fmt.Sprintf("EVM-only %s against the state after block %d", action, view.GetBlockHeight()), r)
 	}
+}
+
+// recoveredReadError returns the error for r, the value a read of the state panicked with during what
+// during describes. It wraps r when r is an error.
+func recoveredReadError(during string, r any) error {
+	if cause, ok := r.(error); ok {
+		return fmt.Errorf("%s: %w", during, cause)
+	}
+	return fmt.Errorf("%s: %v", during, r)
 }
 
 // EvmEstimateGasAfterCalls returns what EvmEstimateGas returns for msg against the most recently
@@ -851,7 +886,7 @@ func (a *evmOnlyApplication) EvmEstimateGasAfterCalls(ctx context.Context, calls
 
 // EvmEstimateGasAfterCallsAt estimates msg after applying overrides and calls to the state after block.
 func (a *evmOnlyApplication) EvmEstimateGasAfterCallsAt(ctx context.Context, calls []*ethcore.Message, msg *ethcore.Message, gasCap uint64, block abevm.BlockRef, overrides abevm.CallOverrides) (_ uint64, _ []byte, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("gas estimate", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "gas estimate", block)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -874,7 +909,7 @@ func (a *evmOnlyApplication) EvmCreateAccessList(ctx context.Context, msg *ethco
 // state after block, in the context that block executed at, and the result of executing
 // msg with that list.
 func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *ethcore.Message, block abevm.BlockRef) (_ ethtypes.AccessList, _ *ethcore.ExecutionResult, err error) {
-	executor, view, blockCtx, err := a.pastExecutionContext("access list", block)
+	executor, view, blockCtx, err := a.pastExecutionContext(ctx, "access list", block)
 	if err != nil {
 		return nil, nil, err
 	}

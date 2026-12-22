@@ -3,8 +3,14 @@ package types
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -56,6 +62,7 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 		want AutobahnParams
 	}{
 		{"empty", `{}`, AutobahnParams{}},
+		{"evm chain id only", `{"evm_chain_id":"713700"}`, AutobahnParams{EVMChainID: utils.Some(jsonutil.Uint64(713700))}},
 		{"epoch only", `{"epoch_length":"3"}`, AutobahnParams{EpochLength: utils.Some(jsonutil.Uint64(3))}},
 		{"view only", `{"view_timeout":"3s"}`, AutobahnParams{ViewTimeout: utils.Some(jsonutil.Duration(3 * time.Second))}},
 		{"road only", `{"road_interval":"500ms"}`, AutobahnParams{RoadInterval: utils.Some(jsonutil.Duration(500 * time.Millisecond))}},
@@ -82,6 +89,9 @@ func TestAutobahnParamsPartialJSON(t *testing.T) {
 func TestAutobahnParamsInvalidOverrides(t *testing.T) {
 	for _, raw := range []string{
 		`{"view_timeout":"0s"}`,
+		`{"evm_chain_id":"0"}`,
+		`{"evm_chain_id":"-1"}`,
+		`{"evm_chain_id":713700}`,
 		`{"view_timeout":"100ms","road_interval":"100ms"}`,
 		`{"road_interval":"-1ns"}`,
 		`{"epoch_length":"0"}`,
@@ -231,4 +241,100 @@ func TestGenesisAutobahnGasFallback(t *testing.T) {
 		require.Equal(t, defaults.MaxGas(), ep.MaxGas())
 		require.Equal(t, defaults.MaxGasWanted(), ep.MaxGasWanted())
 	})
+}
+func TestAutobahnParamsGetEVMChainID(t *testing.T) {
+	_, err := (AutobahnParams{}).GetEVMChainID()
+	require.Error(t, err)
+
+	_, err = (AutobahnParams{EVMChainID: utils.Some(jsonutil.Uint64(0))}).GetEVMChainID()
+	require.Error(t, err)
+
+	id, err := (AutobahnParams{EVMChainID: utils.Some(jsonutil.Uint64(713700))}).GetEVMChainID()
+	require.NoError(t, err)
+	require.Equal(t, uint64(713700), id)
+}
+
+func TestAutobahnParamsEVMAllocJSON(t *testing.T) {
+	encoded, err := json.Marshal(AutobahnParams{})
+	require.NoError(t, err)
+	require.False(t, strings.Contains(string(encoded), "evm_alloc"))
+
+	addr := common.HexToAddress("0xa1")
+	doc, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"evm_alloc":{"` + addr.Hex() + `":"0xde0b6b3a7640000"}}}`))
+	require.NoError(t, err)
+	require.Equal(t, map[common.Address]EVMGenesisAccount{
+		addr: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1_000_000_000_000_000_000)))},
+	}, doc.GetAutobahn().EVMAlloc)
+
+	for _, balance := range []string{`"-0x1"`, `"0x1` + strings.Repeat("0", 64) + `"`, `1`} {
+		_, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"evm_alloc":{"` + addr.Hex() + `":` + balance + `}}}`))
+		require.Error(t, err)
+	}
+}
+
+func TestAutobahnParamsEVMAllocAccountObjects(t *testing.T) {
+	addr, contract := common.HexToAddress("0xa1"), common.HexToAddress("0xc0")
+	slot := common.BigToHash(big.NewInt(2))
+	doc, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"evm_alloc":{
+		"` + addr.Hex() + `":{"balance":"0x3e8"},
+		"` + contract.Hex() + `":{"nonce":"0x2","code":"0x6000f3","storage":{"` + slot.Hex() + `":"` + common.BigToHash(big.NewInt(1)).Hex() + `"}}
+	}}}`))
+	require.NoError(t, err)
+	alloc := doc.GetAutobahn().EVMAlloc
+	require.Equal(t, map[common.Address]EVMGenesisAccount{
+		addr: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1_000)))},
+		contract: {
+			Nonce:   2,
+			Code:    []byte{0x60, 0x00, 0xf3},
+			Storage: map[common.Hash]common.Hash{slot: common.BigToHash(big.NewInt(1))},
+		},
+	}, alloc)
+	require.False(t, alloc[contract].Balance.IsPresent())
+
+	_, err = GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":{"evm_alloc":{"` + addr.Hex() + `":{"balance":"0x1","privateKey":"0x01"}}}}`))
+	require.Error(t, err)
+}
+
+func TestAutobahnParamsEVMAllocWritesAccountObjects(t *testing.T) {
+	addr := common.HexToAddress("0xa1")
+	var legacy AutobahnParams
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":"0x3e8"}}`), &legacy))
+
+	encoded, err := json.Marshal(legacy.EVMAlloc)
+	require.NoError(t, err)
+	require.Equal(t, `{"`+strings.ToLower(addr.Hex())+`":{"balance":"0x3e8"}}`, string(encoded))
+}
+
+func TestAutobahnParamsValidatorsJSONAndValidate(t *testing.T) {
+	rng := utils.TestRng()
+	first := atypes.GenSecretKey(rng).Public()
+	second := atypes.GenSecretKey(rng).Public()
+
+	encoded, err := json.Marshal(AutobahnParams{})
+	require.NoError(t, err)
+	require.False(t, strings.Contains(string(encoded), "validators"))
+
+	raw := fmt.Sprintf(`{"chain_id":"test-chain","autobahn":{"validators":[{"validator_key":%q},{"validator_key":%q}]}}`, first.String(), second.String())
+	doc, err := GenesisDocFromJSON([]byte(raw))
+	require.NoError(t, err)
+	require.Equal(t, []AutobahnGenesisValidator{{ValidatorKey: first}, {ValidatorKey: second}}, doc.GetAutobahn().Validators)
+	require.NoError(t, doc.ValidateAndComplete())
+
+	roundtrip, err := json.Marshal(doc)
+	require.NoError(t, err)
+	decoded, err := GenesisDocFromJSON(roundtrip)
+	require.NoError(t, err)
+	require.Equal(t, doc.Autobahn, decoded.Autobahn)
+
+	for _, bad := range []string{
+		`{"validators":[{"validator_key":"bad-key"}]}`,
+		`{"validators":[{}]}`,
+		fmt.Sprintf(`{"validators":[{"validator_key":%q}]}`, (atypes.PublicKey{}).String()),
+		fmt.Sprintf(`{"validators":[{"validator_key":%q},{"validator_key":%q}]}`, first.String(), first.String()),
+	} {
+		t.Run(bad, func(t *testing.T) {
+			_, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":` + bad + `}`))
+			require.Error(t, err)
+		})
+	}
 }

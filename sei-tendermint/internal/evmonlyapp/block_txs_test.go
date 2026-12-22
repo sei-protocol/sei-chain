@@ -21,7 +21,6 @@ import (
 	evmonlyrpc "github.com/sei-protocol/sei-chain/giga/evmonly/rpc"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
@@ -44,7 +43,7 @@ func TestFinalizeBlockRecordsExecutedTxHashes(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 	store := app.(*evmOnlyApplication).storage.ReceiptDB()
 	require.NoError(t, store.Flush())
-	require.Equal(t, int64(3), abevm.NewProxy(app).EvmBlockNumber().Load())
+	require.Equal(t, uint64(3), abevm.NewProxy(app).EvmBlockNumber().Load())
 	hashes, err := store.GetBlockTxHashes(1)
 	require.NoError(t, err)
 	require.Equal(t, []common.Hash{crypto.Keccak256Hash(first)}, hashes.OrPanic("executed block"))
@@ -57,7 +56,7 @@ func TestFinalizeBlockRecordsExecutedTxHashes(t *testing.T) {
 	hashes, err = store.GetBlockTxHashes(4)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
-	require.NoError(t, store.PruneHistory(3))
+	require.NoError(t, store.SetPruningHeight(3))
 	hashes, err = store.GetBlockTxHashes(2)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
@@ -74,7 +73,7 @@ func TestFinalizeBlockRecordsEmptyBlocks(t *testing.T) {
 	hashes, err = store.GetBlockTxHashes(4)
 	require.NoError(t, err)
 	require.False(t, hashes.IsPresent())
-	pinner, ok := store.(receiptdb.VersionPinner)
+	pinner, ok := store.(interface{ SetLatestVersion(version uint64) error })
 	require.True(t, ok)
 	require.NoError(t, pinner.SetLatestVersion(6))
 	hashes, err = store.GetBlockTxHashes(6)
@@ -201,10 +200,13 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			for i, raw := range []abevm.RawTx{first, second} {
 				receipt, err := storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), raw.Hash())
 				require.NoError(t, err)
-				require.Equal(t, uint32(i), receipt.TransactionIndex) //nolint:gosec // i indexes two transactions.
+				//nolint:gosec // i indexes two transactions.
+				require.Equal(t, uint32(i), receipt.OrPanic("executed receipt").TransactionIndex)
 			}
-			_, err = storage.ReceiptDB().GetReceipt(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1), rejectedTx.Hash())
-			require.ErrorIs(t, err, receiptdb.ErrNotFound)
+			receiptCtx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(1)
+			rejected, err := storage.ReceiptDB().GetReceipt(receiptCtx, rejectedTx.Hash())
+			require.NoError(t, err)
+			require.False(t, rejected.IsPresent())
 
 			genDoc := &types.GenesisDoc{ChainID: "reordered-block-test", InitialHeight: 1}
 			chain := storage.ChainReader()
@@ -225,7 +227,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 			require.NoError(t, app.AwaitCommits())
 			require.NoError(t, storage.ReceiptDB().Flush())
-			require.NoError(t, storage.ReceiptDB().PruneHistory(2))
+			require.NoError(t, storage.ReceiptDB().SetPruningHeight(2))
 			pruned, err := chain.BlockByNumber(t.Context(), utils.Some(utils.Clamp[int64](header.Height())))
 			require.ErrorIs(t, err, abevm.ErrPruned)
 			require.False(t, pruned.IsPresent())

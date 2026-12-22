@@ -78,16 +78,13 @@ func (m *GigaStorageManager) verifyStoreAlignment(height uint64) error {
 		return fmt.Errorf("the state WAL stands at block %d", walHead)
 	}
 	if historicalStateDB := m.stateDB.HistoricalStateDB(); historicalStateDB != nil {
-		head, err := historicalStateDB.GetLatestBlock()
-		if err != nil {
-			return fmt.Errorf("read the historical state DB's head: %w", err)
-		}
+		head := uint64(historicalStateDB.GetLatestVersion()) //nolint:gosec // heights are never negative
 		if !standsAtHeight(head) {
 			return fmt.Errorf("the historical state DB stands at block %d", head)
 		}
 	}
 	if m.receiptDB != nil {
-		head := uint64(m.receiptDB.LatestVersion()) //nolint:gosec // heights are never negative
+		head := m.receiptDB.LatestVersion()
 		if !standsAtHeight(head) {
 			return fmt.Errorf("the receipt store stands at block %d", head)
 		}

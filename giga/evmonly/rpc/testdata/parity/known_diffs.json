@@ -47,8 +47,7 @@
   {
     "method": "eth_getBlockByNumber",
     "path": "result.transactionsRoot",
-    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
-    "reason": "Autobahn does not supply a transaction root for EvmBlock; EVM-only block responses report the zero hash."
+    "reason": "For a block with transactions v2 reports the Tendermint data hash, a root over each transaction's Cosmos envelope, where the EVM-only RPC reports the Ethereum transaction trie root. Both report EmptyTxsHash for an empty block."
   },
   {
     "method": "eth_getBlockByNumber",
@@ -71,8 +70,7 @@
   {
     "method": "eth_getBlockByHash",
     "path": "result.transactionsRoot",
-    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
-    "reason": "Autobahn does not supply a transaction root for EvmBlock; EVM-only block responses report the zero hash."
+    "reason": "Same as eth_getBlockByNumber result.transactionsRoot."
   },
   {
     "method": "eth_getBlockByHash",

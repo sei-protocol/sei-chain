@@ -1,6 +1,7 @@
 package evmonly
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math/big"
@@ -8,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/params"
 
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
@@ -25,11 +27,12 @@ func (e *Executor) ViewState(view gigatypes.EVMStateView) vm.SeiStateDB {
 // must keep view open while using it; Error reports the first failed read, even after a revert.
 func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView, req BlockRequest) (vm.SeiStateDB, error) {
 	source, reads := e.recordingReader(view)
-	begin, err := e.runBlockStart(req.Context, source, true)
+	base := e.replayBase(req.Context, source)
+	begin, err := e.runBlockStart(req.Context, base, true)
 	if err != nil {
 		return nil, err
 	}
-	started := newPendingOverlay(source, &begin)
+	started := newPendingOverlay(base, &begin)
 	stateDB := newNativeStateDB(started)
 	replayed := &replayedStateDB{nativeStateDB: stateDB, reads: reads}
 	if len(req.Txs) == 0 {
@@ -61,6 +64,23 @@ func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView,
 		return nil, err
 	}
 	return replayed, nil
+}
+
+// replayBase supplies the history slot overwritten at the start of a Prague block.
+func (e *Executor) replayBase(block BlockContext, source StateReader) StateReader {
+	if block.Number == 0 || !recordsParentHash(block, e.chainConfig(block)) {
+		return source
+	}
+	if !bytes.Equal(source.GetCode(params.HistoryStorageAddress), params.HistoryStorageCode) {
+		return source
+	}
+	// The canonical EIP-2935 system call unconditionally overwrites this slot.
+	// Its old value affects only unmetered SSTORE gas and may predate the archive.
+	return newPendingOverlay(source, &StateChangeSet{Storage: []StorageChange{{
+		Address: params.HistoryStorageAddress,
+		Key:     historySlot(block.Number - 1),
+		Value:   block.ParentHash,
+	}}})
 }
 
 // recordingReader returns a reader of view that records the first read that fails in the returned
@@ -130,7 +150,11 @@ func (r failedReadRecorder) ReadAccount(addr common.Address) (AccountState, comm
 func (r failedReadRecorder) record() {
 	if p := recover(); p != nil {
 		if r.failure.err == nil {
-			r.failure.err = fmt.Errorf("read the EVM state: %v", p)
+			if err, ok := p.(error); ok {
+				r.failure.err = fmt.Errorf("read the EVM state: %w", err)
+			} else {
+				r.failure.err = fmt.Errorf("read the EVM state: %v", p)
+			}
 		}
 		panic(p)
 	}
