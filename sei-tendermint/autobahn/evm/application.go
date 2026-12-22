@@ -92,6 +92,13 @@ type Application interface {
 	EvmChainConfig() *params.ChainConfig
 	// EvmBaseFee returns the base fee the most recently committed block ran at.
 	EvmBaseFee() *big.Int
+	// EvmBaseFeeAt returns the base fee the block at height runs at, or None when neither this node nor the archive
+	// holds it.
+	EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error)
+	// EvmBaseFeesAt returns the base fee each block in [from, to] runs at, leaving out the blocks whose base fee
+	// neither this node nor the archive holds. A block not yet committed is included when the committed block
+	// before it, which sets its base fee, is held.
+	EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]*big.Int, error)
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
 	// EvmGasLimit returns the gas limit of the most recently committed block.

@@ -72,9 +72,12 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	}
 	baseFee := tx.BaseFee
 	if baseFee == nil {
-		baseFee, err = blockBaseFee(ctx, api.backend, utils.Clamp[int64](tx.BlockNumber))
+		found, err := api.backend.EvmBaseFeeAt(ctx, tx.BlockNumber)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the base fee of block %d: %w", tx.BlockNumber, err)
+		}
+		if baseFee, ok = found.Get(); !ok {
+			return nil, TranslateBlockError(abevm.ErrPruned, utils.Some(utils.Clamp[int64](tx.BlockNumber)))
 		}
 	}
 	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, blockUnix, uint64(tx.Index),

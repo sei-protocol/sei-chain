@@ -96,32 +96,3 @@ func TestStaleReceiptRPCsKeepStoredPositions(t *testing.T) {
 	require.Zero(t, store.reads)
 	require.Equal(t, []float64{0}, history.GasUsedRatio)
 }
-
-func TestFeeHistoryRecomputeSkipsReceiptsKeptFromOtherBlocks(t *testing.T) {
-	builder := receipttest.NewDummyReceiptBuilder(0)
-	builder.EffectiveGasPrice = big.NewInt(7)
-	_, raw, receipt := builtTransaction(t, builder)
-	memory := evmonly.NewMemoryReceiptStore()
-	storeReceipts(t, memory, 9, receipt)
-	// Block 10 replays the transaction twice and has no receipts of its own.
-	require.NoError(t, memory.SetLatestVersion(10))
-	store := &statslessCountingStore{GigaReceiptStore: memory}
-	block := &abevm.EvmBlock{
-		Hash:   common.HexToHash("0xa"),
-		Height: 10,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw, raw},
-	}
-
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return block, nil
-	})
-	backend.minGasPrice = func() *big.Int { return big.NewInt(1) }
-	backend.store = store
-
-	history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, 10, []float64{50})
-	require.NoError(t, err)
-	require.Equal(t, []float64{0}, history.GasUsedRatio)
-	require.Len(t, history.Reward, 1)
-	require.NotContains(t, toBigInts(history.Reward[0]), big.NewInt(7))
-}

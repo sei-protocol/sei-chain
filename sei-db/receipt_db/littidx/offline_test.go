@@ -163,7 +163,7 @@ func TestOfflinePruneAfterRemovesBlockStats(t *testing.T) {
 			require.NoErrorf(t, err, "block %d's stats should survive", block)
 			require.Equal(t, uint32(1), stats.TxCount)
 		} else {
-			require.ErrorIsf(t, err, receiptdb.ErrBlockStatsNotSupported,
+			require.ErrorIsf(t, err, receiptdb.ErrNotFound,
 				"block %d's stats should have been rolled back", block)
 		}
 	}

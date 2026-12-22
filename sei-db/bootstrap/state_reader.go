@@ -51,7 +51,7 @@ func (r *StateReader) BlockStartView(ctx context.Context, number int64) (gigatyp
 }
 
 func (r *StateReader) openView(ctx context.Context, height int64, preload bool) (gigatypes.EVMStateView, error) {
-	view, err := r.localViewAt(height)
+	view, err := r.LocalViewAt(height)
 	if err == nil || r.archive == nil || !errors.Is(err, abevm.ErrPruned) {
 		return view, err
 	}
@@ -98,9 +98,9 @@ func (r *StateReader) StorageAt(ctx context.Context, address common.Address, key
 	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) common.Hash { return view.GetStorage(address, key) })
 }
 
-// localViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
+// LocalViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
 // longer holds height.
-func (r *StateReader) localViewAt(height int64) (gigatypes.StateView, error) {
+func (r *StateReader) LocalViewAt(height int64) (gigatypes.StateView, error) {
 	if r.held != nil {
 		if view, ok := r.held(height); ok {
 			return view, nil

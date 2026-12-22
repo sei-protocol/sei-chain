@@ -28,7 +28,7 @@ func memoryTestReceipt(t *testing.T, nonce uint64, gasUsed uint64) receipthash.H
 func setMemoryBlock(t *testing.T, store *MemoryReceiptStore, block uint64, receipts ...receipthash.HashableReceipt) {
 	t.Helper()
 	//nolint:gosec // G115: small test heights.
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), int64(block)), block, nil, receipts))
+	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), int64(block)), block, receipts))
 }
 
 func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
@@ -39,9 +39,9 @@ func TestMemoryReceiptStoreRefusesASecondWriteOfABlock(t *testing.T) {
 	stats, err := store.GetBlockStats(ctx, 7)
 	require.NoError(t, err)
 
-	err = store.SetReceipts(ctx, 7, nil, []receipthash.HashableReceipt{second})
+	err = store.SetReceipts(ctx, 7, []receipthash.HashableReceipt{second})
 	require.ErrorContains(t, err, "receipt block 7 was already written")
-	err = store.SetReceipts(ctx, 7, nil, nil)
+	err = store.SetReceipts(ctx, 7, nil)
 	require.ErrorContains(t, err, "receipt block 7 was already written")
 
 	hashes, err := store.GetBlockTxHashes(7)
@@ -60,7 +60,7 @@ func TestMemoryReceiptStoreRefusesBlockZero(t *testing.T) {
 	receipt := memoryTestReceipt(t, 1, 21_000)
 	ctx := newReceiptContext(t.Context(), 0)
 
-	err := store.SetReceipts(ctx, 0, nil, []receipthash.HashableReceipt{receipt})
+	err := store.SetReceipts(ctx, 0, []receipthash.HashableReceipt{receipt})
 	require.ErrorContains(t, err, "must be at least 1")
 	require.Equal(t, uint64(0), store.LatestVersion())
 	refused, err := store.GetReceipt(ctx, receipt.TxHash())
@@ -75,10 +75,10 @@ func TestMemoryReceiptStoreRefusesATransactionItAlreadyHolds(t *testing.T) {
 	receipt := memoryTestReceipt(t, 0, 21_000)
 	setMemoryBlock(t, store, 7, receipt)
 
-	err := store.SetReceipts(newReceiptContext(t.Context(), 8), 8, nil, []receipthash.HashableReceipt{receipt})
+	err := store.SetReceipts(newReceiptContext(t.Context(), 8), 8, []receipthash.HashableReceipt{receipt})
 	require.ErrorContains(t, err, "which the store already holds")
 	other := memoryTestReceipt(t, 1, 21_000)
-	err = store.SetReceipts(newReceiptContext(t.Context(), 8), 8, nil, []receipthash.HashableReceipt{other, other})
+	err = store.SetReceipts(newReceiptContext(t.Context(), 8), 8, []receipthash.HashableReceipt{other, other})
 	require.ErrorContains(t, err, "twice")
 
 	stored, err := store.GetReceipt(newReceiptContext(t.Context(), 8), receipt.TxHash())
@@ -132,18 +132,18 @@ func TestMemoryReceiptStoreComputesBlockStats(t *testing.T) {
 	_, dearReceipt := dear.Build(t)
 	receiptCtx := newReceiptContext(t.Context(), 5)
 	receipts := []receipthash.HashableReceipt{cheapReceipt, dearReceipt}
-	require.NoError(t, store.SetReceipts(receiptCtx, 5, big.NewInt(7), receipts))
+	require.NoError(t, store.SetReceipts(receiptCtx, 5, receipts))
 
 	stats, err := store.GetBlockStats(receiptCtx, 5)
 	require.NoError(t, err)
 	require.Equal(t, uint64(63_000), stats.TotalGasUsed)
 	require.Equal(t, uint32(2), stats.TxCount)
-	lowest, ok := stats.RewardAt(0)
+	lowest, ok := stats.PriceAt(0)
 	require.True(t, ok)
-	require.Equal(t, uint64(100), lowest)
+	require.Equal(t, big.NewInt(107), lowest)
 
 	_, err = store.GetBlockStats(receiptCtx, 6)
-	require.ErrorIs(t, err, receiptdb.ErrBlockStatsNotSupported)
+	require.ErrorIs(t, err, receiptdb.ErrNotFound)
 }
 
 func TestMemoryReceiptStoreSetPruningHeightRemovesBlockStats(t *testing.T) {
@@ -185,30 +185,9 @@ func TestMemoryReceiptStoreHonorsCanceledContext(t *testing.T) {
 	cancel()
 	receiptCtx := newReceiptContext(ctx, 1)
 
-	require.ErrorIs(t, store.SetReceipts(receiptCtx, 1, nil, nil), context.Canceled)
+	require.ErrorIs(t, store.SetReceipts(receiptCtx, 1, nil), context.Canceled)
 	_, err := store.GetReceipt(receiptCtx, common.Hash{})
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = store.FilterLogs(receiptCtx, 1, 1, filters.FilterCriteria{}, nil)
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-// A block's stats carry the base fee its write was given, a copy of the caller's value.
-func TestMemoryReceiptStoreRecordsTheBlockBaseFee(t *testing.T) {
-	store := NewMemoryReceiptStore()
-	baseFee := big.NewInt(1_000_000_000)
-
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 3), 3,
-		baseFee,
-		[]receipthash.HashableReceipt{memoryTestReceipt(t, 0, 21_000)}))
-	require.NoError(t, store.SetReceipts(newReceiptContext(t.Context(), 4), 4,
-		baseFee,
-		nil))
-	baseFee.SetInt64(1)
-
-	for _, height := range []uint64{3, 4} {
-		//nolint:gosec // G115: test heights are small.
-		stats, err := store.GetBlockStats(newReceiptContext(t.Context(), int64(height)), height)
-		require.NoError(t, err)
-		require.Equal(t, "1000000000", stats.BaseFee.String(), "block %d", height)
-	}
 }

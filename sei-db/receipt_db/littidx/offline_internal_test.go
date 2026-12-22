@@ -32,7 +32,7 @@ func writeLittIdxReceipts(t *testing.T, dir string, blocks uint64) {
 	topic := common.HexToHash("0xdead")
 	for block := uint64(1); block <= blocks; block++ {
 		receipt := newTestReceipt(t, common.BytesToHash([]byte{byte(block)}), 0, 0, newTestLog(t, addr, topic))
-		require.NoError(t, store.SetReceipts(ctx, block, nil, []receipthash.HashableReceipt{receipt}))
+		require.NoError(t, store.SetReceipts(ctx, block, []receipthash.HashableReceipt{receipt}))
 		requireReceiptVersion(t, store, block)
 	}
 	require.NoError(t, store.Close())

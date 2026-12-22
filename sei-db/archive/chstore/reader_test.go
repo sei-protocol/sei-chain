@@ -633,8 +633,7 @@ func TestBlockStatsRange(t *testing.T) {
 	require.Len(t, headers, 3)
 	require.Equal(t, uint64(81_000), headers[5].TotalGasUsed)
 	require.Equal(t, uint32(2), headers[5].TxCount)
-	require.Equal(t, big.NewInt(7), headers[5].BaseFee)
-	require.Empty(t, headers[5].RewardPercentiles)
+	require.Empty(t, headers[5].PricePercentiles)
 	require.Zero(t, headers[7].TotalGasUsed)
 
 	rows, err := r.BlockStatsRange(t.Context(), 5, 8, []float64{0, 42, 74, 75, 100})
@@ -642,15 +641,23 @@ func TestBlockStatsRange(t *testing.T) {
 	require.Len(t, rows, 3)
 	for _, n := range []uint64{5, 6} {
 		stats := rows[n]
-		require.Equal(t, uint64(81_000), stats.RewardGasUsed)
-		for p, want := range map[float64]uint64{0: 0, 42: 0, 74: 0, 75: 3, 100: 3} {
-			got, ok := stats.RewardAt(p)
+		require.Equal(t, uint64(81_000), stats.PricedGasUsed)
+		for p, want := range map[float64]int64{0: 7, 42: 7, 74: 7, 75: 10, 100: 10} {
+			got, ok := stats.PriceAt(p)
 			require.True(t, ok)
-			require.Equal(t, want, got, "block %d percentile %v", n, p)
+			require.Equal(t, big.NewInt(want), got, "block %d percentile %v", n, p)
 		}
 	}
-	require.Empty(t, rows[7].RewardPercentiles)
+	require.Empty(t, rows[7].PricePercentiles)
 	require.Equal(t, headers[7], rows[7])
+
+	// Base fees cover the committed blocks only.
+	baseFees, err := r.BaseFeeRange(t.Context(), 1, 8)
+	require.NoError(t, err)
+	require.Equal(t, map[uint64]*big.Int{5: big.NewInt(7), 6: big.NewInt(7), 7: big.NewInt(7)}, baseFees)
+	baseFees, err = r.BaseFeeRange(t.Context(), 8, 9)
+	require.NoError(t, err)
+	require.Empty(t, baseFees)
 }
 
 // blockStartFromPointReads returns the state BlockStart must return for block, which r holds: each account and slot

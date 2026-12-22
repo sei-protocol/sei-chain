@@ -14,6 +14,7 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -113,6 +114,27 @@ func TestEVMOnlyApplicationSetsTheBaseFeeTwoBlocksAhead(t *testing.T) {
 	require.Equal(t, raised.ToBig(), app.EvmNextBaseFee())
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 	require.Equal(t, raised.ToBig(), app.EvmBaseFee())
+}
+
+// The base fee of a committed block is read from its state, and the block after the newest runs at the one its
+// parent set. A block no committed state sets a base fee for is not held.
+func TestEVMOnlyApplicationReadsTheBaseFeesOfBlocks(t *testing.T) {
+	app := newEVMOnlyBaseFeeTestApp(t)
+	raised := raisedBaseFee(*uint256.NewInt(evmOnlyGenesisMinFeePerGas))
+	finalizeEVMOnlyTestBlock(t, app, threeTransfersBlock(t, app, 1))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
+
+	fees, err := app.EvmBaseFeesAt(t.Context(), 3, 5)
+	require.NoError(t, err)
+	require.Equal(t, map[uint64]*big.Int{3: raised.ToBig(), 4: app.EvmNextBaseFee()}, fees)
+	found, err := app.EvmBaseFeeAt(t.Context(), 3)
+	require.NoError(t, err)
+	require.Equal(t, utils.Some(raised.ToBig()), found)
+
+	found, err = app.EvmBaseFeeAt(t.Context(), 5)
+	require.NoError(t, err)
+	require.False(t, found.IsPresent(), "block 5 is not held")
 }
 
 // A chain starts at its minimum fee, and empty blocks do not lower the base fee below it.

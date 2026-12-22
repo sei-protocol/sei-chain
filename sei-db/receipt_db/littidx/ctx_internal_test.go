@@ -81,7 +81,6 @@ func TestBlockLogsReturnsCanceledContextBeforeScanning(t *testing.T) {
 	topic := common.HexToHash("0xdef1")
 	rcpt := littCtxTestReceipt(t, 1, 0, addr, topic, 1)
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), 1,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 1)
 
@@ -102,7 +101,6 @@ func TestCandidateBlockLogsReturnsCanceledContextBeforeTx(t *testing.T) {
 	topic := common.HexToHash("0xdef2")
 	rcpt := littCtxTestReceipt(t, 2, 0, addr, topic, 1)
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 2)
 
@@ -132,7 +130,6 @@ func TestCandidateBlockLogsCancelsMidLoopOverLogs(t *testing.T) {
 	topic := common.HexToHash("0xdef3")
 	rcpt := littCtxTestReceipt(t, 3, 0, addr, topic, 5)
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(3), 3,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 3)
 
@@ -163,7 +160,6 @@ func TestCandidateBlockLogsTripsBudgetMidLoopOverLogs(t *testing.T) {
 	topic := common.HexToHash("0xdef4")
 	rcpt := littCtxTestReceipt(t, 4, 0, addr, topic, 2)
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(4), 4,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 4)
 
@@ -194,7 +190,6 @@ func TestFilterLogsByTagsPreCanceledContextReturnsEmptyFast(t *testing.T) {
 	for block := uint64(1); block <= 5; block++ {
 		rcpt := littCtxTestReceipt(t, block, 0, addr, topic, 1)
 		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block,
-			nil,
 			[]receipthash.HashableReceipt{rcpt}))
 		requireReceiptVersion(t, s, block)
 	}
@@ -220,7 +215,6 @@ func TestFilterLogsThreadsSDKContext(t *testing.T) {
 	topic := common.HexToHash("0xdef6")
 	rcpt := littCtxTestReceipt(t, 6, 0, addr, topic, 1)
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(6), 6,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}))
 	requireReceiptVersion(t, s, 6)
 

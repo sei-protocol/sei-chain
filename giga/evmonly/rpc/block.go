@@ -19,7 +19,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -218,14 +217,18 @@ func executionBlockAt(ctx context.Context, backend Backend, height int64) (abevm
 }
 
 func executionBaseFee(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*big.Int, error) {
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
 	if execution, ok := block.Execution.Get(); ok {
 		return execution.BaseFee, nil
 	}
-	return blockBaseFee(ctx, backend, height)
+	found, err := backend.EvmBaseFeeAt(ctx, uint64(block.Height))
+	if err != nil {
+		return nil, fmt.Errorf("read the base fee of block %d: %w", block.Height, err)
+	}
+	baseFee, ok := found.Get()
+	if !ok {
+		return nil, TranslateBlockError(abevm.ErrPruned, utils.Some(utils.Clamp[int64](block.Height)))
+	}
+	return baseFee, nil
 }
 
 // executionBlockRef returns the execution context block executed at.
@@ -393,8 +396,8 @@ func (txs rawTxList) EncodeIndex(i int, w *bytes.Buffer) {
 	w.Write(txs[i])
 }
 
-// blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
-// total from the block's stats when they are recorded. Both are zero when block's receipts are not held.
+// blockTotals returns block's gas total and the union of its receipts' logs blooms. Both are zero when block's
+// receipts are not held.
 func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
 	// The totals cover this lane's block; superblocks merging lanes would need
 	// combined totals instead.
@@ -408,15 +411,6 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 		switch {
 		case errors.Is(err, receiptdb.ErrNotFound):
 			return 0, ethtypes.Bloom{}, nil
-		case errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
-			// A single receipt read supplies both totals when the block has no recorded gas.
-			found, err := backend.GetBlockReceipts(ctx, number)
-			if err != nil {
-				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
-			}
-			receipts := found.Or(nil)
-			gasUsed := receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed
-			return gasUsed, receiptmetrics.LogsBloom(receipts), nil
 		case err != nil:
 			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
 		}

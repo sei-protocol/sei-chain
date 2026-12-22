@@ -55,7 +55,7 @@ func writeBlockReceipts(t *testing.T, manager *GigaStorageManager, height int64)
 	storeKey := storetypes.NewKVStoreKey("evm")
 	ctx := testutil.DefaultContext(storeKey, storetypes.NewTransientStoreKey("evm_transient"))
 	//nolint:gosec // G115: test heights are positive.
-	require.NoError(t, receiptDB.SetReceipts(ctx, uint64(height), nil, nil))
+	require.NoError(t, receiptDB.SetReceipts(ctx, uint64(height), nil))
 }
 
 // historicalStateDB returns the manager's historical state DB.

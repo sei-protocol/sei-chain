@@ -254,6 +254,14 @@ func (app *MockApp) EvmBaseFee() *big.Int { return new(big.Int) }
 
 func (app *MockApp) EvmNextBaseFee() *big.Int { return new(big.Int) }
 
+func (app *MockApp) EvmBaseFeeAt(context.Context, uint64) (utils.Option[*big.Int], error) {
+	return utils.None[*big.Int](), errMockAppNoExecution
+}
+
+func (app *MockApp) EvmBaseFeesAt(context.Context, uint64, uint64) (map[uint64]*big.Int, error) {
+	return nil, errMockAppNoExecution
+}
+
 // EvmGasLimit returns 0: the mock app does not meter block gas.
 func (app *MockApp) EvmGasLimit() uint64 { return 0 }
 
@@ -332,7 +340,7 @@ func (app *MockApp) commitEmptyBlock(ctx context.Context, height int64) error {
 	if receiptDB := storage.ReceiptDB(); receiptDB != nil {
 		receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: height}, false).WithContext(ctx)
 		//nolint:gosec // height is at least 1
-		if err := receiptDB.SetReceipts(receiptCtx, uint64(height), nil, nil); err != nil {
+		if err := receiptDB.SetReceipts(receiptCtx, uint64(height), nil); err != nil {
 			return fmt.Errorf("store the receipts of block %d: %w", height, err)
 		}
 	}

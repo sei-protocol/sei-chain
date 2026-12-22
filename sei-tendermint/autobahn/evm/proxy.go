@@ -136,6 +136,16 @@ func (app *Proxy) EvmBaseFee() *big.Int {
 	return app.app.EvmBaseFee()
 }
 
+func (app *Proxy) EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error) {
+	defer proxymetrics.Observe("evm_base_fee_at", "sync")()
+	return app.app.EvmBaseFeeAt(ctx, height)
+}
+
+func (app *Proxy) EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]*big.Int, error) {
+	defer proxymetrics.Observe("evm_base_fees_at", "sync")()
+	return app.app.EvmBaseFeesAt(ctx, from, to)
+}
+
 func (app *Proxy) EvmNextBaseFee() *big.Int {
 	defer proxymetrics.Observe("evm_next_base_fee", "sync")()
 	return app.app.EvmNextBaseFee()

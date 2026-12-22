@@ -47,13 +47,12 @@ type failingReceiptStore struct {
 func (s *failingReceiptStore) SetReceipts(
 	ctx sdk.Context,
 	blockNumber uint64,
-	baseFee *big.Int,
 	receipts []receipthash.HashableReceipt,
 ) error {
 	if s.err != nil {
 		return s.err
 	}
-	return s.MemoryReceiptStore.SetReceipts(ctx, blockNumber, baseFee, receipts)
+	return s.MemoryReceiptStore.SetReceipts(ctx, blockNumber, receipts)
 }
 
 func (s *recordingResultSink) StoreBlockResult(_ context.Context, height uint64, result *BlockResult, release func()) error {
@@ -166,10 +165,6 @@ func TestExecutorStoresReceipts(t *testing.T) {
 	require.Equal(t, sender, stored.Receipt.From())
 	require.Equal(t, recipient, stored.Receipt.To().OrPanic("recipient"))
 	require.True(t, stored.Receipt.Succeeded())
-	// The block's stats record the base fee it ran at.
-	stats, err := receiptStore.GetBlockStats(newReceiptContext(t.Context(), int64(ctx.Number)), ctx.Number)
-	require.NoError(t, err)
-	require.Equal(t, ctx.BaseFee.String(), stats.BaseFee.String())
 }
 
 func TestExecutorReturnsReceiptStoreError(t *testing.T) {

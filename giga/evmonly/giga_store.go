@@ -132,7 +132,7 @@ func (e *Executor) executePreparedBlockWithStore(ctx context.Context, req Prepar
 		if receiptStore := e.receiptStore; receiptStore != nil {
 			e.blockPhases.SetPhase(phaseWriteReceipts)
 			receiptCtx := newReceiptContext(ctx, blockNumber)
-			err = receiptStore.SetReceipts(receiptCtx, req.Context.Number, req.Context.BaseFee, receipts)
+			err = receiptStore.SetReceipts(receiptCtx, req.Context.Number, receipts)
 			if err != nil {
 				return nil, fmt.Errorf("store receipts for block %d: %w", req.Context.Number, err)
 			}

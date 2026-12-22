@@ -59,9 +59,14 @@ type Backend interface {
 	// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its
 	// height until release is called, and returns that height.
 	EvmHoldState() (height int64, release func())
-	EvmBaseFee() *big.Int
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
+	// EvmBaseFeeAt returns the base fee the block at height runs at, or None when neither this node nor the archive
+	// holds it.
+	EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error)
+	// EvmBaseFeesAt returns the base fee each block in [from, to] runs at, leaving out the blocks whose base fee
+	// neither this node nor the archive holds.
+	EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]*big.Int, error)
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before the block or any state within it. A nil state
 	// answers only the parent's hash.
@@ -118,8 +123,13 @@ type Backend interface {
 	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when
 	// they are not held.
 	GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error)
-	// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
-	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error)
+	// BlockStatsRange returns the available blocks in [from, to] with the requested price percentiles.
+	BlockStatsRange(
+		ctx context.Context,
+		from uint64,
+		to uint64,
+		percentiles []float64,
+	) (map[uint64]receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
 	LatestReceiptVersion() uint64
 	// ReceiptHead observes the highest block whose receipts are queryable.

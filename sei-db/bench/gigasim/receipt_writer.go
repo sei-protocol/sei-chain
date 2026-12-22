@@ -34,7 +34,7 @@ func newReceiptWriter(store receiptdb.GigaReceiptStore, gigasimMetrics *GigasimM
 func (w *receiptWriter) writeBlock(number uint64, receipts []receipthash.HashableReceipt) error {
 	//nolint:gosec // G115 - block heights fit within int64
 	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(number)}, false)
-	if err := w.store.SetReceipts(ctx, number, nil, receipts); err != nil {
+	if err := w.store.SetReceipts(ctx, number, receipts); err != nil {
 		return fmt.Errorf("failed to write the receipts for block %d: %w", number, err)
 	}
 	w.metrics.ReportReceiptsWritten(int64(len(receipts)))

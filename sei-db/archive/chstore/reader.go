@@ -106,7 +106,12 @@ FROM ` + tableTxs + `
 WHERE block_number = {number:UInt64}
 ORDER BY transaction_index`
 
-const feeHeadersQuery = `SELECT block_number, gas_used, base_fee_per_gas, transaction_count
+const feeHeadersQuery = `SELECT block_number, gas_used, transaction_count
+FROM ` + tableBlocks + `
+WHERE block_number BETWEEN {from:UInt64} AND {to:UInt64}`
+
+// baseFeesQuery returns the base fee of each block in [{from}, {to}].
+const baseFeesQuery = `SELECT block_number, base_fee_per_gas
 FROM ` + tableBlocks + `
 WHERE block_number BETWEEN {from:UInt64} AND {to:UInt64}`
 
@@ -871,7 +876,7 @@ func (r *Reader) readBlockTransactions(ctx context.Context, number uint64) ([][]
 	return txs, nil
 }
 
-// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted rewards.
+// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted price percentiles.
 func (r *Reader) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64) (map[uint64]receipttypes.BlockStats, error) {
 	ctx, cancel := context.WithTimeout(ctx, rangeTimeout)
 	defer cancel()
@@ -883,7 +888,6 @@ func (r *Reader) BlockStatsRange(ctx context.Context, from, to uint64, percentil
 	params := ch.Parameters(map[string]any{"from": from, "to": to})
 	var (
 		number, gas proto.ColUInt64
-		baseFee     proto.ColUInt256
 		count       proto.ColUInt32
 		txs         uint64
 	)
@@ -893,12 +897,11 @@ func (r *Reader) BlockStatsRange(ctx context.Context, from, to uint64, percentil
 		Result: proto.Results{
 			{Name: "block_number", Data: &number},
 			{Name: "gas_used", Data: &gas},
-			{Name: "base_fee_per_gas", Data: &baseFee},
 			{Name: "transaction_count", Data: &count},
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			for i, n := range number {
-				rows[n] = receipttypes.BlockStats{TotalGasUsed: gas[i], BaseFee: bigFromU256(baseFee[i]), TxCount: count[i]}
+				rows[n] = receipttypes.BlockStats{TotalGasUsed: gas[i], TxCount: count[i]}
 				txs += uint64(count[i])
 			}
 			return nil
@@ -908,15 +911,54 @@ func (r *Reader) BlockStatsRange(ctx context.Context, from, to uint64, percentil
 		return nil, fmt.Errorf("read fee headers: %w", err)
 	}
 	if len(percentiles) > 0 && txs > 0 {
-		if err := r.readRewards(ctx, params, rows, percentiles, txs); err != nil {
-			return nil, fmt.Errorf("read fee rewards: %w", err)
+		if err := r.readPrices(ctx, params, rows, percentiles, txs); err != nil {
+			return nil, fmt.Errorf("read fee prices: %w", err)
 		}
 	}
 	return rows, nil
 }
 
-// readRewards fills the reward percentiles of rows, keeping only one block's transactions in memory.
-func (r *Reader) readRewards(ctx context.Context, params []proto.Parameter, rows map[uint64]receipttypes.BlockStats, percentiles []float64, expected uint64) error {
+// BaseFeeRange returns the base fee of each committed block in [from, to].
+func (r *Reader) BaseFeeRange(ctx context.Context, from, to uint64) (map[uint64]*big.Int, error) {
+	ctx, cancel := context.WithTimeout(ctx, rangeTimeout)
+	defer cancel()
+	fees := make(map[uint64]*big.Int)
+	from, to = max(from, r.first), min(to, r.LatestBlock())
+	if from > to {
+		return fees, nil
+	}
+	var (
+		number  proto.ColUInt64
+		baseFee proto.ColUInt256
+	)
+	err := r.client.Do(ctx, ch.Query{
+		Body:       baseFeesQuery,
+		Parameters: ch.Parameters(map[string]any{"from": from, "to": to}),
+		Result: proto.Results{
+			{Name: "block_number", Data: &number},
+			{Name: "base_fee_per_gas", Data: &baseFee},
+		},
+		OnResult: func(context.Context, proto.Block) error {
+			for i, n := range number {
+				fees[n] = bigFromU256(baseFee[i])
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the base fees of archived blocks %d through %d: %w", from, to, err)
+	}
+	return fees, nil
+}
+
+// readPrices fills the price percentiles of rows, keeping only one block's transactions in memory.
+func (r *Reader) readPrices(
+	ctx context.Context,
+	params []proto.Parameter,
+	rows map[uint64]receipttypes.BlockStats,
+	percentiles []float64,
+	expected uint64,
+) error {
 	var (
 		number, gas   proto.ColUInt64
 		price         proto.ColUInt256
@@ -928,12 +970,13 @@ func (r *Reader) readRewards(ctx context.Context, params []proto.Parameter, rows
 			return nil
 		}
 		stats := rows[current]
-		rewards := builder.Stats(percentiles)
-		if rewards.TxCount != stats.TxCount {
-			return fmt.Errorf("archived block %d lists %d transactions but holds %d", current, stats.TxCount, rewards.TxCount)
+		prices := builder.Stats(percentiles)
+		if prices.TxCount != stats.TxCount {
+			return fmt.Errorf("archived block %d lists %d transactions but holds %d",
+				current, stats.TxCount, prices.TxCount)
 		}
-		stats.RewardGasUsed = rewards.RewardGasUsed
-		stats.RewardPercentiles = rewards.RewardPercentiles
+		stats.PricedGasUsed = prices.PricedGasUsed
+		stats.PricePercentiles = prices.PricePercentiles
 		rows[current] = stats
 		return nil
 	}
@@ -954,7 +997,7 @@ func (r *Reader) readRewards(ctx context.Context, params []proto.Parameter, rows
 					current = n
 					builder = receiptmetrics.BlockStatsBuilder{}
 				}
-				builder.Add(gas[i], receiptmetrics.PriorityFee(bigFromU256(price[i]), rows[n].BaseFee))
+				builder.Add(gas[i], bigFromU256(price[i]))
 				seen++
 			}
 			return nil

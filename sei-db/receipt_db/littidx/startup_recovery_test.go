@@ -90,7 +90,6 @@ func executeBlocks(t *testing.T, manager *bootstrap.GigaStorageManager, ctx sdk.
 		require.NoError(t, manager.StateDB().CommitStateChanges(height, nonceChange(block)))
 		require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), block, nil))
 		require.NoError(t, manager.ReceiptDB().SetReceipts(ctx, block,
-			nil,
 			[]receipthash.HashableReceipt{litReceipt(t, block, 0, startupAddr, startupTopic)}))
 	}
 	require.Eventually(t, func() bool {

@@ -54,7 +54,10 @@ type testBackend struct {
 	gasLimit           func() uint64
 	minGasPrice        func() *big.Int
 	nextBaseFee        func() *big.Int
-	pendingNonce       func(context.Context, common.Address) (uint64, error)
+	// baseFeesAt holds the base fee of each block EvmBaseFeesAt reports, and no other. Unset, every block runs at
+	// EvmBaseFee's.
+	baseFeesAt   map[uint64]*big.Int
+	pendingNonce func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
 	// peerCount is the count PeerCount reports.
@@ -102,7 +105,7 @@ func storeReceipts(
 	receipts ...receipthash.HashableReceipt,
 ) {
 	t.Helper()
-	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), height, nil, receipts))
+	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), height, receipts))
 }
 
 // builtTransaction returns the signed transaction builder builds, its encoding, and its receipt.
@@ -181,13 +184,18 @@ func (b *testBackend) BlockBloom(ctx context.Context, number uint64) (ethtypes.B
 	return receiptmetrics.LogsBloom(found.Or(nil)), err
 }
 
-func (b *testBackend) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
-	return receiptdb.BlockStatsRange(receiptContext(ctx), b.store, from, to, percentiles, fallback)
+func (b *testBackend) BlockStatsRange(
+	ctx context.Context,
+	from uint64,
+	to uint64,
+	percentiles []float64,
+) (map[uint64]receipttypes.BlockStats, error) {
+	return receiptdb.BlockStatsRange(receiptContext(ctx), b.store, from, to, percentiles)
 }
 
 func (b *testBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
 	if b.store == nil {
-		return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
+		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
 	return b.store.GetBlockStats(receiptContext(ctx), blockNumber)
 }
@@ -384,6 +392,32 @@ func (b *testBackend) EvmNextBaseFee() *big.Int {
 		return b.EvmBaseFee()
 	}
 	return b.nextBaseFee()
+}
+
+// EvmBaseFeeAt answers the base fee EvmBaseFeesAt reports for height, or None when it reports none.
+func (b *testBackend) EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error) {
+	fees, err := b.EvmBaseFeesAt(ctx, height, height)
+	if err != nil {
+		return utils.None[*big.Int](), fmt.Errorf("read the base fee of block %d: %w", height, err)
+	}
+	fee, ok := fees[height]
+	if !ok {
+		return utils.None[*big.Int](), nil
+	}
+	return utils.Some(fee), nil
+}
+
+// EvmBaseFeesAt answers the base fees baseFeesAt holds in [from, to], or EvmBaseFee for each when it is unset.
+func (b *testBackend) EvmBaseFeesAt(_ context.Context, from uint64, to uint64) (map[uint64]*big.Int, error) {
+	fees := make(map[uint64]*big.Int)
+	for height := from; height <= to; height++ {
+		if b.baseFeesAt == nil {
+			fees[height] = b.EvmBaseFee()
+		} else if fee, ok := b.baseFeesAt[height]; ok {
+			fees[height] = fee
+		}
+	}
+	return fees, nil
 }
 
 func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {

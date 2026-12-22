@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/big"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -100,8 +99,7 @@ type littReceiptStore struct {
 	pruneInterval        int64
 	externalPruning      bool
 	logFilterParallelism int
-	// rewardPercentiles is the gas-weighted eth_feeHistory percentile set computed and stored
-	// alongside each block's receipts (see ReceiptStoreConfig.RewardPercentiles).
+	// The gas-weighted price percentiles stored alongside each block's receipts.
 	rewardPercentiles []float64
 	stopBackground    chan struct{}
 	backgroundWg      sync.WaitGroup
@@ -128,9 +126,7 @@ type littReceiptStore struct {
 // receiptWrite is one block's receipts, waiting to be applied.
 type receiptWrite struct {
 	blockNumber uint64
-	// baseFee is the base fee the block ran at, or nil.
-	baseFee  *big.Int
-	receipts []receipthash.HashableReceipt
+	receipts    []receipthash.HashableReceipt
 }
 
 // receiptWriteBarrier is sent by Flush().
@@ -290,6 +286,11 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceipt
 		_ = values.Close()
 		return nil, fmt.Errorf("failed to open receipt log index: %w", err)
 	}
+	if err := initSchemaVersion(index); err != nil {
+		_ = index.Close()
+		_ = values.Close()
+		return nil, fmt.Errorf("failed to initialize receipt store schema version: %w", err)
+	}
 	s.index = index
 
 	receiptMeter := otel.Meter("seidb_receipt")
@@ -437,24 +438,22 @@ func (s *littReceiptStore) belowRetentionFloor(blockNumber uint64) bool {
 	return blockNumber < s.earliestVersion.Load()
 }
 
-// GetBlockStats returns the aggregate stats staged alongside blockNumber's receipts, or
-// receiptdb.ErrBlockStatsNotSupported when none was recorded.
+// GetBlockStats returns the aggregate stats staged alongside blockNumber's receipts, or receiptdb.ErrNotFound when
+// the store does not hold the block.
 func (s *littReceiptStore) GetBlockStats(_ sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
 	if s.belowRetentionFloor(blockNumber) {
 		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
 	val, err := s.index.Get(blockStatsKey(blockNumber))
+	if errorutils.IsNotFound(err) {
+		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
+	}
 	if err != nil {
-		if errorutils.IsNotFound(err) {
-			return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-		}
-		return receipttypes.BlockStats{}, err
+		return receipttypes.BlockStats{}, fmt.Errorf("read block stats for block %d: %w", blockNumber, err)
 	}
 	stats, err := decodeBlockStats(val)
 	if err != nil {
-		// A decode failure here reports receiptdb.ErrBlockStatsNotSupported, not the raw error.
-		logger.Error("failed to decode block stats, falling back", "block", blockNumber, "err", err)
-		return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
+		return receipttypes.BlockStats{}, fmt.Errorf("decode block stats for block %d: %w", blockNumber, err)
 	}
 	return stats, nil
 }
@@ -465,26 +464,18 @@ func (s *littReceiptStore) GetBlockStats(_ sdk.Context, blockNumber uint64) (rec
 func (s *littReceiptStore) SetReceipts(
 	ctx sdk.Context,
 	blockNumber uint64,
-	baseFee *big.Int,
 	receipts []receipthash.HashableReceipt,
 ) error {
 	if blockNumber == 0 {
 		return errors.New("receipt block number must be at least 1")
 	}
-	if err := checkBlockBaseFee(baseFee); err != nil {
-		return err
-	}
-	if baseFee != nil {
-		// The write may land after this returns, so it must not share the caller's value.
-		baseFee = new(big.Int).Set(baseFee)
-	}
 	if s.writes == nil {
-		return s.applyReceipts(blockNumber, baseFee, receipts)
+		return s.applyReceipts(blockNumber, receipts)
 	}
 	if err := s.writeFailure(); err != nil {
 		return err
 	}
-	return s.queueWrite(receiptWrite{blockNumber: blockNumber, baseFee: baseFee, receipts: receipts})
+	return s.queueWrite(receiptWrite{blockNumber: blockNumber, receipts: receipts})
 }
 
 func (s *littReceiptStore) Flush() error {
@@ -523,10 +514,9 @@ func (s *littReceiptStore) queueWrite(message any) error {
 // failed write is not counted as one.
 func (s *littReceiptStore) applyReceipts(
 	blockNumber uint64,
-	baseFee *big.Int,
 	receipts []receipthash.HashableReceipt,
 ) error {
-	if err := s.writeReceipts(blockNumber, baseFee, receipts); err != nil {
+	if err := s.writeReceipts(blockNumber, receipts); err != nil {
 		return err
 	}
 	// The async writer has no request context of its own, so the measurement is unattributed.
@@ -535,10 +525,9 @@ func (s *littReceiptStore) applyReceipts(
 }
 
 // writeReceipts writes a block's receipts to litt, then commits their tag keys, block stats and the
-// new head to the index in one batch. baseFee, when not nil, is the block's base fee.
+// new head to the index in one batch.
 func (s *littReceiptStore) writeReceipts(
 	blockNumber uint64,
-	baseFee *big.Int,
 	receipts []receipthash.HashableReceipt,
 ) error {
 	s.writeMu.Lock()
@@ -561,7 +550,7 @@ func (s *littReceiptStore) writeReceipts(
 		}
 	}()
 
-	if err := s.writeBlock(batch, blockNumber, baseFee, receipts); err != nil {
+	if err := s.writeBlock(batch, blockNumber, receipts); err != nil {
 		return err
 	}
 
@@ -643,11 +632,10 @@ func (s *littReceiptStore) publishHistoryStart(floor tmutils.Option[uint64]) {
 	}
 }
 
-// writeBlock appends one block's value to LittDB and stages its tag keys and base-fee-aware stats.
+// writeBlock appends one block's value to LittDB and stages its tag keys and stats.
 func (s *littReceiptStore) writeBlock(
 	batch dbtypes.Batch,
 	blockNumber uint64,
-	baseFee *big.Int,
 	// The block's receipts, in execution order.
 	receipts []receipthash.HashableReceipt,
 ) error {
@@ -695,8 +683,7 @@ func (s *littReceiptStore) writeBlock(
 	}
 
 	s.writePhases.SetPhase("stage_block_stats")
-	stats := receiptmetrics.ComputeIndexedBlockStats(indexed, baseFee, s.rewardPercentiles)
-	stats.BaseFee = baseFee
+	stats := receiptmetrics.ComputeIndexedBlockStats(indexed, s.rewardPercentiles)
 	if err := batch.Set(blockStatsKey(blockNumber), encodeBlockStats(stats)); err != nil {
 		return fmt.Errorf("stage the stats of block %d: %w", blockNumber, err)
 	}
@@ -809,7 +796,7 @@ func (s *littReceiptStore) applyWrite(message any) {
 		if s.writeFailure() != nil {
 			return
 		}
-		if err := s.applyReceipts(m.blockNumber, m.baseFee, m.receipts); err != nil {
+		if err := s.applyReceipts(m.blockNumber, m.receipts); err != nil {
 			logger.Error("failed to write receipts", "height", m.blockNumber, "err", err)
 			s.writeErr.CompareAndSwap(nil, &err)
 		}

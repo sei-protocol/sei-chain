@@ -78,14 +78,25 @@ func (a *testArchive) BlockStatsRange(_ context.Context, from, to uint64, percen
 		var builder receiptmetrics.BlockStatsBuilder
 		for _, tx := range a.receipts {
 			if tx.Receipt.BlockNumber.Uint64() == b.Number {
-				builder.Add(tx.Receipt.GasUsed, receiptmetrics.PriorityFee(tx.Receipt.EffectiveGasPrice, b.BaseFee))
+				builder.Add(tx.Receipt.GasUsed, tx.Receipt.EffectiveGasPrice)
 			}
 		}
-		stats := builder.Stats(percentiles)
-		stats.BaseFee = b.BaseFee
-		rows[b.Number] = stats
+		rows[b.Number] = builder.Stats(percentiles)
 	}
 	return rows, nil
+}
+
+func (a *testArchive) BaseFeeRange(_ context.Context, from, to uint64) (map[uint64]*big.Int, error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	fees := make(map[uint64]*big.Int)
+	for _, b := range a.blocks {
+		if b.Number >= from && b.Number <= to {
+			fees[b.Number] = b.BaseFee
+		}
+	}
+	return fees, nil
 }
 
 func (a *testArchive) TransactionByHash(_ context.Context, hash common.Hash) (*archive.Transaction, error) {
@@ -220,7 +231,7 @@ func storeReceipts(
 	receipts ...receipthash.HashableReceipt,
 ) {
 	t.Helper()
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), height, nil, receipts))
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), height, receipts))
 }
 
 // writeBlock writes the road block of height, which carries txs, to blocks and returns it.
@@ -1016,19 +1027,19 @@ func TestBlockStatsRangeReadsOnlyThePrunedPrefix(t *testing.T) {
 	archiveTx(history, transfer(2), 1025, common.Hash{2}, 0)
 	reader := logReader(t, store, history)
 
-	rows, err := reader.BlockStatsRange(t.Context(), 1, 1025, []float64{42}, big.NewInt(1))
+	rows, err := reader.BlockStatsRange(t.Context(), 1, 1025, []float64{42})
 	require.NoError(t, err)
 	require.Len(t, rows, 1025)
 	require.Equal(t, 1, history.reads, "the archived range is one read")
-	reward, ok := rows[1024].RewardAt(42)
+	price, ok := rows[1024].PriceAt(42)
 	require.True(t, ok)
-	require.Equal(t, uint64(2), reward)
+	require.Equal(t, big.NewInt(9), price)
 	require.Zero(t, rows[1025].TxCount, "the retained block wins in the overlap")
 
 	history.err = errors.New("unavailable")
-	_, err = reader.BlockStatsRange(t.Context(), 1025, 1025, nil, nil)
+	_, err = reader.BlockStatsRange(t.Context(), 1025, 1025, nil)
 	require.NoError(t, err)
-	rows, err = reader.BlockStatsRange(t.Context(), 1024, 1025, nil, nil)
+	rows, err = reader.BlockStatsRange(t.Context(), 1024, 1025, nil)
 	require.ErrorIs(t, err, history.err)
 	require.Nil(t, rows)
 }
@@ -1042,7 +1053,7 @@ func TestGetBlockStatsReadsTheArchiveForTheStatsTheReceiptStoreDoesNotHold(t *te
 		{Number: 5, GasUsed: 21_000, BaseFee: big.NewInt(7)},
 		{Number: 6, BaseFee: big.NewInt(7)},
 	}}
-	// The archived transaction paid 9 a unit of gas against a base fee of 7.
+	// The archived transaction paid 9 a unit of gas.
 	archiveTx(history, transfer(1), 5, common.Hash{0xa5}, 0)
 	reader := logReader(t, local, history)
 
@@ -1055,16 +1066,15 @@ func TestGetBlockStatsReadsTheArchiveForTheStatsTheReceiptStoreDoesNotHold(t *te
 	require.NoError(t, err)
 	require.Equal(t, uint64(21_000), stats.TotalGasUsed)
 	require.Equal(t, uint32(1), stats.TxCount)
-	require.Equal(t, uint64(21_000), stats.RewardGasUsed)
-	require.Equal(t, big.NewInt(7), stats.BaseFee)
+	require.Equal(t, uint64(21_000), stats.PricedGasUsed)
 	for _, p := range receiptmetrics.DefaultRewardPercentiles {
-		reward, ok := stats.RewardAt(p)
+		price, ok := stats.PriceAt(p)
 		require.True(t, ok, "percentile %v", p)
-		require.Equal(t, uint64(2), reward, "percentile %v", p)
+		require.Equal(t, big.NewInt(9), price, "percentile %v", p)
 	}
 	stats, err = reader.GetBlockStats(t.Context(), 6)
 	require.NoError(t, err)
-	require.Equal(t, receipttypes.BlockStats{BaseFee: big.NewInt(7)}, stats, "a block that executed no transactions")
+	require.Equal(t, receipttypes.BlockStats{}, stats, "a block that executed no transactions")
 	_, err = reader.GetBlockStats(t.Context(), 4)
 	require.ErrorIs(t, err, receiptdb.ErrNotFound, "a block neither holds")
 
@@ -1075,10 +1085,8 @@ func TestGetBlockStatsReadsTheArchiveForTheStatsTheReceiptStoreDoesNotHold(t *te
 func TestGetBlockStatsReadsTheArchiveOnlyForTheStatsTheReceiptStoreDoesNotRetain(t *testing.T) {
 	failure := errors.New("receipt store failed")
 	history := &testArchive{}
-	for _, err := range []error{failure, receiptdb.ErrBlockStatsNotSupported} {
-		_, gotErr := logReader(t, &localStats{notFound: err}, history).GetBlockStats(t.Context(), 1)
-		require.ErrorIs(t, gotErr, err)
-	}
+	_, err := logReader(t, &localStats{notFound: failure}, history).GetBlockStats(t.Context(), 1)
+	require.ErrorIs(t, err, failure)
 	require.Zero(t, history.reads)
 }
 

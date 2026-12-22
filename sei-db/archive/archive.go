@@ -57,8 +57,10 @@ type ArchivalReader interface {
 	BlockHeader(ctx context.Context, number uint64) (*Block, error)
 	// BlockBloom returns the union of a committed block's log blooms.
 	BlockBloom(ctx context.Context, number uint64) (ethtypes.Bloom, error)
-	// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted rewards.
+	// BlockStatsRange returns committed blocks in [from, to] with the requested gas-weighted price percentiles.
 	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64) (map[uint64]receipttypes.BlockStats, error)
+	// BaseFeeRange returns the base fee of each committed block in [from, to].
+	BaseFeeRange(ctx context.Context, from, to uint64) (map[uint64]*big.Int, error)
 	// AccountAt returns addr's account after block, and the newest block the archive holds. It returns
 	// ErrUnchanged when the archive starts after the chain's first block and no block it holds changed the
 	// account, which then holds after block what it holds after the newest one. It returns ErrNotFound when the

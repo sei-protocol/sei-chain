@@ -204,7 +204,7 @@ func (v *archiveView) unchangedView(newest uint64) (gigatypes.StateView, error) 
 	if v.unchanged != nil && v.unchanged.GetBlockHeight() == height {
 		return v.unchanged, nil
 	}
-	local, err := v.reader.localViewAt(height)
+	local, err := v.reader.LocalViewAt(height)
 	if err != nil {
 		return nil, heldNeither(v.height, err)
 	}

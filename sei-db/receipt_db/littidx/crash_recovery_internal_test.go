@@ -65,7 +65,7 @@ func replayAndRequireEachBlockOnce(t *testing.T, s *littReceiptStore, from, thro
 	ctx, _ := newTestContext()
 	for block := from; block <= through; block++ {
 		receipts := []receipthash.HashableReceipt{crashReceipt(t, block)}
-		require.NoError(t, s.SetReceipts(ctx, block, nil, receipts))
+		require.NoError(t, s.SetReceipts(ctx, block, receipts))
 	}
 	requireReceiptVersion(t, s, through)
 
@@ -152,7 +152,7 @@ func TestRecoveryRollsTheIndexBackBelowTheRetentionFloor(t *testing.T) {
 	require.Equal(t, uint64(5), s.LatestVersion())
 	require.Equal(t, uint64(6), s.EarliestVersion(), "the floor names the block after the rollback target")
 	ctx, _ := newTestContext()
-	require.NoError(t, s.SetReceipts(ctx, 6, nil, []receipthash.HashableReceipt{crashReceipt(t, 6)}))
+	require.NoError(t, s.SetReceipts(ctx, 6, []receipthash.HashableReceipt{crashReceipt(t, 6)}))
 	requireReceiptVersion(t, s, 6)
 	got, err := s.GetReceipt(ctx, crashTxHash(6))
 	require.NoError(t, err)
@@ -207,7 +207,7 @@ func TestPruneAfterRefusesAFloorBlockMissingFromLitt(t *testing.T) {
 		ctx, _ := newTestContext()
 		for block := from; block <= through; block++ {
 			receipts := []receipthash.HashableReceipt{crashReceipt(t, block)}
-			require.NoError(t, s.SetReceipts(ctx, block, nil, receipts))
+			require.NoError(t, s.SetReceipts(ctx, block, receipts))
 		}
 		require.NoError(t, s.Close())
 	}
@@ -272,11 +272,11 @@ func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	require.NoError(t, store.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{crashReceipt(t, 1)}))
-	require.NoError(t, store.SetReceipts(ctx, 2, nil, []receipthash.HashableReceipt{crashReceipt(t, 2)}))
+	require.NoError(t, store.SetReceipts(ctx, 1, []receipthash.HashableReceipt{crashReceipt(t, 1)}))
+	require.NoError(t, store.SetReceipts(ctx, 2, []receipthash.HashableReceipt{crashReceipt(t, 2)}))
 
 	late := newTestReceipt(t, common.HexToHash("0x1a7e"), 0, 0, newTestLog(t, crashAddr, crashTopic))
-	err = store.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{late})
+	err = store.SetReceipts(ctx, 1, []receipthash.HashableReceipt{late})
 	require.ErrorContains(t, err, "below the store's head 2")
 }
 
@@ -291,10 +291,10 @@ func TestWriteRefusesAnOrphanedBlockAboveTheHead(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	s := store.(*littReceiptStore)
 
-	require.NoError(t, s.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{crashReceipt(t, 1)}))
+	require.NoError(t, s.SetReceipts(ctx, 1, []receipthash.HashableReceipt{crashReceipt(t, 1)}))
 	require.NoError(t, s.receipts.Put(littBlockKey(2), []byte{}))
 
-	err = s.SetReceipts(ctx, 2, nil, []receipthash.HashableReceipt{crashReceipt(t, 2)})
+	err = s.SetReceipts(ctx, 2, []receipthash.HashableReceipt{crashReceipt(t, 2)})
 	require.ErrorContains(t, err, "above the store's head 1")
 	require.Equal(t, uint64(1), s.LatestVersion())
 

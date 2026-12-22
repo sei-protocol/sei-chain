@@ -339,6 +339,7 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 			store:       store,
 			receipts:    receipts,
 			byHash:      map[common.Hash]*abevm.EvmBlock{},
+			baseFees:    map[uint64]*big.Int{parentCtx.Number: parentCtx.BaseFee},
 		},
 		contexts: map[uint64]evmonly.BlockContext{parentCtx.Number: parentCtx},
 		parent: &abevm.EvmBlock{
@@ -360,6 +361,7 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 		backend.blocks = append(backend.blocks, resultBlock)
 		backend.byHash[block.Header.Hash] = resultBlock
 		backend.contexts[blockCtx.Number] = blockCtx
+		backend.baseFees[blockCtx.Number] = blockCtx.BaseFee
 		backend.tip = blockCtx
 	}
 	require.NoError(t, executor.AwaitCommits())

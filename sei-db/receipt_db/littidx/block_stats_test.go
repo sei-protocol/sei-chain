@@ -4,11 +4,13 @@ import (
 	"math/big"
 	"testing"
 
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/stretchr/testify/require"
+
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 )
 
 func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
+	widest := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 8*priceLen), big.NewInt(1))
 	cases := []struct {
 		name  string
 		stats receipttypes.BlockStats
@@ -18,56 +20,47 @@ func TestEncodeDecodeBlockStatsRoundTrip(t *testing.T) {
 			stats: receipttypes.BlockStats{
 				TotalGasUsed:  1234,
 				TxCount:       7,
-				RewardGasUsed: 900,
-				RewardPercentiles: []receipttypes.RewardPercentile{
-					{Percentile: 0, Reward: 10},
-					{Percentile: 50, Reward: 20},
-					{Percentile: 100, Reward: 30},
+				PricedGasUsed: 900,
+				PricePercentiles: []receipttypes.PricePercentile{
+					{Percentile: 0, Price: big.NewInt(10)},
+					{Percentile: 12.5, Price: big.NewInt(20)},
+					{Percentile: 100, Price: big.NewInt(30)},
 				},
 			},
 		},
 		{
-			name:  "no reward-eligible tx",
+			name: "a price wider than 64 bits",
+			stats: receipttypes.BlockStats{
+				TotalGasUsed:     21_000,
+				TxCount:          1,
+				PricedGasUsed:    21_000,
+				PricePercentiles: []receipttypes.PricePercentile{{Percentile: 50, Price: widest}},
+			},
+		},
+		{
+			name:  "no priced tx",
 			stats: receipttypes.BlockStats{TotalGasUsed: 500, TxCount: 3},
 		},
 		{
 			name:  "empty block",
 			stats: receipttypes.BlockStats{},
 		},
-		{
-			name: "with a base fee",
-			stats: receipttypes.BlockStats{
-				TotalGasUsed:      21_000,
-				TxCount:           1,
-				RewardGasUsed:     21_000,
-				RewardPercentiles: []receipttypes.RewardPercentile{{Percentile: 50, Reward: 5}},
-				BaseFee:           big.NewInt(1_000_000_000),
-			},
-		},
-		{
-			name:  "empty block with the largest base fee",
-			stats: receipttypes.BlockStats{BaseFee: new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))},
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := decodeBlockStats(encodeBlockStats(tc.stats))
 			require.NoError(t, err)
-			require.Equal(t, tc.stats.TotalGasUsed, got.TotalGasUsed)
-			require.Equal(t, tc.stats.TxCount, got.TxCount)
-			require.Equal(t, tc.stats.RewardGasUsed, got.RewardGasUsed)
-			require.Equal(t, tc.stats.RewardPercentiles, got.RewardPercentiles)
-			require.Equal(t, tc.stats.BaseFee.String(), got.BaseFee.String())
+			require.Equal(t, tc.stats, got)
 		})
 	}
 }
 
-// TestDecodeBlockStatsRejectsMalformedInput is what GetBlockStats relies on to fall back safely:
-// a short or wrong-length blob must error rather than silently decode into a wrong value.
+// TestDecodeBlockStatsRejectsMalformedInput verifies a short, long or unknown-version value errors rather than
+// decoding into a wrong one.
 func TestDecodeBlockStatsRejectsMalformedInput(t *testing.T) {
 	valid := encodeBlockStats(receipttypes.BlockStats{
-		TotalGasUsed:      1,
-		RewardPercentiles: []receipttypes.RewardPercentile{{Percentile: 50, Reward: 1}},
+		TotalGasUsed:     1,
+		PricePercentiles: []receipttypes.PricePercentile{{Percentile: 50, Price: big.NewInt(1)}},
 	})
 
 	_, err := decodeBlockStats(nil)
@@ -79,15 +72,8 @@ func TestDecodeBlockStatsRejectsMalformedInput(t *testing.T) {
 	_, err = decodeBlockStats(append(valid, 0x00))
 	require.Error(t, err)
 
-	withBaseFee := encodeBlockStats(receipttypes.BlockStats{BaseFee: big.NewInt(1)})
-	_, err = decodeBlockStats(withBaseFee[:len(withBaseFee)-1])
-	require.Error(t, err)
-}
-
-func TestCheckBlockBaseFee(t *testing.T) {
-	require.NoError(t, checkBlockBaseFee(nil))
-	require.NoError(t, checkBlockBaseFee(new(big.Int)))
-	require.NoError(t, checkBlockBaseFee(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))))
-	require.Error(t, checkBlockBaseFee(big.NewInt(-1)))
-	require.Error(t, checkBlockBaseFee(new(big.Int).Lsh(big.NewInt(1), 256)))
+	unknownVersion := append([]byte(nil), valid...)
+	unknownVersion[0] = blockStatsV1 + 1
+	_, err = decodeBlockStats(unknownVersion)
+	require.ErrorContains(t, err, "unsupported block stats version")
 }

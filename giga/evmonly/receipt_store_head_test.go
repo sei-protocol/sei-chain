@@ -46,7 +46,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				receipt := headTestReceipt(t, 0)
 				ctx := sdk.Context{}.WithContext(t.Context())
 				receipts := []receipthash.HashableReceipt{receipt}
-				require.NoError(t, store.SetReceipts(ctx, height, nil, receipts))
+				require.NoError(t, store.SetReceipts(ctx, height, receipts))
 				published, err := head.Wait(t.Context(), func(latest uint64) bool {
 					return latest >= height
 				})
@@ -57,7 +57,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				stored := found.OrPanic("stored receipt")
 				require.Equal(t, height, stored.BlockNumber)
 				require.Equal(t, uint64(21_000), stored.Receipt.GasUsed())
-				require.NoError(t, store.SetReceipts(ctx, height+1, nil, nil))
+				require.NoError(t, store.SetReceipts(ctx, height+1, nil))
 				published, err = head.Wait(t.Context(), func(latest uint64) bool {
 					return latest >= height+1
 				})
@@ -96,8 +96,8 @@ func TestReceiptBlockPresence(t *testing.T) {
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(5000)
 				receipt := headTestReceipt(t, 0)
 				receipts := []receipthash.HashableReceipt{receipt}
-				require.NoError(t, store.SetReceipts(ctx, 5000, nil, receipts))
-				require.NoError(t, store.SetReceipts(ctx, 5001, nil, nil))
+				require.NoError(t, store.SetReceipts(ctx, 5000, receipts))
+				require.NoError(t, store.SetReceipts(ctx, 5001, nil))
 				require.NoError(t, store.Flush())
 				pinner, ok := store.(interface{ SetLatestVersion(version uint64) error })
 				require.True(t, ok)
@@ -149,9 +149,9 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 				first := headTestReceipt(t, 0)
 				middle := headTestReceipt(t, 1)
 				last := headTestReceipt(t, 2)
-				require.NoError(t, store.SetReceipts(ctx, 6, nil, nil))
+				require.NoError(t, store.SetReceipts(ctx, 6, nil))
 				receipts := []receipthash.HashableReceipt{first, middle, last}
-				require.NoError(t, store.SetReceipts(ctx, 7, nil, receipts))
+				require.NoError(t, store.SetReceipts(ctx, 7, receipts))
 				require.NoError(t, store.Flush())
 				for range 2 {
 					block, err := store.GetBlockTxHashes(7)

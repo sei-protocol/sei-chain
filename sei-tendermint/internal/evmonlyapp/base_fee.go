@@ -1,10 +1,15 @@
 package evmonlyapp
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"math/big"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // evmOnlyGenesisMinFeePerGas is the genesis KeyMinFeePerGas, in wei per gas.
@@ -58,4 +63,92 @@ func genesisBaseFees() evmOnlyBaseFees {
 		fees[i] = rules.step.MinBaseFee
 	}
 	return fees
+}
+
+// EvmBaseFeeAt returns the base fee the block at height runs at, as EvmBaseFeesAt() does, or None when neither this
+// node nor the archive holds it.
+func (a *evmOnlyApplication) EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error) {
+	fees, err := a.EvmBaseFeesAt(ctx, height, height)
+	if err != nil {
+		return utils.None[*big.Int](), fmt.Errorf("read the base fee of block %d: %w", height, err)
+	}
+	fee, ok := fees[height]
+	if !ok {
+		return utils.None[*big.Int](), nil
+	}
+	return utils.Some(fee), nil
+}
+
+// EvmBaseFeesAt returns the base fee each block in [from, to] runs at, leaving out the blocks whose base fee neither
+// this node nor the archive holds. A block not yet committed is included when the committed block before it, which
+// sets its base fee, is held.
+func (a *evmOnlyApplication) EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]*big.Int, error) {
+	a.settle()
+	fees := make(map[uint64]*big.Int)
+	var missing []uint64
+	// The base fee the cursor of the block before height sets for height, when that cursor is held.
+	scheduled := utils.None[*big.Int]()
+	for height := from; height <= to; height++ {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("read the base fee of block %d: %w", height, err)
+		}
+		found, err := a.localCursorAt(height)
+		if err != nil {
+			return nil, fmt.Errorf("read the base fee of block %d: %w", height, err)
+		}
+		if cursor, ok := found.Get(); ok {
+			fees[height] = cursor.baseFee()
+			scheduled = utils.Some(cursor.nextBaseFee())
+		} else if fee, ok := scheduled.Get(); ok {
+			// A base fee once set never changes, so the one the block before set is the one height runs at.
+			fees[height] = fee
+			scheduled = utils.None[*big.Int]()
+		} else {
+			missing = append(missing, height)
+		}
+		if height == to {
+			// Stops before height wraps past the largest block number.
+			break
+		}
+	}
+	if len(missing) == 0 {
+		return fees, nil
+	}
+	archived, err := a.storage.ChainReader().ArchivedBaseFees(ctx, missing[0], missing[len(missing)-1])
+	if err != nil {
+		return nil, fmt.Errorf("read the base fees of blocks %d through %d: %w", from, to, err)
+	}
+	for _, height := range missing {
+		if fee, ok := archived[height]; ok {
+			fees[height] = fee
+		}
+	}
+	return fees, nil
+}
+
+// localCursorAt returns the cursor of the committed state after the block at height, or None when this node does not
+// hold that state.
+func (a *evmOnlyApplication) localCursorAt(height uint64) (utils.Option[evmOnlyCursor], error) {
+	version, ok := utils.SafeCast[int64](height)
+	if !ok {
+		return utils.None[evmOnlyCursor](), nil
+	}
+	view, err := a.stateReader().LocalViewAt(version)
+	if errors.Is(err, abevm.ErrPruned) {
+		return utils.None[evmOnlyCursor](), nil
+	}
+	if err != nil {
+		return utils.None[evmOnlyCursor](), fmt.Errorf("open the state after block %d: %w", height, err)
+	}
+	defer view.Close()
+	raw, found := view.Get(evmOnlyCursorModule, []byte(evmOnlyCursorKey))
+	if !found {
+		// The state InitChain seeds precedes every block and holds no cursor.
+		return utils.None[evmOnlyCursor](), nil
+	}
+	cursor, err := decodeEVMOnlyCursor(raw)
+	if err != nil {
+		return utils.None[evmOnlyCursor](), fmt.Errorf("decode the cursor of block %d: %w", height, err)
+	}
+	return utils.Some(cursor), nil
 }

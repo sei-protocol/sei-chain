@@ -77,7 +77,7 @@ func setupScanTestStore(t *testing.T, rng *rand.Rand) *littReceiptStore {
 		for i := range receipts {
 			receipts[i] = scanTestReceipt(t, rng, block, uint32(i)) //nolint:gosec // small test indices
 		}
-		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block, nil, receipts))
+		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block, receipts))
 	}
 	require.NoError(t, s.Flush())
 	requireReceiptVersion(t, s, scanTestBlocks)

@@ -40,7 +40,7 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 
 	addr := common.HexToAddress("0xabc")
 	receipt := litReceipt(t, 1, 0, addr, common.HexToHash("0xdead"))
-	require.NoError(t, store.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{receipt}))
+	require.NoError(t, store.SetReceipts(ctx, 1, []receipthash.HashableReceipt{receipt}))
 
 	require.Equal(t, uint64(1), store.LatestVersion())
 	got, err := store.GetReceipt(ctx, receipt.TxHash())
@@ -75,9 +75,9 @@ func TestLittIdxRefusesSkippedBlock(t *testing.T) {
 	topic := common.HexToHash("0xdead")
 
 	receipts := []receipthash.HashableReceipt{litReceipt(t, 1, 0, addr, topic)}
-	require.NoError(t, store.SetReceipts(ctx, 1, nil, receipts))
+	require.NoError(t, store.SetReceipts(ctx, 1, receipts))
 
-	err := store.SetReceipts(ctx, 3, nil, []receipthash.HashableReceipt{litReceipt(t, 3, 0, addr, topic)})
+	err := store.SetReceipts(ctx, 3, []receipthash.HashableReceipt{litReceipt(t, 3, 0, addr, topic)})
 	require.ErrorContains(t, err, "skips block 2")
 	require.Equal(t, uint64(1), store.LatestVersion(), "a refused write must not move the head")
 }
@@ -89,7 +89,7 @@ func TestLittIdxFirstWriteMayStartAboveGenesis(t *testing.T) {
 	topic := common.HexToHash("0xdead")
 
 	receipts := []receipthash.HashableReceipt{litReceipt(t, 5000, 0, addr, topic)}
-	require.NoError(t, store.SetReceipts(ctx, 5000, nil, receipts))
+	require.NoError(t, store.SetReceipts(ctx, 5000, receipts))
 	require.Equal(t, uint64(5000), store.LatestVersion())
 }
 
@@ -100,9 +100,9 @@ func TestLittIdxRefusesASecondWriteOfABlock(t *testing.T) {
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xdead")
 	first := litReceipt(t, 1, 0, addr, topic)
-	require.NoError(t, store.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{first}))
+	require.NoError(t, store.SetReceipts(ctx, 1, []receipthash.HashableReceipt{first}))
 
-	err := store.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{litReceipt(t, 1, 1, addr, topic)})
+	err := store.SetReceipts(ctx, 1, []receipthash.HashableReceipt{litReceipt(t, 1, 1, addr, topic)})
 	require.ErrorContains(t, err, "receipt block 1 was already written")
 	require.Equal(t, uint64(1), store.LatestVersion())
 
@@ -141,7 +141,7 @@ func TestLittIdxWriteBufferBoundsLag(t *testing.T) {
 	const blocks = 8
 	for block := uint64(1); block <= blocks; block++ {
 		receipt := litReceipt(t, block, 0, addr, common.HexToHash("0xdead"))
-		require.NoError(t, store.SetReceipts(ctx, block, nil, []receipthash.HashableReceipt{receipt}))
+		require.NoError(t, store.SetReceipts(ctx, block, []receipthash.HashableReceipt{receipt}))
 		// One queued block, the one being staged and the one whose index commit is in flight is as far
 		// as the store may trail.
 		require.GreaterOrEqual(t, store.LatestVersion()+3, block)
@@ -169,7 +169,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	const blocks = 40
 	for block := uint64(1); block <= blocks; block++ {
 		receipts := []receipthash.HashableReceipt{litReceipt(t, block, 0, addr, topic)}
-		require.NoError(t, store.SetReceipts(ctx, block, nil, receipts))
+		require.NoError(t, store.SetReceipts(ctx, block, receipts))
 	}
 	require.Eventually(t, func() bool { return store.LatestVersion() == blocks },
 		5*time.Second, time.Millisecond)
@@ -259,7 +259,7 @@ func writeLitBlock(
 	receipts ...receipthash.HashableReceipt,
 ) {
 	t.Helper()
-	require.NoError(t, store.SetReceipts(ctx, block, nil, receipts))
+	require.NoError(t, store.SetReceipts(ctx, block, receipts))
 	if len(receipts) == 0 {
 		return
 	}
@@ -607,7 +607,7 @@ func TestLittIdxRefusesABlockThatRepeatsATxHash(t *testing.T) {
 	first := litReceipt(t, 1, 0, addr)
 	repeat := litReceiptWithLogs(t, first.TxHash())
 
-	err := store.SetReceipts(ctx, 1, nil, []receipthash.HashableReceipt{first, repeat})
+	err := store.SetReceipts(ctx, 1, []receipthash.HashableReceipt{first, repeat})
 	require.ErrorContains(t, err, "duplicate key")
 	require.Equal(t, uint64(0), store.LatestVersion())
 }
