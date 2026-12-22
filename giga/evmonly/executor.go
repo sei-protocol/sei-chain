@@ -271,16 +271,22 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 		return PreparedBlock{}, nil, err
 	}
 	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(block.Number), block.Unix()), 0, e.cfg.ParseWorkers)
-	admitted := make([]abevm.EvmTx, 0, len(txs))
+	admitted := txs
 	var dropped []abevm.DroppedTx
 	for i, tx := range txs {
 		// The check depends only on the transaction and the block's fork rules, so every node drops the
 		// same transactions and executes the rest of the block.
 		if err := admitsAtFork(signer, tx.Transaction()); err != nil {
+			if dropped == nil {
+				// A block that drops nothing keeps txs as it is, so only the first drop copies.
+				admitted = append(make([]abevm.EvmTx, 0, len(txs)-1), txs[:i]...)
+			}
 			dropped = append(dropped, abevm.DroppedTx{Index: i, Err: err})
 			continue
 		}
-		admitted = append(admitted, tx)
+		if dropped != nil {
+			admitted = append(admitted, tx)
+		}
 	}
 	return PreparedBlock{Context: block, Txs: admitted}, dropped, nil
 }
