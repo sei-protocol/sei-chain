@@ -1,10 +1,13 @@
 package rpc
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +23,8 @@ import (
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
 // serveWebsocket serves a handler enforcing limits over WebSocket, returning
@@ -295,6 +300,169 @@ func TestRequestBodyLimit(t *testing.T) {
 			require.NoError(t, json.Unmarshal(raw, &got))
 			require.Nil(t, got.Error, "response %s", raw)
 			require.JSONEq(t, `"0x2a"`, string(got.Result))
+		})
+	}
+}
+
+func TestStartLimitsHTTPConnections(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		maxConnections int
+		wantSecondWait bool
+	}{
+		{name: "a second connection waits for the first to close", maxConnections: 1, wantSecondWait: true},
+		{name: "zero disables the limit", maxConnections: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+			server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxHTTPConnections: tc.maxConnections})
+			require.NoError(t, err)
+			t.Cleanup(server.Stop)
+			go func() { _ = server.Serve(t.Context()) }()
+			url := "http://" + server.listener.Addr().String()
+			// Each client keeps its own connection alive, so one holds one of the listener's slots.
+			dial := func() (*ethrpc.Client, *http.Transport) {
+				transport := &http.Transport{}
+				client, err := ethrpc.DialOptions(t.Context(), url, ethrpc.WithHTTPClient(&http.Client{Transport: transport}))
+				require.NoError(t, err)
+				return client, transport
+			}
+			blockNumber := func(ctx context.Context, client *ethrpc.Client) error {
+				var got hexutil.Uint64
+				err := client.CallContext(ctx, &got, "eth_blockNumber")
+				if err == nil {
+					require.Equal(t, hexutil.Uint64(42), got)
+				}
+				return err
+			}
+
+			first, firstTransport := dial()
+			require.NoError(t, blockNumber(t.Context(), first))
+
+			// The capped listener never accepts the second connection while the first is open, so
+			// the request on it runs out its deadline rather than being refused.
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			second, secondTransport := dial()
+			defer secondTransport.CloseIdleConnections()
+			err = blockNumber(ctx, second)
+			if !tc.wantSecondWait {
+				require.NoError(t, err)
+				firstTransport.CloseIdleConnections()
+				return
+			}
+			require.Error(t, err)
+
+			firstTransport.CloseIdleConnections()
+			third, thirdTransport := dial()
+			t.Cleanup(thirdTransport.CloseIdleConnections)
+			require.NoError(t, blockNumber(t.Context(), third))
+		})
+	}
+}
+
+// read_timeout is what frees a connection whose body never arrives. ReadHeaderTimeout stops
+// applying once the headers are in, so without it such a connection holds one of the listener's
+// slots for good and a few of them lock every other client out.
+func TestStartReadTimeoutFreesAConnectionWhoseBodyNeverArrives(t *testing.T) {
+	const readTimeout = 150 * time.Millisecond
+	backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+	limits := gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxHTTPConnections: 1, ReadTimeout: readTimeout}
+	server, err := Start(backend, 0, 0, limits)
+	require.NoError(t, err)
+	t.Cleanup(server.Stop)
+	go func() { _ = server.Serve(t.Context()) }()
+	addr := server.listener.Addr().String()
+
+	// One answered request, so the connection is known to hold the listener's only slot.
+	stalled, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer stalled.Close()
+	call := `{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber"}`
+	_, err = fmt.Fprintf(stalled, "POST / HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", addr, len(call), call)
+	require.NoError(t, err)
+	response, err := http.ReadResponse(bufio.NewReader(stalled), nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.NoError(t, response.Body.Close())
+
+	// A second request on it announces a body that never arrives.
+	_, err = fmt.Fprintf(stalled, "POST / HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n", addr)
+	require.NoError(t, err)
+
+	client, err := ethrpc.DialHTTP("http://" + addr)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*readTimeout)
+	defer cancel()
+	var got hexutil.Uint64
+	require.NoError(t, client.CallContext(ctx, &got, "eth_blockNumber"), "the stalled connection never released its slot")
+	require.Equal(t, hexutil.Uint64(42), got)
+}
+
+// read_timeout bounds reading the request body and nothing after it. Left on the connection it would also
+// cancel the request context, cutting short every method allowed to run longer than it.
+func TestStartReadTimeoutLeavesALongMethodToFinish(t *testing.T) {
+	const readTimeout = 100 * time.Millisecond
+	backend := fixedGasLimitBackend(t, 35_000_000, func(ctx context.Context, _ *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		// A method that outlasts the read deadline, and that reports its context being cancelled.
+		select {
+		case <-time.After(4 * readTimeout):
+			return &abevm.EvmBlock{Height: 1, Time: time.Unix(1_700_000_000, 0)}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	backend.blockNumber = func() uint64 { return 1 }
+	backend.store = evmonly.NewMemoryReceiptStore()
+	server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, ReadTimeout: readTimeout})
+	require.NoError(t, err)
+	t.Cleanup(server.Stop)
+	go func() { _ = server.Serve(t.Context()) }()
+
+	client, err := ethrpc.DialHTTP("http://" + server.listener.Addr().String())
+	require.NoError(t, err)
+	var got map[string]any
+
+	require.NoError(t, client.CallContext(t.Context(), &got, "eth_getBlockByNumber", "0x1", false))
+	require.Equal(t, "0x1", got["number"])
+}
+
+// write_timeout bounds how long one exchange may hold its connection, and with it the response the
+// connection keeps in memory: net/http stops the write at it, and go-ethereum ends the method just before.
+func TestStartWriteTimeoutEndsALongExchange(t *testing.T) {
+	const writeTimeout = 300 * time.Millisecond
+	for _, tc := range []struct {
+		name         string
+		writeTimeout time.Duration
+		wantErr      bool
+	}{
+		{name: "an exchange past the timeout gets no answer", writeTimeout: writeTimeout, wantErr: true},
+		{name: "zero disables the timeout", writeTimeout: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &testBackend{
+				blockNumber: func() uint64 {
+					time.Sleep(3 * writeTimeout)
+					return 42
+				},
+				store: evmonly.NewMemoryReceiptStore(),
+			}
+			server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, WriteTimeout: tc.writeTimeout})
+			require.NoError(t, err)
+			t.Cleanup(server.Stop)
+			go func() { _ = server.Serve(t.Context()) }()
+
+			client, err := ethrpc.DialHTTP("http://" + server.listener.Addr().String())
+			require.NoError(t, err)
+			var got hexutil.Uint64
+			err = client.CallContext(t.Context(), &got, "eth_blockNumber")
+
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, hexutil.Uint64(42), got)
 		})
 	}
 }
