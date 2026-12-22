@@ -3,6 +3,7 @@ package consensus
 import (
 	"bytes"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/abci/example/kvstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
+	tmpubsub "github.com/sei-protocol/sei-chain/sei-tendermint/internal/pubsub"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/test/factory"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/privval"
@@ -79,6 +81,19 @@ func TestReactorDualKeyRotationWithoutRestart(t *testing.T) {
 	}
 	valSet := genDoc.ValidatorSet()
 
+	// A vote carrying the next key's address is added only once its signature
+	// verifies, so another node receiving one shows the validator signed with
+	// its next key. Votes arrive whether or not they make it into a commit.
+	nextAddr := nextKey.Public().Address()
+	signedWithNext := make(chan struct{})
+	var once sync.Once
+	require.NoError(t, states[1].eventBus.Observe(ctx, func(msg tmpubsub.Message) error {
+		if bytes.Equal(nextAddr, msg.Data().(types.EventDataVote).Vote.ValidatorAddress) {
+			once.Do(func() { close(signedWithNext) })
+		}
+		return nil
+	}, types.EventQueryVote))
+
 	// Add the next key, then remove the current one.
 	for _, update := range []*types.Validator{
 		types.NewValidator(nextKey.Public(), power),
@@ -91,21 +106,9 @@ func TestReactorDualKeyRotationWithoutRestart(t *testing.T) {
 	require.False(t, valSet.HasAddress(currentKey.Public().Address()))
 	require.True(t, valSet.HasAddress(nextKey.Public().Address()))
 
-	// nextBlock verifies each commit against the validator set, so a signature
-	// in the next key's slot is one the validator made with its next key. A
-	// commit can close before a given precommit arrives, so not every commit
-	// holds it.
-	nextIdx, _, found := valSet.GetByAddress(nextKey.Public().Address())
-	require.True(t, found)
-	signed := 0
-	for range 10 {
-		block, err := nextBlock(ctx, subs[1], valSet)
-		require.NoError(t, err)
-		sig := block.LastCommit.Signatures[nextIdx]
-		if sig.BlockIDFlag == types.BlockIDFlagCommit {
-			require.True(t, bytes.Equal(nextKey.Public().Address(), sig.ValidatorAddress))
-			signed++
-		}
+	select {
+	case <-signedWithNext:
+	case <-ctx.Done():
+		t.Fatal("the validator did not sign with its next key after the rotation")
 	}
-	require.Positive(t, signed, "the validator did not sign with its next key after the rotation")
 }
