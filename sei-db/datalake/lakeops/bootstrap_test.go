@@ -268,3 +268,71 @@ func TestBootstrapLocalStorageWithoutTheDataLakeStores(t *testing.T) {
 	_, _, err := bootstrap(newTestBucket(t), t.TempDir(), bootstrapRequest{})
 	require.Error(t, err)
 }
+
+// seedLocalBlockDB creates a block DB under stateDir seeded with commitQC and appQC.
+func seedLocalBlockDB(t *testing.T, stateDir string, commitQC *types.CommitQC, appQC *types.AppQC) {
+	t.Helper()
+	cfg, err := blockstore.DefaultConfig(dbutils.GetAutobahnBlockDBPath(stateDir))
+	require.NoError(t, err)
+	cfg.Seed = utils.Some(blockstore.Seed{CommitQC: commitQC, AppQC: appQC})
+	store, err := blockstore.New(cfg)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+}
+
+func TestBootstrapLocalStorageResumesASeededBlockDB(t *testing.T) {
+	config := newTestBucket(t)
+	source := populateLake(t, config, 1, 21)
+	stateDir := t.TempDir()
+
+	seedQC, err := source.ReadCommitQC(5)
+	require.NoError(t, err)
+	seedAppQC, err := source.ReadAppQC(5)
+	require.NoError(t, err)
+	seedLocalBlockDB(t, stateDir, seedQC.OrPanic("seed CommitQC"), seedAppQC.OrPanic("seed AppQC"))
+
+	_, _, err = bootstrap(config, stateDir, bootstrapRequest{})
+	require.ErrorContains(t, err, "seed at 5")
+	require.ErrorContains(t, err, "resume")
+
+	requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(6, 20), someKeys(6, 20))
+	requireBlockDBStatus(t, stateDir, 21, 21)
+	target := openBlockDB(t, stateDir)
+	require.Equal(t, types.RoadHeight(5), target.First())
+	require.Equal(t, types.RoadHeight(6), target.FirstBlock())
+	requireSameRecords(t, source, target, 6, 20, 20)
+	gotSeedAppQC, err := target.ReadAppQCRecord(5)
+	require.NoError(t, err)
+	wantSeedAppQC, err := source.ReadAppQCRecord(5)
+	require.NoError(t, err)
+	require.Equal(t, wantSeedAppQC.OrPanic("source AppQC 5"), gotSeedAppQC.OrPanic("target AppQC 5"))
+}
+
+func TestBootstrapLocalStorageRefusesToResumeASeededBlockDBOfADifferentChain(t *testing.T) {
+	config := newTestBucket(t)
+	source := populateLake(t, config, 1, 21)
+	rng := utils.TestRngFromSeed(99)
+
+	t.Run("seed CommitQC mismatch", func(t *testing.T) {
+		stateDir := t.TempDir()
+		otherQC := types.GenFullCommitQCAt(rng, 5, 1).QC()
+		otherAppQC := types.GenAppQCFor(rng, types.GenAppProposalAt(rng, 5))
+		seedLocalBlockDB(t, stateDir, otherQC, otherAppQC)
+
+		_, _, err := bootstrap(config, stateDir, bootstrapRequest{resume: true})
+		require.ErrorContains(t, err, "different chain")
+		requireBlockDBStatus(t, stateDir, 6, 6)
+	})
+
+	t.Run("seed AppQC mismatch", func(t *testing.T) {
+		stateDir := t.TempDir()
+		seedQC, err := source.ReadCommitQC(5)
+		require.NoError(t, err)
+		otherAppQC := types.GenAppQCFor(rng, types.GenAppProposalAt(rng, 5))
+		seedLocalBlockDB(t, stateDir, seedQC.OrPanic("seed CommitQC"), otherAppQC)
+
+		_, _, err = bootstrap(config, stateDir, bootstrapRequest{resume: true})
+		require.ErrorContains(t, err, "different chain")
+		requireBlockDBStatus(t, stateDir, 6, 6)
+	})
+}

@@ -37,14 +37,21 @@ var logger = seilog.NewLogger("tendermint", "autobahn", "blockstore")
 //
 // Each write stream must advance by one RoadHeight. At each road, WriteBlock must
 // precede WriteAppProposal, which must precede WriteAppQC. Rejected writes store
-// nothing. Reads below First return ErrPruned; absent records at or above First
-// return None. Hash lookups return None for unknown or pruned SuperBlocks.
+// nothing. Record reads below First and full-block reads below FirstBlock return
+// ErrPruned; absent records at or above their floor return None. Hash lookups
+// return None for unknown or pruned SuperBlocks.
 type Store struct {
 	status     utils.Watch[*storeStatus]
 	first      atomic.Uint64
 	firstBlock atomic.Uint64
 	db         littdb.DB
 	table      littdb.Table
+}
+
+// floors holds the recovered record and full-block retention floors.
+type floors struct {
+	records types.RoadHeight
+	blocks  types.RoadHeight
 }
 
 // storeStatus is the store's write cursors and the road blocks they cover.
@@ -121,7 +128,7 @@ func New(config *Config) (*Store, error) {
 		return nil, fmt.Errorf("db.BuildTable(): %w", err)
 	}
 	s.table = table
-	first, firstBlock, err := s.recoverWatermark()
+	recovered, err := s.recoverWatermark()
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("s.recoverWatermark(): %w", err)
@@ -131,9 +138,9 @@ func New(config *Config) (*Store, error) {
 		_ = s.Close()
 		return nil, fmt.Errorf("s.readSuffix(): %w", err)
 	}
-	if err := s.restore(first, firstBlock, suffix); err != nil {
+	if err := s.restore(recovered, suffix); err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("s.restore(%v, %v): %w", first, firstBlock, err)
+		return nil, fmt.Errorf("s.restore(%+v): %w", recovered, err)
 	}
 	if seed, ok := config.Seed.Get(); ok {
 		if err := s.seed(seed); err != nil {
@@ -147,62 +154,62 @@ func New(config *Config) (*Store, error) {
 
 // recoverWatermark restores the record and full-block floors from the oldest surviving SuperBlock
 // or seeded CommitQC. A non-empty store without either cannot supply a recovery anchor.
-func (s *Store) recoverWatermark() (types.RoadHeight, types.RoadHeight, error) {
+func (s *Store) recoverWatermark() (floors, error) {
 	it, err := s.table.Iterator(false)
 	if err != nil {
-		return 0, 0, fmt.Errorf("s.table.Iterator(false): %w", err)
+		return floors{}, fmt.Errorf("s.table.Iterator(false): %w", err)
 	}
 	defer func() { _ = it.Close() }()
 	empty := true
 	for {
 		ok, err := it.Next()
 		if err != nil {
-			return 0, 0, fmt.Errorf("it.Next(): %w", err)
+			return floors{}, fmt.Errorf("it.Next(): %w", err)
 		}
 		if !ok {
 			break
 		}
 		key, isPrimary, err := it.GetKey()
 		if err != nil {
-			return 0, 0, fmt.Errorf("it.GetKey(): %w", err)
+			return floors{}, fmt.Errorf("it.GetKey(): %w", err)
 		}
 		if !isPrimary {
 			continue
 		}
 		recordKey, err := decodeLedgerKey(key)
 		if err != nil {
-			return 0, 0, fmt.Errorf("decodeLedgerKey(): %w", err)
+			return floors{}, fmt.Errorf("decodeLedgerKey(): %w", err)
 		}
 		empty = false
 		switch recordKey.kind {
 		case kindBlock:
 			key, err := recordKey.decodeBlock()
 			if err != nil {
-				return 0, 0, fmt.Errorf("recordKey.decodeBlock(): %w", err)
+				return floors{}, fmt.Errorf("recordKey.decodeBlock(): %w", err)
 			}
-			return key.Height, key.Height, nil
+			return floors{records: key.Height, blocks: key.Height}, nil
 		case kindCommitQC:
 			key, err := recordKey.decodeCommitQC()
 			if err != nil {
-				return 0, 0, fmt.Errorf("recordKey.decodeCommitQC(): %w", err)
+				return floors{}, fmt.Errorf("recordKey.decodeCommitQC(): %w", err)
 			}
-			return key.Height, key.Height + 1, nil
+			return floors{records: key.Height, blocks: key.Height + 1}, nil
 		case kindAppQC:
 			if _, err := recordKey.decodeAppQC(); err != nil {
-				return 0, 0, fmt.Errorf("recordKey.decodeAppQC(): %w", err)
+				return floors{}, fmt.Errorf("recordKey.decodeAppQC(): %w", err)
 			}
 		case kindAppProp:
 			if _, err := recordKey.decodeAppProposal(); err != nil {
-				return 0, 0, fmt.Errorf("recordKey.decodeAppProposal(): %w", err)
+				return floors{}, fmt.Errorf("recordKey.decodeAppProposal(): %w", err)
 			}
 		default:
-			return 0, 0, fmt.Errorf("invalid primary ledger key %x", key)
+			return floors{}, fmt.Errorf("invalid primary ledger key %x", key)
 		}
 	}
 	if !empty {
-		return 0, 0, fmt.Errorf("corrupt store: no SuperBlock in non-empty store")
+		return floors{}, fmt.Errorf("corrupt store: no SuperBlock or seed CommitQC in non-empty store")
 	}
-	return 0, 0, nil
+	return floors{}, nil
 }
 
 // getRecord reads the serialized payload at key.
@@ -761,7 +768,7 @@ func (s *Store) Status() utils.Option[SuffixRange] {
 }
 
 // restore initializes the cursors and floors from retained records.
-func (s *Store) restore(first, firstBlock types.RoadHeight, suffix Suffix) error {
+func (s *Store) restore(recovered floors, suffix Suffix) error {
 	suffix, err := validateSuffix(suffix)
 	if err != nil {
 		return err
@@ -775,9 +782,9 @@ func (s *Store) restore(first, firstBlock types.RoadHeight, suffix Suffix) error
 		if current, ok := suffix.Status.Get(); ok {
 			status.nextDurable = current.NextBlock
 		}
-		s.first.Store(uint64(first))
-		s.firstBlock.Store(uint64(firstBlock))
-		Global.pruneWatermarkAt().Set(utils.Clamp[int64](first))
+		s.first.Store(uint64(recovered.records))
+		s.firstBlock.Store(uint64(recovered.blocks))
+		Global.pruneWatermarkAt().Set(utils.Clamp[int64](recovered.records))
 	}
 	return nil
 }

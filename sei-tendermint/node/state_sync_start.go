@@ -95,7 +95,7 @@ func readStateSyncStart(
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
 	seed, err := readRestoreSeed(atypes.ChainID(evmChainID), p2p.RestoreProofFile(psd), checkpoint, road)
 	if err != nil {
-		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
+		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d; run seid statesync import again: %w", road, err)
 	}
 	start.pendingRestore = marked
 	start.seed = seed

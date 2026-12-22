@@ -156,9 +156,14 @@ func planBlockDBInstall(
 	var install blockDBInstall
 	if status, ok := store.Status().Get(); ok {
 		if !resume {
+			if store.FirstBlock() >= status.NextBlock {
+				return blockDBInstall{}, fmt.Errorf(
+					"the block DB at %s already holds a seed at %d; resume to continue from its end",
+					blockDir, store.First())
+			}
 			return blockDBInstall{}, fmt.Errorf(
 				"the block DB at %s already holds blocks %s; resume to continue from its end",
-				blockDir, keySpan(uint64(store.First()), uint64(status.NextBlock)-1))
+				blockDir, keySpan(uint64(store.FirstBlock()), uint64(status.NextBlock)-1))
 		}
 		if err := requireMatchingEnd(ctx, blocks, appQCs, store, status); err != nil {
 			return blockDBInstall{}, err
@@ -200,8 +205,9 @@ func planBlockDBInstall(
 	return install, nil
 }
 
-// requireMatchingEnd returns an error unless the last block and the last AppQC store holds, per status, are
-// byte-identical to the data lake's objects for them. AppQCs are not checked when appQCs is nil.
+// requireMatchingEnd returns an error unless the last block (or seed CommitQC) and the last AppQC
+// store holds, per status, match the data lake's objects for them. AppQCs are not checked when
+// appQCs is nil.
 func requireMatchingEnd(
 	ctx context.Context,
 	blocks *cdkdatalake.ReadOnlyDataLake,
@@ -210,30 +216,72 @@ func requireMatchingEnd(
 	status blockstore.SuffixRange,
 ) error {
 	lastBlock := status.NextBlock - 1
-	stored, err := store.ReadBlockRecord(lastBlock)
-	if err != nil {
-		return fmt.Errorf("read block %d from the block DB: %w", lastBlock, err)
-	}
-	local, ok := stored.Get()
-	if !ok {
-		return fmt.Errorf("the block DB lacks its last block %d", lastBlock)
-	}
-	if err := requireSameObject(ctx, blocks, uint64(lastBlock), local, "block"); err != nil {
-		return err
+	if lastBlock < store.FirstBlock() {
+		if err := requireMatchingSeedBlock(ctx, blocks, store, lastBlock); err != nil {
+			return err
+		}
+	} else {
+		stored, err := store.ReadBlockRecord(lastBlock)
+		if err != nil {
+			return fmt.Errorf("read block %d from the block DB: %w", lastBlock, err)
+		}
+		local, ok := stored.Get()
+		if !ok {
+			return fmt.Errorf("the block DB lacks its last block %d", lastBlock)
+		}
+		if err := requireSameObject(ctx, blocks, uint64(lastBlock), local, "block"); err != nil {
+			return err
+		}
 	}
 	if appQCs == nil || status.NextAppQC <= store.First() {
 		return nil
 	}
 	lastAppQC := status.NextAppQC - 1
-	stored, err = store.ReadAppQCRecord(lastAppQC)
+	stored, err := store.ReadAppQCRecord(lastAppQC)
 	if err != nil {
 		return fmt.Errorf("read AppQC %d from the block DB: %w", lastAppQC, err)
 	}
-	local, ok = stored.Get()
+	local, ok := stored.Get()
 	if !ok {
 		return fmt.Errorf("the block DB lacks its last AppQC %d", lastAppQC)
 	}
 	return requireSameObject(ctx, appQCs, uint64(lastAppQC), local, "AppQC")
+}
+
+// requireMatchingSeedBlock returns an error unless the data lake's block at road has the same road
+// block header hash as the seed CommitQC stored in store.
+func requireMatchingSeedBlock(
+	ctx context.Context,
+	blocks *cdkdatalake.ReadOnlyDataLake,
+	store *blockstore.Store,
+	road types.RoadHeight,
+) (err error) {
+	stored, err := store.ReadCommitQC(road)
+	if err != nil {
+		return fmt.Errorf("read seed CommitQC %d from the block DB: %w", road, err)
+	}
+	seedQC, ok := stored.Get()
+	if !ok {
+		return fmt.Errorf("the block DB lacks its seed CommitQC %d", road)
+	}
+	iterator, err := blocks.Iterator(ctx, uint64(road), false, false)
+	if err != nil {
+		return fmt.Errorf("iterate the data lake's blocks: %w", err)
+	}
+	defer func() { err = errors.Join(err, iterator.Close()) }()
+	value, err := nextValue(ctx, iterator, uint64(road))
+	if err != nil {
+		return fmt.Errorf("check the block DB's seed %d against the data lake: %w", road, err)
+	}
+	lakeBlock, err := blockstore.DecodeBlock(value)
+	if err != nil {
+		return fmt.Errorf("decode data lake block %d: %w", road, err)
+	}
+	if lakeBlock.Header().Hash() != seedQC.Header().Hash() {
+		return fmt.Errorf("the block DB's seed %d differs from the data lake's block, so the block DB holds a "+
+			"different chain", road)
+	}
+	return nil
 }
 
 // requireSameObject returns an error unless lake holds key with exactly the bytes local. kind names what the key

@@ -182,7 +182,7 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 	s.writeProof(t, proofOf(t, other, other.AppHashData(testEVMChainID, record.StateHash())))
 
 	_, err := s.readStart(t)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "run seid statesync import again")
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 
