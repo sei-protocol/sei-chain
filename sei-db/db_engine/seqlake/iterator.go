@@ -7,134 +7,124 @@ import (
 	"sync"
 
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 var _ datalaketypes.DataLakeIterator = (*storeIterator)(nil)
 
-// storeIterator visits a store's keys in ascending order, from a start key up to the end of its view. With
-// prefetching, goroutines of its own read and decode the values of the next keys ahead of it, opening as many objects
-// as it takes to hold the prefetch depth of values ready. Without, it reads each value when asked for it.
+// storeIterator visits a store's keys in ascending order, from a start key up to the end of its view. Two goroutines
+// of its own read ahead of it: one reads the batch objects one after another, and one decompresses their values into a
+// queue of config.IteratorQueueSize values.
 type storeIterator struct {
 	// What the iterator reads.
 	view readView
 
-	// The number of values read ahead, or 0 to read each value when asked for it.
-	prefetchDepth int
+	// The decoded values ahead of the iterator, in key order, ending with the failure that ended the read if one
+	// did.
+	// Closed once the decode goroutine exits.
+	values chan fetchedValue
 
-	// The next key Next() visits, without prefetching.
-	nextKey uint64
-
-	// Reads values when asked for them, without prefetching.
-	cursor *batchCursor
-
-	// The first key no fetch started so far covers, with prefetching.
-	nextFetchKey uint64
-
-	// The fetches started and not yet fully consumed, in key order, with prefetching.
-	window []*batchFetch
-
-	// The number of keys the fetches in window cover that have not been visited, with prefetching.
-	pending uint64
-
-	// Ends the fetches when the iterator closes.
+	// Ends the goroutines when the iterator closes.
 	ctx context.Context
 
 	// Cancels ctx.
 	cancel context.CancelFunc
 
-	// Tracks the fetch goroutines, which Close() waits for.
-	fetchGoroutines sync.WaitGroup
+	// Tracks the fetch and decode goroutines, which Close() waits for.
+	goroutines sync.WaitGroup
+
+	// The failure that ended the iteration, returned by every later call to Next(), or nil.
+	failure error
 
 	// The current key.
 	key uint64
 
-	// The current value, with prefetching.
+	// The current value.
 	value []byte
 
 	// True while the iterator is on a key.
 	positioned bool
 }
 
-// batchFetch reads the values of consecutive keys of one batch on a goroutine of its own.
-type batchFetch struct {
-	// Receives the values in key order, and is closed once the last is sent or the fetch fails.
-	values chan fetchedValue
+// storedRecord is one value the fetch goroutine read, still stored with its object's compression, or the failure
+// that ended the fetch.
+type storedRecord struct {
+	// The value's key.
+	key uint64
 
-	// The fetch's failure, if any. Set before values is closed.
+	// The value as stored.
+	stored []byte
+
+	// The compression of the object the value was read from.
+	compression lakecommon.CompressionSchema
+
+	// The failure that ended the fetch, in which case the other fields are unset.
 	err error
 }
 
-// fetchedValue is one value a batchFetch read.
+// fetchedValue is one decoded value, or the failure that ended the iteration.
 type fetchedValue struct {
 	// The value's key.
 	key uint64
 
 	// The value.
 	value []byte
+
+	// The failure that ended the iteration, in which case the other fields are unset.
+	err error
 }
 
-// Returns an iterator over the provided view from startKey.
+// Returns an iterator over the provided view from startKey, whose goroutines start reading at once.
 func newStoreIterator(
 	view readView,
 	// The first key visited. The history must cover it.
 	startKey uint64,
-	// The number of values read ahead, or 0 to read each value when asked for it.
-	prefetchDepth int,
 ) *storeIterator {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &storeIterator{
-		view:          view,
-		prefetchDepth: prefetchDepth,
-		nextKey:       startKey,
-		cursor:        newBatchCursor(view),
-		nextFetchKey:  startKey,
-		ctx:           ctx,
-		cancel:        cancel,
+	it := &storeIterator{
+		view:   view,
+		values: make(chan fetchedValue, view.config.IteratorQueueSize),
+		ctx:    ctx,
+		cancel: cancel,
 	}
+	records := make(chan storedRecord, 1)
+	it.goroutines.Add(2)
+	go func() {
+		defer it.goroutines.Done()
+		it.fetchGoroutine(startKey, records)
+	}()
+	go func() {
+		defer it.goroutines.Done()
+		it.decodeGoroutine(records)
+	}()
+	return it
 }
 
 // Next advances to the next key. See datalaketypes.DataLakeIterator.
 func (it *storeIterator) Next(ctx context.Context) (bool, error) {
+	if it.failure != nil {
+		return false, fmt.Errorf("advance iterator: %w", it.failure)
+	}
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("advance iterator: %w", err)
 	}
-	if it.prefetchDepth == 0 {
-		it.positioned = it.nextKey < it.view.end
-		if !it.positioned {
+	select {
+	case fetched, ok := <-it.values:
+		it.positioned = false
+		if !ok {
 			return false, nil
 		}
-		it.key = it.nextKey
-		it.nextKey++
-		return true, nil
-	}
-
-	it.startFetches()
-	for len(it.window) > 0 {
-		head := it.window[0]
-		select {
-		case fetched, ok := <-head.values:
-			if !ok {
-				if head.err != nil {
-					it.positioned = false
-					return false, fmt.Errorf("advance iterator: %w", head.err)
-				}
-				it.window[0] = nil
-				it.window = it.window[1:]
-				it.startFetches()
-				continue
-			}
-			it.pending--
-			it.key = fetched.key
-			it.value = fetched.value
-			it.positioned = true
-			it.startFetches()
-			return true, nil
-		case <-ctx.Done():
-			return false, fmt.Errorf("advance iterator: %w", ctx.Err())
+		if fetched.err != nil {
+			it.failure = fetched.err
+			return false, fmt.Errorf("advance iterator: %w", fetched.err)
 		}
+		it.key = fetched.key
+		it.value = fetched.value
+		it.positioned = true
+		return true, nil
+	case <-ctx.Done():
+		return false, fmt.Errorf("advance iterator: %w", ctx.Err())
 	}
-	it.positioned = false
-	return false, nil
 }
 
 // Key returns the current key. See datalaketypes.DataLakeIterator.
@@ -143,93 +133,97 @@ func (it *storeIterator) Key() uint64 {
 }
 
 // Value returns the value at the current key. See datalaketypes.DataLakeIterator.
-func (it *storeIterator) Value(ctx context.Context) ([]byte, error) {
+func (it *storeIterator) Value(context.Context) ([]byte, error) {
 	if !it.positioned {
 		return nil, errors.New("iterator is not on a key")
 	}
-	if it.prefetchDepth != 0 {
-		return it.value, nil
-	}
-	value, _, err := it.cursor.ValueAt(ctx, it.key)
-	if err != nil {
-		return nil, fmt.Errorf("read the iterator's value: %w", err)
-	}
-	return value, nil
+	return it.value, nil
 }
 
-// Close stops the iterator's fetches, waits for their goroutines to exit, and releases what it holds. See
+// Close stops the iterator's goroutines, waits for them to exit, and releases what it holds. See
 // datalaketypes.DataLakeIterator.
 func (it *storeIterator) Close() error {
 	it.cancel()
-	it.fetchGoroutines.Wait()
-	it.window = nil
-	if err := it.cursor.Close(); err != nil {
-		return fmt.Errorf("close iterator: %w", err)
-	}
+	it.goroutines.Wait()
+	it.value = nil
 	return nil
 }
 
-// startFetches starts fetches of the next batches until the fetches started cover at least the prefetch depth of keys
-// not yet visited, or every key of the view.
-func (it *storeIterator) startFetches() {
-	depth := uint64(it.prefetchDepth) //nolint:gosec // validated positive
-	for it.pending < depth && it.nextFetchKey < it.view.end {
-		batch, ok := it.view.history.BatchOf(it.nextFetchKey)
-		if !ok {
-			// Unreachable: views start at keys the history covers.
-			it.nextFetchKey = it.view.end
+// fetchGoroutine reads the stored values of the view's keys from startKey, one batch object after another, into
+// records, followed by the failure that ends the read if one does. It closes records when it exits.
+func (it *storeIterator) fetchGoroutine(startKey uint64, records chan<- storedRecord) {
+	defer close(records)
+	for key := startKey; key < it.view.end; {
+		next, err := it.fetchBatch(key, records)
+		if err != nil {
+			select {
+			case records <- storedRecord{err: err}:
+			case <-it.ctx.Done():
+			}
 			return
 		}
-		last := min(batch.Last, it.view.end-1)
-		count := last - it.nextFetchKey + 1
-		fetch := &batchFetch{values: make(chan fetchedValue, min(count, depth))}
-		it.fetchGoroutines.Add(1)
-		go it.runFetch(fetch, batch, it.nextFetchKey, last)
-		it.window = append(it.window, fetch)
-		it.pending += count
-		it.nextFetchKey = last + 1
+		key = next
 	}
 }
 
-// Reads the batch's values for the provided range of keys into the provided fetch, closing fetch.values when done. It
-// runs on a goroutine fetchGoroutines tracks.
-func (it *storeIterator) runFetch(
-	fetch *batchFetch,
-	batch batchRange,
-	// The first key read.
-	first uint64,
-	// The last key read.
-	last uint64,
-) {
-	defer it.fetchGoroutines.Done()
-	defer close(fetch.values)
-	reader, found, err := openBatchObjectReader(it.ctx, it.view.reader, it.view.codec, it.view.config, batch, first)
+// fetchBatch reads the stored values of the batch holding the provided key into records, from that key to the
+// batch's last key in the view, and returns the key after the last one read.
+func (it *storeIterator) fetchBatch(first uint64, records chan<- storedRecord) (uint64, error) {
+	batch, ok := it.view.history.BatchOf(first)
+	if !ok {
+		return 0, fmt.Errorf("no batch holds key %d", first)
+	}
+	last := min(batch.Last, it.view.end-1)
+	reader, found, err := openBatchObjectReader(
+		it.ctx, it.view.reader, it.view.decoder, it.view.config, batch, first)
 	if err != nil {
-		fetch.err = fmt.Errorf("read key %d: %w", first, err)
-		return
+		return 0, fmt.Errorf("read key %d: %w", first, err)
 	}
 	if !found {
 		_, err := explainMissingObject(it.ctx, it.view.reader, first, it.view.minSequenceNumber)
-		fetch.err = fmt.Errorf("read key %d: %w", first, err)
-		return
+		return 0, fmt.Errorf("read key %d: %w", first, err)
 	}
+	// The object is only read, so closing it cannot lose anything.
 	defer func() { _ = reader.Close() }()
 	for {
-		key, value, ok, err := reader.Next(it.ctx)
+		key, stored, ok, err := reader.NextStored(it.ctx)
 		if err != nil {
-			fetch.err = err
-			return
+			return 0, fmt.Errorf("read key %d: %w", reader.NextKey(), err)
 		}
 		if !ok {
-			fetch.err = fmt.Errorf("batch %s ends before key %d", batch.ObjectName(), last)
-			return
+			return 0, fmt.Errorf("batch %s ends before key %d", batch.ObjectName(), last)
 		}
 		select {
-		case fetch.values <- fetchedValue{key: key, value: value}:
+		case records <- storedRecord{key: key, stored: stored, compression: reader.Compression()}:
+		case <-it.ctx.Done():
+			return 0, fmt.Errorf("read key %d: %w", key, it.ctx.Err())
+		}
+		if key == last {
+			return last + 1, nil
+		}
+	}
+}
+
+// decodeGoroutine decompresses each value in records into values, in order, stopping after the first failure. It
+// closes values when it exits.
+func (it *storeIterator) decodeGoroutine(records <-chan storedRecord) {
+	defer close(it.values)
+	for record := range records {
+		fetched := fetchedValue{key: record.key, err: record.err}
+		if record.err == nil {
+			value, err := decompressValue(it.view.decoder, record.compression, record.stored)
+			if err != nil {
+				fetched = fetchedValue{err: fmt.Errorf("decode key %d: %w", record.key, err)}
+			} else {
+				fetched.value = value
+			}
+		}
+		select {
+		case it.values <- fetched:
 		case <-it.ctx.Done():
 			return
 		}
-		if key == last {
+		if fetched.err != nil {
 			return
 		}
 	}

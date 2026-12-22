@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -19,7 +18,7 @@ const testChainID uint64 = 713700
 // openTestDataLake opens an app hash data lake in the configured bucket, and closes it when the test finishes.
 func openTestDataLake(t *testing.T, config seqlake.DataLakeConfig) *AppHashDataLake {
 	t.Helper()
-	lake, err := NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -66,7 +65,7 @@ func requireDurable(t *testing.T, lake *AppHashDataLake, watermark uint64) {
 func requireStored(t *testing.T, config seqlake.DataLakeConfig, first uint64, next uint64) {
 	t.Helper()
 	lake, found, err := seqlake.OpenDataLakeReader(
-		t.Context(), AppHashesStoreName, config, utils.None[threading.Pool]())
+		t.Context(), AppHashesStoreName, config)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
@@ -88,7 +87,7 @@ func requireStored(t *testing.T, config seqlake.DataLakeConfig, first uint64, ne
 
 func TestAnEmptyAppHashDataLakeTakesAnyFirstBlock(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	require.False(t, lake.Next().IsPresent())
 
@@ -125,12 +124,12 @@ func TestTheAppHashDataLakeRefusesARecordThatCannotBeSerialized(t *testing.T) {
 
 func TestTheAppHashDataLakeResumesAfterItsHighestBlock(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 4)
 	require.NoError(t, lake.Close())
 
-	lake, err = NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err = NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(4)), lake.Next())
 	writeBlocks(t, lake, 4, 6)
@@ -148,12 +147,12 @@ func TestTheAppHashDurableWatermarkFollowsWrites(t *testing.T) {
 func TestTheAppHashDataLakeCatchesUpBlocksItHolds(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	config.BatchSize = 4
-	lake, err := NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 10)
 	require.NoError(t, lake.Close())
 
-	lake, err = NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err = NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(10)), lake.Next(), "closing keeps the incomplete batch")
 	writeBlocks(t, lake, 4, 13)
@@ -188,7 +187,7 @@ func TestTheAppHashLatestBlockIsTheHighestDurableBlock(t *testing.T) {
 
 func TestPruningTheAppHashDataLakeKeepsEveryBlock(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 10)
 	requireDurable(t, lake, 10)

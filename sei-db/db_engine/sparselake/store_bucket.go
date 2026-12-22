@@ -5,30 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
 )
 
-// storeNameRegex matches the store names NewSparseDataLakeWriter() accepts.
-var storeNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-
 // objectNameLength is the number of decimal digits in the name of a key's object.
 const objectNameLength = 20
-
-// metadataObjectName is the name of the metadata object under a store's prefix.
-const metadataObjectName = "metadata"
-
-// listPageSize is the number of objects requested per page when listing a store's objects.
-const listPageSize = 1000
-
-// contentType is the content type of every object a data lake writes.
-const contentType = "application/octet-stream"
 
 // storeBucket is one store's part of a bucket, read and written by uint64 key. A key is stored under the store's
 // prefix as 20 zero-padded decimal digits, so that listing the prefix visits keys from lowest to highest.
@@ -51,11 +38,6 @@ func newStoreBucket(bucket *blob.Bucket, storeName string) *storeBucket {
 // Returns the name of the object holding the provided key.
 func (o *storeBucket) dataObjectKey(key uint64) string {
 	return o.prefix + objectName(key)
-}
-
-// metadataObjectKey returns the name of the store's metadata object.
-func (o *storeBucket) metadataObjectKey() string {
-	return o.prefix + metadataObjectName
 }
 
 // Writes the bytes read from the provided stream, without framing them, as the data object holding the provided key.
@@ -83,7 +65,7 @@ func (o *storeBucket) PutStream(
 	writeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	options := &blob.WriterOptions{ContentType: contentType}
+	options := &blob.WriterOptions{ContentType: lakecommon.ObjectContentType}
 	writer, err := o.bucket.NewWriter(writeCtx, o.dataObjectKey(key), options)
 	if err != nil {
 		return 0, false, fmt.Errorf("open writer for key %d: %w", key, err)
@@ -166,23 +148,12 @@ func (o *storeBucket) ReadMetadata(
 	ok bool,
 	err error,
 ) {
-	data, err = o.bucket.ReadAll(ctx, o.metadataObjectKey())
-	if gcerrors.Code(err) == gcerrors.NotFound {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("read metadata: %w", err)
-	}
-	return data, true, nil
+	return lakecommon.ReadMetadataObject(ctx, o.bucket, o.prefix)
 }
 
 // Replaces the content of the store's metadata object with the provided bytes.
 func (o *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
-	options := &blob.WriterOptions{ContentType: contentType}
-	if err := o.bucket.WriteAll(ctx, o.metadataObjectKey(), data, options); err != nil {
-		return fmt.Errorf("write metadata: %w", err)
-	}
-	return nil
+	return lakecommon.WriteMetadataObject(ctx, o.bucket, o.prefix, data)
 }
 
 // ListPage lists the page of the store's data objects named by pageToken, from lowest key to highest. It returns the
@@ -198,14 +169,14 @@ func (o *storeBucket) ListPage(
 	err error,
 ) {
 	options := &blob.ListOptions{Prefix: o.prefix}
-	objects, nextPageToken, err := o.bucket.ListPage(ctx, pageToken, listPageSize, options)
+	objects, nextPageToken, err := o.bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list objects: %w", err)
 	}
 	names = make([]string, 0, len(objects))
 	for _, object := range objects {
 		name := strings.TrimPrefix(object.Key, o.prefix)
-		if name != metadataObjectName {
+		if name != lakecommon.MetadataObjectName {
 			names = append(names, name)
 		}
 	}
@@ -227,26 +198,4 @@ func parseObjectName(name string) (uint64, error) {
 		return 0, fmt.Errorf("object name %q: %w", name, err)
 	}
 	return key, nil
-}
-
-// isRetryableCDKError reports whether a failed backing store operation may succeed if attempted again.
-func isRetryableCDKError(err error) bool {
-	switch gcerrors.Code(err) {
-	case gcerrors.Unknown, gcerrors.Internal, gcerrors.ResourceExhausted, gcerrors.DeadlineExceeded:
-		return true
-	default:
-		return false
-	}
-}
-
-// sleepBackoff waits config.RetryBackoff. It returns false if ctx ends first.
-func sleepBackoff(ctx context.Context, config SparseDataLakeConfig) bool {
-	timer := time.NewTimer(config.RetryBackoff)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }

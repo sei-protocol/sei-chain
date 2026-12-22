@@ -5,12 +5,13 @@ import (
 	"math"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // objectDeleter deletes the objects of a store's keys.
 type objectDeleter interface {
 	// Delete deletes the object of key. Deleting an absent object succeeds.
-	Delete(key uint64) *writeResult
+	Delete(key uint64) *lakecommon.WriteResult
 }
 
 // deleter deletes the objects of keys the control loop has deleted, and tracks those deletes until they finish. A
@@ -29,7 +30,7 @@ type deleter struct {
 	pending *structures.SortedMap[uint64, struct{}]
 
 	// Deletes submitted and not yet finalized, in the order they were submitted.
-	inFlight *structures.Deque[*writeResult]
+	inFlight *structures.Deque[*lakecommon.WriteResult]
 }
 
 // newDeleter returns the deleter of a store.
@@ -47,7 +48,7 @@ func newDeleter(
 		keys:              keys,
 		deletionWatermark: metadata.DeletionWatermark(),
 		pending:           structures.NewSortedMap[uint64, struct{}](),
-		inFlight:          structures.NewDeque[*writeResult](),
+		inFlight:          structures.NewDeque[*lakecommon.WriteResult](),
 	}
 	for _, key := range danglingKeys {
 		d.pending.Put(key, struct{}{})

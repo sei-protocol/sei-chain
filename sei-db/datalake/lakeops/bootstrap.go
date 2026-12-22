@@ -244,15 +244,13 @@ func requireSameObject(
 	key uint64,
 	local []byte,
 	kind string,
-) (err error) {
-	iterator, err := lake.Iterator(ctx, key, false)
-	if err != nil {
-		return fmt.Errorf("iterate the data lake's %ss: %w", kind, err)
-	}
-	defer func() { err = errors.Join(err, iterator.Close()) }()
-	value, err := nextValue(ctx, iterator, key)
+) error {
+	value, ok, err := lake.Get(ctx, key)
 	if err != nil {
 		return fmt.Errorf("check the block DB's last %s %d against the data lake: %w", kind, key, err)
+	}
+	if !ok {
+		return fmt.Errorf("the block DB's last %s %d is not in the data lake", kind, key)
 	}
 	if !bytes.Equal(value, local) {
 		return fmt.Errorf("the block DB's %s %d differs from the data lake's, so the block DB holds a "+
@@ -287,7 +285,7 @@ func installBlockDB(
 	install blockDBInstall,
 	progress ProgressReporter,
 ) (err error) {
-	blockIterator, err := blocks.Iterator(ctx, install.nextBlock, true)
+	blockIterator, err := blocks.Iterator(ctx, install.nextBlock)
 	if err != nil {
 		return fmt.Errorf("iterate the blocks: %w", err)
 	}
@@ -295,7 +293,7 @@ func installBlockDB(
 	start := install.nextBlock
 	var appQCIterator datalaketypes.DataLakeIterator
 	if install.writeAppQCs {
-		appQCIterator, err = appQCs.Iterator(ctx, install.nextAppQC, true)
+		appQCIterator, err = appQCs.Iterator(ctx, install.nextAppQC)
 		if err != nil {
 			return fmt.Errorf("iterate the AppQCs: %w", err)
 		}

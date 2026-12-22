@@ -11,15 +11,14 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // testCompressions lists every compression schema a store can write.
-var testCompressions = []CompressionSchema{CompressionNone, CompressionZstd}
+var testCompressions = []lakecommon.CompressionSchema{lakecommon.CompressionNone, lakecommon.CompressionZstd}
 
 // testDataObjectHeader returns a data object header with the given serialization and compression schemas.
-func testDataObjectHeader(schema DataSerializationSchema, compression CompressionSchema) []byte {
+func testDataObjectHeader(schema DataSerializationSchema, compression lakecommon.CompressionSchema) []byte {
 	header := make([]byte, DataObjectHeaderSize)
 	binary.BigEndian.PutUint32(header[0:4], uint32(schema))
 	binary.BigEndian.PutUint32(header[4:8], uint32(compression))
@@ -63,22 +62,10 @@ func testDataObject(t *testing.T, value []byte) []byte {
 }
 
 // testCompressionConfig returns the default configuration, writing values compressed with compression.
-func testCompressionConfig(compression CompressionSchema) SparseDataLakeConfig {
+func testCompressionConfig(compression lakecommon.CompressionSchema) SparseDataLakeConfig {
 	config := DefaultSparseDataLakeConfig()
 	config.Compression = compression
 	return config
-}
-
-// newTestPool returns a pool that is closed when the test ends.
-func newTestPool(t *testing.T) threading.Pool {
-	pool := threading.NewFixedPool("test", 2, 2)
-	t.Cleanup(pool.Close)
-	return pool
-}
-
-// noPool returns the pool argument that has a store run a pool of its own.
-func noPool() utils.Option[threading.Pool] {
-	return utils.None[threading.Pool]()
 }
 
 // testValues returns values of interesting sizes and content: empty, short, compressible and spanning several zstd
@@ -134,7 +121,7 @@ func TestDataObjectRoundTrip(t *testing.T) {
 
 func TestDataObjectCompressesCompressibleValues(t *testing.T) {
 	value := bytes.Repeat([]byte("compressible block data "), 200_000)
-	object, err := newTestCodec(t, testCompressionConfig(CompressionZstd)).Serialize(value)
+	object, err := newTestCodec(t, testCompressionConfig(lakecommon.CompressionZstd)).Serialize(value)
 	require.NoError(t, err)
 	require.Less(t, len(object), len(value)/10)
 }
@@ -157,7 +144,8 @@ func TestDataObjectIsReadWhateverCompressionTheReaderWrites(t *testing.T) {
 }
 
 func TestDataObjectRejectsUnsupportedSerializationSchema(t *testing.T) {
-	object := append(testDataObjectHeader(CurrentDataSerializationSchema+1, CompressionNone), []byte("value")...)
+	header := testDataObjectHeader(CurrentDataSerializationSchema+1, lakecommon.CompressionNone)
+	object := append(header, []byte("value")...)
 	_, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Deserialize(object)
 	require.ErrorContains(t, err, "unsupported data serialization schema 2")
 	_, err = readDataObjectHeader(bytes.NewReader(object))
@@ -207,7 +195,7 @@ func TestDataObjectRejectsValuesAboveTheLimit(t *testing.T) {
 
 func TestDataObjectRejectsWindowsAboveTheDecoderLimit(t *testing.T) {
 	value := bytes.Repeat([]byte("snapshot"), 12<<20/8) // 12 MiB
-	writerConfig := testCompressionConfig(CompressionZstd)
+	writerConfig := testCompressionConfig(lakecommon.CompressionZstd)
 	writerConfig.Zstd.WindowSize = 16 << 20           // 16 MiB
 	writerConfig.Zstd.MaxDecoderWindowSize = 16 << 20 // 16 MiB
 	object, err := newTestCodec(t, writerConfig).Serialize(value)
@@ -216,7 +204,7 @@ func TestDataObjectRejectsWindowsAboveTheDecoderLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, value, deserialized)
 
-	readerConfig := testCompressionConfig(CompressionZstd)
+	readerConfig := testCompressionConfig(lakecommon.CompressionZstd)
 	require.Less(t, readerConfig.Zstd.MaxDecoderWindowSize, len(value))
 	// zstd reports the window as too large on the whole-value path, and as a size beyond its limit on the stream
 	// path.
@@ -227,17 +215,17 @@ func TestDataObjectRejectsWindowsAboveTheDecoderLimit(t *testing.T) {
 }
 
 func TestDataObjectGetStreamLimitsStoredBytes(t *testing.T) {
-	config := testCompressionConfig(CompressionZstd)
+	config := testCompressionConfig(lakecommon.CompressionZstd)
 	config.MaxValueSize = 4 << 10 // 4 KiB
 	// A zstd stream of nothing but skippable frames holds no value bytes, however long it is.
-	object := testDataObjectHeader(CurrentDataSerializationSchema, CompressionZstd)
+	object := testDataObjectHeader(CurrentDataSerializationSchema, lakecommon.CompressionZstd)
 	padding := make([]byte, 1<<10) // 1 KiB
 	for range 8 {
 		object = append(object, 0x50, 0x2a, 0x4d, 0x18)
 		object = binary.LittleEndian.AppendUint32(object, uint32(len(padding)))
 		object = append(object, padding...)
 	}
-	require.Greater(t, uint64(len(object)), DataObjectHeaderSize+maxStoredValueSize(config.MaxValueSize))
+	require.Greater(t, uint64(len(object)), DataObjectHeaderSize+lakecommon.MaxStoredValueSize(config.MaxValueSize))
 
 	_, err := readTestDataObjectStream(object, config)
 	require.ErrorContains(t, err, "stored value is larger than the limit")
@@ -252,8 +240,8 @@ func TestMaxStoredValueSizeBoundsTheObjectsThisPackageWrites(t *testing.T) {
 	random := rand.New(rand.NewSource(2))
 	sizes := []int{1, zstd.MinWindowSize - 1, zstd.MinWindowSize, zstd.MinWindowSize + 1, 3*zstd.MinWindowSize + 17,
 		1<<20 + 3, 5<<20 + 7} // 1 MiB + 3 B, 5 MiB + 7 B
-	for _, windowSize := range []int{zstd.MinWindowSize, DefaultZstdConfig().WindowSize} {
-		config := testCompressionConfig(CompressionZstd)
+	for _, windowSize := range []int{zstd.MinWindowSize, lakecommon.DefaultZstdConfig().WindowSize} {
+		config := testCompressionConfig(lakecommon.CompressionZstd)
 		config.Zstd.WindowSize = windowSize
 		codec := newTestCodec(t, config)
 		for _, size := range sizes {
@@ -261,7 +249,7 @@ func TestMaxStoredValueSizeBoundsTheObjectsThisPackageWrites(t *testing.T) {
 			random.Read(value)
 			object, err := codec.Serialize(value)
 			require.NoError(t, err)
-			limit := DataObjectHeaderSize + maxStoredValueSize(uint64(size))
+			limit := DataObjectHeaderSize + lakecommon.MaxStoredValueSize(uint64(size))
 			require.LessOrEqual(t, uint64(len(object)), limit,
 				"window size %d, value size %d", windowSize, size)
 
@@ -276,7 +264,7 @@ func TestMaxStoredValueSizeBoundsTheObjectsThisPackageWrites(t *testing.T) {
 }
 
 func TestMaxStoredValueSizeMeansNoLimitForNoLimit(t *testing.T) {
-	require.Equal(t, uint64(0), maxStoredValueSize(0))
+	require.Equal(t, uint64(0), lakecommon.MaxStoredValueSize(0))
 }
 
 func TestSizeLimitedReaderStopsAtTheLimit(t *testing.T) {

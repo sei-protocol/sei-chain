@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-
 	"go.opentelemetry.io/otel/metric"
 
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
@@ -84,7 +81,7 @@ func newLane(
 	metrics *LakesimMetrics,
 ) (*lane, error) {
 	name := fmt.Sprintf("lane%d", index)
-	lake, err := seqlake.NewDataLakeWriter(ctx, name, config.DataLakeConfig(), utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(ctx, name, config.DataLakeConfig())
 	if err != nil {
 		return nil, fmt.Errorf("open data lake of %s: %w", name, err)
 	}

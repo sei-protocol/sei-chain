@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // batchDeleter deletes, in key order, the objects of batches every key of which has been pruned, finding them by the
@@ -17,7 +18,7 @@ type batchDeleter struct {
 	nextKey uint64
 
 	// Deletes submitted and not yet finalized, in key order, each keyed by its batch's first key.
-	inFlight *structures.Deque[*writeResult]
+	inFlight *structures.Deque[*lakecommon.WriteResult]
 }
 
 // newBatchDeleter returns a deleter of a store whose objects below deletionWatermark are all deleted.
@@ -25,7 +26,7 @@ func newBatchDeleter(writer *bucketWriter, deletionWatermark uint64) *batchDelet
 	return &batchDeleter{
 		writer:   writer,
 		nextKey:  deletionWatermark,
-		inFlight: structures.NewDeque[*writeResult](),
+		inFlight: structures.NewDeque[*lakecommon.WriteResult](),
 	}
 }
 

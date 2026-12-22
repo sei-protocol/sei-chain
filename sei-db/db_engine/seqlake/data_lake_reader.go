@@ -9,15 +9,31 @@ import (
 
 	"gocloud.dev/blob"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
+	"github.com/klauspost/compress/zstd"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 var _ datalaketypes.DataLakeReader = (*dataLakeReader)(nil)
 
 // dataLakeReader is a datalaketypes.DataLakeReader over one store's part of a bucket, whose view of the store is the
 // metadata read when it was opened.
+//
+// A read is not safe against the writer rewriting the object of the partial batch (the batch holding the view's last
+// key, when the view ends inside it), and may fail or return wrong bytes if the rewrite lands mid-read. Making reads
+// thread safe is out of scope here and planned for a future PR. A read of the partial batch will take these steps; a
+// read of any other batch skips every nonce check:
+//   - Read the object's header, noting its nonce.
+//   - Read the index entries bounding the record. If they are short or give an address that cannot hold a record,
+//     read the nonce again: a changed nonce restarts the read, an unchanged one means the object is corrupt.
+//   - Open a stream at the record, reading nothing from it yet.
+//   - Read the nonce again. A changed nonce restarts the read.
+//   - Read and parse the record from the stream.
+//
+// A read of an object never sees an older version than an earlier read saw, and a stream reads the version it
+// opened on. The index read and the stream's open fall between the two header reads, so their versions lie between
+// those reads' versions, and since the nonce grows with every rewrite, equal nonces mean every step read the same
+// version. A stream that fails and resumes repeats the last three steps against the first nonce.
 type dataLakeReader struct {
 	// The bucket named by the config.
 	bucket *blob.Bucket
@@ -25,14 +41,8 @@ type dataLakeReader struct {
 	// Opens objects and reads metadata, retrying transient failures.
 	reader *bucketReader
 
-	// Decompresses values.
-	codec *valueCodec
-
-	// Runs the codec's decompression.
-	pool threading.Pool
-
-	// Whether the reader created pool, in which case Close() closes it.
-	ownsPool bool
+	// Decompresses zstd values.
+	decoder *zstd.Decoder
 
 	// The store's configuration.
 	config DataLakeConfig
@@ -47,17 +57,15 @@ func OpenDataLakeReader(
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
 	config DataLakeConfig,
-	// Decompresses the values read. Must stay open until Close() returns. When None, the reader runs a
-	// single-worker pool of its own.
-	pool utils.Option[threading.Pool],
 ) (
 	lake datalaketypes.DataLakeReader,
 	// False if the store has no metadata object, in which case no reader is returned.
 	found bool,
 	err error,
 ) {
-	if !storeNameRegex.MatchString(storeName) {
-		return nil, false, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
+	if !lakecommon.StoreNameRegex.MatchString(storeName) {
+		return nil, false, fmt.Errorf("invalid store name %q, must match %s",
+			storeName, lakecommon.StoreNameRegex)
 	}
 	bucket, err := openBucket(ctx, config)
 	if err != nil {
@@ -70,19 +78,9 @@ func OpenDataLakeReader(
 			}
 		}
 	}()
-	readPool, given := pool.Get()
-	if !given {
-		readPool = threading.NewFixedPool("cdkdatalake-compression", 1, 1)
-		// Deferred before the reader is created, so it runs after the reader stops.
-		defer func() {
-			if lake == nil {
-				readPool.Close()
-			}
-		}()
-	}
-	codec, err := newValueCodec(config, readPool)
+	decoder, err := zstd.NewReader(nil, config.Zstd.DecoderOptions(config.MaxValueSize)...)
 	if err != nil {
-		return nil, false, fmt.Errorf("create the codec of store %q: %w", storeName, err)
+		return nil, false, fmt.Errorf("create the zstd decoder of store %q: %w", storeName, err)
 	}
 	reader := newBucketReader(context.Background(), newStoreBucket(bucket, storeName), config)
 	defer func() {
@@ -101,9 +99,7 @@ func OpenDataLakeReader(
 	return &dataLakeReader{
 		bucket:   bucket,
 		reader:   reader,
-		codec:    codec,
-		pool:     readPool,
-		ownsPool: !given,
+		decoder:  decoder,
 		config:   config,
 		metadata: metadata,
 	}, true, nil
@@ -135,19 +131,11 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	return value, true, nil
 }
 
-// Iterator returns an iterator over the reader's view from startKey. With prefetching, it reads ahead the configured
-// prefetch depth of values. See datalaketypes.DataLakeReader.
-func (l *dataLakeReader) Iterator(
-	_ context.Context,
-	startKey uint64,
-	prefetchValues bool,
-) (datalaketypes.DataLakeIterator, error) {
-	prefetchDepth := 0
-	if prefetchValues {
-		prefetchDepth = l.config.PrefetchDepth
-	}
+// Iterator returns an iterator over the reader's view from startKey, which reads ahead into a queue of
+// config.IteratorQueueSize values. See datalaketypes.DataLakeReader.
+func (l *dataLakeReader) Iterator(_ context.Context, startKey uint64) (datalaketypes.DataLakeIterator, error) {
 	startKey = max(startKey, l.metadata.ScheduledDeletionWatermark())
-	return newStoreIterator(l.view(), startKey, prefetchDepth), nil
+	return newStoreIterator(l.view(), startKey), nil
 }
 
 // Reports whether the object holding the provided key exists in the bucket. See datalaketypes.DataLakeReader.
@@ -166,14 +154,9 @@ func (l *dataLakeReader) Has(ctx context.Context, key uint64) (bool, error) {
 	return exists, nil
 }
 
-// Close stops the reads, closes the pool if the reader created it, and closes the bucket. See
-// datalaketypes.DataLakeReader.
+// Close stops the reads and closes the bucket. See datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Close() error {
 	l.reader.Close()
-	if l.ownsPool {
-		// After the reader stops, since reads decompress on the pool until then.
-		l.pool.Close()
-	}
 	if err := l.bucket.Close(); err != nil {
 		return fmt.Errorf("close bucket: %w", err)
 	}
@@ -184,7 +167,7 @@ func (l *dataLakeReader) Close() error {
 func (l *dataLakeReader) view() readView {
 	return readView{
 		reader:            l.reader,
-		codec:             l.codec,
+		decoder:           l.decoder,
 		config:            l.config,
 		history:           l.metadata.History(),
 		end:               l.metadata.DurableWatermark(),
@@ -211,7 +194,7 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 		var objects []*blob.ListObject
 		var nextPageToken []byte
 		for retries := 0; ; retries++ {
-			objects, nextPageToken, err = bucket.ListPage(ctx, pageToken, listPageSize, options)
+			objects, nextPageToken, err = bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 			if err == nil || !mayRetryBucketRead(ctx, config, err, retries) {
 				break
 			}
@@ -221,7 +204,7 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 		}
 		for _, object := range objects {
 			name := strings.TrimSuffix(object.Key, "/")
-			if !object.IsDir || !storeNameRegex.MatchString(name) {
+			if !object.IsDir || !lakecommon.StoreNameRegex.MatchString(name) {
 				continue
 			}
 			var found bool
@@ -247,5 +230,7 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 // mayRetryBucketRead reports whether a read that failed with err after retries retries may be attempted again,
 // sleeping the backoff first if so.
 func mayRetryBucketRead(ctx context.Context, config DataLakeConfig, err error, retries int) bool {
-	return isRetryableCDKError(err) && config.mayRetry(retries) && sleepBackoff(ctx, config)
+	return lakecommon.IsRetryableCDKError(err) &&
+		config.mayRetry(retries) &&
+		lakecommon.SleepBackoff(ctx, config.RetryBackoff)
 }

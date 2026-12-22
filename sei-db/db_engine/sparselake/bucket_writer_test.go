@@ -6,18 +6,26 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/gcerrors"
 )
+
+// newTestMetrics returns the metrics of a store named for the test.
+func newTestMetrics(t *testing.T) *dataLakeMetrics {
+	metrics, err := newDataLakeMetrics(t.Name())
+	require.NoError(t, err)
+	return metrics
+}
 
 func TestBucketWriterPutsDeletesAndWritesMetadata(t *testing.T) {
 	ctx := context.Background()
 	config := DefaultTestSparseDataLakeConfig(t.TempDir())
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(ctx, storeBucket, config, "test")
+	writer := newBucketWriter(ctx, storeBucket, config, newTestMetrics(t))
 	defer writer.Close()
 
-	var puts []*writeResult
+	var puts []*lakecommon.WriteResult
 	for key := uint64(1); key <= 20; key++ {
 		puts = append(puts, writer.PutStream(key, newTestStream(testValue(key))))
 	}
@@ -55,7 +63,7 @@ func TestBucketWriterRetriesTransientFailures(t *testing.T) {
 	})
 	config.WriterCount = 1
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
+	writer := newBucketWriter(context.Background(), storeBucket, config, newTestMetrics(t))
 	defer writer.Close()
 
 	require.NoError(t, writer.PutStream(1, newTestStream(testValue(1))).Wait())
@@ -73,7 +81,7 @@ func TestBucketWriterReportsPermanentFailures(t *testing.T) {
 		return nil
 	})
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
+	writer := newBucketWriter(context.Background(), storeBucket, config, newTestMetrics(t))
 	defer writer.Close()
 
 	err := writer.PutStream(1, newTestStream(testValue(1))).Wait()
@@ -94,7 +102,7 @@ func TestBucketWriterRestartsStreamsOnRetry(t *testing.T) {
 		return nil
 	})
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
+	writer := newBucketWriter(context.Background(), storeBucket, config, newTestMetrics(t))
 	defer writer.Close()
 
 	value := []byte(strings.Repeat("snapshot", 1000))
@@ -109,7 +117,7 @@ func TestBucketWriterRestartsStreamsOnRetry(t *testing.T) {
 func TestBucketWriterDoesNotRetryStreamFailures(t *testing.T) {
 	config := DefaultTestSparseDataLakeConfig(t.TempDir())
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
+	writer := newBucketWriter(context.Background(), storeBucket, config, newTestMetrics(t))
 	defer writer.Close()
 
 	stream := newTestStream([]byte("value"))
@@ -131,7 +139,7 @@ func TestBucketWriterCloseAbandonsUnfinishedOperations(t *testing.T) {
 	})
 	config.WriterCount = 1
 	storeBucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), storeBucket, config, "test")
+	writer := newBucketWriter(context.Background(), storeBucket, config, newTestMetrics(t))
 
 	running := newTestStream([]byte("running"))
 	queued := newTestStream([]byte("queued"))

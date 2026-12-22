@@ -7,8 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
@@ -180,7 +178,7 @@ func uploadMissing(
 	store *blockstore.Store,
 	done chan<- error,
 ) {
-	lake, err := blocklake.NewBlockDataLake(ctx, config, config, utils.None[threading.Pool]())
+	lake, err := blocklake.NewBlockDataLake(ctx, config, config)
 	if err != nil {
 		done <- fmt.Errorf("open the block data lake: %w", err)
 		return

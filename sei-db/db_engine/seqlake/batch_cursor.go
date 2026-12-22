@@ -37,7 +37,8 @@ func (c *batchCursor) ValueAt(ctx context.Context, key uint64) (
 		if !ok {
 			return nil, false, fmt.Errorf("no batch holds key %d", key)
 		}
-		reader, found, err := openBatchObjectReader(ctx, c.view.reader, c.view.codec, c.view.config, batch, key)
+		reader, found, err := openBatchObjectReader(
+			ctx, c.view.reader, c.view.decoder, c.view.config, batch, key)
 		if err != nil {
 			return nil, false, fmt.Errorf("read key %d: %w", key, err)
 		}

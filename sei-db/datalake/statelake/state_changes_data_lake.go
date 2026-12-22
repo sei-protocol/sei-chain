@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
@@ -41,11 +40,8 @@ func DefaultStateChangesDataLakeConfig() seqlake.DataLakeConfig {
 func NewStateChangesDataLake(
 	ctx context.Context,
 	config seqlake.DataLakeConfig,
-	// Compresses and decompresses the store's blocks. Must stay open until Close() returns. When None, the store
-	// runs a single-worker pool of its own.
-	pool utils.Option[threading.Pool],
 ) (*StateChangesDataLake, error) {
-	lake, err := seqlake.NewDataLakeWriter(ctx, StateChangesStoreName, config, pool)
+	lake, err := seqlake.NewDataLakeWriter(ctx, StateChangesStoreName, config)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", StateChangesStoreName, err)
 	}

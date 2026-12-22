@@ -16,14 +16,13 @@ import (
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // openTestDataLakeReader opens the store named "store" with config for reading, closed when the test ends.
 func openTestDataLakeReader(t *testing.T, config DataLakeConfig) datalaketypes.DataLakeReader {
-	lake, found, err := OpenDataLakeReader(context.Background(), "store", config, noPool())
+	lake, found, err := OpenDataLakeReader(context.Background(), "store", config)
 	require.NoError(t, err)
 	require.True(t, found)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
@@ -37,14 +36,9 @@ func newTestConfig(t *testing.T) DataLakeConfig {
 	return config
 }
 
-// noPool returns the pool argument that has a store run a pool of its own.
-func noPool() utils.Option[threading.Pool] {
-	return utils.None[threading.Pool]()
-}
-
 // openTestDataLake opens the store named "store" with config, closed when the test ends.
 func openTestDataLake(t *testing.T, config DataLakeConfig) *dataLakeWriter {
-	opened, err := NewDataLakeWriter(context.Background(), "store", config, noPool())
+	opened, err := NewDataLakeWriter(context.Background(), "store", config)
 	require.NoError(t, err)
 	lake := opened.(*dataLakeWriter)
 	t.Cleanup(func() { _ = lake.Close() })
@@ -211,9 +205,41 @@ func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
 	require.NotZero(t, metadata.partialBatchLength, "the batch from key 8 is partial")
 	require.Equal(t, testObjectNames(batchRange{0, 3}, batchRange{4, 7}, batchRange{8, 11}),
 		listTestObjects(t, storeBucket))
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(0, 9), iterateTestKeys(t, iterator), "the continued batch holds each key once")
+}
+
+// readTestNonce returns the nonce in the header of the object holding batch, bypassing the store.
+func readTestNonce(t *testing.T, storeBucket *storeBucket, batch batchRange) uint32 {
+	data, _, found, err := storeBucket.ReadBatchRange(context.Background(), batch, 0, batchObjectHeaderSize)
+	require.NoError(t, err)
+	require.True(t, found)
+	header, err := parseBatchObjectHeader(data)
+	require.NoError(t, err)
+	return header.nonce
+}
+
+func TestDataLakeRewritingThePartialBatchRaisesItsNonce(t *testing.T) {
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 5)
+	require.NoError(t, lake.Close())
+	require.Zero(t, readTestNonce(t, storeBucket, batchRange{0, 3}))
+	require.Zero(t, readTestNonce(t, storeBucket, batchRange{4, 7}))
+
+	reopened := openTestDataLake(t, config)
+	putTestKeys(t, reopened, 6, 6)
+	require.NoError(t, reopened.Close())
+	require.Equal(t, uint32(1), readTestNonce(t, storeBucket, batchRange{4, 7}), "the partial batch written again")
+
+	completed := openTestDataLake(t, config)
+	putTestKeys(t, completed, 7, 8)
+	require.NoError(t, completed.Close())
+	require.Equal(t, uint32(2), readTestNonce(t, storeBucket, batchRange{4, 7}), "the partial batch completed")
+	require.Zero(t, readTestNonce(t, storeBucket, batchRange{0, 3}), "a complete batch is not written again")
+	require.Zero(t, readTestNonce(t, storeBucket, batchRange{8, 11}), "a new batch")
 }
 
 func TestDataLakeReaderSurvivesTheCompletionOfAPartialBatch(t *testing.T) {
@@ -231,12 +257,10 @@ func TestDataLakeReaderSurvivesTheCompletionOfAPartialBatch(t *testing.T) {
 	for key := uint64(0); key <= 5; key++ {
 		requireValue(t, reader, key, testValue(key))
 	}
-	for _, prefetch := range []bool{true, false} {
-		iterator, err := reader.Iterator(ctx, 0, prefetch)
-		require.NoError(t, err)
-		require.Equal(t, keyRange(0, 5), iterateTestKeys(t, iterator), "prefetch %t", prefetch)
-	}
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0, true)
+	iterator, err := reader.Iterator(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, keyRange(0, 5), iterateTestKeys(t, iterator))
+	iterator, err = openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(0, 7), iterateTestKeys(t, iterator))
 }
@@ -263,7 +287,7 @@ func TestDataLakeContinuationIsNotDuplicatedAfterACrash(t *testing.T) {
 	require.Equal(t, uint64(6), recovered.GetDurableWatermark())
 	putTestKeys(t, recovered, 6, 9)
 	require.NoError(t, recovered.Close())
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(0, 9), iterateTestKeys(t, iterator))
 }
@@ -285,7 +309,7 @@ func TestDataLakeBatchSizeChangeTakesEffectAfterThePartialBatch(t *testing.T) {
 	require.Zero(t, metadata.partialBatchLength)
 	require.Equal(t, testObjectNames(batchRange{0, 3}, batchRange{4, 7}, batchRange{8, 10}),
 		listTestObjects(t, storeBucket))
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(0, 10), iterateTestKeys(t, iterator))
 }
@@ -321,19 +345,17 @@ func TestDataLakeIteratesAcrossBatches(t *testing.T) {
 	putTestKeys(t, lake, 5, 42)
 	require.NoError(t, lake.Close())
 
-	for _, prefetch := range []bool{true, false} {
-		for _, depth := range []int{1, 3, 50} {
-			config.PrefetchDepth = depth
-			reader := openTestDataLakeReader(t, config)
-			for _, start := range []uint64{0, 5, 6, 10, 38, 42} {
-				iterator, err := reader.Iterator(ctx, start, prefetch)
-				require.NoError(t, err)
-				require.Equal(t, keyRange(max(start, 5), 42), iterateTestKeys(t, iterator),
-					"prefetch %t, depth %d, start %d", prefetch, depth, start)
-			}
+	for _, queueSize := range []int{1, 3, 50} {
+		config.IteratorQueueSize = queueSize
+		reader := openTestDataLakeReader(t, config)
+		for _, start := range []uint64{0, 5, 6, 10, 38, 42} {
+			iterator, err := reader.Iterator(ctx, start)
+			require.NoError(t, err)
+			require.Equal(t, keyRange(max(start, 5), 42), iterateTestKeys(t, iterator),
+				"queue size %d, start %d", queueSize, start)
 		}
 	}
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 43, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 43)
 	require.NoError(t, err)
 	require.Empty(t, iterateTestKeys(t, iterator), "no key above the highest is visited")
 }
@@ -344,7 +366,7 @@ func TestDataLakeIteratorStopsEarly(t *testing.T) {
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 99)
 	require.NoError(t, lake.Close())
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	ok, err := iterator.Next(ctx)
 	require.NoError(t, err)
@@ -374,7 +396,7 @@ func TestDataLakeBatchSizeChangeIsRecordedWithItsFirstBatch(t *testing.T) {
 	require.Equal(t, testObjectNames(batchRange{0, 3}, batchRange{4, 7}, batchRange{8, 10}, batchRange{11, 13}),
 		listTestObjects(t, storeBucket))
 
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(0, 13), iterateTestKeys(t, iterator))
 }
@@ -410,7 +432,7 @@ func TestDataLakeOpenRefusesToSweepForeignObjects(t *testing.T) {
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	require.NoError(t, storeBucket.bucket.WriteAll(context.Background(), "store/12345", []byte("x"), nil))
-	_, err := NewDataLakeWriter(context.Background(), "store", config, noPool())
+	_, err := NewDataLakeWriter(context.Background(), "store", config)
 	require.ErrorContains(t, err, "did not write")
 }
 
@@ -482,7 +504,7 @@ func TestDataLakePrunesWholeBatches(t *testing.T) {
 	require.Equal(t, uint64(6), first)
 	requireValue(t, reader, 5, nil)
 	requireValue(t, reader, 6, testValue(6))
-	iterator, err := reader.Iterator(ctx, 0, true)
+	iterator, err := reader.Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(6, 11), iterateTestKeys(t, iterator))
 
@@ -564,7 +586,7 @@ func TestDataLakeUploadFailureFailsTheStore(t *testing.T) {
 	faulty, config := newFaultyBucket(t)
 	lake := openTestDataLake(t, config)
 	faulty.SetHook(func(_ context.Context, op string, key string) error {
-		if op == "commit" && !strings.HasSuffix(key, metadataObjectName) {
+		if op == "commit" && !strings.HasSuffix(key, lakecommon.MetadataObjectName) {
 			return &injectedError{code: gcerrors.Unknown}
 		}
 		return nil
@@ -582,7 +604,7 @@ func TestDataLakeRetriesTransientMetadataAndDeleteFailures(t *testing.T) {
 	lake := openTestDataLake(t, config)
 	var failures atomic.Int64
 	faulty.SetHook(func(_ context.Context, op string, key string) error {
-		metadataCommit := op == "commit" && strings.HasSuffix(key, metadataObjectName)
+		metadataCommit := op == "commit" && strings.HasSuffix(key, lakecommon.MetadataObjectName)
 		if (op == "delete" || metadataCommit) && failures.Add(1) <= 4 {
 			return &injectedError{code: gcerrors.Unknown}
 		}
@@ -613,11 +635,9 @@ func TestDataLakeResumesADroppedRead(t *testing.T) {
 		}
 		return nil
 	})
-	for _, prefetch := range []bool{true, false} {
-		iterator, err := reader.Iterator(ctx, 0, prefetch)
-		require.NoError(t, err)
-		require.Equal(t, keyRange(0, 11), iterateTestKeys(t, iterator), "prefetch %t", prefetch)
-	}
+	iterator, err := reader.Iterator(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, keyRange(0, 11), iterateTestKeys(t, iterator))
 }
 
 func TestDataLakeReportsAMissingObjectAsCorruption(t *testing.T) {
@@ -665,7 +685,7 @@ func TestDataLakeReaderExplainsMissingObjects(t *testing.T) {
 func TestDataLakeReaderReadsTheDurableKeys(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
-	_, found, err := OpenDataLakeReader(ctx, "store", config, noPool())
+	_, found, err := OpenDataLakeReader(ctx, "store", config)
 	require.NoError(t, err)
 	require.False(t, found)
 
@@ -687,7 +707,7 @@ func TestDataLakeReaderReadsTheDurableKeys(t *testing.T) {
 	has, err := reader.Has(ctx, 9)
 	require.NoError(t, err)
 	require.True(t, has)
-	iterator, err := reader.Iterator(ctx, 0, true)
+	iterator, err := reader.Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(3, 13), iterateTestKeys(t, iterator))
 
@@ -739,20 +759,20 @@ func TestDataLakeRefusesTheMetadataOfASparseStore(t *testing.T) {
 	metadata := storeMetadata{sequenceNumber: 1}.Serialize()
 	metadata[7] = 2
 	require.NoError(t, openTestStoreBucket(t, config).WriteMetadata(ctx, metadata))
-	_, err := NewDataLakeWriter(ctx, "store", config, noPool())
+	_, err := NewDataLakeWriter(ctx, "store", config)
 	require.ErrorContains(t, err, "not of a sequential store")
 }
 
 func TestDataLakeRefusesInvalidNamesAndDisabledConfigs(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
-	_, err := NewDataLakeWriter(ctx, "a/b", config, noPool())
+	_, err := NewDataLakeWriter(ctx, "a/b", config)
 	require.ErrorContains(t, err, "invalid store name")
 	config.Enabled = false
-	_, err = NewDataLakeWriter(ctx, "store", config, noPool())
+	_, err = NewDataLakeWriter(ctx, "store", config)
 	require.ErrorContains(t, err, "disabled")
 	require.ErrorContains(t, RollBackDataLake(ctx, "store", config, 0), "disabled")
-	_, _, err = OpenDataLakeReader(ctx, "store", config, noPool())
+	_, _, err = OpenDataLakeReader(ctx, "store", config)
 	require.ErrorContains(t, err, "disabled")
 }
 
@@ -775,7 +795,7 @@ func TestDataLakeIteratorStartsInsideABatch(t *testing.T) {
 		require.NoError(t, lake.Put(ctx, key, bytes.Repeat(testValue(key), 50)))
 	}
 	require.NoError(t, lake.Close())
-	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 30, true)
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 30)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, iterator.Close()) }()
 	for key := uint64(30); key < 64; key++ {
@@ -821,7 +841,7 @@ func TestDataLakeGetReadsOnlyTheKeysRecord(t *testing.T) {
 	}
 	_, _, err = reader.Get(ctx, 1)
 	require.ErrorContains(t, err, "but the index gives it")
-	iterator, err := reader.Iterator(ctx, 0, true)
+	iterator, err := reader.Iterator(ctx, 0)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, iterator.Close()) }()
 	ok, err := iterator.Next(ctx)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -51,16 +50,13 @@ func NewBlockDataLake(
 	ctx context.Context,
 	blocks seqlake.DataLakeConfig,
 	appQCs seqlake.DataLakeConfig,
-	// Compresses and decompresses the records of both stores. Must stay open until Close() returns. When None, each
-	// store runs a single-worker pool of its own.
-	pool utils.Option[threading.Pool],
 ) (*BlockDataLake, error) {
 	if !blocks.Enabled && !appQCs.Enabled {
 		return nil, errors.New("neither blocks nor AppQCs are stored")
 	}
 	lake := &BlockDataLake{}
 	if blocks.Enabled {
-		store, err := seqlake.NewDataLakeWriter(ctx, BlocksStoreName, blocks, pool)
+		store, err := seqlake.NewDataLakeWriter(ctx, BlocksStoreName, blocks)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", BlocksStoreName, err)
 		}
@@ -68,7 +64,7 @@ func NewBlockDataLake(
 		lake.blocks = store
 	}
 	if appQCs.Enabled {
-		store, err := seqlake.NewDataLakeWriter(ctx, AppQCsStoreName, appQCs, pool)
+		store, err := seqlake.NewDataLakeWriter(ctx, AppQCsStoreName, appQCs)
 		if err != nil {
 			return nil, fmt.Errorf("open store %q: %w", AppQCsStoreName, errors.Join(err, lake.Close()))
 		}

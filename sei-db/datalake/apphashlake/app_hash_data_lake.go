@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
@@ -32,11 +31,8 @@ type AppHashDataLake struct {
 func NewAppHashDataLake(
 	ctx context.Context,
 	config seqlake.DataLakeConfig,
-	// Compresses and decompresses the store's values. Must stay open until Close() returns. When None, the store
-	// runs a single-worker pool of its own.
-	pool utils.Option[threading.Pool],
 ) (*AppHashDataLake, error) {
-	lake, err := seqlake.NewDataLakeWriter(ctx, AppHashesStoreName, config, pool)
+	lake, err := seqlake.NewDataLakeWriter(ctx, AppHashesStoreName, config)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", AppHashesStoreName, err)
 	}

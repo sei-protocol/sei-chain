@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"gocloud.dev/blob/fileblob"
 )
 
@@ -54,17 +55,17 @@ type DataLakeConfig struct {
 	// The number of times an operation may be retried before it fails, when InfiniteRetries is false.
 	MaxRetries int
 
-	// The number of decoded values a prefetching iterator holds ready ahead of its position.
-	PrefetchDepth int
+	// The number of decoded values an iterator holds ready ahead of its position.
+	IteratorQueueSize int
 
 	// The compression of the objects the store writes. The store reads an object whatever its compression.
-	Compression CompressionSchema
+	Compression lakecommon.CompressionSchema
 
 	// The largest value, in bytes, the store writes or reads. 0 disables the limit.
 	MaxValueSize uint64
 
 	// Configures the zstd compression and decompression of values.
-	Zstd ZstdConfig
+	Zstd lakecommon.ZstdConfig
 }
 
 // DefaultDataLakeConfig returns the default configuration of a store opened by NewDataLakeWriter() or
@@ -82,10 +83,10 @@ func DefaultDataLakeConfig() DataLakeConfig {
 		RetryBackoff:          time.Second,
 		InfiniteRetries:       false,
 		MaxRetries:            64,
-		PrefetchDepth:         8,
-		Compression:           CompressionZstd,
+		IteratorQueueSize:     8,
+		Compression:           lakecommon.CompressionZstd,
 		MaxValueSize:          128 << 20, // 128 MiB
-		Zstd:                  DefaultZstdConfig(),
+		Zstd:                  lakecommon.DefaultZstdConfig(),
 	}
 }
 
@@ -101,7 +102,7 @@ func DefaultTestDataLakeConfig(dir string) DataLakeConfig {
 	config.RequestBufferSize = 64
 	config.DeletesPerCycle = 2
 	config.RetryBackoff = time.Millisecond
-	config.PrefetchDepth = 3
+	config.IteratorQueueSize = 3
 	return config
 }
 
@@ -140,8 +141,8 @@ func (c DataLakeConfig) Validate() error {
 	if c.MaxRetries < 0 {
 		return fmt.Errorf("max retries must not be negative, got %d", c.MaxRetries)
 	}
-	if c.PrefetchDepth <= 0 {
-		return fmt.Errorf("prefetch depth must be positive, got %d", c.PrefetchDepth)
+	if c.IteratorQueueSize <= 0 {
+		return fmt.Errorf("iterator queue size must be positive, got %d", c.IteratorQueueSize)
 	}
 	if err := c.Compression.Validate(); err != nil {
 		return fmt.Errorf("invalid compression: %w", err)

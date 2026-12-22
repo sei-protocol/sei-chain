@@ -9,6 +9,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // putStreamReadSize is the most bytes a put stream reads from its value stream at once.
@@ -51,8 +52,8 @@ func newDataObjectPutStream(
 		config:     config,
 		readBuffer: make([]byte, putStreamReadSize),
 	}
-	if config.Compression == CompressionZstd {
-		compressor, err := zstd.NewWriter(&stream.unread, config.Zstd.encoderOptions()...)
+	if config.Compression == lakecommon.CompressionZstd {
+		compressor, err := zstd.NewWriter(&stream.unread, config.Zstd.EncoderOptions()...)
 		if err != nil {
 			return nil, fmt.Errorf("create the zstd encoder: %w", err)
 		}
@@ -125,7 +126,7 @@ func (s *dataObjectPutStream) readValue() error {
 // larger than the store's limit.
 func (s *dataObjectPutStream) addValueBytes(valueBytes []byte) error {
 	s.valueSize += uint64(len(valueBytes))
-	if err := checkValueSize(s.valueSize, s.config.MaxValueSize); err != nil {
+	if err := lakecommon.CheckValueSize(s.valueSize, s.config.MaxValueSize); err != nil {
 		return fmt.Errorf("invalid value: %w", err)
 	}
 	if s.compressor == nil {

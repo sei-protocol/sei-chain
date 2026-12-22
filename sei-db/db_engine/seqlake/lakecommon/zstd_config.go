@@ -1,4 +1,4 @@
-package seqlake
+package lakecommon
 
 import (
 	"fmt"
@@ -20,10 +20,6 @@ type ZstdConfig struct {
 	// Whether the encoder trades speed for less memory.
 	LowMemory bool
 
-	// The number of values the store compresses, and that it decompresses, at once. Bounds the memory the
-	// store's encoder and decoder keep. Must be positive.
-	Concurrency int
-
 	// The largest window, in bytes, of the values the store reads. A value with a larger window fails to read
 	// before memory is allocated for it. Must be between WindowSize and 512 MiB.
 	MaxDecoderWindowSize int
@@ -36,7 +32,6 @@ func DefaultZstdConfig() ZstdConfig {
 		WindowSize:           4 << 20, // 4 MiB
 		Checksum:             true,
 		LowMemory:            false,
-		Concurrency:          4,
 		MaxDecoderWindowSize: 8 << 20, // 8 MiB
 	}
 }
@@ -51,9 +46,6 @@ func (c ZstdConfig) Validate() error {
 		return fmt.Errorf("zstd window size must be a power of two between %d and %d, got %d",
 			zstd.MinWindowSize, zstd.MaxWindowSize, c.WindowSize)
 	}
-	if c.Concurrency <= 0 {
-		return fmt.Errorf("zstd concurrency must be positive, got %d", c.Concurrency)
-	}
 	if c.MaxDecoderWindowSize < c.WindowSize || c.MaxDecoderWindowSize > zstd.MaxWindowSize {
 		return fmt.Errorf("zstd max decoder window size must be between the window size %d and %d, got %d",
 			c.WindowSize, zstd.MaxWindowSize, c.MaxDecoderWindowSize)
@@ -61,24 +53,24 @@ func (c ZstdConfig) Validate() error {
 	return nil
 }
 
-// encoderOptions returns the options of an encoder that compresses up to concurrency values at once.
-func (c ZstdConfig) encoderOptions(concurrency int) []zstd.EOption {
+// EncoderOptions returns the options of an encoder that compresses one value at a time.
+func (c ZstdConfig) EncoderOptions() []zstd.EOption {
 	return []zstd.EOption{
 		zstd.WithEncoderLevel(c.Level),
 		zstd.WithWindowSize(c.WindowSize),
 		zstd.WithEncoderCRC(c.Checksum),
 		zstd.WithLowerEncoderMem(c.LowMemory),
-		zstd.WithEncoderConcurrency(concurrency),
+		zstd.WithEncoderConcurrency(1),
 	}
 }
 
-// decoderOptions returns the options of a decoder that decompresses up to concurrency values at once. When
-// maxDecodedSize is not 0, the decoder stops before decompressing more than the larger of maxDecodedSize and
-// MaxDecoderWindowSize, so the caller still checks the decoded size itself.
-func (c ZstdConfig) decoderOptions(concurrency int, maxDecodedSize uint64) []zstd.DOption {
+// DecoderOptions returns the options of a decoder that refuses a value whose window is larger than
+// MaxDecoderWindowSize, with zstd's default concurrency. When maxDecodedSize is not 0, the decoder stops before
+// decompressing more than the larger of maxDecodedSize and MaxDecoderWindowSize, so the caller still checks the
+// decoded size itself.
+func (c ZstdConfig) DecoderOptions(maxDecodedSize uint64) []zstd.DOption {
 	maxWindowSize := uint64(c.MaxDecoderWindowSize) //nolint:gosec // validated positive
 	options := []zstd.DOption{
-		zstd.WithDecoderConcurrency(concurrency),
 		zstd.WithDecoderMaxWindow(maxWindowSize),
 	}
 	if maxDecodedSize != 0 {

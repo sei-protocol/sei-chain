@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
@@ -17,7 +15,7 @@ import (
 // test finishes.
 func openTestDataLake(t *testing.T, config seqlake.DataLakeConfig) *BlockDataLake {
 	t.Helper()
-	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
+	lake, err := NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -39,7 +37,7 @@ func requireStored(
 	next types.RoadHeight,
 ) {
 	t.Helper()
-	reader, found, err := seqlake.OpenDataLakeReader(t.Context(), storeName, config, utils.None[threading.Pool]())
+	reader, found, err := seqlake.OpenDataLakeReader(t.Context(), storeName, config)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, reader.Close()) }()
@@ -125,7 +123,7 @@ func TestDurableWatermarkIsTheLowerOfTheTwoStores(t *testing.T) {
 
 func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
+	lake, err := NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	for road := types.RoadHeight(1); road < 4; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
@@ -141,13 +139,13 @@ func TestResumesAfterTheHighestRoadWhenReopened(t *testing.T) {
 
 func TestRefusesToStoreNeitherBlocksNorAppQCs(t *testing.T) {
 	_, err := NewBlockDataLake(
-		t.Context(), seqlake.DataLakeConfig{}, seqlake.DataLakeConfig{}, utils.None[threading.Pool]())
+		t.Context(), seqlake.DataLakeConfig{}, seqlake.DataLakeConfig{})
 	require.Error(t, err)
 }
 
 func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), config, seqlake.DataLakeConfig{}, utils.None[threading.Pool]())
+	lake, err := NewBlockDataLake(t.Context(), config, seqlake.DataLakeConfig{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.True(t, lake.StoresBlocks())
@@ -160,7 +158,7 @@ func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
 	require.NoError(t, lake.Close())
 	requireStored(t, config, BlocksStoreName, "block", 1, 4)
 	requireNoStore(t, config, AppQCsStoreName)
-	reopened, err := NewBlockDataLake(t.Context(), config, seqlake.DataLakeConfig{}, utils.None[threading.Pool]())
+	reopened, err := NewBlockDataLake(t.Context(), config, seqlake.DataLakeConfig{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	require.False(t, reopened.NextAppQC().IsPresent())
@@ -169,7 +167,7 @@ func TestStoresOnlyBlocksWhenAppQCsAreOff(t *testing.T) {
 
 func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), seqlake.DataLakeConfig{}, config, utils.None[threading.Pool]())
+	lake, err := NewBlockDataLake(t.Context(), seqlake.DataLakeConfig{}, config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.False(t, lake.StoresBlocks())
@@ -182,7 +180,7 @@ func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
 	require.NoError(t, lake.Close())
 	requireStored(t, config, AppQCsStoreName, "AppQC", 1, 4)
 	requireNoStore(t, config, BlocksStoreName)
-	reopened, err := NewBlockDataLake(t.Context(), seqlake.DataLakeConfig{}, config, utils.None[threading.Pool]())
+	reopened, err := NewBlockDataLake(t.Context(), seqlake.DataLakeConfig{}, config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	require.False(t, reopened.NextBlock().IsPresent())
@@ -192,7 +190,7 @@ func TestStoresOnlyAppQCsWhenBlocksAreOff(t *testing.T) {
 func TestStoresBlocksAndAppQCsInTheirOwnBuckets(t *testing.T) {
 	blocksConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	appQCsConfig := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewBlockDataLake(t.Context(), blocksConfig, appQCsConfig, utils.None[threading.Pool]())
+	lake, err := NewBlockDataLake(t.Context(), blocksConfig, appQCsConfig)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	require.NoError(t, lake.WriteBlock(t.Context(), 1, testRecord("block", 1)))
@@ -209,7 +207,7 @@ func TestStoresBlocksAndAppQCsInTheirOwnBuckets(t *testing.T) {
 // bucket, then closes it.
 func writeTestRoads(t *testing.T, config seqlake.DataLakeConfig, next types.RoadHeight) {
 	t.Helper()
-	lake, err := NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
+	lake, err := NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	for road := types.RoadHeight(1); road < next; road++ {
 		require.NoError(t, lake.WriteBlock(t.Context(), road, testRecord("block", road)))
@@ -237,7 +235,7 @@ func TestCatchesUpRoadsItHolds(t *testing.T) {
 // requireNoStore checks that the configured bucket holds no data lake store with the given name.
 func requireNoStore(t *testing.T, config seqlake.DataLakeConfig, name string) {
 	t.Helper()
-	_, found, err := seqlake.OpenDataLakeReader(t.Context(), name, config, utils.None[threading.Pool]())
+	_, found, err := seqlake.OpenDataLakeReader(t.Context(), name, config)
 	require.NoError(t, err)
 	require.False(t, found, name)
 }

@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"go.opentelemetry.io/otel/attribute"
-
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // bucketWriter deletes objects and writes the metadata object of a store's part of the bucket, retrying transient
@@ -50,7 +49,7 @@ type deleteWrite struct {
 	name string
 
 	// Receives the outcome.
-	result *writeResult
+	result *lakecommon.WriteResult
 }
 
 // metadataWrite replaces the content of the store's metadata object.
@@ -59,7 +58,7 @@ type metadataWrite struct {
 	data []byte
 
 	// Receives the outcome.
-	result *writeResult
+	result *lakecommon.WriteResult
 }
 
 // newBucketWriter returns a writer whose writes run under ctx, with config.WriterCount goroutines and room for
@@ -68,12 +67,11 @@ func newBucketWriter(
 	ctx context.Context,
 	storeBucket *storeBucket,
 	config DataLakeConfig,
-	// Labels the writer's metrics.
-	storeName string,
+	// Records the writer's measurements.
+	metrics *dataLakeMetrics,
 ) *bucketWriter {
 	ctx, cancel := context.WithCancel(ctx)
-	queueMeter := commonmetrics.NewQueueMeter(
-		dataLakeMeter, "datalake_writer", attribute.String("store", storeName))
+	queueMeter := metrics.NewQueueMeter("datalake_writer")
 	w := &bucketWriter{
 		storeBucket:  storeBucket,
 		config:       config,
@@ -100,15 +98,15 @@ func (w *bucketWriter) DeleteObject(
 	name string,
 	// Recorded as the result's key.
 	key uint64,
-) *writeResult {
-	result := newWriteResult(key)
+) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(key)
 	w.submit(&deleteWrite{name: name, result: result})
 	return result
 }
 
 // Replaces the content of the store's metadata object with the provided bytes.
-func (w *bucketWriter) WriteMetadata(data []byte) *writeResult {
-	result := newWriteResult(0)
+func (w *bucketWriter) WriteMetadata(data []byte) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(0)
 	w.submit(&metadataWrite{data: data, result: result})
 	return result
 }
@@ -205,77 +203,29 @@ func (w *bucketWriter) retryAfter(
 	if w.ctx.Err() != nil {
 		return false, fmt.Errorf("%s abandoned: %w", description, err)
 	}
-	if !isRetryableCDKError(err) || !w.config.mayRetry(retries) {
+	if !lakecommon.IsRetryableCDKError(err) || !w.config.mayRetry(retries) {
 		return false, fmt.Errorf("%s failed after %d retries: %w", description, retries, err)
 	}
 	logger.Warn("retrying a failed backing store operation",
 		"operation", description, "retry", retries+1, "err", err)
-	if !sleepBackoff(w.ctx, w.config) {
+	if !lakecommon.SleepBackoff(w.ctx, w.config.RetryBackoff) {
 		return false, fmt.Errorf("%s abandoned while retrying: %w", description, err)
 	}
 	return true, nil
 }
 
 // Completes the provided result with the provided error, recording the error if it is the writer's first failure.
-func (w *bucketWriter) finish(result *writeResult, err error) {
+func (w *bucketWriter) finish(result *lakecommon.WriteResult, err error) {
 	if err != nil {
 		select {
 		case w.firstFailure <- err:
 		default:
 		}
 	}
-	result.complete(err)
+	result.Complete(err)
 	w.unfinished.Done()
 	select {
 	case w.finished <- struct{}{}:
 	default:
-	}
-}
-
-// writeResult is the outcome of a write, delete or batch upload. Its err is valid once done is closed.
-type writeResult struct {
-	// A key the submitter associates with the write.
-	key uint64
-
-	// The write's failure, if any.
-	err error
-
-	// Closed when the write finishes.
-	done chan struct{}
-}
-
-// Returns the outcome, not yet complete, of a write associated with the provided key.
-func newWriteResult(key uint64) *writeResult {
-	return &writeResult{key: key, done: make(chan struct{})}
-}
-
-// complete records the outcome of the write and wakes anyone waiting for it. Called exactly once.
-func (result *writeResult) complete(err error) {
-	result.err = err
-	close(result.done)
-}
-
-// Key returns the key the submitter associated with the write.
-func (result *writeResult) Key() uint64 {
-	return result.key
-}
-
-// Wait blocks until the write finishes and returns its failure, if any.
-func (result *writeResult) Wait() error {
-	<-result.done
-	return result.err
-}
-
-// Check returns the write's failure, if any, without blocking.
-func (result *writeResult) Check() (
-	err error,
-	// False if the write has not finished, in which case err is nil.
-	done bool,
-) {
-	select {
-	case <-result.done:
-		return result.err, true
-	default:
-		return nil, false
 	}
 }

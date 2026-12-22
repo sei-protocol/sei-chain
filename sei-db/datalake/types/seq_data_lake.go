@@ -86,14 +86,12 @@ type DataLakeReader interface {
 		key uint64,
 	) (bool, error)
 
-	// Returns an iterator, in ascending key order, over the keys in the reader's view from startKey.
+	// Returns an iterator, in ascending key order, over the keys in the reader's view from startKey. It reads and
+	// decodes values in the background ahead of its position.
 	Iterator(
 		ctx context.Context,
 		// The first key visited if present, otherwise the next present key.
 		startKey uint64,
-		// If true, values are read and decoded in the background ahead of the iterator, which is the efficient
-		// way to read many values. If false, each value is read when requested.
-		prefetchValues bool,
 	) (DataLakeIterator, error)
 
 	// Releases the reader's resources.

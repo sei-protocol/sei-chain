@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"gocloud.dev/blob"
 )
 
@@ -419,12 +420,12 @@ func (r *bucketReader) retryAfter(
 	if r.ctx.Err() != nil {
 		return false, fmt.Errorf("%s abandoned: %w", description, err)
 	}
-	if !isRetryableCDKError(err) || !r.config.mayRetry(retries) {
+	if !lakecommon.IsRetryableCDKError(err) || !r.config.mayRetry(retries) {
 		return false, fmt.Errorf("%s failed after %d retries: %w", description, retries, err)
 	}
 	logger.Warn("retrying a failed backing store operation",
 		"operation", description, "retry", retries+1, "err", err)
-	if !sleepBackoff(r.ctx, r.config) {
+	if !lakecommon.SleepBackoff(r.ctx, r.config.RetryBackoff) {
 		return false, fmt.Errorf("%s abandoned while retrying: %w", description, err)
 	}
 	return true, nil

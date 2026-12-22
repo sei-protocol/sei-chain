@@ -10,7 +10,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
@@ -363,7 +362,7 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	writeLedgerBlock(t, utils.TestRng(), manager.BlockStore(), 4)
 	require.NoError(t, manager.Close())
 
-	blocks, err := seqlake.NewDataLakeWriter(t.Context(), "blocks", lakeConfig, utils.None[threading.Pool]())
+	blocks, err := seqlake.NewDataLakeWriter(t.Context(), "blocks", lakeConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, blocks.Close()) }()
 	first, ok := blocks.GetFirstKey()
@@ -371,7 +370,7 @@ func TestBlockDataLakeWritesTheBlockStore(t *testing.T) {
 	require.Equal(t, uint64(1), first)
 	require.Equal(t, uint64(5), blocks.GetDurableWatermark())
 
-	appQCs, err := seqlake.NewDataLakeWriter(t.Context(), "app_qcs", lakeConfig, utils.None[threading.Pool]())
+	appQCs, err := seqlake.NewDataLakeWriter(t.Context(), "app_qcs", lakeConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, appQCs.Close()) }()
 	_, ok = appQCs.GetFirstKey()
@@ -408,7 +407,7 @@ func TestStateChangesDataLakeHoldsEveryCommittedBlock(t *testing.T) {
 	require.NoError(t, manager.Close())
 
 	lake, err := seqlake.NewDataLakeWriter(
-		t.Context(), statelake.StateChangesStoreName, lakeConfig, utils.None[threading.Pool]())
+		t.Context(), statelake.StateChangesStoreName, lakeConfig)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, lake.Close()) }()
 	first, ok := lake.GetFirstKey()
@@ -475,7 +474,7 @@ func requireAppHashDataLake(
 ) {
 	t.Helper()
 	lake, found, err := seqlake.OpenDataLakeReader(
-		t.Context(), apphashlake.AppHashesStoreName, lakeConfig, utils.None[threading.Pool]())
+		t.Context(), apphashlake.AppHashesStoreName, lakeConfig)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()

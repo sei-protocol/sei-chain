@@ -3,6 +3,8 @@ package seqlake
 import (
 	"fmt"
 	"time"
+
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // metadataManager writes a store's metadata object and tracks which metadata is crash durable. At most one metadata
@@ -18,7 +20,7 @@ type metadataManager struct {
 	durableMetadata storeMetadata
 
 	// The metadata write in flight, or nil.
-	inFlightWrite *writeResult
+	inFlightWrite *lakecommon.WriteResult
 
 	// The metadata inFlightWrite is writing.
 	inFlightMetadata storeMetadata

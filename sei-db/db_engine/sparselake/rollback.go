@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // Deletes every key at or above rollbackWatermark from the store named storeName in the bucket the provided config
@@ -17,8 +19,8 @@ func RollBackSparseDataLake(
 	// Every key strictly less than this watermark is kept.
 	rollbackWatermark uint64,
 ) (err error) {
-	if !storeNameRegex.MatchString(storeName) {
-		return fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
+	if !lakecommon.StoreNameRegex.MatchString(storeName) {
+		return fmt.Errorf("invalid store name %q, must match %s", storeName, lakecommon.StoreNameRegex)
 	}
 
 	bucket, err := openBucket(ctx, config)
@@ -33,7 +35,11 @@ func RollBackSparseDataLake(
 	storeBucket := newStoreBucket(bucket, storeName)
 	reader := newBucketReader(ctx, storeBucket, config)
 	defer reader.Close()
-	writer := newBucketWriter(ctx, storeBucket, config, storeName)
+	metrics, err := newDataLakeMetrics(storeName)
+	if err != nil {
+		return fmt.Errorf("create the metrics of store %q: %w", storeName, err)
+	}
+	writer := newBucketWriter(ctx, storeBucket, config, metrics)
 	defer writer.Close()
 
 	metadata, found, err := loadStoreMetadata(ctx, reader)

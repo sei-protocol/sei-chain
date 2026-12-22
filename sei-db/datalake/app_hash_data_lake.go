@@ -7,10 +7,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // OpenAppHashDataLake opens the app hashes data lake store and backfills it with the app hashes the hash vault holds up
@@ -24,10 +22,8 @@ func OpenAppHashDataLake(
 	gigaActivationHeight uint64,
 	// The store is backfilled up to this block.
 	highestBlockToKeep uint64,
-	// Compresses and decompresses the store's values. Must stay open until the store closes.
-	compressionPool threading.Pool,
 ) (*apphashlake.AppHashDataLake, error) {
-	lake, err := apphashlake.NewAppHashDataLake(ctx, config, utils.Some(compressionPool))
+	lake, err := apphashlake.NewAppHashDataLake(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("open the store: %w", err)
 	}

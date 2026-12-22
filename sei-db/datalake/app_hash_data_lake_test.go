@@ -9,7 +9,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/apphashlake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/seiwal"
@@ -68,7 +67,7 @@ func appHashDataRecords(from uint64, to uint64) []*apphash.AppHashData {
 // configured bucket.
 func writeAppHashes(t *testing.T, config seqlake.DataLakeConfig, from uint64, to uint64) {
 	t.Helper()
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	for _, record := range appHashDataRecords(from, to) {
 		require.NoError(t, lake.Write(t.Context(), record))
@@ -80,7 +79,7 @@ func writeAppHashes(t *testing.T, config seqlake.DataLakeConfig, from uint64, to
 // finishes.
 func openAppHashStore(t *testing.T, config seqlake.DataLakeConfig) *apphashlake.AppHashDataLake {
 	t.Helper()
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -90,7 +89,7 @@ func openAppHashStore(t *testing.T, config seqlake.DataLakeConfig) *apphashlake.
 func requireAppHashes(t *testing.T, config seqlake.DataLakeConfig, first uint64, next uint64) {
 	t.Helper()
 	lake, found, err := seqlake.OpenDataLakeReader(
-		t.Context(), apphashlake.AppHashesStoreName, config, utils.None[threading.Pool]())
+		t.Context(), apphashlake.AppHashesStoreName, config)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
@@ -114,7 +113,7 @@ func TestBackfillsAnEmptyAppHashDataLakeFromTheGigaActivationHeight(t *testing.T
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	// The vault also knows block 2, the block before the giga activation height, which has no app hash data.
 	hashVault := openTestHashVault(t, 3, appHashDataRecords(3, 8)...)
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 
 	require.NoError(t, WriteMissingAppHashes(t.Context(), lake, hashVault, 3, 7))
@@ -127,7 +126,7 @@ func TestAppHashBackfillResumesAfterTheStoresHighestBlock(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeAppHashes(t, config, 3, 5)
 	hashVault := openTestHashVault(t, 3, appHashDataRecords(3, 8)...)
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 
 	require.NoError(t, WriteMissingAppHashes(t.Context(), lake, hashVault, 3, 7))
@@ -138,7 +137,7 @@ func TestAppHashBackfillResumesAfterTheStoresHighestBlock(t *testing.T) {
 func TestAppHashBackfillStopsAtTheHighestBlockToWrite(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	hashVault := openTestHashVault(t, 3, appHashDataRecords(3, 8)...)
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 
 	require.NoError(t, WriteMissingAppHashes(t.Context(), lake, hashVault, 3, 5))
@@ -151,7 +150,7 @@ func TestAppHashBackfillSkipsARestoreAnchor(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	anchor := apphash.NewRestoreAnchorAppHashData(testAppHashChainID, 10, appHashInput(10, 0))
 	hashVault := openTestHashVault(t, 1, append([]*apphash.AppHashData{anchor}, appHashDataRecords(11, 13)...)...)
-	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := apphashlake.NewAppHashDataLake(t.Context(), config)
 	require.NoError(t, err)
 
 	require.NoError(t, WriteMissingAppHashes(t.Context(), lake, hashVault, 1, 12))
@@ -196,7 +195,7 @@ func TestOpeningTheAppHashDataLakeKeepsTheBlocksAboveTheHighestBlockToKeep(t *te
 	writeAppHashes(t, config, 1, 10)
 	hashVault := openTestHashVault(t, 1, appHashDataRecords(1, 10)...)
 
-	lake, err := OpenAppHashDataLake(t.Context(), config, hashVault, 1, 5, newTestPool(t))
+	lake, err := OpenAppHashDataLake(t.Context(), config, hashVault, 1, 5)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(10)), lake.Next())
 	require.NoError(t, lake.Close())
@@ -208,7 +207,7 @@ func TestOpeningTheAppHashDataLakeBackfillsItUpToTheHighestBlockToKeep(t *testin
 	writeAppHashes(t, config, 2, 4)
 	hashVault := openTestHashVault(t, 2, appHashDataRecords(2, 9)...)
 
-	lake, err := OpenAppHashDataLake(t.Context(), config, hashVault, 2, 6, newTestPool(t))
+	lake, err := OpenAppHashDataLake(t.Context(), config, hashVault, 2, 6)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(7)), lake.Next())
 	require.NoError(t, lake.Close())
@@ -220,7 +219,7 @@ func TestOpeningTheAppHashDataLakeOverAnEmptyHashVaultKeepsItsBlocks(t *testing.
 	writeAppHashes(t, config, 1, 4)
 	hashVault := openTestHashVault(t, 1)
 
-	lake, err := OpenAppHashDataLake(t.Context(), config, hashVault, 1, 0, newTestPool(t))
+	lake, err := OpenAppHashDataLake(t.Context(), config, hashVault, 1, 0)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(4)), lake.Next())
 	require.NoError(t, lake.Close())

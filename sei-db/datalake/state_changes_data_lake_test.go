@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
@@ -41,7 +40,7 @@ func openTestStateWAL(t *testing.T, from uint64, to uint64) statewal.StateWAL {
 // configured bucket.
 func writeStateChanges(t *testing.T, config seqlake.DataLakeConfig, from uint64, to uint64) {
 	t.Helper()
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := statelake.NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	for block := from; block < to; block++ {
 		require.NoError(t, lake.Write(t.Context(), block, stateChangesOf(block)))
@@ -53,7 +52,7 @@ func writeStateChanges(t *testing.T, config seqlake.DataLakeConfig, from uint64,
 // test finishes.
 func openStateChangesStore(t *testing.T, config seqlake.DataLakeConfig) *statelake.StateChangesDataLake {
 	t.Helper()
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := statelake.NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -63,7 +62,7 @@ func openStateChangesStore(t *testing.T, config seqlake.DataLakeConfig) *statela
 func requireStateChanges(t *testing.T, config seqlake.DataLakeConfig, first uint64, next uint64) {
 	t.Helper()
 	lake, found, err := seqlake.OpenDataLakeReader(
-		t.Context(), statelake.StateChangesStoreName, config, utils.None[threading.Pool]())
+		t.Context(), statelake.StateChangesStoreName, config)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
@@ -86,7 +85,7 @@ func requireStateChanges(t *testing.T, config seqlake.DataLakeConfig, first uint
 func TestBackfillsAnEmptyStateChangesDataLakeFromTheStateWAL(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	wal := openTestStateWAL(t, 3, 8)
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := statelake.NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 
 	require.NoError(t, WriteMissingStateChanges(t.Context(), lake, wal))
@@ -99,7 +98,7 @@ func TestBackfillResumesAfterTheStateChangesDataLakesHighestBlock(t *testing.T) 
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 3, 5)
 	wal := openTestStateWAL(t, 3, 8)
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := statelake.NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 
 	require.NoError(t, WriteMissingStateChanges(t.Context(), lake, wal))
@@ -131,7 +130,7 @@ func TestOpeningTheStateChangesDataLakeKeepsTheBlocksAboveTheLiveStateDB(t *test
 	writeStateChanges(t, config, 1, 10)
 	wal := openTestStateWAL(t, 1, 6)
 
-	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 5, newTestPool(t))
+	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 5)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(10)), lake.Next())
 	require.NoError(t, lake.Close())
@@ -143,7 +142,7 @@ func TestOpeningTheStateChangesDataLakeBackfillsItFromTheStateWAL(t *testing.T) 
 	writeStateChanges(t, config, 2, 4)
 	wal := openTestStateWAL(t, 2, 9)
 
-	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 8, newTestPool(t))
+	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 8)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(9)), lake.Next())
 	require.NoError(t, lake.Close())
@@ -155,7 +154,7 @@ func TestOpeningTheStateChangesDataLakeRefusesAStoreEndingBelowTheLiveStateDB(t 
 	writeStateChanges(t, config, 1, 4)
 	wal := openTestStateWAL(t, 0, 0)
 
-	_, err := OpenStateChangesDataLake(t.Context(), config, wal, 10, newTestPool(t))
+	_, err := OpenStateChangesDataLake(t.Context(), config, wal, 10)
 	require.ErrorContains(t, err, "ends at block 3, but the live state DB stands at block 10")
 }
 
@@ -163,7 +162,7 @@ func TestOpeningAnEmptyStateChangesDataLakeOverAnEmptyStateWALLeavesItEmpty(t *t
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	wal := openTestStateWAL(t, 0, 0)
 
-	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 10, newTestPool(t))
+	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 10)
 	require.NoError(t, err)
 	require.False(t, lake.Next().IsPresent())
 	require.NoError(t, lake.Close())

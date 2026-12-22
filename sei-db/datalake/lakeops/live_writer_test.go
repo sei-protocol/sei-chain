@@ -8,9 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 func TestCheckNoLiveWriterPassesWhenNothingWrites(t *testing.T) {
@@ -28,7 +26,7 @@ func TestCheckNoLiveWriterFailsWhenAStoreIsWritten(t *testing.T) {
 		ctx := context.Background()
 		config := newTestBucket(t)
 		writeStore(t, config, "store", keysFrom(1, 5)...)
-		writer, err := seqlake.NewDataLakeWriter(ctx, "store", config, utils.None[threading.Pool]())
+		writer, err := seqlake.NewDataLakeWriter(ctx, "store", config)
 		require.NoError(t, err)
 		written := make(chan error, 1)
 		go putAfter(writer, 6, 50*time.Millisecond, written)
@@ -46,7 +44,7 @@ func TestCheckNoLiveWriterFailsWhenAStoreIsCreated(t *testing.T) {
 		t.Setenv("TMPDIR", t.TempDir())
 		ctx := context.Background()
 		config := newTestBucket(t)
-		writer, err := seqlake.NewDataLakeWriter(ctx, "store", config, utils.None[threading.Pool]())
+		writer, err := seqlake.NewDataLakeWriter(ctx, "store", config)
 		require.NoError(t, err)
 		written := make(chan error, 1)
 		go putAfter(writer, 1, 50*time.Millisecond, written)

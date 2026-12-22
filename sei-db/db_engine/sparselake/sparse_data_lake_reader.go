@@ -10,6 +10,7 @@ import (
 	"gocloud.dev/blob"
 
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 var _ datalaketypes.SparseDataLakeReader = (*sparseDataLakeReader)(nil)
@@ -40,8 +41,9 @@ func OpenSparseDataLakeReader(
 	found bool,
 	err error,
 ) {
-	if !storeNameRegex.MatchString(storeName) {
-		return nil, false, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
+	if !lakecommon.StoreNameRegex.MatchString(storeName) {
+		return nil, false, fmt.Errorf("invalid store name %q, must match %s",
+			storeName, lakecommon.StoreNameRegex)
 	}
 	bucket, err := openBucket(ctx, config)
 	if err != nil {

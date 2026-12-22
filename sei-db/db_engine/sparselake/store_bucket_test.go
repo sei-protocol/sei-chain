@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
 	"gocloud.dev/blob/memblob"
@@ -50,7 +51,7 @@ func TestStoreBucketPutStreamReturnsObjectSize(t *testing.T) {
 	storeBucket := newStoreBucket(bucket, "store")
 
 	value := []byte(strings.Repeat("snapshot", 1000))
-	stream, err := newDataObjectPutStream(newTestStream(value), testCompressionConfig(CompressionNone))
+	stream, err := newDataObjectPutStream(newTestStream(value), testCompressionConfig(lakecommon.CompressionNone))
 	require.NoError(t, err)
 	written, streamFailed, err := storeBucket.PutStream(ctx, 1, stream, false)
 	require.NoError(t, err)

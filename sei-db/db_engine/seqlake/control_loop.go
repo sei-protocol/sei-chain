@@ -50,8 +50,7 @@ func (s *dataLakeWriter) run() {
 }
 
 // releaseResources stops the comparator, the uploader, which abandons the batch not yet complete, the writer and the
-// reader, closes the pool if the store created it, and closes the bucket, recording a failure to close the bucket in
-// closeErr.
+// reader, and closes the bucket, recording a failure to close the bucket in closeErr.
 func (s *dataLakeWriter) releaseResources() {
 	if s.comparator != nil {
 		s.comparator.Close()
@@ -59,10 +58,6 @@ func (s *dataLakeWriter) releaseResources() {
 	s.uploader.Close()
 	s.writer.Close()
 	s.reader.Close()
-	if s.ownsPool {
-		// After the uploader, comparator and reader stop, since they submit to the pool until then.
-		s.pool.Close()
-	}
 	if err := s.bucket.Close(); err != nil {
 		s.closeErr = errors.Join(s.closeErr, fmt.Errorf("close bucket: %w", err))
 	}
@@ -148,7 +143,9 @@ func (s *dataLakeWriter) handlePut(request *putRequest) {
 	switch {
 	case key == s.nextKey:
 		request.reply <- nil
-		s.appendValue(key, request.value)
+		// No reader has seen an object of a batch the store starts, since opening deleted every object past the
+		// durable watermark.
+		s.appendValue(key, request.value, 0)
 	case key < s.durableWatermark():
 		request.reply <- nil
 		s.compareValue(key, request.value)
@@ -170,16 +167,18 @@ func (s *dataLakeWriter) startStoreAt(key uint64) {
 }
 
 // Hands the uploader the value for the provided key, one above the store's highest key, starting a batch at the batch's
-// first key, and continuing a partial batch at the first key its object lacks.
-func (s *dataLakeWriter) appendValue(key uint64, value []byte) {
+// first key.
+func (s *dataLakeWriter) appendValue(
+	key uint64,
+	value []byte,
+	// The nonce of the object of the batch the key starts. Unused for a key that starts no batch.
+	nonce uint32,
+) {
 	// Every key from the first key up is covered, since the history gains an entry where the store starts.
 	batch, _ := s.layout.BatchOf(key)
-	switch {
-	case key == batch.First:
-		s.pendingBatches.PushBack(s.uploader.StartBatch(batch, value))
-	case s.partialBatchLength != 0 && key == s.committedWatermark:
-		s.pendingBatches.PushBack(s.uploader.ContinueBatch(batch, s.partialBatchLength, key, value))
-	default:
+	if key == batch.First {
+		s.pendingBatches.PushBack(s.uploader.StartBatch(batch, nonce, value))
+	} else {
 		s.uploader.Add(batch, key, value)
 	}
 	s.nextKey = key + 1
@@ -195,7 +194,7 @@ func (s *dataLakeWriter) compareValue(key uint64, value []byte) {
 		durable := s.metadataManager.DurableMetadata()
 		view := readView{
 			reader:            s.reader,
-			codec:             s.codec,
+			decoder:           s.decoder,
 			config:            s.config,
 			history:           s.layout,
 			end:               durable.DurableWatermark(),

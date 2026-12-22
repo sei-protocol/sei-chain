@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // OpenStateChangesDataLake opens the state changes data lake store and backfills it with the blocks the state WAL holds
@@ -21,10 +19,8 @@ func OpenStateChangesDataLake(
 	stateWAL statewal.StateWAL,
 	// The block the live state DB stands at.
 	highestBlockToKeep uint64,
-	// Compresses and decompresses the store's blocks. Must stay open until the store closes.
-	compressionPool threading.Pool,
 ) (*statelake.StateChangesDataLake, error) {
-	lake, err := statelake.NewStateChangesDataLake(ctx, config, utils.Some(compressionPool))
+	lake, err := statelake.NewStateChangesDataLake(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("open the store: %w", err)
 	}

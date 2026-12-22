@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/gcerrors"
 )
@@ -60,7 +61,7 @@ func TestBucketReaderListKeysRetriesTransientFailures(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	storeBucket := openTestStoreBucket(t, config, "store")
-	keyCount := uint64(2*listPageSize + listPageSize/2)
+	keyCount := uint64(2*lakecommon.ListPageSize + lakecommon.ListPageSize/2)
 	expected := make([]uint64, 0, keyCount)
 	for key := uint64(1); key <= keyCount; key++ {
 		putTestObject(t, storeBucket, key, nil)

@@ -5,17 +5,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/statelake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // openTestStateChangesDataLake opens a state changes data lake in the configured bucket.
 func openTestStateChangesDataLake(t *testing.T, config seqlake.DataLakeConfig) *statelake.StateChangesDataLake {
 	t.Helper()
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := statelake.NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	return lake
 }
@@ -31,7 +29,7 @@ func TestCommitStateChangesReachesTheStateChangesDataLake(t *testing.T) {
 	require.NoError(t, lake.Close())
 
 	store, found, err := seqlake.OpenDataLakeReader(
-		t.Context(), statelake.StateChangesStoreName, config, utils.None[threading.Pool]())
+		t.Context(), statelake.StateChangesStoreName, config)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, store.Close()) }()

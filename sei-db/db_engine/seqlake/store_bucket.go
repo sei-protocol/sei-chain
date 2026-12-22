@@ -4,25 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
-	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
 )
-
-// storeNameRegex matches the store names NewDataLakeWriter() accepts.
-var storeNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-
-// metadataObjectName is the name of the metadata object under a store's prefix.
-const metadataObjectName = "metadata"
-
-// listPageSize is the number of objects requested per page when listing a store's objects.
-const listPageSize = 1000
-
-// contentType is the content type of every object a data lake writes.
-const contentType = "application/octet-stream"
 
 // storeBucket is one store's part of a bucket: its batch objects, named by batch, and its metadata object, all under
 // the store's prefix.
@@ -47,15 +34,10 @@ func (o *storeBucket) batchObjectKey(batch batchRange) string {
 	return o.prefix + batch.ObjectName()
 }
 
-// metadataObjectKey returns the bucket key of the store's metadata object.
-func (o *storeBucket) metadataObjectKey() string {
-	return o.prefix + metadataObjectName
-}
-
 // Opens a writer of the object holding the provided batch. The object exists only once the writer closes without
 // error; cancelling ctx aborts the write.
 func (o *storeBucket) NewBatchWriter(ctx context.Context, batch batchRange) (*blob.Writer, error) {
-	options := &blob.WriterOptions{ContentType: contentType}
+	options := &blob.WriterOptions{ContentType: lakecommon.ObjectContentType}
 	writer, err := o.bucket.NewWriter(ctx, o.batchObjectKey(batch), options)
 	if err != nil {
 		return nil, fmt.Errorf("open writer for batch %s: %w", batch.ObjectName(), err)
@@ -157,23 +139,12 @@ func (o *storeBucket) ReadMetadata(
 	ok bool,
 	err error,
 ) {
-	data, err = o.bucket.ReadAll(ctx, o.metadataObjectKey())
-	if gcerrors.Code(err) == gcerrors.NotFound {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("read metadata: %w", err)
-	}
-	return data, true, nil
+	return lakecommon.ReadMetadataObject(ctx, o.bucket, o.prefix)
 }
 
 // Replaces the content of the store's metadata object with the provided bytes.
 func (o *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
-	options := &blob.WriterOptions{ContentType: contentType}
-	if err := o.bucket.WriteAll(ctx, o.metadataObjectKey(), data, options); err != nil {
-		return fmt.Errorf("write metadata: %w", err)
-	}
-	return nil
+	return lakecommon.WriteMetadataObject(ctx, o.bucket, o.prefix, data)
 }
 
 // ListPage lists the page named by pageToken of the store's objects whose names start with namePrefix, in ascending
@@ -190,38 +161,16 @@ func (o *storeBucket) ListPage(
 	err error,
 ) {
 	options := &blob.ListOptions{Prefix: o.prefix + namePrefix}
-	objects, nextPageToken, err := o.bucket.ListPage(ctx, pageToken, listPageSize, options)
+	objects, nextPageToken, err := o.bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list objects: %w", err)
 	}
 	names = make([]string, 0, len(objects))
 	for _, object := range objects {
 		name := strings.TrimPrefix(object.Key, o.prefix)
-		if name != metadataObjectName {
+		if name != lakecommon.MetadataObjectName {
 			names = append(names, name)
 		}
 	}
 	return names, nextPageToken, nil
-}
-
-// isRetryableCDKError reports whether a failed backing store operation may succeed if attempted again.
-func isRetryableCDKError(err error) bool {
-	switch gcerrors.Code(err) {
-	case gcerrors.Unknown, gcerrors.Internal, gcerrors.ResourceExhausted, gcerrors.DeadlineExceeded:
-		return true
-	default:
-		return false
-	}
-}
-
-// sleepBackoff waits config.RetryBackoff. It returns false if ctx ends first.
-func sleepBackoff(ctx context.Context, config DataLakeConfig) bool {
-	timer := time.NewTimer(config.RetryBackoff)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }

@@ -58,7 +58,7 @@ func DownloadStoreObjects(
 	}
 	skipped = start - low
 
-	iterator, err := lake.Iterator(ctx, start, true)
+	iterator, err := lake.Iterator(ctx, start)
 	if err != nil {
 		return 0, 0, fmt.Errorf("iterate store %q: %w", storeName, err)
 	}

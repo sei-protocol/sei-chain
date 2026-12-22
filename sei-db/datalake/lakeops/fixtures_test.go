@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-
 	"github.com/stretchr/testify/require"
 	"gocloud.dev/blob"
 
@@ -68,7 +66,7 @@ func writeStore(
 	keys ...uint64,
 ) {
 	ctx := context.Background()
-	lake, err := seqlake.NewDataLakeWriter(ctx, storeName, config, utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(ctx, storeName, config)
 	require.NoError(t, err)
 	for _, key := range keys {
 		require.NoError(t, lake.Put(ctx, key, testValue(key)))
@@ -134,11 +132,11 @@ func requireStoreKeys(
 // storeValues returns every key of the store named storeName with its value.
 func storeValues(t *testing.T, config seqlake.DataLakeConfig, storeName string) map[uint64][]byte {
 	ctx := context.Background()
-	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config)
 	require.NoError(t, err)
 	require.True(t, found, storeName)
 	defer func() { require.NoError(t, lake.Close()) }()
-	iterator, err := lake.Iterator(ctx, 0, true)
+	iterator, err := lake.Iterator(ctx, 0)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, iterator.Close()) }()
 	values := map[uint64][]byte{}
@@ -218,7 +216,7 @@ func populateLake(
 ) *blockstore.Store {
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, utils.TestRng(), store, from, to)
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
+	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config)
 	require.NoError(t, err)
 	require.NoError(t, datalake.WriteMissingBlockRecords(t.Context(), lake, store))
 	require.NoError(t, lake.Close())

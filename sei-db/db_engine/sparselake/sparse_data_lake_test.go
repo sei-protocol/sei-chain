@@ -15,6 +15,7 @@ import (
 	"gocloud.dev/blob"
 
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // openTestDataLake opens a store with config, closed when the test ends.
@@ -301,7 +302,7 @@ func TestSparseDataLakeRunsOnePutAtATime(t *testing.T) {
 	var mostRunning atomic.Int64
 	release := make(chan struct{})
 	faulty.SetHook(func(ctx context.Context, op string, key string) error {
-		if op != "write" || strings.HasSuffix(key, metadataObjectName) {
+		if op != "write" || strings.HasSuffix(key, lakecommon.MetadataObjectName) {
 			return nil
 		}
 		now := running.Add(1)
@@ -475,7 +476,7 @@ func TestSparseDataLakeReportsItsKeys(t *testing.T) {
 	// Every data object write blocks until released, so the next put is accepted without being durable.
 	release := make(chan struct{})
 	faulty.SetHook(func(_ context.Context, op string, key string) error {
-		if op == "write" && !strings.HasSuffix(key, metadataObjectName) {
+		if op == "write" && !strings.HasSuffix(key, lakecommon.MetadataObjectName) {
 			<-release
 		}
 		return nil

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // A store's batch size history as its metadata records it, which tells which batch, and so which object, holds each
@@ -25,9 +27,9 @@ func ReadBatchHistory(
 	found bool,
 	err error,
 ) {
-	if !storeNameRegex.MatchString(storeName) {
+	if !lakecommon.StoreNameRegex.MatchString(storeName) {
 		return BatchHistory{}, false,
-			fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
+			fmt.Errorf("invalid store name %q, must match %s", storeName, lakecommon.StoreNameRegex)
 	}
 	bucket, err := openBucket(ctx, config)
 	if err != nil {

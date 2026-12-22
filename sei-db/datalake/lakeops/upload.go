@@ -10,10 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // UploadPlan is what UploadStore writes to one store.
@@ -56,7 +53,7 @@ func PlanStoreUpload(
 	}
 
 	destination, found, err := seqlake.OpenDataLakeReader(
-		ctx, storeName, config, utils.None[threading.Pool]())
+		ctx, storeName, config)
 	if err != nil {
 		return UploadPlan{}, fmt.Errorf("open store %q: %w", storeName, err)
 	}
@@ -154,7 +151,7 @@ func UploadStore(
 	progress ProgressReporter,
 ) (err error) {
 	config.BatchSize = plan.BatchSize
-	lake, err := seqlake.NewDataLakeWriter(ctx, plan.StoreName, config, utils.None[threading.Pool]())
+	lake, err := seqlake.NewDataLakeWriter(ctx, plan.StoreName, config)
 	if err != nil {
 		return fmt.Errorf("open store %q for writing: %w", plan.StoreName, err)
 	}

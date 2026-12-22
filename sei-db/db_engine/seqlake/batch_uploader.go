@@ -2,29 +2,37 @@ package seqlake
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"sync"
 
-	"go.opentelemetry.io/otel/metric"
+	"github.com/klauspost/compress/zstd"
 	"gocloud.dev/blob"
+
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchUploader writes each batch's values into one object on a goroutine of its own, streaming them as they arrive.
-// An object exists only once every value of its batch has been written to it, or once CommitPartial() commits the
-// values written so far; a batch interrupted by Close() or a failure leaves no object. Batches commit in the order
-// they start. Not goroutine safe, but the results it returns are.
+// batchUploader writes each batch's values into one object as they arrive, compressing them on one goroutine while
+// another streams the compressed values into the object. An object exists only once every value of its batch has been
+// written to it, or once CommitPartial() commits the values written so far; a batch interrupted by Close() or a
+// failure leaves no object. Batches commit in the order they start. Not goroutine safe, but the results it returns
+// are.
 type batchUploader struct {
 	// The store's part of the bucket.
 	storeBucket *storeBucket
 
-	// Compresses the values.
-	codec *valueCodec
+	// The compression of the values the uploader writes.
+	compression lakecommon.CompressionSchema
 
-	// Values waiting for the upload goroutine, in key order.
+	// Compresses the values. Used only by the compression goroutine.
+	encoder *zstd.Encoder
+
+	// Values waiting for the compression goroutine, in key order.
 	values chan uploadValue
+
+	// Compressed values waiting for the upload goroutine, in key order. Closed when the compression goroutine
+	// exits.
+	compressed chan uploadValue
 
 	// The context of every upload. Cancelled by Close(), which aborts the batch being written.
 	ctx context.Context
@@ -32,18 +40,18 @@ type batchUploader struct {
 	// Cancels ctx.
 	cancel context.CancelFunc
 
-	// Tracks the upload goroutine.
+	// Tracks the compression and upload goroutines.
 	goroutineCount sync.WaitGroup
 
 	// Receives a value when a batch commits or fails, unless it already holds one.
 	finished chan struct{}
 
-	// Labels the uploader's measurements with its store.
-	store metric.MeasurementOption
+	// Records the uploader's measurements.
+	metrics *dataLakeMetrics
 }
 
-// uploadValue is one value of a batch, or a request to commit the batch being written, handed to the upload
-// goroutine.
+// uploadValue is one value of a batch, or a request to commit the batch being written, handed through the uploader's
+// goroutines.
 type uploadValue struct {
 	// The batch the value belongs to.
 	batch batchRange
@@ -51,15 +59,17 @@ type uploadValue struct {
 	// The value's key.
 	key uint64
 
-	// The value.
+	// The nonce of the batch's object. Set only on the batch's first value.
+	nonce uint32
+
+	// The value. Cleared once the compression goroutine sets stored.
 	value []byte
 
-	// Receives the outcome of the batch. Set only on the first value the upload of a batch receives.
-	result *writeResult
+	// The value as stored with the uploader's compression. Set by the compression goroutine.
+	stored []byte
 
-	// On the first value of a continued batch, the size of the batch's existing object, whose header and records
-	// the new object starts with. 0 otherwise.
-	prefixLength uint64
+	// Receives the outcome of the batch. Set only on the first value the upload of a batch receives.
+	result *lakecommon.WriteResult
 
 	// Set for a request to commit the batch being written, which carries no value. Receives the outcome.
 	partialCommit chan partialCommitOutcome
@@ -74,48 +84,51 @@ type partialCommitOutcome struct {
 	err error
 }
 
-// newBatchUploader returns an uploader with room for bufferSize values waiting for its goroutine.
+// newBatchUploader returns an uploader with room for config.WorkBufferSize values waiting for each of its goroutines.
 func newBatchUploader(
 	storeBucket *storeBucket,
-	codec *valueCodec,
-	// The number of values that may wait for the upload goroutine.
-	bufferSize int,
-	// Labels the uploader's measurements.
-	store metric.MeasurementOption,
-) *batchUploader {
+	config DataLakeConfig,
+	// Records the uploader's measurements.
+	metrics *dataLakeMetrics,
+) (*batchUploader, error) {
+	encoder, err := zstd.NewWriter(nil, config.Zstd.EncoderOptions()...)
+	if err != nil {
+		return nil, fmt.Errorf("create the zstd encoder: %w", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	u := &batchUploader{
 		storeBucket: storeBucket,
-		codec:       codec,
-		values:      make(chan uploadValue, bufferSize),
+		compression: config.Compression,
+		encoder:     encoder,
+		values:      make(chan uploadValue, config.WorkBufferSize),
+		compressed:  make(chan uploadValue, config.WorkBufferSize),
 		ctx:         ctx,
 		cancel:      cancel,
 		finished:    make(chan struct{}, 1),
-		store:       store,
+		metrics:     metrics,
 	}
-	u.goroutineCount.Add(1)
+	u.goroutineCount.Add(2)
+	go func() {
+		defer u.goroutineCount.Done()
+		u.compressionGoroutine()
+	}()
 	go func() {
 		defer u.goroutineCount.Done()
 		u.uploadGoroutine()
 	}()
-	return u
+	return u, nil
 }
 
 // StartBatch hands the uploader the first value of batch, waiting while the uploader's queue is full. The returned
 // result completes once the batch's object exists, or fails.
-func (u *batchUploader) StartBatch(batch batchRange, value []byte) *writeResult {
-	result := newWriteResult(batch.End())
-	u.values <- uploadValue{batch: batch, key: batch.First, value: value, result: result}
-	return result
-}
-
-// ContinueBatch hands the uploader the next value of batch, whose existing object holds the batch's earlier values,
-// waiting while the uploader's queue is full. The existing object was prefixLength bytes long when committed. The new
-// object starts with its header and records, and replaces it once committed. The returned result completes once the
-// new object exists, or fails.
-func (u *batchUploader) ContinueBatch(batch batchRange, prefixLength uint64, key uint64, value []byte) *writeResult {
-	result := newWriteResult(batch.End())
-	u.values <- uploadValue{batch: batch, key: key, value: value, result: result, prefixLength: prefixLength}
+func (u *batchUploader) StartBatch(
+	batch batchRange,
+	// The nonce of the batch's object.
+	nonce uint32,
+	value []byte,
+) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(batch.End())
+	u.values <- uploadValue{batch: batch, key: batch.First, nonce: nonce, value: value, result: result}
 	return result
 }
 
@@ -151,11 +164,27 @@ func (u *batchUploader) Close() {
 	u.goroutineCount.Wait()
 }
 
+// compressionGoroutine compresses each value handed to the uploader and passes it, and every commit request, on to the
+// upload goroutine in order, until the uploader is closed.
+func (u *batchUploader) compressionGoroutine() {
+	defer close(u.compressed)
+	for value := range u.values {
+		if value.partialCommit == nil {
+			value.stored = value.value
+			if u.compression == lakecommon.CompressionZstd {
+				value.stored = u.encoder.EncodeAll(value.value, make([]byte, 0, len(value.value)/2))
+			}
+			value.value = nil
+		}
+		u.compressed <- value
+	}
+}
+
 // uploadGoroutine writes values until the uploader is closed.
 func (u *batchUploader) uploadGoroutine() {
 	// The upload of the batch being written, or nil between batches.
 	var upload *batchUpload
-	for value := range u.values {
+	for value := range u.compressed {
 		if value.partialCommit != nil {
 			value.partialCommit <- u.commitPartial(upload)
 			upload = nil
@@ -166,13 +195,13 @@ func (u *batchUploader) uploadGoroutine() {
 				// The previous batch is incomplete, which happens only when the uploader is closing.
 				upload.abort(errors.New("a new batch started before the previous one was complete"))
 			}
-			upload = u.startUpload(value.batch, value.result, value.key, value.prefixLength)
+			upload = u.startUpload(value.batch, value.nonce, value.result)
 		}
 		if upload == nil {
 			// The batch's first value was never received, which happens only when the uploader is closing.
 			continue
 		}
-		upload.add(value.key, value.value)
+		upload.add(value.key, value.stored)
 		if value.key == value.batch.Last {
 			// The batch's result reports a failure.
 			_, _ = u.commit(upload)
@@ -185,14 +214,12 @@ func (u *batchUploader) uploadGoroutine() {
 	}
 }
 
-// startUpload opens the object of batch for writing, its first value being the one at key. When prefixLength is not
-// 0, the batch's existing object is prefixLength bytes long and holds the keys below key, and the new object starts
-// with its header and records. A failure to start the object is recorded and reported on commit.
+// startUpload opens the object of batch, with the provided nonce, for writing. A failure to start the object is
+// recorded and reported on commit.
 func (u *batchUploader) startUpload(
 	batch batchRange,
-	result *writeResult,
-	key uint64,
-	prefixLength uint64,
+	nonce uint32,
+	result *lakecommon.WriteResult,
 ) *batchUpload {
 	upload := &batchUpload{batch: batch, result: result}
 	upload.ctx, upload.cancel = context.WithCancel(u.ctx)
@@ -202,106 +229,13 @@ func (u *batchUploader) startUpload(
 		return upload
 	}
 	upload.writer = writer
-	if prefixLength == 0 {
-		encoder, err := newBatchObjectEncoder(writer, u.codec)
-		if err != nil {
-			upload.err = fmt.Errorf("start batch %s: %w", batch.ObjectName(), err)
-			return upload
-		}
-		upload.encoder = encoder
-		return upload
-	}
-	compression, recordEnds, err := u.copyPrefix(upload.ctx, batch, prefixLength, key-batch.First, writer)
+	encoder, err := newBatchObjectEncoder(writer, batchObjectHeader{nonce: nonce, compression: u.compression})
 	if err != nil {
-		upload.err = fmt.Errorf("continue batch %s: %w", batch.ObjectName(), err)
+		upload.err = fmt.Errorf("start batch %s: %w", batch.ObjectName(), err)
 		return upload
 	}
-	upload.encoder = newContinuingBatchObjectEncoder(writer, u.codec, compression, recordEnds)
+	upload.encoder = encoder
 	return upload
-}
-
-// Copies the header and records of the batch's existing object to the provided writer, and returns the compression
-// the object's header names and the end offset of each record copied, in key order.
-func (u *batchUploader) copyPrefix(
-	ctx context.Context,
-	batch batchRange,
-	// The size of the existing object as last recorded. The object read may since have been replaced by a
-	// continuation of it, which starts with the same header and records.
-	length uint64,
-	// The number of records the existing object holds.
-	recordCount uint64,
-	out io.Writer,
-) (CompressionSchema, []uint64, error) {
-	object, size, found, err := u.storeBucket.OpenBatch(ctx, batch, 0)
-	if err != nil {
-		return 0, nil, fmt.Errorf("open the existing object: %w", err)
-	}
-	if !found {
-		return 0, nil, errors.New("the existing object is missing")
-	}
-	// The object is only read, so closing it cannot lose anything.
-	defer func() { _ = object.Close() }()
-	indexSize := recordCount * indexEntrySize
-	if size < length || length < batchObjectHeaderSize+indexSize {
-		return 0, nil, fmt.Errorf("the existing object is %d bytes, which holds no %d byte object of %d "+
-			"records", size, length, recordCount)
-	}
-	header := make([]byte, batchObjectHeaderSize)
-	if _, err := io.ReadFull(object, header); err != nil {
-		return 0, nil, fmt.Errorf("read the existing object's header: %w", err)
-	}
-	compression, err := parseBatchObjectHeader(header)
-	if err != nil {
-		return 0, nil, fmt.Errorf("parse the existing object's header: %w", err)
-	}
-	if _, err := out.Write(header); err != nil {
-		return 0, nil, fmt.Errorf("copy the existing object's header: %w", err)
-	}
-	recordEnds, err := u.copyRecords(object, out, recordCount, length-indexSize)
-	if err != nil {
-		return 0, nil, fmt.Errorf("copy the existing object's records: %w", err)
-	}
-	return compression, recordEnds, nil
-}
-
-// Copies the provided number of records from in, positioned at an object's first record, to out, and returns the end
-// offset of each in key order.
-func (u *batchUploader) copyRecords(
-	in io.Reader,
-	out io.Writer,
-	recordCount uint64,
-	// The offset at which the records must end.
-	recordsEnd uint64,
-) ([]uint64, error) {
-	recordEnds := make([]uint64, 0, recordCount)
-	offset := uint64(batchObjectHeaderSize)
-	lengthBytes := make([]byte, recordLengthSize)
-	for range recordCount {
-		if _, err := io.ReadFull(in, lengthBytes); err != nil {
-			return nil, fmt.Errorf("read the stored length of the record at offset %d: %w", offset, err)
-		}
-		length := binary.BigEndian.Uint64(lengthBytes)
-		if err := checkStoredLength(length, u.codec.MaxStoredValueSize()); err != nil {
-			return nil, fmt.Errorf("the record at offset %d: %w", offset, err)
-		}
-		if recordsEnd-offset < recordLengthSize || length > recordsEnd-offset-recordLengthSize {
-			return nil, fmt.Errorf("the record at offset %d is %d bytes, past the end of the records at %d",
-				offset, length, recordsEnd)
-		}
-		if _, err := out.Write(lengthBytes); err != nil {
-			return nil, fmt.Errorf("write the stored length of the record at offset %d: %w", offset, err)
-		}
-		//nolint:gosec // a record never nears 2^63 bytes
-		if _, err := io.CopyN(out, in, int64(length)); err != nil {
-			return nil, fmt.Errorf("copy the record at offset %d: %w", offset, err)
-		}
-		offset += recordLengthSize + length
-		recordEnds = append(recordEnds, offset)
-	}
-	if offset != recordsEnd {
-		return nil, fmt.Errorf("the records end at offset %d, not at %d", offset, recordsEnd)
-	}
-	return recordEnds, nil
 }
 
 // commit finishes the object of upload's batch, which then exists, and completes the batch's result. It returns the
@@ -321,11 +255,11 @@ func (u *batchUploader) commit(upload *batchUpload) (uint64, error) {
 	upload.cancel()
 	if err != nil {
 		err = fmt.Errorf("commit batch %s: %w", upload.batch.ObjectName(), err)
-		upload.result.complete(err)
+		upload.result.Complete(err)
 		return 0, err
 	}
-	recordBytesWritten(u.store, upload.encoder.Written())
-	upload.result.complete(nil)
+	u.metrics.RecordBytesWritten(upload.encoder.Written())
+	upload.result.Complete(nil)
 	return uint64(upload.encoder.Written()), nil //nolint:gosec // Written() is never negative
 }
 
@@ -352,7 +286,7 @@ type batchUpload struct {
 	batch batchRange
 
 	// Receives the outcome.
-	result *writeResult
+	result *lakecommon.WriteResult
 
 	// The context of the write. Cancelling it before the writer closes leaves no object.
 	ctx context.Context
@@ -370,12 +304,12 @@ type batchUpload struct {
 	err error
 }
 
-// Writes the value for the provided key into the object, unless the write has already failed.
-func (b *batchUpload) add(key uint64, value []byte) {
+// Writes the stored value for the provided key into the object, unless the write has already failed.
+func (b *batchUpload) add(key uint64, stored []byte) {
 	if b.err != nil {
 		return
 	}
-	if err := b.encoder.Add(value); err != nil {
+	if err := b.encoder.Add(stored); err != nil {
 		b.err = fmt.Errorf("write key %d into batch %s: %w", key, b.batch.ObjectName(), err)
 	}
 }
@@ -387,5 +321,5 @@ func (b *batchUpload) abort(err error) {
 		// Closing after cancelling discards the write, so nothing is left behind.
 		_ = b.writer.Close()
 	}
-	b.result.complete(err)
+	b.result.Complete(err)
 }

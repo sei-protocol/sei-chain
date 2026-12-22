@@ -21,7 +21,7 @@ func TestDataLakeConfigValidate(t *testing.T) {
 		func(c *DataLakeConfig) { c.DeletesPerCycle = 1 },
 		func(c *DataLakeConfig) { c.RetryBackoff = -time.Second },
 		func(c *DataLakeConfig) { c.MaxRetries = -1 },
-		func(c *DataLakeConfig) { c.PrefetchDepth = 0 },
+		func(c *DataLakeConfig) { c.IteratorQueueSize = 0 },
 	}
 	for i, mutate := range invalid {
 		config := DefaultTestDataLakeConfig(t.TempDir())

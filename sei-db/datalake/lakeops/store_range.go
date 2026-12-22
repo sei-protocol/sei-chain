@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -31,7 +30,7 @@ type KeyRun struct {
 
 // ReadStoreRange returns the range of the store named storeName.
 func ReadStoreRange(ctx context.Context, config seqlake.DataLakeConfig, storeName string) (StoreRange, error) {
-	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config)
 	if err != nil {
 		return StoreRange{}, fmt.Errorf("open store %q: %w", storeName, err)
 	}
@@ -95,7 +94,7 @@ func openExistingStore(
 	config seqlake.DataLakeConfig,
 	storeName string,
 ) (datalaketypes.DataLakeReader, error) {
-	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config, utils.None[threading.Pool]())
+	lake, found, err := seqlake.OpenDataLakeReader(ctx, storeName, config)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}

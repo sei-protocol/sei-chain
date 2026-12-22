@@ -4,25 +4,31 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // batchObjectVersion is the serialization version of a batch object.
 const batchObjectVersion uint32 = 1
 
-// batchObjectHeaderSize is the length of a batch object's header: the version followed by the compression schema.
-const batchObjectHeaderSize = 4 + 4
+// batchObjectHeaderSize is the length of a batch object's header: the version, the nonce, then the compression schema.
+const batchObjectHeaderSize = 4 + 4 + 4
 
-// batchObjectEncoder writes a batch object to a stream: its header, then a record holding each value, then, at
+// batchObjectHeader is the content of a batch object's header after its version.
+type batchObjectHeader struct {
+	// Grows each time the object is written again under its name. A reader whose reads of the object start and end
+	// with the same nonce read a single version of it.
+	nonce uint32
+
+	// The compression of the object's values.
+	compression lakecommon.CompressionSchema
+}
+
+// batchObjectEncoder writes a batch object to a stream: its header, then a record holding each stored value, then, at
 // Finish(), the index of the records. Not goroutine safe.
 type batchObjectEncoder struct {
 	// Receives the object's bytes.
 	out io.Writer
-
-	// Compresses the values.
-	codec *valueCodec
-
-	// The compression of the object's values.
-	compression CompressionSchema
 
 	// The end offset of each record written, in key order.
 	recordEnds []uint64
@@ -31,41 +37,17 @@ type batchObjectEncoder struct {
 	written int64
 }
 
-// Returns an encoder writing to the provided writer, having written the object's header.
-func newBatchObjectEncoder(out io.Writer, codec *valueCodec) (*batchObjectEncoder, error) {
-	e := &batchObjectEncoder{out: out, codec: codec, compression: codec.Compression()}
-	if err := e.write(serializeBatchObjectHeader(e.compression)); err != nil {
+// Returns an encoder writing to the provided writer, having written the provided header.
+func newBatchObjectEncoder(out io.Writer, header batchObjectHeader) (*batchObjectEncoder, error) {
+	e := &batchObjectEncoder{out: out}
+	if err := e.write(serializeBatchObjectHeader(header)); err != nil {
 		return nil, fmt.Errorf("write header: %w", err)
 	}
 	return e, nil
 }
 
-// Returns an encoder appending records to an object whose header and first records are already written to the provided
-// writer.
-func newContinuingBatchObjectEncoder(
-	out io.Writer,
-	codec *valueCodec,
-	// The compression the object's header names.
-	compression CompressionSchema,
-	// The end offset of each record already written, in key order.
-	recordEnds []uint64,
-) *batchObjectEncoder {
-	written := uint64(batchObjectHeaderSize)
-	if len(recordEnds) > 0 {
-		written = recordEnds[len(recordEnds)-1]
-	}
-	return &batchObjectEncoder{
-		out:         out,
-		codec:       codec,
-		compression: compression,
-		recordEnds:  recordEnds,
-		written:     int64(written), //nolint:gosec // an object never nears 2^63 bytes
-	}
-}
-
-// Appends a record holding the provided value to the object.
-func (e *batchObjectEncoder) Add(value []byte) error {
-	stored := e.codec.Compress(e.compression, value)
+// Appends a record holding the provided value, already stored with the object's compression.
+func (e *batchObjectEncoder) Add(stored []byte) error {
 	if err := e.write(binary.BigEndian.AppendUint64(nil, uint64(len(stored)))); err != nil {
 		return fmt.Errorf("write stored length: %w", err)
 	}
@@ -99,24 +81,28 @@ func (e *batchObjectEncoder) write(data []byte) error {
 	return nil
 }
 
-// Returns the header of a batch object whose values use the provided compression.
-func serializeBatchObjectHeader(compression CompressionSchema) []byte {
-	header := make([]byte, batchObjectHeaderSize)
-	binary.BigEndian.PutUint32(header[0:4], batchObjectVersion)
-	binary.BigEndian.PutUint32(header[4:8], uint32(compression))
-	return header
+// Returns the serialized header of a batch object, version included.
+func serializeBatchObjectHeader(header batchObjectHeader) []byte {
+	data := make([]byte, batchObjectHeaderSize)
+	binary.BigEndian.PutUint32(data[0:4], batchObjectVersion)
+	binary.BigEndian.PutUint32(data[4:8], header.nonce)
+	binary.BigEndian.PutUint32(data[8:12], uint32(header.compression))
+	return data
 }
 
-// Returns the compression of the values of the batch object with the provided header, or an error unless this version
-// can read the object.
-func parseBatchObjectHeader(header []byte) (CompressionSchema, error) {
-	version := binary.BigEndian.Uint32(header[0:4])
+// Returns the header of the batch object whose first batchObjectHeaderSize bytes are the provided data, or an error
+// unless this version can read the object.
+func parseBatchObjectHeader(data []byte) (batchObjectHeader, error) {
+	version := binary.BigEndian.Uint32(data[0:4])
 	if version != batchObjectVersion {
-		return 0, fmt.Errorf("unsupported batch object version %d", version)
+		return batchObjectHeader{}, fmt.Errorf("unsupported batch object version %d", version)
 	}
-	compression := CompressionSchema(binary.BigEndian.Uint32(header[4:8]))
-	if err := compression.Validate(); err != nil {
-		return 0, fmt.Errorf("invalid compression: %w", err)
+	header := batchObjectHeader{
+		nonce:       binary.BigEndian.Uint32(data[4:8]),
+		compression: lakecommon.CompressionSchema(binary.BigEndian.Uint32(data[8:12])),
 	}
-	return compression, nil
+	if err := header.compression.Validate(); err != nil {
+		return batchObjectHeader{}, fmt.Errorf("invalid compression: %w", err)
+	}
+	return header, nil
 }

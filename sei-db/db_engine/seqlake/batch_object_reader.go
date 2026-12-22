@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // batchObjectReader reads the values of one batch object in key order, from a starting key. A read of the object that
@@ -14,8 +17,8 @@ type batchObjectReader struct {
 	// Opens the object.
 	reader *bucketReader
 
-	// Decompresses the object's values.
-	codec *valueCodec
+	// Decompresses the object's zstd values.
+	decoder *zstd.Decoder
 
 	// The store's configuration.
 	config DataLakeConfig
@@ -23,7 +26,7 @@ type batchObjectReader struct {
 	// The batch the object holds.
 	batch batchRange
 
-	// The next key Next() returns.
+	// The key of the next value Next() or NextStored() returns.
 	nextKey uint64
 
 	// The open read of the object, positioned at recordOffset, or nil when none is open.
@@ -32,8 +35,8 @@ type batchObjectReader struct {
 	// The size of the whole object.
 	objectSize uint64
 
-	// The compression of the object's values.
-	compression CompressionSchema
+	// The object's header.
+	header batchObjectHeader
 
 	// The offset in the object of the record of nextKey.
 	recordOffset uint64
@@ -41,8 +44,8 @@ type batchObjectReader struct {
 
 // recordLocation is where a batch object holds the record of one key.
 type recordLocation struct {
-	// The compression of the object's values.
-	compression CompressionSchema
+	// The object's header.
+	header batchObjectHeader
 
 	// The size of the whole object.
 	objectSize uint64
@@ -59,14 +62,14 @@ type recordLocation struct {
 func openBatchObjectReader(
 	ctx context.Context,
 	reader *bucketReader,
-	codec *valueCodec,
+	decoder *zstd.Decoder,
 	config DataLakeConfig,
 	batch batchRange,
 	startKey uint64,
 ) (*batchObjectReader, bool, error) {
 	r := &batchObjectReader{
 		reader:       reader,
-		codec:        codec,
+		decoder:      decoder,
 		config:       config,
 		batch:        batch,
 		nextKey:      startKey,
@@ -86,7 +89,7 @@ func openBatchObjectReader(
 
 // open reads what the reader needs before the record of nextKey. From the batch's first key, it opens a read of the
 // object at its start and reads its header. From a later key, it finds the key's record through the object's index,
-// leaving the read of the record to the first call to Next().
+// leaving the read of the record to the first record read.
 func (r *batchObjectReader) open(ctx context.Context) (
 	// False if the object does not exist.
 	found bool,
@@ -105,7 +108,7 @@ func (r *batchObjectReader) open(ctx context.Context) (
 		return false, false, nil
 	}
 	r.objectSize = location.objectSize
-	r.compression = location.compression
+	r.header = location.header
 	r.recordOffset = location.start
 	return true, false, nil
 }
@@ -128,7 +131,7 @@ func (r *batchObjectReader) readHeader(ctx context.Context) (
 	if _, err := io.ReadFull(object, header); err != nil {
 		return false, size >= batchObjectHeaderSize, fmt.Errorf("read the header: %w", err)
 	}
-	r.compression, err = parseBatchObjectHeader(header)
+	r.header, err = parseBatchObjectHeader(header)
 	if err != nil {
 		return false, false, err
 	}
@@ -140,9 +143,19 @@ func (r *batchObjectReader) Batch() batchRange {
 	return r.batch
 }
 
-// NextKey returns the key of the value Next() returns next.
+// NextKey returns the key of the value Next() or NextStored() returns next.
 func (r *batchObjectReader) NextKey() uint64 {
 	return r.nextKey
+}
+
+// Compression returns the compression of the object's values.
+func (r *batchObjectReader) Compression() lakecommon.CompressionSchema {
+	return r.header.compression
+}
+
+// Nonce returns the nonce of the object's header.
+func (r *batchObjectReader) Nonce() uint32 {
+	return r.header.nonce
 }
 
 // Next returns the next value, and false once every value of the batch from the starting key has been returned.
@@ -152,16 +165,36 @@ func (r *batchObjectReader) Next(ctx context.Context) (
 	ok bool,
 	err error,
 ) {
+	key, stored, ok, err := r.NextStored(ctx)
+	if err != nil || !ok {
+		return 0, nil, ok, err
+	}
+	value, err = decompressValue(r.decoder, r.header.compression, stored)
+	if err != nil {
+		return 0, nil, false, fmt.Errorf("decode the record of key %d of batch %s: %w",
+			key, r.batch.ObjectName(), err)
+	}
+	return key, value, true, nil
+}
+
+// NextStored returns the next value as stored with the object's compression, and false once every value of the batch
+// from the starting key has been returned.
+func (r *batchObjectReader) NextStored(ctx context.Context) (
+	key uint64,
+	stored []byte,
+	ok bool,
+	err error,
+) {
 	if r.nextKey > r.batch.Last {
 		return 0, nil, false, nil
 	}
-	value, err = r.readRecord(ctx)
+	stored, err = r.readRecord(ctx)
 	if err != nil {
 		return 0, nil, false, fmt.Errorf("read batch %s: %w", r.batch.ObjectName(), err)
 	}
 	key = r.nextKey
 	r.nextKey++
-	return key, value, true, nil
+	return key, stored, true, nil
 }
 
 // Close closes the read of the object, if one is open.
@@ -177,13 +210,13 @@ func (r *batchObjectReader) Close() error {
 	return nil
 }
 
-// readRecord reads the record of nextKey and returns its value, retrying a read that fails partway from the record's
-// start.
+// readRecord reads the record of nextKey, moves past it, and returns its stored value, retrying a read that fails
+// partway from the record's start.
 func (r *batchObjectReader) readRecord(ctx context.Context) ([]byte, error) {
 	for retries := 0; ; retries++ {
 		stored, resumable, err := r.readStoredValue(ctx)
 		if err == nil {
-			return r.decodeRecord(stored)
+			return r.passRecord(stored)
 		}
 		_ = r.Close()
 		if !resumable || !r.mayResume(ctx, err, retries) {
@@ -229,7 +262,7 @@ func (r *batchObjectReader) readStoredValue(ctx context.Context) (
 			r.recordOffset, err)
 	}
 	length := binary.BigEndian.Uint64(lengthBytes)
-	if err := checkStoredLength(length, r.codec.MaxStoredValueSize()); err != nil {
+	if err := checkStoredLength(length, lakecommon.MaxStoredValueSize(r.config.MaxValueSize)); err != nil {
 		return nil, false, fmt.Errorf("the record at offset %d: %w", r.recordOffset, err)
 	}
 	if length > available {
@@ -243,19 +276,15 @@ func (r *batchObjectReader) readStoredValue(ctx context.Context) (
 	return stored, false, nil
 }
 
-// decodeRecord decompresses the stored value of the record of nextKey, read whole, and moves past the record.
-func (r *batchObjectReader) decodeRecord(stored []byte) ([]byte, error) {
-	value, err := r.codec.Decompress(r.compression, stored)
-	if err != nil {
-		return nil, fmt.Errorf("decode the record at offset %d: %w", r.recordOffset, err)
-	}
+// passRecord moves past the record of nextKey, whose stored value was read whole, and returns the stored value.
+func (r *batchObjectReader) passRecord(stored []byte) ([]byte, error) {
 	r.recordOffset += recordLengthSize + uint64(len(stored))
 	indexSize := r.batch.Len() * indexEntrySize
 	if r.nextKey == r.batch.Last && r.objectSize-r.recordOffset != indexSize {
 		return nil, fmt.Errorf("the object holds %d bytes after its last record, not the %d of its index",
 			r.objectSize-r.recordOffset, indexSize)
 	}
-	return value, nil
+	return stored, nil
 }
 
 // mayResume reports whether a read that failed partway with err may be attempted again, sleeping the backoff first if
@@ -266,7 +295,7 @@ func (r *batchObjectReader) mayResume(ctx context.Context, err error, retries in
 	}
 	logger.Warn("resuming a failed read of a batch object",
 		"batch", r.batch.ObjectName(), "offset", r.recordOffset, "retry", retries+1, "err", err)
-	return sleepBackoff(ctx, r.config)
+	return lakecommon.SleepBackoff(ctx, r.config.RetryBackoff)
 }
 
 // Returns the value for the provided key, reading only the header of the object holding it, the index entries that
@@ -298,12 +327,12 @@ func readBatchValue(ctx context.Context, view readView, key uint64) (
 		pruned, err := explainMissingObject(ctx, view.reader, key, view.minSequenceNumber)
 		return nil, pruned, fmt.Errorf("read key %d: %w", key, err)
 	}
-	stored, err := parseRecord(record, view.codec.MaxStoredValueSize())
+	stored, err := parseRecord(record, lakecommon.MaxStoredValueSize(view.config.MaxValueSize))
 	if err != nil {
 		return nil, false, fmt.Errorf("parse the record of key %d at offset %d of batch %s: %w",
 			key, location.start, batch.ObjectName(), err)
 	}
-	value, err = view.codec.Decompress(location.compression, stored)
+	value, err = decompressValue(view.decoder, location.header.compression, stored)
 	if err != nil {
 		return nil, false, fmt.Errorf("decode the record of key %d at offset %d of batch %s: %w",
 			key, location.start, batch.ObjectName(), err)
@@ -333,7 +362,7 @@ func locateRecord(
 			return recordLocation{}, false, fmt.Errorf("the object is %d bytes, too few to hold its header",
 				size)
 		}
-		compression, err := parseBatchObjectHeader(header)
+		parsed, err := parseBatchObjectHeader(header)
 		if err != nil {
 			return recordLocation{}, false, fmt.Errorf("parse the header: %w", err)
 		}
@@ -349,7 +378,7 @@ func locateRecord(
 			return recordLocation{}, false, nil
 		}
 		if entriesObjectSize != size {
-			// A continuation replaced the object between the reads, moving its index.
+			// A rewrite of the partial batch replaced the object between the reads, moving its index.
 			if !config.mayRetry(attempts) {
 				return recordLocation{}, false, errors.New(
 					"the object kept changing size while its index was read")
@@ -360,6 +389,6 @@ func locateRecord(
 		if err != nil {
 			return recordLocation{}, false, fmt.Errorf("parse the index entries: %w", err)
 		}
-		return recordLocation{compression: compression, objectSize: size, start: start, end: end}, true, nil
+		return recordLocation{header: parsed, objectSize: size, start: start, end: end}, true, nil
 	}
 }

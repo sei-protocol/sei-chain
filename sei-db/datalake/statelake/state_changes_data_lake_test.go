@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake"
@@ -17,7 +15,7 @@ import (
 // openTestDataLake opens a state changes data lake in the configured bucket, and closes it when the test finishes.
 func openTestDataLake(t *testing.T, config seqlake.DataLakeConfig) *StateChangesDataLake {
 	t.Helper()
-	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
 	return lake
@@ -55,7 +53,7 @@ func requireDurable(t *testing.T, lake *StateChangesDataLake, watermark uint64) 
 func requireStored(t *testing.T, config seqlake.DataLakeConfig, first uint64, next uint64) {
 	t.Helper()
 	lake, found, err := seqlake.OpenDataLakeReader(
-		t.Context(), StateChangesStoreName, config, utils.None[threading.Pool]())
+		t.Context(), StateChangesStoreName, config)
 	require.NoError(t, err)
 	require.True(t, found)
 	defer func() { require.NoError(t, lake.Close()) }()
@@ -77,7 +75,7 @@ func requireStored(t *testing.T, config seqlake.DataLakeConfig, first uint64, ne
 
 func TestAnEmptyStateChangesDataLakeTakesAnyFirstBlock(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	require.False(t, lake.Next().IsPresent())
 
@@ -105,12 +103,12 @@ func TestTheStateChangesDataLakeRefusesABlockItHolds(t *testing.T) {
 
 func TestTheStateChangesDataLakeResumesAfterItsHighestBlock(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 4)
 	require.NoError(t, lake.Close())
 
-	lake, err = NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err = NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(4)), lake.Next())
 	writeBlocks(t, lake, 4, 6)
@@ -128,12 +126,12 @@ func TestTheStateChangesDurableWatermarkFollowsWrites(t *testing.T) {
 func TestTheStateChangesDataLakeCatchesUpBlocksItHolds(t *testing.T) {
 	config := seqlake.DefaultTestDataLakeConfig(t.TempDir())
 	config.BatchSize = 4
-	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	writeBlocks(t, lake, 1, 10)
 	require.NoError(t, lake.Close())
 
-	lake, err = NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err = NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(uint64(10)), lake.Next(), "closing keeps the incomplete batch")
 	writeBlocks(t, lake, 4, 13)
@@ -151,7 +149,7 @@ func writeDurableBlocks(
 	to uint64,
 ) *StateChangesDataLake {
 	t.Helper()
-	lake, err := NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewStateChangesDataLake(t.Context(), config)
 	require.NoError(t, err)
 	writeBlocks(t, lake, from, to)
 	requireDurable(t, lake, to)

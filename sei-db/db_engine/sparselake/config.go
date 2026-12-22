@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"gocloud.dev/blob/fileblob"
 )
 
@@ -50,13 +51,13 @@ type SparseDataLakeConfig struct {
 	MaxRetries int
 
 	// The compression of the values the store writes. The store reads a value whatever its compression.
-	Compression CompressionSchema
+	Compression lakecommon.CompressionSchema
 
 	// The largest value, in bytes, the store writes or reads. 0 disables the limit.
 	MaxValueSize uint64
 
 	// Configures the zstd compression and decompression of values.
-	Zstd ZstdConfig
+	Zstd lakecommon.ZstdConfig
 }
 
 // DefaultSparseDataLakeConfig returns the default configuration of a store opened by NewSparseDataLakeWriter() or
@@ -74,9 +75,9 @@ func DefaultSparseDataLakeConfig() SparseDataLakeConfig {
 		RetryBackoff:          time.Second,
 		InfiniteRetries:       false,
 		MaxRetries:            64,
-		Compression:           CompressionZstd,
+		Compression:           lakecommon.CompressionZstd,
 		MaxValueSize:          128 << 20, // 128 MiB
-		Zstd:                  DefaultZstdConfig(),
+		Zstd:                  lakecommon.DefaultZstdConfig(),
 	}
 }
 

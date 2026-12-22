@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 var _ io.ReadCloser = (*dataObjectGetStream)(nil)
@@ -31,15 +32,17 @@ func openDataObjectGetStream(object io.ReadCloser, config SparseDataLakeConfig) 
 		return nil, fmt.Errorf("open the data object: %w", err)
 	}
 	switch compression {
-	case CompressionNone:
+	case lakecommon.CompressionNone:
 		value := limitSize(object, config.MaxValueSize, "value")
 		return &dataObjectGetStream{value: value, object: object}, nil
-	case CompressionZstd:
+	case lakecommon.CompressionZstd:
 		// Skippable frames hold no value bytes, so the stored bytes need a limit of their own.
-		stored := limitSize(object, maxStoredValueSize(config.MaxValueSize), "stored value")
+		stored := limitSize(object, lakecommon.MaxStoredValueSize(config.MaxValueSize), "stored value")
 		// No size limit for the decoder itself, which would read it as a window limit on a stream. The value's
 		// bytes are counted below instead.
-		decompressor, err := zstd.NewReader(stored, config.Zstd.decoderOptions()...)
+		// Decoding on the reader's goroutine, rather than ahead of it on zstd's own goroutines.
+		options := append(config.Zstd.DecoderOptions(0), zstd.WithDecoderConcurrency(1))
+		decompressor, err := zstd.NewReader(stored, options...)
 		if err != nil {
 			return nil, fmt.Errorf("create the zstd decoder: %w", err)
 		}

@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"sync"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 var _ objectDeleter = (*bucketWriter)(nil)
@@ -47,8 +45,8 @@ type bucketWriter struct {
 	// Times how long producers wait for room on queue.
 	queueMeter *commonmetrics.QueueMeter
 
-	// Labels the writer's measurements with its store.
-	store metric.MeasurementOption
+	// Records the writer's measurements.
+	metrics *dataLakeMetrics
 }
 
 // newBucketWriter returns a writer whose writes run under ctx, with config.WriterCount goroutines and room for
@@ -57,12 +55,11 @@ func newBucketWriter(
 	ctx context.Context,
 	storeBucket *storeBucket,
 	config SparseDataLakeConfig,
-	// Labels the writer's metrics.
-	storeName string,
+	// Records the writer's measurements.
+	metrics *dataLakeMetrics,
 ) *bucketWriter {
 	ctx, cancel := context.WithCancel(ctx)
-	queueMeter := commonmetrics.NewQueueMeter(
-		sparseDataLakeMeter, "sparse_datalake_writer", attribute.String("store", storeName))
+	queueMeter := metrics.NewQueueMeter("sparse_datalake_writer")
 	w := &bucketWriter{
 		storeBucket:  storeBucket,
 		config:       config,
@@ -72,7 +69,7 @@ func newBucketWriter(
 		firstFailure: make(chan error, 1),
 		finished:     make(chan struct{}, 1),
 		queueMeter:   queueMeter,
-		store:        storeAttrs(storeName),
+		metrics:      metrics,
 	}
 	for range config.WriterCount {
 		w.goroutineCount.Add(1)
@@ -87,22 +84,22 @@ func newBucketWriter(
 
 // Writes the bytes read from the provided stream as the value for the provided key. The writer closes the stream when
 // the write finishes.
-func (w *bucketWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *writeResult {
-	result := newWriteResult(key)
+func (w *bucketWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(key)
 	w.submit(&streamPutWrite{key: key, stream: stream, result: result})
 	return result
 }
 
 // Deletes the provided key. Deleting an absent key succeeds.
-func (w *bucketWriter) Delete(key uint64) *writeResult {
-	result := newWriteResult(key)
+func (w *bucketWriter) Delete(key uint64) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(key)
 	w.submit(&deleteWrite{key: key, result: result})
 	return result
 }
 
 // Replaces the content of the store's metadata object with the provided bytes.
-func (w *bucketWriter) WriteMetadata(data []byte) *writeResult {
-	result := newWriteResult(0)
+func (w *bucketWriter) WriteMetadata(data []byte) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(0)
 	w.submit(&metadataWrite{data: data, result: result})
 	return result
 }
@@ -195,7 +192,7 @@ func (w *bucketWriter) performStreamPut(write *streamPutWrite) error {
 	for retries := 0; ; retries++ {
 		written, streamFailed, err := w.storeBucket.PutStream(w.ctx, write.key, object, retries > 0)
 		if err == nil {
-			recordBytesWritten(w.store, written)
+			w.metrics.RecordBytesWritten(written)
 			return nil
 		}
 		description := fmt.Sprintf("stream put of key %d", write.key)
@@ -252,26 +249,26 @@ func (w *bucketWriter) retryAfter(
 	if w.ctx.Err() != nil {
 		return false, fmt.Errorf("%s abandoned: %w", description, err)
 	}
-	if !isRetryableCDKError(err) || !w.config.mayRetry(retries) {
+	if !lakecommon.IsRetryableCDKError(err) || !w.config.mayRetry(retries) {
 		return false, fmt.Errorf("%s failed after %d retries: %w", description, retries, err)
 	}
 	logger.Warn("retrying a failed backing store operation",
 		"operation", description, "retry", retries+1, "err", err)
-	if !sleepBackoff(w.ctx, w.config) {
+	if !lakecommon.SleepBackoff(w.ctx, w.config.RetryBackoff) {
 		return false, fmt.Errorf("%s abandoned while retrying: %w", description, err)
 	}
 	return true, nil
 }
 
 // Completes the provided result with the provided error, recording the error if it is the writer's first failure.
-func (w *bucketWriter) finish(result *writeResult, err error) {
+func (w *bucketWriter) finish(result *lakecommon.WriteResult, err error) {
 	if err != nil {
 		select {
 		case w.firstFailure <- err:
 		default:
 		}
 	}
-	result.complete(err)
+	result.Complete(err)
 	w.unfinished.Done()
 	select {
 	case w.finished <- struct{}{}:

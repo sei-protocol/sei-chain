@@ -22,9 +22,6 @@ type GigaDataLakeConfig struct {
 
 	// The config of the app hashes data lake store.
 	AppHashConfig seqlake.DataLakeConfig
-
-	// The number of threads compressing and decompressing the values of every data lake store. Must be positive.
-	CompressionThreadCount int
 }
 
 // DefaultGigaDataLakeConfig returns the default config of the data lake stores a Giga node writes, with every store
@@ -39,11 +36,10 @@ func DefaultGigaDataLakeConfig() GigaDataLakeConfig {
 	appHashes := seqlake.DefaultDataLakeConfig()
 	appHashes.Enabled = false
 	return GigaDataLakeConfig{
-		BlockConfig:            blocks,
-		AppQCConfig:            appQCs,
-		StateChangeConfig:      stateChanges,
-		AppHashConfig:          appHashes,
-		CompressionThreadCount: 4,
+		BlockConfig:       blocks,
+		AppQCConfig:       appQCs,
+		StateChangeConfig: stateChanges,
+		AppHashConfig:     appHashes,
 	}
 }
 
@@ -90,12 +86,8 @@ func NewGigaDataLakeConfig(
 	return config
 }
 
-// Validate returns an error if the compression thread count, or the config of any enabled data lake store, is
-// invalid.
+// Validate returns an error if the config of any enabled data lake store is invalid.
 func (c GigaDataLakeConfig) Validate() error {
-	if c.CompressionThreadCount <= 0 {
-		return fmt.Errorf("compression thread count must be positive, got %d", c.CompressionThreadCount)
-	}
 	if err := c.BlockConfig.Validate(); err != nil {
 		return fmt.Errorf("blocks data lake config is invalid: %w", err)
 	}

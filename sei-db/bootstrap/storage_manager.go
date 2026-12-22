@@ -12,7 +12,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
@@ -56,10 +55,6 @@ type GigaStorageManager struct {
 	// dataLake writes blocks, AppQCs and the app hashes appHashBuilder stores to their data lake stores when those
 	// are enabled, and does nothing otherwise.
 	dataLake *datalake.GigaDataLake
-
-	// dataLakePool compresses and decompresses the values of every data lake store. Nil when no data lake store
-	// is enabled.
-	dataLakePool threading.Pool
 
 	// stateDB owns the live state DB, the historical state DB and the state WAL they share, along
 	// with the checkpoint schedule those stores run on.
@@ -154,25 +149,11 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 	defer closeOnFailure(&retErr, "app hash vault", hashVault.Close)
 
-	var dataLakePool threading.Pool
-	dataLakeConfig := cfg.DataLakeConfig
-	if dataLakeConfig.BlockConfig.Enabled || dataLakeConfig.AppQCConfig.Enabled ||
-		dataLakeConfig.StateChangeConfig.Enabled || dataLakeConfig.AppHashConfig.Enabled {
-		threads := dataLakeConfig.CompressionThreadCount
-		dataLakePool = threading.NewFixedPool("datalake-compression", threads, threads)
-		// Deferred before the data lake stores open, so it runs after they close.
-		defer func() {
-			if retErr != nil {
-				dataLakePool.Close()
-			}
-		}()
-	}
-
 	timer.SetPhase("data_lake")
 	// Before the app hash builder, which writes to it from its setup on, and the garbage collector, which could
 	// prune a record the data lake still lacks while it is being written.
 	dataLake, err := datalake.NewGigaDataLake(ctx, cfg.DataLakeConfig, blockStore, hashVault,
-		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), target, dataLakePool)
+		types.RoadHeight(cfg.AppHashBuilderConfig.GigaActivationHeight), target)
 	if err != nil {
 		return nil, fmt.Errorf("open data lake: %w", err)
 	}
@@ -201,7 +182,7 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	defer closeOnFailure(&retErr, "BUD hasher", budHasher.Close)
 
 	timer.SetPhase("state_db")
-	stateDB, err := openStateDB(ctx, cfg, budHasher, dataLakePool)
+	stateDB, err := openStateDB(ctx, cfg, budHasher)
 	if err != nil {
 		return nil, fmt.Errorf("open the state DB: %w", err)
 	}
@@ -245,7 +226,6 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 		archive:        archiveStore,
 		archiveReader:  archiveReader,
 		dataLake:       dataLake,
-		dataLakePool:   dataLakePool,
 		stateDB:        stateDB,
 		gc:             gc,
 		appHashBuilder: appHashBuilder,
@@ -262,8 +242,6 @@ func openStateDB(
 	cfg *config.GigaStorageConfig,
 	// The hasher each block the state DB commits is submitted to.
 	budHasher bud.BUDHasher,
-	// Compresses and decompresses the state changes data lake store's blocks. Nil when that store is disabled.
-	dataLakePool threading.Pool,
 ) (_ *giga.StateDB, retErr error) {
 	timer := utils.NewLoggingPhaseTimer(logger)
 	timer.SetPhase("live_state_db")
@@ -301,7 +279,7 @@ func openStateDB(
 		timer.SetPhase("state_changes_data_lake")
 		height := uint64(liveStateDB.Version()) //nolint:gosec // live state DB versions are never negative
 		stateChangesDataLake, err = datalake.OpenStateChangesDataLake(
-			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, height, dataLakePool)
+			ctx, cfg.DataLakeConfig.StateChangeConfig, wal, height)
 		if err != nil {
 			return nil, fmt.Errorf("open the state changes data lake: %w", err)
 		}
@@ -489,11 +467,6 @@ func (m *GigaStorageManager) Close() error {
 	// After the builder, which writes to it until it stops, and the garbage collector, which reads it.
 	if err := m.dataLake.Close(); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("close data lake: %w", err))
-	}
-	if m.dataLakePool != nil {
-		timer.SetPhase("data_lake_pool")
-		// After the data lake and the state DB, whose data lake stores compress on it until they close.
-		m.dataLakePool.Close()
 	}
 	timer.SetPhase("app_hash_vault")
 	// After the builder, which stores into it until it stops.

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
 // newKeySet returns a key set holding keys.
@@ -41,18 +42,18 @@ func newTestDeleter(
 // recordingObjectDeleter records every delete it is handed and leaves each unfinished.
 type recordingObjectDeleter struct {
 	// The deletes handed to it and not yet taken by takeDeletes(), in the order they arrived.
-	submitted []*writeResult
+	submitted []*lakecommon.WriteResult
 }
 
 // Delete records a delete of key and returns its unfinished result.
-func (r *recordingObjectDeleter) Delete(key uint64) *writeResult {
-	result := newWriteResult(key)
+func (r *recordingObjectDeleter) Delete(key uint64) *lakecommon.WriteResult {
+	result := lakecommon.NewWriteResult(key)
 	r.submitted = append(r.submitted, result)
 	return result
 }
 
 // takeDeletes has d start every delete that may start now, and returns them.
-func takeDeletes(d *deleter, writer *recordingObjectDeleter, durableWatermark uint64) []*writeResult {
+func takeDeletes(d *deleter, writer *recordingObjectDeleter, durableWatermark uint64) []*lakecommon.WriteResult {
 	d.DoBackgroundWork(durableWatermark, math.MaxInt)
 	taken := writer.submitted
 	writer.submitted = nil
@@ -60,7 +61,7 @@ func takeDeletes(d *deleter, writer *recordingObjectDeleter, durableWatermark ui
 }
 
 // deleteKeys returns the keys deletes delete.
-func deleteKeys(deletes []*writeResult) []uint64 {
+func deleteKeys(deletes []*lakecommon.WriteResult) []uint64 {
 	keys := make([]uint64, 0, len(deletes))
 	for _, result := range deletes {
 		keys = append(keys, result.Key())
@@ -69,9 +70,9 @@ func deleteKeys(deletes []*writeResult) []uint64 {
 }
 
 // finishDeletes completes deletes successfully.
-func finishDeletes(deletes ...*writeResult) {
+func finishDeletes(deletes ...*lakecommon.WriteResult) {
 	for _, result := range deletes {
-		result.complete(nil)
+		result.Complete(nil)
 	}
 }
 
@@ -119,7 +120,7 @@ func TestDeleterReportsFailedDelete(t *testing.T) {
 	d.Delete(2)
 
 	deletes := takeDeletes(d, writer, math.MaxUint64)
-	deletes[0].complete(errors.New("boom"))
+	deletes[0].Complete(errors.New("boom"))
 	require.Error(t, d.FinalizeDeletes())
 }
 

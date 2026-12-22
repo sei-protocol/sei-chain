@@ -2,7 +2,7 @@ package seqlake
 
 import (
 	"context"
-	"math"
+	"fmt"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -12,107 +12,125 @@ import (
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 )
 
-const (
-	dataLakeMeterName = "seidb_cdkdatalake"
+// dataLakeMeterName is the name of the meter every store's measurements are recorded on.
+const dataLakeMeterName = "seidb_cdkdatalake"
 
-	// How often queue depths and watermarks are sampled for gauges.
-	metricsSampleIntervalSeconds = 5
-)
+// How often queue depths and watermarks are sampled for gauges.
+const metricsSampleIntervalSeconds = 5
 
-var (
-	dataLakeMeter = otel.Meter(dataLakeMeterName)
+// dataLakeMetrics records the measurements of one store.
+type dataLakeMetrics struct {
+	// Creates the instruments of the store's queues.
+	meter metric.Meter
 
-	putCallSeconds = mustHistogram(
+	// Names the store in every measurement.
+	storeAttribute attribute.KeyValue
+
+	// Labels every measurement with the store.
+	store metric.MeasurementOption
+
+	// How long each Put/PutStream call blocked.
+	putCallSeconds metric.Float64Histogram
+
+	// The store's durable watermark.
+	durableWatermark metric.Int64Gauge
+
+	// The number of accepted puts not yet durable.
+	inFlightWrites metric.Int64Gauge
+
+	// The number of keys in the store.
+	keyCount metric.Int64Gauge
+
+	// The bytes of batch objects committed written.
+	bytesWritten metric.Int64Counter
+}
+
+// newDataLakeMetrics returns the metrics of the store named storeName.
+func newDataLakeMetrics(storeName string) (*dataLakeMetrics, error) {
+	meter := otel.Meter(dataLakeMeterName)
+	putCallSeconds, err := meter.Float64Histogram(
 		"datalake_put_call_seconds",
-		"Time a Put/PutStream call blocks, including control-loop and writer-queue backpressure",
-	)
-	durableWatermarkGauge = mustGauge(
-		"datalake_durable_watermark",
-		"The durable watermark: one above the highest key whose batch is crash durable",
-	)
-	inFlightWritesGauge = mustGauge(
-		"datalake_in_flight_writes",
-		"Accepted puts at or above the durable watermark",
-	)
-	keyCountGauge = mustGauge(
-		"datalake_key_count",
-		"Keys in the store: accepted puts not since deleted",
-	)
-	bytesWrittenCounter = mustCounter(
-		"datalake_bytes_written",
-		"Bytes of batch objects committed since the process started",
-		"By",
-	)
-)
-
-func mustHistogram(name, description string) metric.Float64Histogram {
-	h, err := dataLakeMeter.Float64Histogram(
-		name,
-		metric.WithDescription(description),
+		metric.WithDescription("Time a Put/PutStream call blocks, including control-loop and "+
+			"writer-queue backpressure"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(commonmetrics.LatencyBuckets...),
 	)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("create the put call histogram: %w", err)
 	}
-	return h
-}
-
-func mustGauge(name, description string) metric.Int64Gauge {
-	g, err := dataLakeMeter.Int64Gauge(
-		name,
-		metric.WithDescription(description),
+	durableWatermark, err := meter.Int64Gauge(
+		"datalake_durable_watermark",
+		metric.WithDescription("The durable watermark: one above the highest key whose batch is crash "+
+			"durable"),
 		metric.WithUnit("{count}"),
 	)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("create the durable watermark gauge: %w", err)
 	}
-	return g
-}
-
-func mustCounter(name string, description string, unit string) metric.Int64Counter {
-	c, err := dataLakeMeter.Int64Counter(
-		name,
-		metric.WithDescription(description),
-		metric.WithUnit(unit),
+	inFlightWrites, err := meter.Int64Gauge(
+		"datalake_in_flight_writes",
+		metric.WithDescription("Accepted puts at or above the durable watermark"),
+		metric.WithUnit("{count}"),
 	)
 	if err != nil {
-		panic(err)
+		return nil, fmt.Errorf("create the in-flight writes gauge: %w", err)
 	}
-	return c
-}
-
-// storeAttrs labels every measurement for one named store in the bucket.
-func storeAttrs(storeName string) metric.MeasurementOption {
-	return metric.WithAttributes(attribute.String("store", storeName))
-}
-
-func clampToInt64(value uint64) int64 {
-	if value > math.MaxInt64 {
-		return math.MaxInt64
+	keyCount, err := meter.Int64Gauge(
+		"datalake_key_count",
+		metric.WithDescription("Keys in the store: accepted puts not since deleted"),
+		metric.WithUnit("{count}"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create the key count gauge: %w", err)
 	}
-	return int64(value)
+	bytesWritten, err := meter.Int64Counter(
+		"datalake_bytes_written",
+		metric.WithDescription("Bytes of batch objects committed since the process started"),
+		metric.WithUnit("By"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create the bytes written counter: %w", err)
+	}
+	storeAttribute := attribute.String("store", storeName)
+	return &dataLakeMetrics{
+		meter:            meter,
+		storeAttribute:   storeAttribute,
+		store:            metric.WithAttributes(storeAttribute),
+		putCallSeconds:   putCallSeconds,
+		durableWatermark: durableWatermark,
+		inFlightWrites:   inFlightWrites,
+		keyCount:         keyCount,
+		bytesWritten:     bytesWritten,
+	}, nil
 }
 
-// recordPutCall records how long a Put/PutStream call blocked.
-func recordPutCall(store metric.MeasurementOption, d time.Duration) {
-	putCallSeconds.Record(context.Background(), d.Seconds(), store)
+// NewQueueMeter returns a meter of one of the store's queues, whose instruments are named after the provided prefix.
+func (m *dataLakeMetrics) NewQueueMeter(prefix string) *commonmetrics.QueueMeter {
+	return commonmetrics.NewQueueMeter(m.meter, prefix, m.storeAttribute)
 }
 
-// reportWatermarks records the durable watermark and how many accepted puts are not yet durable.
-func reportWatermarks(store metric.MeasurementOption, nextKey, durableWatermark uint64) {
+// RecordPutCall records how long a Put/PutStream call blocked.
+func (m *dataLakeMetrics) RecordPutCall(d time.Duration) {
+	m.putCallSeconds.Record(context.Background(), d.Seconds(), m.store)
+}
+
+// ReportWatermarks records the durable watermark and how many accepted puts are not yet durable.
+func (m *dataLakeMetrics) ReportWatermarks(nextKey uint64, durableWatermark uint64) {
 	ctx := context.Background()
 	inFlight := nextKey - min(durableWatermark, nextKey)
-	durableWatermarkGauge.Record(ctx, clampToInt64(durableWatermark), store)
-	inFlightWritesGauge.Record(ctx, clampToInt64(inFlight), store)
+	//nolint:gosec // a key never nears 2^63
+	m.durableWatermark.Record(ctx, int64(durableWatermark), m.store)
+	//nolint:gosec // a key never nears 2^63
+	m.inFlightWrites.Record(ctx, int64(inFlight), m.store)
 }
 
-// reportKeyCount records the number of keys in the store.
-func reportKeyCount(store metric.MeasurementOption, keyCount uint64) {
-	keyCountGauge.Record(context.Background(), clampToInt64(keyCount), store)
+// ReportKeyCount records the number of keys in the store.
+func (m *dataLakeMetrics) ReportKeyCount(keyCount uint64) {
+	//nolint:gosec // a key never nears 2^63
+	m.keyCount.Record(context.Background(), int64(keyCount), m.store)
 }
 
-// recordBytesWritten records the size of a batch object committed.
-func recordBytesWritten(store metric.MeasurementOption, bytes int64) {
-	bytesWrittenCounter.Add(context.Background(), bytes, store)
+// RecordBytesWritten records the size of a batch object committed.
+func (m *dataLakeMetrics) RecordBytesWritten(bytes int64) {
+	m.bytesWritten.Add(context.Background(), bytes, m.store)
 }

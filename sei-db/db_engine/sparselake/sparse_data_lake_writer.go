@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/sei-protocol/seilog"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"gocloud.dev/blob"
 
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
@@ -22,6 +20,7 @@ import (
 	// Importing a driver registers its bucket URL scheme. blob.OpenBucket() rejects a BucketURL whose scheme no
 	// imported driver has registered, so this list is the set of supported schemes: file://, mem://, r2:// and
 	// s3://.
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	_ "github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/r2blob"
 	_ "gocloud.dev/blob/fileblob"
 	_ "gocloud.dev/blob/memblob"
@@ -81,13 +80,13 @@ type sparseDataLakeWriter struct {
 	queuedPuts *structures.Deque[*queuedPut]
 
 	// The put handed to the writer and not yet finalized, or nil. Used only by the control loop.
-	inFlightPut *writeResult
+	inFlightPut *lakecommon.WriteResult
 
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
 	metadataManager *metadataManager
 
-	// Labels every measurement for this store.
-	store metric.MeasurementOption
+	// Records the store's measurements.
+	metrics *dataLakeMetrics
 
 	// Times how long producers wait for room on requests.
 	requestQueue *commonmetrics.QueueMeter
@@ -104,8 +103,8 @@ func NewSparseDataLakeWriter(
 	storeName string,
 	config SparseDataLakeConfig,
 ) (_ datalaketypes.SparseDataLakeWriter, err error) {
-	if !storeNameRegex.MatchString(storeName) {
-		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
+	if !lakecommon.StoreNameRegex.MatchString(storeName) {
+		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, lakecommon.StoreNameRegex)
 	}
 
 	bucket, err := openBucket(ctx, config)
@@ -125,8 +124,12 @@ func NewSparseDataLakeWriter(
 	reader := newBucketReader(context.Background(), storeBucket, config)
 	defer reader.Close()
 
+	metrics, err := newDataLakeMetrics(storeName)
+	if err != nil {
+		return nil, fmt.Errorf("create the metrics of store %q: %w", storeName, err)
+	}
 	// Recovery's writes run under ctx, so that ending ctx stops them.
-	recoveryWriter := newBucketWriter(ctx, storeBucket, config, storeName)
+	recoveryWriter := newBucketWriter(ctx, storeBucket, config, metrics)
 	defer recoveryWriter.Close()
 	state, err := recoverState(ctx, reader, recoveryWriter)
 	if err != nil {
@@ -147,11 +150,9 @@ func NewSparseDataLakeWriter(
 	if key, _, ok := keys.PeekFront(); ok {
 		firstUnprunedKey = key
 	}
-	writer := newBucketWriter(context.Background(), storeBucket, config, storeName)
+	writer := newBucketWriter(context.Background(), storeBucket, config, metrics)
 	deleter := newDeleter(writer, keys, *metadata, state.danglingKeys)
-	store := storeAttrs(storeName)
-	requestQueue := commonmetrics.NewQueueMeter(
-		sparseDataLakeMeter, "sparse_datalake_request", attribute.String("store", storeName))
+	requestQueue := metrics.NewQueueMeter("sparse_datalake_request")
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake := &sparseDataLakeWriter{
 		bucket:                     bucket,
@@ -167,15 +168,15 @@ func NewSparseDataLakeWriter(
 		queuedPuts:                 structures.NewDeque[*queuedPut](),
 		metadataManager: newMetadataManager(
 			writer, deleter, config.MetadataWriteInterval, *metadata),
-		store:         store,
+		metrics:       metrics,
 		requestQueue:  requestQueue,
 		metricsCancel: metricsCancel,
 	}
 	requestQueue.SampleDepth(metricsCtx, metricsSampleIntervalSeconds, func() int { return len(lake.requests) })
 	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
 		b := lake.bounds()
-		reportWatermarks(store, b.nextKey, b.watermark)
-		reportKeyCount(store, b.keyCount)
+		metrics.ReportWatermarks(b.nextKey, b.watermark)
+		metrics.ReportKeyCount(b.keyCount)
 	})
 	go lake.run()
 	return lake, nil
@@ -200,7 +201,7 @@ func openBucket(ctx context.Context, config SparseDataLakeConfig) (*blob.Bucket,
 // Writes the value for the provided key. See datalaketypes.SparseDataLakeWriter. It fails, leaving the store
 // unchanged, when the value is larger than the configured limit.
 func (s *sparseDataLakeWriter) Put(ctx context.Context, key uint64, value []byte) error {
-	if err := checkValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
+	if err := lakecommon.CheckValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
 	stream := &bytesStream{reader: bytes.NewReader(value)}
@@ -302,7 +303,7 @@ func (s *sparseDataLakeWriter) Close() error {
 // queued, or if the control loop stops without handling it.
 func (s *sparseDataLakeWriter) submitPut(ctx context.Context, request *putRequest) error {
 	started := time.Now()
-	defer func() { recordPutCall(s.store, time.Since(started)) }()
+	defer func() { s.metrics.RecordPutCall(time.Since(started)) }()
 	if err := s.send(ctx, request); err != nil {
 		_ = request.stream.Close()
 		return fmt.Errorf("queue the put: %w", err)

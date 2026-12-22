@@ -18,7 +18,7 @@ func newTestMetadataManager(
 ) (*metadataManager, *storeBucket) {
 	config := DefaultTestSparseDataLakeConfig(t.TempDir())
 	bucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), bucket, config, "test")
+	writer := newBucketWriter(context.Background(), bucket, config, newTestMetrics(t))
 	t.Cleanup(writer.Close)
 	metadata := *newStoreMetadata()
 	deleter := newDeleter(writer, structures.NewSortedMap[uint64, struct{}](), metadata, nil)

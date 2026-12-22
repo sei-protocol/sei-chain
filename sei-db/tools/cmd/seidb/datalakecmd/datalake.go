@@ -114,7 +114,6 @@ func bucketConfig(cmd *cobra.Command, bucketURL string) (seqlake.DataLakeConfig,
 	config.BucketURL = bucketURL
 	config.ReaderCount = parallelism
 	config.WriterCount = parallelism
-	config.PrefetchDepth = parallelism
 	// Each queued write holds a whole object, so the queues are sized for memory rather than throughput.
 	config.WorkBufferSize = parallelism
 	config.RequestBufferSize = parallelism

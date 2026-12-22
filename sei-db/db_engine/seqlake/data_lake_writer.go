@@ -6,23 +6,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/sei-protocol/seilog"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 	"gocloud.dev/blob"
 
 	commonmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
-	"github.com/sei-protocol/sei-chain/sei-db/common/threading"
 	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 
 	// Importing a driver registers its bucket URL scheme. blob.OpenBucket() rejects a BucketURL whose scheme no
 	// imported driver has registered, so this list is the set of supported schemes: file://, mem://, r2:// and
 	// s3://. Supporting gs:// (GCS) or azblob:// (Azure) needs the matching import uncommented, which adds that
 	// cloud's SDK as a dependency.
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	_ "github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/r2blob"
 	_ "gocloud.dev/blob/fileblob"
 	_ "gocloud.dev/blob/memblob"
@@ -51,14 +50,8 @@ type dataLakeWriter struct {
 	// Opens objects and reads metadata. The control loop stops it when it exits.
 	reader *bucketReader
 
-	// Compresses and decompresses values.
-	codec *valueCodec
-
-	// Runs the codec's compression and decompression.
-	pool threading.Pool
-
-	// Whether the store created pool, in which case the control loop closes it when it exits.
-	ownsPool bool
+	// Decompresses the zstd values the store reads back.
+	decoder *zstd.Decoder
 
 	// The store's configuration.
 	config DataLakeConfig
@@ -92,12 +85,12 @@ type dataLakeWriter struct {
 	committedWatermark uint64
 
 	// The size of the partial object of the batch holding the key below committedWatermark, or 0 if that batch is
-	// not partial. While it is not 0, the next key put continues that batch. Used only by the control loop.
+	// not partial. Used only by the control loop.
 	partialBatchLength uint64
 
 	// The uploads of the batches started and not yet committed, in key order, each keyed by one above its batch's
 	// last key. Used only by the control loop.
-	pendingBatches *structures.Deque[*writeResult]
+	pendingBatches *structures.Deque[*lakecommon.WriteResult]
 
 	// Deletes the objects of pruned batches. Used only by the control loop.
 	deleter *batchDeleter
@@ -109,8 +102,8 @@ type dataLakeWriter struct {
 	// the control loop.
 	comparator *catchUpComparator
 
-	// Labels every measurement for this store.
-	store metric.MeasurementOption
+	// Records the store's measurements.
+	metrics *dataLakeMetrics
 
 	// Times how long producers wait for room on requests.
 	requestQueue *commonmetrics.QueueMeter
@@ -126,12 +119,9 @@ func NewDataLakeWriter(
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
 	config DataLakeConfig,
-	// Compresses and decompresses the store's values. Must stay open until Close() returns. When None, the store
-	// runs a single-worker pool of its own.
-	pool utils.Option[threading.Pool],
 ) (_ datalaketypes.DataLakeWriter, err error) {
-	if !storeNameRegex.MatchString(storeName) {
-		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, storeNameRegex)
+	if !lakecommon.StoreNameRegex.MatchString(storeName) {
+		return nil, fmt.Errorf("invalid store name %q, must match %s", storeName, lakecommon.StoreNameRegex)
 	}
 
 	bucket, err := openBucket(ctx, config)
@@ -146,19 +136,9 @@ func NewDataLakeWriter(
 		}
 	}()
 
-	compressionPool, given := pool.Get()
-	if !given {
-		compressionPool = threading.NewFixedPool("cdkdatalake-compression", 1, 1)
-		// Deferred before the reader is created, so it runs after the reader stops.
-		defer func() {
-			if err != nil {
-				compressionPool.Close()
-			}
-		}()
-	}
-	codec, err := newValueCodec(config, compressionPool)
+	decoder, err := zstd.NewReader(nil, config.Zstd.DecoderOptions(config.MaxValueSize)...)
 	if err != nil {
-		return nil, fmt.Errorf("create the codec of store %q: %w", storeName, err)
+		return nil, fmt.Errorf("create the zstd decoder of store %q: %w", storeName, err)
 	}
 	storeBucket := newStoreBucket(bucket, storeName)
 	reader := newBucketReader(context.Background(), storeBucket, config)
@@ -172,28 +152,31 @@ func NewDataLakeWriter(
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
+	metrics, err := newDataLakeMetrics(storeName)
+	if err != nil {
+		return nil, fmt.Errorf("create the metrics of store %q: %w", storeName, err)
+	}
 	// The sweep's deletes run under ctx, so that ending ctx stops them.
-	sweepWriter := newBucketWriter(ctx, storeBucket, config, storeName)
+	sweepWriter := newBucketWriter(ctx, storeBucket, config, metrics)
 	err = sweepObjectsFrom(ctx, reader, sweepWriter, metadata.DurableWatermark())
 	sweepWriter.Close()
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
 
-	writer := newBucketWriter(context.Background(), storeBucket, config, storeName)
-	store := storeAttrs(storeName)
-	uploader := newBatchUploader(storeBucket, codec, config.WorkBufferSize, store)
-	requestQueue := commonmetrics.NewQueueMeter(
-		dataLakeMeter, "datalake_request", attribute.String("store", storeName))
+	uploader, err := newBatchUploader(storeBucket, config, metrics)
+	if err != nil {
+		return nil, fmt.Errorf("create the uploader of store %q: %w", storeName, err)
+	}
+	writer := newBucketWriter(context.Background(), storeBucket, config, metrics)
+	requestQueue := metrics.NewQueueMeter("datalake_request")
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake := &dataLakeWriter{
 		bucket:                     bucket,
 		writer:                     writer,
 		uploader:                   uploader,
 		reader:                     reader,
-		codec:                      codec,
-		pool:                       compressionPool,
-		ownsPool:                   !given,
+		decoder:                    decoder,
 		config:                     config,
 		requests:                   make(chan any, config.RequestBufferSize),
 		done:                       make(chan struct{}),
@@ -202,21 +185,58 @@ func NewDataLakeWriter(
 		scheduledDeletionWatermark: metadata.ScheduledDeletionWatermark(),
 		committedWatermark:         metadata.DurableWatermark(),
 		partialBatchLength:         metadata.PartialBatchLength(),
-		pendingBatches:             structures.NewDeque[*writeResult](),
+		pendingBatches:             structures.NewDeque[*lakecommon.WriteResult](),
 		deleter:                    newBatchDeleter(writer, metadata.DeletionWatermark()),
 		metadataManager:            newMetadataManager(writer, config.MetadataWriteInterval, metadata),
-		store:                      store,
+		metrics:                    metrics,
 		requestQueue:               requestQueue,
 		metricsCancel:              metricsCancel,
+	}
+	if metadata.IsMidBatch() {
+		if err := lake.restartPartialBatch(ctx); err != nil {
+			metricsCancel()
+			uploader.Close()
+			writer.Close()
+			return nil, fmt.Errorf("open store %q: %w", storeName, err)
+		}
 	}
 	requestQueue.SampleDepth(metricsCtx, metricsSampleIntervalSeconds, func() int { return len(lake.requests) })
 	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
 		b := lake.bounds()
-		reportWatermarks(store, b.nextKey, b.watermark)
-		reportKeyCount(store, b.keyCount)
+		metrics.ReportWatermarks(b.nextKey, b.watermark)
+		metrics.ReportKeyCount(b.keyCount)
 	})
 	go lake.run()
 	return lake, nil
+}
+
+// restartPartialBatch hands the uploader the values the partial batch's object holds, read back from it, as the start
+// of a new upload of the batch. The new object stores them with the configured compression, whatever the partial
+// object used, and its nonce is one above the partial object's.
+func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
+	batch, _ := s.layout.BatchOf(s.committedWatermark - 1)
+	reader, found, err := openBatchObjectReader(ctx, s.reader, s.decoder, s.config, batch, batch.First)
+	if err != nil {
+		return fmt.Errorf("open the partial batch %s: %w", batch.ObjectName(), err)
+	}
+	if !found {
+		return fmt.Errorf("the object of the partial batch %s is missing", batch.ObjectName())
+	}
+	// The object is only read, so closing it cannot lose anything.
+	defer func() { _ = reader.Close() }()
+	if reader.Nonce() == math.MaxUint32 {
+		return fmt.Errorf("the object of the partial batch %s has no nonce left to write it again with",
+			batch.ObjectName())
+	}
+	nonce := reader.Nonce() + 1
+	for reader.NextKey() < s.committedWatermark {
+		key, value, _, err := reader.Next(ctx)
+		if err != nil {
+			return fmt.Errorf("read the partial batch %s: %w", batch.ObjectName(), err)
+		}
+		s.appendValue(key, value, nonce)
+	}
+	return nil
 }
 
 // openingLayout returns the batch size history an opened store writes and reads by: the recorded history, followed,
@@ -274,8 +294,8 @@ func openBucket(ctx context.Context, config DataLakeConfig) (*blob.Bucket, error
 // the value is larger than the configured limit.
 func (s *dataLakeWriter) Put(ctx context.Context, key uint64, value []byte) error {
 	started := time.Now()
-	defer func() { recordPutCall(s.store, time.Since(started)) }()
-	if err := checkValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
+	defer func() { s.metrics.RecordPutCall(time.Since(started)) }()
+	if err := lakecommon.CheckValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
 	request := &putRequest{key: key, value: value, reply: make(chan error, 1)}
