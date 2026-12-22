@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -168,7 +169,7 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	// same transactions and executes the rest of the block.
 	txs, dropped := e.cfg.Signer.ParseValidTxs(raw)
 	if len(dropped) > 0 {
-		reportParseDrops(b, dropped)
+		reportParseDrops(ctx, b, dropped)
 	}
 
 	e.cfg.Signer.ForgetTxs(txs)
@@ -185,8 +186,9 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	return executedBlock{height: header.Height(), gasUsed: resp.GasUsed, timestamp: header.Timestamp()}, nil
 }
 
-// reportParseDrops logs the transactions of b that the parser dropped, and counts them.
-func reportParseDrops(b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
+// reportParseDrops logs the transactions of b that the parser dropped, in one warning for the block and
+// one debug line per transaction, and counts them.
+func reportParseDrops(ctx context.Context, b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
 	first := dropped[0]
 	logger.Warn("Dropped unparseable transactions from a committed block",
 		"height", b.Header().Height(),
@@ -194,6 +196,16 @@ func reportParseDrops(b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
 		"first_index", first.Index,
 		"first_lane", laneOfTx(b, first.Index),
 		"first_err", first.Err)
+	// laneOfTx walks the lane blocks for each transaction, so the walk runs only when debug logging is on.
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		for _, d := range dropped {
+			logger.DebugContext(ctx, "Dropped an unparseable transaction from a committed block",
+				"height", b.Header().Height(),
+				"index", d.Index,
+				"lane", laneOfTx(b, d.Index),
+				"err", d.Err)
+		}
+	}
 	metrics.DroppedTxsParse.Add(int64(len(dropped)))
 }
 

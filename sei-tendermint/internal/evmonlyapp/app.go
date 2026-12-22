@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"log/slog"
 	"maps"
 	"math"
 	"math/big"
@@ -953,7 +954,7 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		return abevm.FinalizeBlockResp{}, err
 	}
 	if len(dropped) > 0 {
-		reportForkRuleDrops(height, dropped)
+		reportForkRuleDrops(ctx, height, req.Txs, dropped)
 	}
 	prepared.TxsOrdered = req.TxsOrdered
 	if parentKnown {
@@ -997,16 +998,26 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	panic("unreachable")
 }
 
-// reportForkRuleDrops logs the transactions of the block at height that the fork rules of the block
-// do not admit, and counts them. Each index is a position in the transactions that execution passed
-// to the app.
-func reportForkRuleDrops(height int64, dropped []abevm.DroppedTx) {
+// reportForkRuleDrops logs the transactions of txs, the block at height, that the fork rules of the
+// block do not admit, in one warning for the block and one debug line per transaction, and counts
+// them. Each index is a position in txs, the transactions that execution passed to the app.
+func reportForkRuleDrops(ctx context.Context, height int64, txs []abevm.EvmTx, dropped []abevm.DroppedTx) {
 	first := dropped[0]
 	logger.Warn("Dropped transactions that the fork rules of the block do not admit",
 		"height", height,
 		"count", len(dropped),
 		"first_parsed_index", first.Index,
 		"first_err", first.Err)
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		for _, d := range dropped {
+			logger.DebugContext(ctx, "Dropped a transaction that the fork rules of the block do not admit",
+				"height", height,
+				"parsed_index", d.Index,
+				"hash", txs[d.Index].Hash(),
+				"sender", txs[d.Index].Sender(),
+				"err", d.Err)
+		}
+	}
 	executionmetrics.DroppedTxsForkRule.Add(int64(len(dropped)))
 }
 
