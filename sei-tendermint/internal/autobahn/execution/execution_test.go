@@ -521,6 +521,26 @@ func TestRunDropsUnparseableTransactions(t *testing.T) {
 	require.Equal(t, before+1, droppedTxsParseTotal(t))
 }
 
+func TestLaneOfTxNamesTheLaneOfEachTransaction(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	qc, laneBlocks := data.TestCommitQCWithPayload(rng, registry.MustEpoch(0), keys, utils.None[*atypes.CommitQC](), func() *atypes.Payload {
+		return atypes.GenPayload(rng)
+	})
+	b := atypes.NewRoadBlock(qc, laneBlocks)
+	// The lane of each transaction, in the order in which b.Txs() joins the lane blocks.
+	var want []atypes.LaneID
+	for _, block := range b.LaneBlocks() {
+		for range block.Payload().Txs() {
+			want = append(want, block.Header().Lane())
+		}
+	}
+
+	for i, lane := range want {
+		require.Equal(t, lane, laneOfTx(b, i))
+	}
+}
+
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {
 	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
 }
