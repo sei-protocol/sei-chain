@@ -442,6 +442,43 @@ func TestMaxCommitBytes(t *testing.T) {
 
 }
 
+// TestMaxCommitBytesForValidators checks the bound against commits of the
+// largest encoding, signed by validators of every key type.
+func TestMaxCommitBytesForValidators(t *testing.T) {
+	timestamp := time.Date(math.MaxInt64, 0, 0, 0, 0, 0, math.MaxInt64, time.UTC)
+	commit := &Commit{
+		Height: math.MaxInt64,
+		Round:  math.MaxInt32,
+		BlockID: BlockID{
+			Hash: crypto.Checksum([]byte("blockID_hash")).Bytes(),
+			PartSetHeader: PartSetHeader{
+				Total: math.MaxInt32,
+				Hash:  crypto.Checksum([]byte("blockID_part_set_header_hash")).Bytes(),
+			},
+		},
+	}
+	require.Equal(t, MaxCommitOverheadBytes, MaxCommitBytesForValidators(nil))
+
+	var vals []*Validator
+	for _, keyType := range crypto.KeyTypes {
+		priv := crypto.TestPrivKey(keyType, []byte("max-commit-"+keyType))
+		vals = append(vals, NewValidator(priv.Public(), 1))
+		commit.Signatures = append(commit.Signatures, CommitSig{
+			BlockIDFlag:      BlockIDFlagNil,
+			ValidatorAddress: priv.Public().Address(),
+			Timestamp:        timestamp,
+			Signature:        utils.Some(priv.Sign([]byte("data"))),
+		})
+
+		single := *commit
+		single.Signatures = commit.Signatures[len(commit.Signatures)-1:]
+		pb := single.ToProto()
+		require.Equal(t, MaxCommitBytesForValidators(NewValidatorSet(vals[len(vals)-1:])), int64(pb.Size()), keyType)
+	}
+	pb := commit.ToProto()
+	require.Equal(t, MaxCommitBytesForValidators(NewValidatorSet(vals)), int64(pb.Size()))
+}
+
 func TestHeaderHash(t *testing.T) {
 	testCases := []struct {
 		desc       string
