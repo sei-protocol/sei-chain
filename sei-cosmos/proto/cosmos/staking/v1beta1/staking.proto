@@ -369,13 +369,19 @@ message KeyTransitionProposal {
   string title = 1;
   string description = 2;
   repeated string pub_key_types = 3;
-  google.protobuf.Timestamp switch_time = 4 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
+  google.protobuf.Timestamp switch_time = 4 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdtime) = true
+  ];
 }
 
 // KeyTransition is a passed KeyTransitionProposal waiting for its switch time.
 message KeyTransition {
   repeated string pub_key_types = 1;
-  google.protobuf.Timestamp switch_time = 2 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
+  google.protobuf.Timestamp switch_time = 2 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdtime) = true
+  ];
   // widened is whether both the old and new schemes are allowed, one block
   // before the switch.
   bool widened = 3;
@@ -391,9 +397,18 @@ message ConsPubKeyTypeRemoval {
 // KeyTransitionNoticeFloor is the key transition notice in force until
 // until_time after a reduction, and the notice of the last block.
 message KeyTransitionNoticeFloor {
-  google.protobuf.Duration last = 1 [(gogoproto.nullable) = false, (gogoproto.stdduration) = true];
-  google.protobuf.Duration floor = 2 [(gogoproto.nullable) = false, (gogoproto.stdduration) = true];
-  google.protobuf.Timestamp until_time = 3 [(gogoproto.nullable) = false, (gogoproto.stdtime) = true];
+  google.protobuf.Duration last = 1 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdduration) = true
+  ];
+  google.protobuf.Duration floor = 2 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdduration) = true
+  ];
+  google.protobuf.Timestamp until_time = 3 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdtime) = true
+  ];
 }
 
 // ConsPubKeyRotationHistory maps a rotated-away consensus address to its
