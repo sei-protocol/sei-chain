@@ -23,9 +23,9 @@ import (
 // testReader returns a reader of the archive in cfg of a chain whose first block is 1, with head as the newest
 // committed block, closed when the test ends.
 func testReader(t *testing.T, cfg clickhouse.Config, head uint64) *Reader {
-	r, err := OpenReader(cfg, 1)
+	r, err := newReader(cfg, 1, func() uint64 { return head })
 	require.NoError(t, err)
-	r.SetHead(head)
+	r.first = 1
 	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	return r
 }
@@ -84,7 +84,7 @@ func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
 
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
-	r.SetHead(2)
+	r.latest = func() uint64 { return 2 }
 	// Block 3 stops after its rows, before its commit, as a crash part way leaves it.
 	interrupted, at := testBatch(t, 3, 3), time.Now()
 	writePart(t, w, interrupted, at, tableBlocks, tableTxs, tableTxLocator)
@@ -94,7 +94,7 @@ func TestTransactionByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
 
 	require.NoError(t, w.write(t.Context(), interrupted, at))
-	r.SetHead(3)
+	r.latest = func() uint64 { return 3 }
 	got, err := r.TransactionByHash(t.Context(), testBlock(3).Txs[0].Receipt.TxHash)
 	require.NoError(t, err, "once committed")
 	requireTransaction(t, testBlock(3), 0, got)
@@ -104,6 +104,21 @@ func TestTransactionByHashWithoutClickHouse(t *testing.T) {
 	r := testReader(t, clickhouse.Config{Addr: "127.0.0.1:1", Database: "sei_archive_test"}, 1)
 	_, err := r.TransactionByHash(t.Context(), common.Hash{1})
 	require.Error(t, err)
+	require.NotErrorIs(t, err, archive.ErrNotFound)
+}
+
+// A state read above the archive's head is answered without the server: the archive holds no such block.
+func TestStateReadsAboveTheHeadWithoutClickHouse(t *testing.T) {
+	r := testReader(t, clickhouse.Config{Addr: "127.0.0.1:1", Database: "sei_archive_test"}, 4)
+	_, newest, err := r.AccountAt(t.Context(), common.Address{1}, 5)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+	require.Equal(t, uint64(4), newest)
+	_, newest, err = r.StorageAt(t.Context(), common.Address{1}, common.Hash{2}, 5)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+	require.Equal(t, uint64(4), newest)
+
+	_, _, err = r.AccountAt(t.Context(), common.Address{1}, 4)
+	require.Error(t, err, "a read at the head reaches the server")
 	require.NotErrorIs(t, err, archive.ErrNotFound)
 }
 
@@ -213,7 +228,7 @@ func TestReceiptByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
 
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
-	r.SetHead(2)
+	r.latest = func() uint64 { return 2 }
 	// Block 3 stops after its rows, before its commit, as a crash part way leaves it.
 	interrupted, at := testBatch(t, 3, 3), time.Now()
 	writePart(t, w, interrupted, at, tableBlocks, tableTxs, tableTxLocator)
@@ -223,10 +238,41 @@ func TestReceiptByHashFindsOnlyCommittedTransactions(t *testing.T) {
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
 
 	require.NoError(t, w.write(t.Context(), interrupted, at))
-	r.SetHead(3)
+	r.latest = func() uint64 { return 3 }
 	got, err := r.ReceiptByHash(t.Context(), testBlock(3).Txs[0].Receipt.TxHash)
 	require.NoError(t, err, "once committed")
 	requireReceipt(t, testBlock(3), 0, got)
+}
+
+func TestBlockReceipts(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	b := testBatch(t, 1, 3)
+	empty := testBlock(4)
+	empty.Txs, empty.GasUsed = nil, 0
+	require.NoError(t, b.add(&empty))
+	require.NoError(t, w.write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, 3)
+
+	for n := uint64(1); n <= 3; n++ {
+		block := testBlock(n)
+		got, err := r.BlockReceipts(t.Context(), n)
+		require.NoError(t, err, "block %d", n)
+		require.Len(t, got, len(block.Txs))
+		for i := range block.Txs {
+			requireReceipt(t, block, uint(i), got[i]) //nolint:gosec // two transactions
+		}
+	}
+	_, err := r.BlockReceipts(t.Context(), 4)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block above the newest commit")
+
+	r.latest = func() uint64 { return 4 }
+	got, err := r.BlockReceipts(t.Context(), 4)
+	require.NoError(t, err)
+	require.Empty(t, got, "a block that executed no transactions")
+	_, err = r.BlockReceipts(t.Context(), 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block the archive does not hold")
 }
 
 // requireBlock requires that got is block.
@@ -289,7 +335,7 @@ func TestBlockReadsFindOnlyCommittedBlocks(t *testing.T) {
 	require.ErrorIs(t, err, archive.ErrNotFound, "an empty archive")
 
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
-	r.SetHead(2)
+	r.latest = func() uint64 { return 2 }
 	// Block 3 stops after its header, before its transactions and its commit, as a crash part way leaves it.
 	interrupted, at := testBatch(t, 3, 3), time.Now()
 	writePart(t, w, interrupted, at, tableBlocks, tableBlockLocator)
@@ -300,7 +346,7 @@ func TestBlockReadsFindOnlyCommittedBlocks(t *testing.T) {
 	_, err = r.BlockHeader(t.Context(), 3)
 	require.ErrorIs(t, err, archive.ErrNotFound, "the header of a block above the newest commit")
 
-	r.SetHead(3)
+	r.latest = func() uint64 { return 3 }
 	_, err = r.BlockByNumber(t.Context(), 3)
 	require.ErrorContains(t, err, "lists 2 transactions but holds 0", "a committed block missing its transactions")
 	require.NotErrorIs(t, err, archive.ErrNotFound)
@@ -385,7 +431,9 @@ func TestAccountAtAroundTheArchivesFirstBlock(t *testing.T) {
 	// The archive starts at block 5, as an exporter opening it records.
 	require.NoError(t, w.recordStart(t.Context(), 5))
 	require.NoError(t, w.write(t.Context(), testBatch(t, 5, 6), time.Now()))
-	r.SetHead(6)
+	r, err = OpenReader(t.Context(), cfg, 1, func() uint64 { return 6 })
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
 	_, _, err = r.AccountAt(t.Context(), sender, 4)
 	require.ErrorIs(t, err, archive.ErrNotFound, "a block before the archive's first")
 	got, newest, err := r.AccountAt(t.Context(), sender, 5)
@@ -488,11 +536,10 @@ func TestFilterLogs(t *testing.T) {
 	w := testWriter(t, cfg)
 	require.NoError(t, w.recordStart(t.Context(), 1))
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
-	r := testReader(t, cfg, 3)
-
-	first, err := r.FirstBlock(t.Context())
+	r, err := OpenReader(t.Context(), cfg, 1, func() uint64 { return 3 })
 	require.NoError(t, err)
-	require.Equal(t, uint64(1), first)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	require.Equal(t, uint64(1), r.FirstBlock())
 
 	all := []*ethtypes.Log{logOf(1), logOf(2), logOf(3)}
 	require.Equal(t, all, collectLogs(t, r, 1, 3, filters.FilterCriteria{}), "every log, in block order")
@@ -531,4 +578,219 @@ func TestFilterLogs(t *testing.T) {
 	})
 	require.ErrorIs(t, err, stop)
 	require.Equal(t, 1, calls, "no log after the one yield refused")
+}
+
+func TestOpenReaderRequiresArchiveStart(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	latest := func() uint64 { return 4 }
+	_, err := OpenReader(t.Context(), cfg, 1, latest)
+	require.ErrorContains(t, err, "no recorded start")
+	require.NoError(t, testWriter(t, cfg).recordStart(t.Context(), 5))
+	r, err := OpenReader(t.Context(), cfg, 1, latest)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+	require.Equal(t, uint64(5), r.FirstBlock())
+	require.Equal(t, uint64(4), r.LatestBlock())
+}
+
+func TestBlockStatsRange(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	require.NoError(t, w.recordStart(t.Context(), 5))
+	b := testBatch(t, 5, 5)
+	topicless := testBlock(6)
+	topicless.Txs[0].Receipt.Logs[0].Topics = []common.Hash{}
+	require.NoError(t, b.add(&topicless))
+	empty := testBlock(7)
+	empty.Txs, empty.GasUsed = nil, 0
+	require.NoError(t, b.add(&empty))
+	uncommitted := testBlock(8)
+	require.NoError(t, b.add(&uncommitted))
+	require.NoError(t, w.write(t.Context(), b, time.Now()))
+	r, err := OpenReader(t.Context(), cfg, 1, func() uint64 { return 7 })
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+	tx, err := r.ReceiptByHash(t.Context(), topicless.Txs[0].Tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{}, tx.Receipt.Logs[0].Topics)
+	txs, err := r.BlockReceipts(t.Context(), 6)
+	require.NoError(t, err)
+	require.Equal(t, []common.Hash{}, txs[0].Receipt.Logs[0].Topics)
+	logs := collectLogs(t, r, 6, 6, filters.FilterCriteria{})
+	require.Equal(t, []common.Hash{}, logs[0].Topics)
+
+	bloom, err := r.BlockBloom(t.Context(), 5)
+	require.NoError(t, err)
+	require.Equal(t, ethtypes.CreateBloom(testBlock(5).Txs[0].Receipt), bloom)
+	_, err = r.BlockBloom(t.Context(), 8)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+
+	headers, err := r.BlockStatsRange(t.Context(), 1, 8, nil)
+	require.NoError(t, err)
+	require.Len(t, headers, 3)
+	require.Equal(t, uint64(81_000), headers[5].TotalGasUsed)
+	require.Equal(t, uint32(2), headers[5].TxCount)
+	require.Equal(t, big.NewInt(7), headers[5].BaseFee)
+	require.Empty(t, headers[5].RewardPercentiles)
+	require.Zero(t, headers[7].TotalGasUsed)
+
+	rows, err := r.BlockStatsRange(t.Context(), 5, 8, []float64{0, 42, 74, 75, 100})
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	for _, n := range []uint64{5, 6} {
+		stats := rows[n]
+		require.Equal(t, uint64(81_000), stats.RewardGasUsed)
+		for p, want := range map[float64]uint64{0: 0, 42: 0, 74: 0, 75: 3, 100: 3} {
+			got, ok := stats.RewardAt(p)
+			require.True(t, ok)
+			require.Equal(t, want, got, "block %d percentile %v", n, p)
+		}
+	}
+	require.Empty(t, rows[7].RewardPercentiles)
+	require.Equal(t, headers[7], rows[7])
+}
+
+// blockStartFromPointReads returns the state BlockStart must return for block, which r holds: each account and slot
+// block changed and each account whose storage it changed, as AccountAt, StorageAt and Code read it after the block
+// before, leaving out those they answer with an error.
+func blockStartFromPointReads(t *testing.T, r *Reader, block archive.ExecutedBlock) *archive.State {
+	t.Helper()
+	want := &archive.State{Accounts: map[common.Address]gigatypes.Account{}, Slots: map[archive.Slot]common.Hash{}, Code: map[common.Hash][]byte{}}
+	addresses := map[common.Address]bool{}
+	for _, change := range block.Changes.Accounts {
+		addresses[change.Address] = true
+	}
+	for _, change := range block.Changes.Storage {
+		addresses[change.Address] = true
+		value, _, err := r.StorageAt(t.Context(), change.Address, change.Key, block.Number-1)
+		if err == nil {
+			want.Slots[archive.Slot{Address: change.Address, Key: change.Key}] = value
+		}
+	}
+	for addr := range addresses {
+		account, _, err := r.AccountAt(t.Context(), addr, block.Number-1)
+		if err != nil {
+			continue
+		}
+		want.Accounts[addr] = account
+		if account.CodeHash != ethtypes.EmptyCodeHash {
+			code, err := r.Code(t.Context(), account.CodeHash)
+			require.NoError(t, err)
+			want.Code[account.CodeHash] = code
+		}
+	}
+	return want
+}
+
+func TestBlockStart(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	w := testWriter(t, cfg)
+	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 3), time.Now()))
+	// Block 4 also writes block 1's slots and changes block 2's contract.
+	block := testBlock(4)
+	written, cleared := testBlock(1).Changes.Storage[0], testBlock(1).Changes.Storage[1]
+	block.Changes.Storage = append(block.Changes.Storage,
+		gigatypes.StorageChange{Address: written.Address, Key: written.Key, Value: common.Hash{0x4a}},
+		gigatypes.StorageChange{Address: cleared.Address, Key: cleared.Key, Value: common.Hash{0x4b}})
+	block.Changes.Accounts = append(block.Changes.Accounts, gigatypes.AccountChange{
+		Address: contractOf(2).Address,
+		Account: gigatypes.AccountState{Balance: big.NewInt(5), Code: contractOf(2).Account.Code},
+		Prior:   gigatypes.AccountState{Code: contractOf(2).Account.Code},
+	})
+	b := newBatch()
+	require.NoError(t, b.add(&block))
+	require.NoError(t, w.write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, 4)
+
+	got, err := r.BlockStart(t.Context(), 4)
+	require.NoError(t, err)
+	require.Equal(t, blockStartFromPointReads(t, r, block), got)
+	sender := block.Changes.Accounts[0].Address
+	require.Equal(t, uint64(8), got.Accounts[sender].Nonce, "the nonce block 3 left")
+	require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, got.Accounts[contractOf(4).Address],
+		"an account block 4 creates")
+	require.Equal(t, crypto.Keccak256Hash(contractOf(1).Account.Code), got.Accounts[written.Address].CodeHash,
+		"an account whose storage block 4 changes")
+	require.Equal(t, contractOf(1).Account.Code, got.Code[got.Accounts[written.Address].CodeHash])
+	require.Equal(t, written.Value, got.Slots[archive.Slot{Address: written.Address, Key: written.Key}])
+	require.Contains(t, got.Slots, archive.Slot{Address: cleared.Address, Key: cleared.Key})
+	require.Zero(t, got.Slots[archive.Slot{Address: cleared.Address, Key: cleared.Key}], "a cleared slot")
+	require.Len(t, got.Slots, 4)
+
+	// An archive that starts after the chain's first block leaves out what no block it holds changed before.
+	partial := testConfig(t)
+	require.NoError(t, migrate(t.Context(), partial))
+	midWriter := testWriter(t, partial)
+	require.NoError(t, midWriter.write(t.Context(), testBatch(t, 2, 3), time.Now()))
+	require.NoError(t, midWriter.write(t.Context(), b, time.Now()))
+	midChain := testReader(t, partial, 4)
+	midChain.first = 2
+	got, err = midChain.BlockStart(t.Context(), 4)
+	require.NoError(t, err)
+	require.Equal(t, blockStartFromPointReads(t, midChain, block), got)
+	require.NotContains(t, got.Accounts, contractOf(4).Address, "an account block 4 creates")
+	require.Contains(t, got.Accounts, sender)
+	_, err = midChain.BlockStart(t.Context(), 1)
+	require.ErrorIs(t, err, archive.ErrNotFound)
+
+	got, err = r.BlockStart(t.Context(), 1)
+	require.NoError(t, err)
+	require.Empty(t, got.Accounts, "the archive does not hold the state before its first block")
+	require.Empty(t, got.Slots)
+	_, err = r.BlockStart(t.Context(), 5)
+	require.ErrorIs(t, err, archive.ErrNotFound, "a block the archive has not committed")
+}
+
+func TestBlockStartLeavesOlderChangesForPointReads(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	const number = preloadBlocks + 2
+	b := testBatch(t, 1, number-1)
+	block := testBlock(number)
+	change := testBlock(1).Changes.Storage[0]
+	block.Changes.Storage = append(block.Changes.Storage, gigatypes.StorageChange{Address: change.Address, Key: change.Key, Delete: true})
+	require.NoError(t, b.add(&block))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, number)
+	state, err := r.BlockStart(t.Context(), number)
+	require.NoError(t, err)
+	require.Contains(t, state.Accounts, block.Changes.Accounts[0].Address)
+	require.NotContains(t, state.Accounts, change.Address)
+	require.NotContains(t, state.Slots, archive.Slot{Address: change.Address, Key: change.Key})
+	account, _, err := r.AccountAt(t.Context(), change.Address, number-1)
+	require.NoError(t, err)
+	require.Equal(t, crypto.Keccak256Hash(contractOf(1).Account.Code), account.CodeHash)
+	value, _, err := r.StorageAt(t.Context(), change.Address, change.Key, number-1)
+	require.NoError(t, err)
+	require.Equal(t, change.Value, value)
+}
+
+func TestBlockStartBatchesOlderAccountsAndSlots(t *testing.T) {
+	cfg := testConfig(t)
+	require.NoError(t, migrate(t.Context(), cfg))
+	const number = batchMisses + preloadBlocks + 1
+	b := testBatch(t, 1, number-1)
+	block := testBlock(number)
+	for n := uint64(1); n <= batchMisses; n++ {
+		block.Changes.Storage = append(block.Changes.Storage, testBlock(n).Changes.Storage...)
+	}
+	require.NoError(t, b.add(&block))
+	require.NoError(t, testWriter(t, cfg).write(t.Context(), b, time.Now()))
+	r := testReader(t, cfg, number)
+	state, err := r.BlockStart(t.Context(), number)
+	require.NoError(t, err)
+	require.Equal(t, gigatypes.Account{CodeHash: ethtypes.EmptyCodeHash}, state.Accounts[contractOf(number).Address])
+	require.Len(t, state.Slots, 2*(batchMisses+1))
+	for n := uint64(1); n <= batchMisses; n++ {
+		contract := contractOf(n)
+		hash := crypto.Keccak256Hash(contract.Account.Code)
+		require.Equal(t, hash, state.Accounts[contract.Address].CodeHash)
+		require.Equal(t, contract.Account.Code, state.Code[hash])
+		written := testBlock(n).Changes.Storage[0]
+		require.Equal(t, written.Value, state.Slots[archive.Slot{Address: written.Address, Key: written.Key}])
+	}
 }

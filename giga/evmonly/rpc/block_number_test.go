@@ -54,8 +54,10 @@ func TestClassifyFilterBound(t *testing.T) {
 }
 
 func TestEarliestRetainedHeight(t *testing.T) {
-	require.Equal(t, int64(1), earliestRetainedHeight(&testBackend{}), "the first block of a chain whose genesis names none")
-	require.Equal(t, int64(4), earliestRetainedHeight(&testBackend{initialHeight: 4}), "a chain starting later")
-	require.Equal(t, int64(4), earliestRetainedHeight(&testBackend{initialHeight: 4, store: &floorReceiptStore{floors: []int64{2}}}), "a floor below the first block")
-	require.Equal(t, int64(6), earliestRetainedHeight(&testBackend{initialHeight: 4, store: &floorReceiptStore{floors: []int64{6}}}), "a pruned store")
+	require.Equal(t, int64(1), earliestHeight(t.Context(), &testBackend{}), "the first block of a chain whose genesis names none")
+	require.Equal(t, int64(4), earliestHeight(t.Context(), &testBackend{initialHeight: 4}), "a chain starting later")
+	belowFirst := &testBackend{initialHeight: 4, store: &floorReceiptStore{floors: []uint64{2}}}
+	require.Equal(t, int64(4), earliestHeight(t.Context(), belowFirst), "a floor below the first block")
+	pruned := &testBackend{initialHeight: 4, store: &floorReceiptStore{floors: []uint64{6}}}
+	require.Equal(t, int64(6), earliestHeight(t.Context(), pruned), "a pruned store")
 }

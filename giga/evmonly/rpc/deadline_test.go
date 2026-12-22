@@ -56,7 +56,9 @@ func callBackend(call func(context.Context, *core.Message) (*core.ExecutionResul
 	return &testBackend{
 		chainID: func() uint64 { return 713715 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call:    call,
+		callAt: func(ctx context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {
+			return call(ctx, msg)
+		},
 	}
 }
 
@@ -121,33 +123,17 @@ func TestStateReadPastDeadlineReportsTimeout(t *testing.T) {
 	slow := func() { time.Sleep(5 * deadline) }
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 10 },
-		balance: func(common.Address) uint256.Int {
-			slow()
-			return *uint256.NewInt(1)
-		},
 		balanceAt: func(common.Address, int64) (uint256.Int, error) {
 			slow()
 			return *uint256.NewInt(1), nil
-		},
-		code: func(common.Address) ([]byte, error) {
-			slow()
-			return []byte{0x01}, nil
 		},
 		codeAt: func(common.Address, int64) ([]byte, error) {
 			slow()
 			return []byte{0x01}, nil
 		},
-		storage: func(common.Address, common.Hash) (common.Hash, error) {
-			slow()
-			return common.Hash{0x01}, nil
-		},
 		storageAt: func(common.Address, common.Hash, int64) (common.Hash, error) {
 			slow()
 			return common.Hash{0x01}, nil
-		},
-		transactionCount: func(common.Address) uint64 {
-			slow()
-			return 1
 		},
 		transactionCountAt: func(common.Address, int64) (uint64, error) {
 			slow()

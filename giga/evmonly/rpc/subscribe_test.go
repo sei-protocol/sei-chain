@@ -18,10 +18,11 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/ethclient"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
@@ -32,7 +33,8 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 	backend.blockNumberUpdates = store.Head
 	waitForBlock := backend.waitForEvmBlock
 	backend.waitForEvmBlock = func(ctx context.Context, height int64) (*abevm.EvmBlock, error) {
-		if _, err := store.Head().Wait(ctx, func(latest int64) bool { return latest >= height }); err != nil {
+		target := utils.Clamp[uint64](height)
+		if _, err := store.Head().Wait(ctx, func(latest uint64) bool { return latest >= target }); err != nil {
 			return nil, err
 		}
 		if waitForBlock != nil {
@@ -57,9 +59,8 @@ func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.Giga
 
 // New heads follow receipt publication, without an executed-block notification.
 func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
-	block, _, _, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
-	require.NoError(t, err)
+	block, tx1, tx2, prepared := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	records := heldReceipts(t, prepared, 7)
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(6))
 	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -69,13 +70,14 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		return block, nil
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+	storeReceipts(t, store, 7, records...)
 	select {
 	case header := <-headers:
 		require.Equal(t, big.NewInt(7), header.Number)
 		require.Equal(t, uint64(43_500), header.GasUsed)
 		require.Equal(t, uint64(35_000_000), header.GasLimit)
 		require.Equal(t, uint64(1_700_000_000), header.Time)
+		require.Equal(t, ethtypes.DeriveSha(ethtypes.Transactions{tx1, tx2}, trie.NewStackTrie(nil)), header.TxHash)
 	case err := <-sub.Err():
 		t.Fatalf("subscription failed: %v", err)
 	}
@@ -83,13 +85,16 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 
 func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 	block7, _, _, prepared7 := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	block8, _, _, prepared8 := multiTxBlock(t, 8, common.HexToHash("0xabce"), time.Unix(1_700_000_001, 0))
-	records7, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared7), 7)
+	records7 := heldReceipts(t, prepared7, 7)
+	tx8, raw8 := testSignedTransactionWithNonce(t, 1)
+	sender8, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx8)
 	require.NoError(t, err)
-	records8, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared8), 8)
-	require.NoError(t, err)
-	block8.Txs = block8.Txs[:1]
-	records8 = records8[:1]
+	block8 := &abevm.EvmBlock{
+		Hash:   common.HexToHash("0xabce"),
+		Height: 8,
+		Time:   time.Unix(1_700_000_001, 0),
+		Txs:    []abevm.RawTx{raw8},
+	}
 	store := evmonly.NewMemoryReceiptStore()
 	require.NoError(t, store.SetLatestVersion(6))
 	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
@@ -102,7 +107,8 @@ func TestNewHeadsCatchesUpFromReceiptHead(t *testing.T) {
 		return nil, fmt.Errorf("unexpected height %d", *req.Height)
 	})
 	headers, sub, _ := subscribeTestHeads(t, backend, store)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(8), append(records7, records8...)))
+	storeReceipts(t, store, 7, records7...)
+	storeReceipts(t, store, 8, txReceipt(t, tx8, sender8, 21_000))
 	for _, want := range []struct {
 		height int64
 		gas    uint64
@@ -121,8 +127,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 	for _, cancelWhileWaiting := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelWhileWaiting), func(t *testing.T) {
 			block, _, _, prepared := multiTxBlock(t, 7, common.Hash{7}, time.Unix(1_700_000_000, 0))
-			records, err := storedBlockReceiptRecords(withStore(&testBackend{}, prepared), 7)
-			require.NoError(t, err)
+			records := heldReceipts(t, prepared, 7)
 			store := evmonly.NewMemoryReceiptStore()
 			require.NoError(t, store.SetLatestVersion(6))
 			ready := make(chan struct{})
@@ -140,7 +145,7 @@ func TestNewHeadsWaitsForBlockAfterReceiptPublication(t *testing.T) {
 				}
 			}
 			headers, sub, _ := subscribeTestHeads(t, backend, store)
-			require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7), records))
+			storeReceipts(t, store, 7, records...)
 			require.Equal(t, int64(7), <-waiting)
 			if cancelWhileWaiting {
 				sub.Unsubscribe()
@@ -253,4 +258,17 @@ func TestSubscriptionLogCriteria(t *testing.T) {
 			require.Equal(t, tc.want, subscriptionLogCriteria(&tc.crit))
 		})
 	}
+}
+
+// heldReceipts returns the receipts store holds for block height, to write again elsewhere.
+func heldReceipts(t *testing.T, store receiptdb.GigaReceiptStore, height uint64) []receipthash.HashableReceipt {
+	t.Helper()
+	found, err := store.GetBlockReceipts(height)
+	require.NoError(t, err)
+	held := found.OrPanic("held block")
+	receipts := make([]receipthash.HashableReceipt, len(held))
+	for i := range held {
+		receipts[i] = held[i].Receipt
+	}
+	return receipts
 }

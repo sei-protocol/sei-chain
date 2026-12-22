@@ -293,7 +293,8 @@ func TestLargeBlockWithAClosedPoolStoresItsReceipts(t *testing.T) {
 			for _, ethReceipt := range result.Receipts {
 				stored, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), ethReceipt.TxHash)
 				require.NoError(t, err)
-				require.Equal(t, ethReceipt.TxHash.Hex(), stored.TxHashHex)
+				receipt := stored.OrPanic("stored receipt")
+				require.Equal(t, ethReceipt.TxHash, receipt.Receipt.TxHash())
 			}
 		})
 	}

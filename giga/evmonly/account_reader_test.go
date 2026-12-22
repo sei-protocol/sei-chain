@@ -121,10 +121,12 @@ func TestParallelMergeReadsNoAccount(t *testing.T) {
 
 	state := newBlockSTMState(gigaSnapshotStateReader{snapshot: reading})
 	for i, addr := range addrs {
-		state.shard(addr).accounts[addr] = &AccountChange{
-			Address: addr,
-			Account: AccountState{Balance: big.NewInt(int64(i) + 100), Nonce: uint64(i) + 1}, //nolint:gosec // i is non-negative.
-		}
+		state.apply(&occTxExecution{
+			changeSet: StateChangeSet{Accounts: []AccountChange{{
+				Address: addr,
+				Account: AccountState{Balance: big.NewInt(int64(i) + 100), Nonce: uint64(i) + 1}, //nolint:gosec // i is non-negative.
+			}}},
+		})
 	}
 	pool := newOCCWorkerPool(4)
 	defer pool.Close()

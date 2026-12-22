@@ -171,7 +171,7 @@ func assertSuperblockAlignment(t *testing.T, config *GigasimConfig, highest int6
 	defer view.Close()
 	require.Equal(t, highest, view.GetBlockHeight(),
 		"the state DB should commit once per superblock")
-	require.Equal(t, highest, manager.ReceiptDB().LatestVersion(),
+	require.Equal(t, uint64(highest), manager.ReceiptDB().LatestVersion(), //nolint:gosec // test heights are small
 		"the receipt store should commit once per superblock")
 
 	stored, err := manager.BlockStore().ReadBlock(autobahn.RoadHeight(blockStoreHead))

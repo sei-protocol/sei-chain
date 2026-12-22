@@ -19,7 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/integration_test/runner"
 )
 
-// clusterEVMChainID is the EVM chain ID docker/localnode passes to gen-autobahn-config.
+// clusterEVMChainID is the EVM chain ID docker/localnode writes into genesis.json.
 const clusterEVMChainID uint64 = 713700
 
 const (

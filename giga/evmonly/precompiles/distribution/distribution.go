@@ -32,6 +32,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 )
 
 //go:embed abi.json
@@ -104,6 +105,7 @@ const (
 )
 
 var (
+	errNotStarted    = errors.New("distribution's params are not written")
 	errDelegateCall  = errors.New("cannot delegatecall distribution")
 	errStaticCall    = fmt.Errorf("cannot call distribution precompile from staticcall: %w", vm.ErrWriteProtection)
 	errNonPayable    = errors.New("sending funds to a non-payable function")
@@ -113,7 +115,8 @@ var (
 	errRepeated      = errors.New("validators must not repeat")
 )
 
-// Precompile is the distribution precompile.
+// Precompile is the distribution precompile. It refuses every call until
+// distribution's params are written.
 type Precompile struct{}
 
 var _ precompiles.Contract = Precompile{}
@@ -135,6 +138,9 @@ func (Precompile) Run(ctx *precompiles.Context, input []byte) ([]byte, error) {
 	// refusing it keeps a call from paying out of distribution's balance.
 	if ctx.DelegateCall {
 		return nil, errDelegateCall
+	}
+	if !chainparams.HasDistribution(ctx.State) {
+		return nil, errNotStarted
 	}
 	method, err := methodOf(input)
 	if err != nil {

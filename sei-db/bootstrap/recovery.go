@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
@@ -14,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/statewal"
@@ -292,6 +294,54 @@ func alignStores(ctx context.Context, cfg *config.GigaStorageConfig, target uint
 	return nil
 }
 
+// catchUpHistoricalStateDB replays the WAL's blocks after historicalStateDB's latest block, up to liveStateDB's
+// version, into historicalStateDB. It skips a historical state DB that is empty, not behind, or behind further than
+// the WAL reaches.
+func catchUpHistoricalStateDB(
+	liveStateDB gigatypes.LiveStateStore,
+	historicalStateDB gigatypes.HistoricalStateStore,
+	wal statewal.StateWAL,
+) error {
+	if historicalStateDB.GetLatestVersion() == 0 || historicalStateDB.GetLatestVersion() >= liveStateDB.Version() {
+		return nil
+	}
+	walHasBlocks, walFirstBlock, _, err := wal.GetStoredRange()
+	if err != nil {
+		return fmt.Errorf("read state WAL range: %w", err)
+	}
+	//nolint:gosec // block heights are never negative
+	firstBlockToReplay := uint64(historicalStateDB.GetLatestVersion()) + 1
+	if !walHasBlocks || walFirstBlock > firstBlockToReplay {
+		return nil
+	}
+	start := time.Now()
+	//nolint:gosec // block heights are never negative
+	it, err := wal.Iterator(firstBlockToReplay, uint64(liveStateDB.Version()))
+	if err != nil {
+		return fmt.Errorf("iterate the state WAL from block %d to block %d: %w",
+			firstBlockToReplay, liveStateDB.Version(), err)
+	}
+	defer func() { _ = it.Close() }()
+	for {
+		hasNext, err := it.Next()
+		if err != nil {
+			return fmt.Errorf("iterate state WAL: %w", err)
+		}
+		if !hasNext {
+			break
+		}
+		block, mutations := it.Entry()
+		//nolint:gosec // block heights fit in an int64
+		if err := historicalStateDB.ReplayBlock(int64(block), mutations); err != nil {
+			return fmt.Errorf("replay block %d into the historical state DB: %w", block, err)
+		}
+	}
+	logger.Info("Replayed the state WAL into the historical state DB",
+		"from", firstBlockToReplay, "to", liveStateDB.Version(),
+		"elapsed", time.Since(start).Truncate(time.Millisecond))
+	return nil
+}
+
 // openReceiptStore opens the receipt store, returning nil when receipts are disabled.
 func openReceiptStore(cfg *config.GigaStorageConfig) (receiptdb.GigaReceiptStore, error) {
 	if !cfg.ReceiptDBConfig.Enable {
@@ -315,13 +365,13 @@ func openArchive(ctx context.Context, cfg *config.GigaStorageConfig, first uint6
 		return nil, nil, fmt.Errorf("the rollback window of %d blocks is shorter than the %d blocks the archive can "+
 			"trail the node by, so a node could not roll back to the archive after a crash", window, chstore.MaxLag)
 	}
-	reader, err := chstore.OpenReader(*cfg.ArchiveConfig, cfg.AppHashBuilderConfig.GigaActivationHeight)
+	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.ChainID, first, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	exporter, err := chstore.StartExporter(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.ChainID, first, reader.SetHead)
+	reader, err := chstore.OpenReader(ctx, *cfg.ArchiveConfig, cfg.AppHashBuilderConfig.GigaActivationHeight, exporter.LatestBlock)
 	if err != nil {
-		return nil, nil, errors.Join(err, reader.Close())
+		return nil, nil, errors.Join(err, exporter.Close())
 	}
 	return exporter, reader, nil
 }

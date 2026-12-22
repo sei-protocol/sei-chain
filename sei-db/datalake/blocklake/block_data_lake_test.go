@@ -227,3 +227,46 @@ func requireNoStore(t *testing.T, config cdkdatalake.DataLakeConfig, name string
 	require.NoError(t, err)
 	require.False(t, found, name)
 }
+
+func TestTheBlockRollbackFloorTrailsTheHighestDurableBlockByTheRollbackWindow(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	require.Zero(t, lake.GetRollbackFloor(0))
+
+	for block := types.RoadHeight(3); block < 10; block++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), block, testRecord("block", block)))
+		require.NoError(t, lake.WriteAppQC(t.Context(), block, testRecord("AppQC", block)))
+	}
+	require.NoError(t, lake.Flush(t.Context()))
+	for window, want := range map[uint64]uint64{0: 9, 4: 5, 9: 0, 1_000: 0} {
+		require.Equal(t, want, lake.GetRollbackFloor(window), "rollback window %d", window)
+	}
+}
+
+func TestTheBlockDataLakesLatestBlockIsTheHighestBlockDurableInEveryStore(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	latest, err := lake.GetLatestBlock()
+	require.NoError(t, err)
+	require.Zero(t, latest)
+
+	for block := types.RoadHeight(1); block < 6; block++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), block, testRecord("block", block)))
+	}
+	for block := types.RoadHeight(1); block < 4; block++ {
+		require.NoError(t, lake.WriteAppQC(t.Context(), block, testRecord("AppQC", block)))
+	}
+	require.NoError(t, lake.Flush(t.Context()))
+	latest, err = lake.GetLatestBlock()
+	require.NoError(t, err)
+	require.Equal(t, uint64(3), latest)
+}
+
+func TestPruningTheBlockDataLakeKeepsEveryBlock(t *testing.T) {
+	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
+	for block := types.RoadHeight(1); block < 10; block++ {
+		require.NoError(t, lake.WriteBlock(t.Context(), block, testRecord("block", block)))
+	}
+	require.NoError(t, lake.Flush(t.Context()))
+
+	require.NoError(t, lake.SetPruningHeight(100))
+	requireStored(t, lake.blocks, "block", 1, 10)
+}

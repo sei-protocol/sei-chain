@@ -74,11 +74,15 @@ func (e *Executor) runBlockStart(block BlockContext, source StateReader, replay 
 	return changes, nil
 }
 
+func recordsParentHash(block BlockContext, cfg *params.ChainConfig) bool {
+	return block.ParentHash != (common.Hash{}) && cfg.IsPrague(new(big.Int).SetUint64(block.Number), block.Unix())
+}
+
 // storeParentHash makes the EIP-2935 system call that records block's parent hash. It does
 // nothing before Prague or when block.ParentHash is zero, which marks a block without a parent.
 func (e *Executor) storeParentHash(block BlockContext, stateDB *nativeStateDB) error {
 	chainConfig := e.chainConfig(block)
-	if block.ParentHash == (common.Hash{}) || !chainConfig.IsPrague(new(big.Int).SetUint64(block.Number), block.Unix()) {
+	if !recordsParentHash(block, chainConfig) {
 		return nil
 	}
 	evm := vm.NewEVMWithCustomPrecompiles(EVMBlockContext(block, stateDB), stateDB, chainConfig, vm.Config{}, e.customContracts)

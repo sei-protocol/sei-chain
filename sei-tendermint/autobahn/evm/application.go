@@ -24,9 +24,7 @@ type Application interface {
 	EpochRegistry() (*atypes.EpochRegistry, error)
 	LastBlockHeight() int64
 	// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
-	EvmBlockNumber() utils.AtomicRecv[int64]
-	// EvmBlockTxHashes returns receipt-backed transaction hashes in execution order, or None for a future height.
-	EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error)
+	EvmBlockNumber() utils.AtomicRecv[uint64]
 	InitChain(InitConfig) error
 	RestoreBlockTime(time.Time)
 
@@ -48,6 +46,9 @@ type Application interface {
 	EvmCode(address common.Address) []byte
 	// EvmStorage returns the value at key in address's current EVM storage.
 	EvmStorage(address common.Address, key common.Hash) common.Hash
+	// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its
+	// height until release is called, and returns that height.
+	EvmHoldState() (height int64, release func())
 	// EvmBalanceAt returns address's balance in the committed EVM state after height.
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
 	// EvmCodeAt returns the contract code at address in the committed EVM state after height.
@@ -102,8 +103,8 @@ type Application interface {
 	// blocks' hashes from state, the state before block or any state within it. A nil state
 	// answers only the parent's hash.
 	EvmBlockContext(block BlockRef, state vm.StateDB) (vm.BlockContext, error)
-	// EvmStateAt returns the committed EVM state after height, or the latest
-	// committed state when height is rpc.LatestBlockNumber, held until the returned handle is closed.
+	// EvmStateAt returns the committed EVM state after height, held until the returned handle is
+	// closed.
 	EvmStateAt(ctx context.Context, height int64) (*StateHandle, error)
 	// EvmStateBeforeTx returns the EVM state the transaction at index len(txs)
 	// of block executed against, held until the returned handle is closed.

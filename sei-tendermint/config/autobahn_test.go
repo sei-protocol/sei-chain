@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/big"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,11 +14,10 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
+	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	jsonutil "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -60,23 +58,10 @@ func TestURLUnmarshalRejectsNonWebSocket(t *testing.T) {
 
 func validAutobahnFileConfig() AutobahnFileConfig {
 	return AutobahnFileConfig{
-		Validators:     []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
-		MaxTxsPerBlock: 1,
-		DialInterval:   jsonutil.Duration(time.Second),
-		EVMChainID:     713700,
-
+		Validators:         []AutobahnValidator{{Address: tcp.HostPort{Hostname: "validator.example", Port: 26656}}},
+		DialInterval:       jsonutil.Duration(time.Second),
 		PersistentStateDir: "autobahn",
 	}
-}
-
-func TestAutobahnFileConfig_EVMChainID(t *testing.T) {
-	fc := validAutobahnFileConfig()
-	require.NoError(t, json.Unmarshal([]byte(`{"evm_chain_id":713701}`), &fc))
-	require.Equal(t, uint64(713701), fc.EVMChainID)
-	require.NoError(t, fc.Validate())
-
-	fc.EVMChainID = 0
-	require.Error(t, fc.Validate())
 }
 
 func TestAutobahnFileConfig_ValidateMaxConcurrentCheckTx(t *testing.T) {
@@ -199,7 +184,7 @@ func testSei(n int64) hexutil.U256 {
 func stakedAutobahnFileConfig() AutobahnFileConfig {
 	fc := governedAutobahnFileConfig()
 	for i := range fc.Validators {
-		fc.Validators[i].ValidatorKey = atypes.SecretKeyFromED25519(ed25519.TestSecretKey([]byte{byte(i)})).Public()
+		fc.Validators[i].ValidatorKey = atypes.TestSecretKey(atypes.NodeID([]byte{byte(i)})).Public()
 		fc.Validators[i].EVMStake = utils.Some(EVMGenesisStake{
 			Operator:          common.BigToAddress(big.NewInt(int64(0xa1 + i))),
 			SelfDelegation:    testSei(int64(30 - 10*i)),
@@ -325,24 +310,6 @@ func TestAutobahnFileConfig_EVMStakingJSON(t *testing.T) {
 	require.Equal(t, utils.Some(EVMStaking{}), defaulted.EVMStaking, "an empty evm_staking enables staking at its default params")
 }
 
-func TestAutobahnFileConfig_EVMAllocJSON(t *testing.T) {
-	plain := validAutobahnFileConfig()
-	require.Empty(t, plain.EVMGenesisAlloc())
-	encoded, err := json.Marshal(plain)
-	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "evm_alloc")
-
-	addr := common.HexToAddress("0xa1")
-	var got AutobahnFileConfig
-	require.NoError(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":"0xde0b6b3a7640000"}}`), &got))
-	alloc := got.EVMGenesisAlloc()
-	require.Equal(t, map[common.Address]evmonly.GenesisAccount{addr: {Balance: uint256.NewInt(1_000_000_000_000_000_000)}}, alloc)
-
-	for _, balance := range []string{`"-0x1"`, `"0x1` + strings.Repeat("0", 64) + `"`, `1`} {
-		require.Error(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":`+balance+`}}`), &got), balance)
-	}
-}
-
 func TestAutobahnFileConfig_LocalEVMRPC(t *testing.T) {
 	fc := validAutobahnFileConfig()
 	require.NoError(t, fc.Validate())
@@ -357,34 +324,95 @@ func TestAutobahnFileConfig_LocalEVMRPC(t *testing.T) {
 	require.Error(t, fc.Validate())
 }
 
-func TestAutobahnFileConfig_EVMAllocAccountObjects(t *testing.T) {
-	addr, contract := common.HexToAddress("0xa1"), common.HexToAddress("0xc0")
-	slot := common.BigToHash(big.NewInt(2))
-	var got AutobahnFileConfig
-	require.NoError(t, json.Unmarshal([]byte(`{"evm_alloc":{
-		"`+addr.Hex()+`":{"balance":"0x3e8"},
-		"`+contract.Hex()+`":{"nonce":"0x2","code":"0x6000f3","storage":{"`+slot.Hex()+`":"`+common.BigToHash(big.NewInt(1)).Hex()+`"}}
-	}}`), &got))
-	alloc := got.EVMAlloc
-	require.Equal(t, map[common.Address]EVMGenesisAccount{
-		addr: {Balance: utils.Some(hexutil.U256(*uint256.NewInt(1_000)))},
-		contract: {
-			Nonce:   2,
-			Code:    []byte{0x60, 0x00, 0xf3},
-			Storage: map[common.Hash]common.Hash{slot: common.BigToHash(big.NewInt(1))},
-		},
-	}, alloc)
-	require.False(t, alloc[contract].Balance.IsPresent())
-
-	require.Error(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":{"balance":"0x1","privateKey":"0x01"}}}`), &got))
+// distributedAutobahnFileConfig is stakedAutobahnFileConfig with
+// evm_distribution paying DAO 0xda0 and releasing 100 SEI over 2025.
+func distributedAutobahnFileConfig() AutobahnFileConfig {
+	fc := stakedAutobahnFileConfig()
+	fc.EVMDistribution = utils.Some(EVMDistribution{
+		DAOAddress: common.HexToAddress("0xda0"),
+		TokenReleaseSchedule: []EVMReleasePeriod{{
+			StartTime: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+			EndTime:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			Amount:    testSei(100),
+		}},
+	})
+	return fc
 }
 
-func TestAutobahnFileConfig_EVMAllocWritesAccountObjects(t *testing.T) {
-	addr := common.HexToAddress("0xa1")
-	var legacy AutobahnFileConfig
-	require.NoError(t, json.Unmarshal([]byte(`{"evm_alloc":{"`+addr.Hex()+`":"0x3e8"}}`), &legacy))
+// setEVMDistribution applies edit to fc's evm_distribution.
+func setEVMDistribution(fc *AutobahnFileConfig, edit func(*EVMDistribution)) {
+	d := fc.EVMDistribution.OrPanic("evm_distribution is set")
+	edit(&d)
+	fc.EVMDistribution = utils.Some(d)
+}
 
-	encoded, err := json.Marshal(legacy.EVMAlloc)
+func TestAutobahnFileConfig_ValidateEVMDistribution(t *testing.T) {
+	valid := distributedAutobahnFileConfig()
+	require.NoError(t, valid.Validate())
+
+	for name, tc := range map[string]struct {
+		edit func(*AutobahnFileConfig)
+		want string
+	}{
+		"distribution without staking": {func(fc *AutobahnFileConfig) {
+			fc.EVMStaking = utils.None[EVMStaking]()
+			for i := range fc.Validators {
+				fc.Validators[i].EVMStake = utils.None[EVMGenesisStake]()
+			}
+		}, "needs evm_staking"},
+		"no DAO": {func(fc *AutobahnFileConfig) {
+			setEVMDistribution(fc, func(d *EVMDistribution) { d.DAOAddress = common.Address{} })
+		}, "daoaddress must not be the zero address"},
+		"period before 1970": {func(fc *AutobahnFileConfig) {
+			setEVMDistribution(fc, func(d *EVMDistribution) {
+				d.TokenReleaseSchedule[0].StartTime = time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+			})
+		}, "token_release_schedule[0]: start_time: 1969-12-31T00:00:00Z is outside 1970 to 2262"},
+		"period after 2262": {func(fc *AutobahnFileConfig) {
+			setEVMDistribution(fc, func(d *EVMDistribution) {
+				d.TokenReleaseSchedule[0].EndTime = time.Date(2263, 1, 1, 0, 0, 0, 0, time.UTC)
+			})
+		}, "token_release_schedule[0]: end_time: 2263-01-01T00:00:00Z is outside 1970 to 2262"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := distributedAutobahnFileConfig()
+			tc.edit(&fc)
+			require.ErrorContains(t, fc.Validate(), tc.want)
+		})
+	}
+}
+
+func TestEVMDistribution_Params(t *testing.T) {
+	d := distributedAutobahnFileConfig().EVMDistribution.OrPanic("evm_distribution is set")
+	dao := common.HexToAddress("0xda0")
+	require.Equal(t, chainparams.Distribution{WithdrawAddrEnabled: true, DAOAddress: dao}, d.Params(), "withdraw addresses are on unless the config turns them off")
+	d.WithdrawAddrEnabled = utils.Some(false)
+	require.Equal(t, chainparams.Distribution{DAOAddress: dao}, d.Params())
+
+	start, end, err := d.TokenReleaseSchedule[0].UnixNano()
 	require.NoError(t, err)
-	require.JSONEq(t, `{"`+strings.ToLower(addr.Hex())+`":{"balance":"0x3e8"}}`, string(encoded))
+	require.Equal(t, uint64(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano()), start)
+	require.Equal(t, uint64(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano()), end)
+}
+
+func TestAutobahnFileConfig_EVMDistributionJSON(t *testing.T) {
+	plain, err := json.Marshal(stakedAutobahnFileConfig())
+	require.NoError(t, err)
+	require.NotContains(t, string(plain), "evm_distribution")
+
+	want := distributedAutobahnFileConfig()
+	encoded, err := json.Marshal(want)
+	require.NoError(t, err)
+	require.Contains(t, string(encoded), `"dao_address":"0x0000000000000000000000000000000000000da0"`)
+	require.Contains(t, string(encoded), `"start_time":"2025-01-01T00:00:00Z"`)
+	require.Contains(t, string(encoded), `"amount":"0x56bc75e2d63100000"`)
+	require.NotContains(t, string(encoded), "withdraw_addr_enabled", "withdraw addresses are on unless the config turns them off")
+	var got AutobahnFileConfig
+	require.NoError(t, json.Unmarshal(encoded, &got))
+	require.NoError(t, got.Validate())
+	require.Equal(t, want.EVMDistribution, got.EVMDistribution)
+
+	var off AutobahnFileConfig
+	require.NoError(t, json.Unmarshal([]byte(`{"evm_distribution":{"dao_address":"0x0000000000000000000000000000000000000da0","withdraw_addr_enabled":false}}`), &off))
+	require.Equal(t, utils.Some(EVMDistribution{DAOAddress: common.HexToAddress("0xda0"), WithdrawAddrEnabled: utils.Some(false)}), off.EVMDistribution)
 }

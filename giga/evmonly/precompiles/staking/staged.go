@@ -190,11 +190,7 @@ func (p Precompile) applyStagedOperation(block precompiles.BlockContext, s store
 func (p Precompile) carryOutStaged(block precompiles.BlockContext, s store, params chainparams.Staking, bondedPower *big.Int, op stagedOperation) error {
 	switch op.kind {
 	case stagedDelegate:
-		v, ok := s.validator(op.validator)
-		if !ok {
-			return fmt.Errorf("%w: %s", errNoValidatorFound, op.validator)
-		}
-		_, err := p.delegate(block, s, params, bondedPower, op.delegator, op.validator, &v, op.amount, v.status, StagedEscrow)
+		_, err := p.delegate(block, s, params, bondedPower, op.delegator, op.validator, op.amount, statusUnbonded, StagedEscrow)
 		return err
 	case stagedUndelegate:
 		_, _, err := p.undelegate(block, s, params, op.delegator, op.validator, op.amount)

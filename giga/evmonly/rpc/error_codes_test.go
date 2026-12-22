@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/txpool"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
@@ -66,7 +67,7 @@ func dialStore(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptSt
 func TestLogErrorCodesOnTheWire(t *testing.T) {
 	// Receipts are indexed through block 9, the head the RPC serves, and pruned below block 6.
 	store := filterFixtureStore(t)
-	require.NoError(t, store.PruneHistory(6))
+	require.NoError(t, store.SetPruningHeight(6))
 	limits := noRPCLimits
 	limits.MaxFilters = 2
 	client := dialStore(t, filterFixtureBackend(t, 9), store, limits)
@@ -104,6 +105,15 @@ func TestLogErrorCodesOnTheWire(t *testing.T) {
 		{name: "logs over the caps", method: "eth_getLogs", params: []any{map[string]any{"fromBlock": "0x1", "toBlock": "0x9"}}, wantCode: rpcerr.CodeLimitExceeded},
 		{name: "filter poll of a block over the caps", method: "eth_getFilterChanges", params: []any{cappedFilter}, wantCode: rpcerr.CodeLimitExceeded},
 	})
+
+	// The backend reports a range it found pruned during the read, or one neither the node nor the archive holds.
+	allHeld := map[string]any{"fromBlock": "0x1", "toBlock": "0x9"}
+	for name, err := range map[string]error{"pruned during the read": receiptdb.ErrLogRangePruned, "held by neither source": receiptdb.ErrLogRangeNotIndexed} {
+		failing := dialStore(t, filterFixtureBackend(t, 9), logFailingStore{GigaReceiptStore: filterFixtureStore(t), err: err}, noRPCLimits)
+		requireWireCodes(t, failing, []wireCase{
+			{name: "logs " + name, method: "eth_getLogs", params: []any{allHeld}, wantCode: rpcerr.CodeResourceUnavailable},
+		})
+	}
 }
 
 // cappedReceiptStore fails every log query on the log count cap.
@@ -149,9 +159,42 @@ func TestBlockAndStateErrorCodesOnTheWire(t *testing.T) {
 		{name: "block trace above the head", method: "debug_traceBlockByNumber", params: []any{"0x9"}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "call trace above the head", method: "debug_traceCall", params: []any{map[string]any{"to": address}, "0x9"}, wantCode: rpcerr.CodeInvalidParams},
 		{name: "pending nonce without a mempool", method: "eth_getTransactionCount", params: []any{address, "pending"}, wantCode: rpcerr.CodeResourceUnavailable},
-		{name: "VM error of an unknown transaction", method: "eth_getVMError", params: []any{unknownHash}, wantCode: rpcerr.CodeResourceNotFound},
 		{name: "too many calls to estimate after", method: "eth_estimateGasAfterCalls", params: []any{map[string]any{}, []any{map[string]any{}, map[string]any{}}}, wantCode: rpcerr.CodeLimitExceeded},
 	})
+}
+
+func TestUnavailableTraceStateErrorCodesOnTheWire(t *testing.T) {
+	// Block 4 is indexed, but local state has advanced to 5 and the archive only holds through 3.
+	backend := pastBlocksBackend(5)
+	unavailable := fmt.Errorf("state after block 4: %w", abevm.ErrPruned)
+	backend.stateAt = func(context.Context, int64) (vm.SeiStateDB, func(), error) {
+		return nil, nil, unavailable
+	}
+	backend.stateBeforeTx = func(context.Context, abevm.BlockRef, []abevm.RawTx) (vm.SeiStateDB, func(), error) {
+		return nil, nil, unavailable
+	}
+	store := evmonly.NewMemoryReceiptStore()
+	storeReceipts(t, store, 4)
+	storeReceipts(t, store, 5)
+	client := dialStore(t, backend, store, noRPCLimits)
+	addr := common.Address{1}
+	call := map[string]any{"to": addr}
+	for _, tc := range []struct {
+		method string
+		params []any
+	}{
+		{"debug_traceCall", []any{call, "0x4"}},
+		{"debug_traceBlockByNumber", []any{"0x5"}},
+		{"debug_traceBlockByHash", []any{traceBlockHash(5)}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			var result any
+			err := client.CallContext(t.Context(), &result, tc.method, tc.params...)
+			requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+			require.EqualError(t, err, unavailable.Error())
+			require.Nil(t, result)
+		})
+	}
 }
 
 func TestSendErrorCodesOnTheWire(t *testing.T) {

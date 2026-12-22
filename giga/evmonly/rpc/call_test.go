@@ -48,7 +48,7 @@ func TestCallHappyPath(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {
 			gotMsg = msg
 			return &core.ExecutionResult{ReturnData: []byte{0x2a}}, nil
 		},
@@ -73,7 +73,7 @@ func TestCallCapsExplicitGasAboveDefault(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {
 			gotMsg = msg
 			return &core.ExecutionResult{}, nil
 		},
@@ -94,7 +94,7 @@ func TestCallPreservesExplicitGasBelowDefault(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {
 			gotMsg = msg
 			return &core.ExecutionResult{}, nil
 		},
@@ -115,7 +115,7 @@ func TestCallSurfacesRevertReason(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{Err: vm.ErrExecutionReverted, ReturnData: revert}, nil
 		},
 	}
@@ -138,7 +138,7 @@ func TestCallPassesThroughNonRevertExecutionError(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{Err: wantErr}, nil
 		},
 	}
@@ -182,7 +182,7 @@ func TestCallRunsAgainstAPastBlock(t *testing.T) {
 	for _, tc := range pastBlockSelectors {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := pastBlocksBackend(5)
-			backend.call = func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+			backend.callAt = func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 				t.Fatal("a past block's call ran against the latest state")
 				return nil, nil
 			}
@@ -297,7 +297,7 @@ func TestHandlerServesCall(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{ReturnData: []byte{0x01, 0x02}}, nil
 		},
 		store: evmonly.NewMemoryReceiptStore(),
@@ -322,7 +322,7 @@ func TestCallBackendError(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 			return nil, want
 		},
 	}
@@ -341,7 +341,7 @@ func TestCallUndecodableRevertKeepsGenericMessage(t *testing.T) {
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
 		baseFee: func() *big.Int { return new(big.Int) },
-		call: func(context.Context, *core.Message) (*core.ExecutionResult, error) {
+		callAt: func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
 			return &core.ExecutionResult{Err: vm.ErrExecutionReverted, ReturnData: revert}, nil
 		},
 	}
@@ -387,7 +387,7 @@ func TestCallGasCapFollowsOsakaSchedule(t *testing.T) {
 			backend := &testBackend{
 				chainConfig: func() *params.ChainConfig { return tc.cfg },
 				baseFee:     func() *big.Int { return new(big.Int) },
-				call: func(_ context.Context, msg *core.Message) (*core.ExecutionResult, error) {
+				callAt: func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {
 					gotMsg = msg
 					return &core.ExecutionResult{}, nil
 				},

@@ -13,11 +13,10 @@ import (
 	"github.com/ethereum/go-ethereum/eth/filters"
 	dbm "github.com/tendermint/tm-db"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,28 +41,21 @@ func scanTestTopic(position, i int) common.Hash {
 	return topic
 }
 
-// scanTestRecord returns a receipt with a random number of logs, each with a random number of topics.
-func scanTestRecord(rng *rand.Rand, block uint64, txIndex uint32) receipttypes.ReceiptRecord {
+// scanTestReceipt returns the receipt of transaction txIndex of block, with a random number of logs, each with a
+// random number of topics.
+func scanTestReceipt(t *testing.T, rng *rand.Rand, block uint64, txIndex uint32) receipthash.HashableReceipt {
+	t.Helper()
 	var txHash common.Hash
 	copy(txHash[:], fmt.Sprintf("scantx-%d-%d", block, txIndex))
-	logs := make([]*types.Log, rng.Intn(4))
+	logs := make([]receipthash.HashableLog, rng.Intn(4))
 	for i := range logs {
-		topics := make([]string, rng.Intn(maxIndexedTopics+1))
+		topics := make([]common.Hash, rng.Intn(maxIndexedTopics+1))
 		for p := range topics {
-			topics[p] = scanTestTopic(p, rng.Intn(scanTestPresent)).Hex()
+			topics[p] = scanTestTopic(p, rng.Intn(scanTestPresent))
 		}
-		logs[i] = &types.Log{
-			Address: scanTestAddress(rng.Intn(scanTestPresent)).Hex(),
-			Topics:  topics,
-			Index:   uint32(i), //nolint:gosec // small test indices
-		}
+		logs[i] = newTestLog(t, scanTestAddress(rng.Intn(scanTestPresent)), topics...)
 	}
-	return receipttypes.ReceiptRecord{TxHash: txHash, Receipt: &types.Receipt{
-		TxHashHex:        txHash.Hex(),
-		BlockNumber:      block,
-		TransactionIndex: txIndex,
-		Logs:             logs,
-	}}
+	return newTestReceipt(t, txHash, 0, 0, logs...)
 }
 
 // setupScanTestStore returns a store holding scanTestBlocks blocks of random receipts. Writes are
@@ -81,11 +73,11 @@ func setupScanTestStore(t *testing.T, rng *rand.Rand) *littReceiptStore {
 	t.Cleanup(func() { _ = s.Close() })
 
 	for block := uint64(1); block <= scanTestBlocks; block++ {
-		records := make([]receipttypes.ReceiptRecord, 1+rng.Intn(20))
-		for i := range records {
-			records[i] = scanTestRecord(rng, block, uint32(i)) //nolint:gosec // small test indices
+		receipts := make([]receipthash.HashableReceipt, 1+rng.Intn(20))
+		for i := range receipts {
+			receipts[i] = scanTestReceipt(t, rng, block, uint32(i)) //nolint:gosec // small test indices
 		}
-		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), records))
+		require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block, nil, receipts))
 	}
 	require.NoError(t, s.Flush())
 	requireReceiptVersion(t, s, scanTestBlocks)

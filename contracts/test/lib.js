@@ -162,18 +162,16 @@ async function evmSend(addr, fromKey, amount="10000000000000000000000000") {
 
 async function bankSend(toAddr, fromKey, amount="100000000000", denom="usei") {
     const senderAddr = await getKeySeiAddress(fromKey)
-    // Non-self-send: recipient's `denom` balance goes up by `amount`.
-    // Self-send: `denom` amount cancels; the recipient (also the sender)
-    // pays fees in usei, so usei drops. Track whichever balance is
-    // expected to change post-commit so the wait is a side-effect check.
-    const trackedDenom = senderAddr === toAddr ? "usei" : denom
-    const before = await getSeiBalanceBigInt(toAddr, trackedDenom)
+    // Wait on the sender's sequence, not a balance: another tx can move a
+    // balance first, e.g. a passed proposal refunding its deposit.
+    const seqBefore = await getAccountSequence(senderAddr)
+    if (seqBefore === null) throw new Error(`no account sequence for ${senderAddr}`)
     const result = await execute(`seid tx bank send ${fromKey} ${toAddr} ${amount}${denom} -b sync -o json --fees 20000usei -y`);
     const parsed = JSON.parse(result)
     if (parsed.code !== 0) throw new Error(`bank send rejected: ${parsed.raw_log}`)
     await waitForCondition(
-        async () => (await getSeiBalanceBigInt(toAddr, trackedDenom)) !== before,
-        `${toAddr} ${trackedDenom} balance to change from ${before}`,
+        async () => (await getAccountSequence(senderAddr)) > seqBefore,
+        `${fromKey} sequence > ${seqBefore}`,
     )
     return result
 }
@@ -698,9 +696,9 @@ function _wrapSignerWithNonceRetry(signer) {
     return signer
 }
 
-// EVM chain ID docker/localnode gives the Autobahn EVM-only executor (the
-// --evm-chain-id of gen-autobahn-config). That chain has no Cosmos accounts, so an
-// EVM address has no Sei address to look up.
+// EVM chain ID docker/localnode gives the Autobahn EVM-only executor
+// (genesis.json autobahn.evm_chain_id and gen-evm-alloc). That chain has no
+// Cosmos accounts, so an EVM address has no Sei address to look up.
 const EVM_ONLY_CHAIN_ID = 713700
 
 // isEvmOnlyChain reports whether the network under test is the Autobahn
@@ -820,12 +818,6 @@ async function printClaimMsg(sender, claimer) {
 
 async function printClaimMsgBySender(sender, claimer, senderAddr) {
     const command = `seid tx evm print-claim-by-sender ${claimer} ${senderAddr} --from ${sender} -y`;
-    try { return await execute(command); }
-    catch(e) { console.log(e); }
-}
-
-async function printClaimSpecificMsg(sender, claimer, ...assets) {
-    const command = `seid tx evm print-claim-specific ${claimer} ${assets.join(' ')} --from ${sender} -y`;
     try { return await execute(command); }
     catch(e) { console.log(e); }
 }
@@ -994,7 +986,6 @@ module.exports = {
     generateWallet,
     printClaimMsg,
     printClaimMsgBySender,
-    printClaimSpecificMsg,
     addKey,
     getKeySeiAddress,
     hex2uint8,
