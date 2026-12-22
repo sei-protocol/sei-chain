@@ -455,9 +455,9 @@ func (s *littReceiptStore) candidateBlockLogs(
 		if !exists {
 			continue
 		}
-		receipt, err := decodeReceiptRecord(bz)
+		receipt, err := decodeScannedReceipt(ref.txHash, bz, budget)
 		if err != nil {
-			return nil, fmt.Errorf("decode receipt %s: %w", ref.txHash, err)
+			return nil, err
 		}
 		logs, err = appendReceiptLogs(ctx, logs, &receipt, crit, budget)
 		if err != nil {
@@ -492,9 +492,9 @@ func (s *littReceiptStore) wholeBlockLogs(
 
 	var logs []*ethtypes.Log
 	for _, entry := range entries {
-		receipt, err := decodeReceiptRecord(entry.record)
+		receipt, err := decodeScannedReceipt(entry.txHash, entry.record, budget)
 		if err != nil {
-			return nil, fmt.Errorf("decode receipt %s: %w", entry.txHash, err)
+			return nil, err
 		}
 		logs, err = appendReceiptLogs(ctx, logs, &receipt, crit, budget)
 		if err != nil {
@@ -502,6 +502,21 @@ func (s *littReceiptStore) wholeBlockLogs(
 		}
 	}
 	return logs, nil
+}
+
+// decodeScannedReceipt charges record's stored length to budget and decodes it. Every receipt a
+// query reads passes through here, so the scan ceiling bounds the decode work of a query that
+// matches few logs across many large receipts, which the result ceilings never bound. It returns
+// the budget's error as it is, so the RPC layer shows its message to the caller.
+func decodeScannedReceipt(txHash common.Hash, record []byte, budget *logfilter.LogBudget) (receipthash.IndexedReceipt, error) {
+	if err := budget.ReserveScan(int64(len(record))); err != nil {
+		return receipthash.IndexedReceipt{}, err
+	}
+	receipt, err := decodeReceiptRecord(record)
+	if err != nil {
+		return receipthash.IndexedReceipt{}, fmt.Errorf("decode receipt %s: %w", txHash, err)
+	}
+	return receipt, nil
 }
 
 // appendReceiptLogs appends the logs of receipt that crit matches to logs, charging each to budget. Its only errors

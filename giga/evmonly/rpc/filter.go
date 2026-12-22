@@ -62,7 +62,7 @@ func (api *filterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) 
 // rangeLogs returns the logs crit's addresses and topics match in the indexed blocks fromBlock
 // through toBlock, within the per-query log caps.
 func (api *filterAPI) rangeLogs(ctx context.Context, crit filters.FilterCriteria, fromBlock, toBlock uint64) ([]*ethtypes.Log, error) {
-	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes)
+	budget := logfilter.NewLogBudget(maxLogsPerQuery, logfilter.DefaultMaxLogBytes, logfilter.DefaultMaxScannedBytes)
 	logs, err := api.backend.FilterLogs(logfilter.WithStrictTopicCount(ctx), fromBlock, toBlock, crit, budget)
 	if err != nil {
 		return nil, logsReadError(err)
