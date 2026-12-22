@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -29,6 +30,12 @@ type AutobahnParams struct {
 	// TODO(PLT-2098): Move evm_alloc out of per-epoch AutobahnParams if
 	// chain-level / non-epoch genesis fields are split out.
 	EVMAlloc map[common.Address]EVMGenesisAccount `json:"evm_alloc,omitempty"`
+	// Validators is the epoch-0 Autobahn consensus validator set.
+	// TODO(PLT-2097): Make validators a required field once JSON encoding is
+	// separated from AutobahnParams and the implicit default AutobahnParams{} is removed.
+	// TODO(PLT-2098): Move validators out of per-epoch AutobahnParams if
+	// chain-level / non-epoch genesis fields are split out.
+	Validators []AutobahnGenesisValidator `json:"validators,omitempty"`
 	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
 	// RoadInterval is the target interval between road blocks and non-full lane blocks.
@@ -83,8 +90,23 @@ func (p AutobahnParams) Validate() error {
 	if id, ok := p.EVMChainID.Get(); ok && id == 0 {
 		return errors.New("evm_chain_id must be positive")
 	}
+	seen := make(map[atypes.PublicKey]struct{}, len(p.Validators))
+	for i, v := range p.Validators {
+		if v.ValidatorKey == (atypes.PublicKey{}) {
+			return fmt.Errorf("validators[%d]: validator_key must be set", i)
+		}
+		if _, dup := seen[v.ValidatorKey]; dup {
+			return fmt.Errorf("duplicate validator_key %s", v.ValidatorKey)
+		}
+		seen[v.ValidatorKey] = struct{}{}
+	}
 	_, err := p.GetEpochParams()
 	return err
+}
+
+// AutobahnGenesisValidator is an epoch-0 Autobahn consensus validator in genesis.json.
+type AutobahnGenesisValidator struct {
+	ValidatorKey atypes.PublicKey `json:"validator_key"`
 }
 
 // EVMGenesisAccount is an evm_alloc entry: an account's balance, nonce, code

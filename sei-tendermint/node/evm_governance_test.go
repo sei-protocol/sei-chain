@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 func TestEVMOnlyCustomPrecompiles(t *testing.T) {
@@ -103,21 +104,32 @@ func TestEVMOnlyCommitteeWeights(t *testing.T) {
 	rng := utils.TestRng()
 	first := atypes.GenSecretKey(rng).Public()
 	second := atypes.GenSecretKey(rng).Public()
-	fc := &config.AutobahnFileConfig{Validators: []config.AutobahnValidator{
-		{ValidatorKey: first}, {ValidatorKey: second},
-	}}
-	weights, err := evmOnlyCommitteeWeights(fc)
+	genDoc := &types.GenesisDoc{Autobahn: utils.Some(types.AutobahnParams{
+		Validators: []types.AutobahnGenesisValidator{{ValidatorKey: first}, {ValidatorKey: second}},
+	})}
+	weights, err := evmOnlyCommitteeWeights(genDoc)
 	require.NoError(t, err)
 	require.Equal(t, abevm.CommitteeWeights{first: 1, second: 1}, weights)
-	fc.Validators = append(fc.Validators, config.AutobahnValidator{ValidatorKey: first})
-	_, err = evmOnlyCommitteeWeights(fc)
-	require.Error(t, err)
+
+	_, err = evmOnlyCommitteeWeights(&types.GenesisDoc{})
+	require.ErrorContains(t, err, "sets no validators")
+
+	_, err = evmOnlyCommitteeWeights(&types.GenesisDoc{Autobahn: utils.Some(types.AutobahnParams{
+		Validators: []types.AutobahnGenesisValidator{{}},
+	})})
+	require.ErrorContains(t, err, "validator_key must be set")
+
+	_, err = evmOnlyCommitteeWeights(&types.GenesisDoc{Autobahn: utils.Some(types.AutobahnParams{
+		Validators: []types.AutobahnGenesisValidator{{ValidatorKey: first}, {ValidatorKey: first}},
+	})})
+	require.ErrorContains(t, err, "duplicate public key")
 }
 
 func TestEVMOnlyGenesisElectorateUsesCommitteeWeights(t *testing.T) {
 	rng := utils.TestRng()
 	first := atypes.GenSecretKey(rng).Public()
 	second := atypes.GenSecretKey(rng).Public()
+	third := atypes.GenSecretKey(rng).Public()
 	firstVoter := common.HexToAddress("0xa1")
 	secondVoter := common.HexToAddress("0xa2")
 	weights := abevm.CommitteeWeights{second: 9, first: math.MaxInt64 + 1}
@@ -136,6 +148,10 @@ func TestEVMOnlyGenesisElectorateUsesCommitteeWeights(t *testing.T) {
 	electorate, err = evmOnlyGenesisElectorate(fc, weights)
 	require.NoError(t, err)
 	require.Equal(t, want, electorate)
+	weights[third] = 1
+	_, err = evmOnlyGenesisElectorate(fc, weights)
+	require.ErrorContains(t, err, "missing evm_voter")
+	delete(weights, third)
 	delete(weights, first)
 	_, err = evmOnlyGenesisElectorate(fc, weights)
 	require.Error(t, err)
@@ -145,6 +161,8 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 	rng := utils.TestRng()
 	first := atypes.GenSecretKey(rng).Public()
 	second := atypes.GenSecretKey(rng).Public()
+	third := atypes.GenSecretKey(rng).Public()
+	weights := abevm.CommitteeWeights{first: 1, second: 1}
 	firstOperator, secondOperator := common.HexToAddress("0xb1"), common.HexToAddress("0xb2")
 	staked := func() (*config.AutobahnFileConfig, map[common.Address]evmonly.GenesisAccount) {
 		return &config.AutobahnFileConfig{
@@ -169,12 +187,12 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 		fc.Validators[i].EVMStake = utils.Some(stake)
 	}
 
-	none, err := evmOnlyStakingGenesis(&config.AutobahnFileConfig{Validators: []config.AutobahnValidator{{ValidatorKey: first}}}, nil)
+	none, err := evmOnlyStakingGenesis(&config.AutobahnFileConfig{Validators: []config.AutobahnValidator{{ValidatorKey: first}}}, weights, nil)
 	require.NoError(t, err)
 	require.False(t, none.IsPresent(), "no evm_staking, no staking genesis")
 
 	fc, alloc := staked()
-	genesis, err := evmOnlyStakingGenesis(fc, alloc)
+	genesis, err := evmOnlyStakingGenesis(fc, weights, alloc)
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(staking.Genesis{Params: staking.DefaultParams(), Validators: []staking.GenesisValidator{
 		{Operator: firstOperator, ConsensusPubkey: common.BytesToHash(first.Bytes()), SelfDelegation: sei(30), MinSelfDelegation: sei(1)},
@@ -183,7 +201,7 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 
 	fc, alloc = staked()
 	withParams(fc, func(p *chainparams.Staking) { p.UnbondingTime, p.MaxValidators = uint64(time.Hour), 2 })
-	genesis, err = evmOnlyStakingGenesis(fc, alloc)
+	genesis, err = evmOnlyStakingGenesis(fc, weights, alloc)
 	require.NoError(t, err, "an alloc that pays every self-delegation")
 	require.Equal(t, uint64(time.Hour), genesis.OrPanic("evm_staking is set").Params.UnbondingTime)
 
@@ -193,6 +211,12 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 	}{
 		"missing stake": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
 			fc.Validators[1].EVMStake = utils.None[config.EVMGenesisStake]()
+		}, "missing evm_stake"},
+		"validator not in genesis committee": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
+			fc.Validators[1].ValidatorKey = third
+		}, "not in genesis committee"},
+		"genesis validator missing from autobahn config": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
+			fc.Validators = fc.Validators[:1]
 		}, "missing evm_stake"},
 		"shared operator": {func(fc *config.AutobahnFileConfig, _ *map[common.Address]evmonly.GenesisAccount) {
 			setStake(fc, 1, func(s *config.EVMGenesisStake) { s.Operator = firstOperator })
@@ -221,7 +245,7 @@ func TestEVMOnlyStakingGenesis(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fc, alloc := staked()
 			tc.edit(fc, &alloc)
-			_, err := evmOnlyStakingGenesis(fc, alloc)
+			_, err := evmOnlyStakingGenesis(fc, weights, alloc)
 			require.ErrorContains(t, err, tc.want)
 		})
 	}

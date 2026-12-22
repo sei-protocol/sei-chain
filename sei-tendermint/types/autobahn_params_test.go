@@ -304,3 +304,37 @@ func TestAutobahnParamsEVMAllocWritesAccountObjects(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `{"`+strings.ToLower(addr.Hex())+`":{"balance":"0x3e8"}}`, string(encoded))
 }
+
+func TestAutobahnParamsValidatorsJSONAndValidate(t *testing.T) {
+	rng := utils.TestRng()
+	first := atypes.GenSecretKey(rng).Public()
+	second := atypes.GenSecretKey(rng).Public()
+
+	encoded, err := json.Marshal(AutobahnParams{})
+	require.NoError(t, err)
+	require.False(t, strings.Contains(string(encoded), "validators"))
+
+	raw := fmt.Sprintf(`{"chain_id":"test-chain","autobahn":{"validators":[{"validator_key":%q},{"validator_key":%q}]}}`, first.String(), second.String())
+	doc, err := GenesisDocFromJSON([]byte(raw))
+	require.NoError(t, err)
+	require.Equal(t, []AutobahnGenesisValidator{{ValidatorKey: first}, {ValidatorKey: second}}, doc.GetAutobahn().Validators)
+	require.NoError(t, doc.ValidateAndComplete())
+
+	roundtrip, err := json.Marshal(doc)
+	require.NoError(t, err)
+	decoded, err := GenesisDocFromJSON(roundtrip)
+	require.NoError(t, err)
+	require.Equal(t, doc.Autobahn, decoded.Autobahn)
+
+	for _, bad := range []string{
+		`{"validators":[{"validator_key":"bad-key"}]}`,
+		`{"validators":[{}]}`,
+		fmt.Sprintf(`{"validators":[{"validator_key":%q}]}`, (atypes.PublicKey{}).String()),
+		fmt.Sprintf(`{"validators":[{"validator_key":%q},{"validator_key":%q}]}`, first.String(), first.String()),
+	} {
+		t.Run(bad, func(t *testing.T) {
+			_, err := GenesisDocFromJSON([]byte(`{"chain_id":"test-chain","autobahn":` + bad + `}`))
+			require.Error(t, err)
+		})
+	}
+}

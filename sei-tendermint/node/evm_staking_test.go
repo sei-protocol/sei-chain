@@ -131,6 +131,10 @@ func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileC
 			c.opB.address:       stakingTestAccount(sei(21)),
 			c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
 		},
+		Validators: []types.AutobahnGenesisValidator{
+			{ValidatorKey: c.a.ValidatorKey},
+			{ValidatorKey: c.b.ValidatorKey},
+		},
 	})}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),
