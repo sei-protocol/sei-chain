@@ -278,6 +278,22 @@ func TestParseValidTxsDropsEveryTransactionOfAnAllBadInput(t *testing.T) {
 	require.Equal(t, 1, dropped[1].Index)
 }
 
+func TestParseTxsReportsTheLowestRejectedIndex(t *testing.T) {
+	key := utils.OrPanic1(crypto.GenerateKey())
+	wrongChain := utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(2)}), ethtypes.LatestSignerForChainID(big.NewInt(2)), key))
+	raw := make([]RawTx, 2*minTxsPerHashWorker+1)
+	for i := range raw {
+		raw[i] = utils.OrPanic1(signedProxyTestTx(uint64(i)).MarshalBinary())
+	}
+	// The two rejected transactions sit in different claims of the workers.
+	raw[claimSize+1] = utils.OrPanic1(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(1)}).MarshalBinary())
+	raw[4*claimSize+1] = utils.OrPanic1(wrongChain.MarshalBinary())
+
+	_, err := newTestSigner(1, 4).ParseTxs(raw)
+
+	require.ErrorIs(t, err, ethtypes.ErrInvalidSig)
+}
+
 func BenchmarkParseTxs(b *testing.B) {
 	for _, count := range []int{64, 1024} {
 		for _, cached := range []bool{false, true} {
