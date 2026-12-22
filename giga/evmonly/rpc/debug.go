@@ -56,22 +56,26 @@ type debugAPI struct {
 	// calls traces calls, which read a block's header and state but not its transactions.
 	calls *tracers.API
 	// slots holds one entry per running trace; nil when the number is unbounded.
-	slots             chan struct{}
-	timeout           time.Duration
-	maxStructLogBytes int
-	overrides         overrideLimits
+	slots               chan struct{}
+	timeout             time.Duration
+	maxStructLogBytes   int
+	maxTraceOutputBytes int
+	overrides           overrideLimits
 }
 
 func newDebugAPI(backend Backend, limits gigaconfig.RPCConfig) *debugAPI {
 	traces := newTraceBackend(backend)
 	api := &debugAPI{
-		tracers:           tracers.NewAPI(traces),
-		txs:               traces,
-		calls:             tracers.NewAPI(traces.forCalls()),
-		timeout:           limits.TraceTimeout,
-		maxStructLogBytes: limits.MaxTraceStructLogBytes,
-		overrides:         newOverrideLimits(limits),
+		tracers:             tracers.NewAPI(traces),
+		txs:                 traces,
+		calls:               tracers.NewAPI(traces.forCalls()),
+		timeout:             limits.TraceTimeout,
+		maxStructLogBytes:   limits.MaxTraceStructLogBytes,
+		maxTraceOutputBytes: limits.MaxTraceOutputBytes,
+		overrides:           newOverrideLimits(limits),
 	}
+	api.tracers.SetTraceOutputBytes(int64(limits.MaxTraceOutputBytes))
+	api.calls.SetTraceOutputBytes(int64(limits.MaxTraceOutputBytes))
 	if limits.MaxConcurrentTraceCalls > 0 {
 		api.slots = make(chan struct{}, limits.MaxConcurrentTraceCalls)
 	}
@@ -221,6 +225,9 @@ func (api *debugAPI) trace(ctx context.Context, config *tracers.TraceConfig, run
 		}
 		if errors.Is(err, tracerlogger.ErrTraceLimitExceeded) {
 			result, err = nil, rpcerr.LimitExceeded(fmt.Errorf("%w of %d bytes", err, api.maxStructLogBytes))
+		}
+		if errors.Is(err, tracers.ErrOutputBudgetExceeded) {
+			result, err = nil, rpcerr.LimitExceeded(fmt.Errorf("%w of %d bytes", err, api.maxTraceOutputBytes))
 		}
 		err = translateStateError(err)
 	}()

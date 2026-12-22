@@ -627,6 +627,28 @@ func TestDebugTraceCall(t *testing.T) {
 		require.NotEmpty(t, truncated.StructLogs)
 	})
 
+	t.Run("a named tracer fails past the node's output budget", func(t *testing.T) {
+		// Copies the calldata once, then calls a dummy address in a loop, so callTracer records a
+		// frame per iteration until the call runs out of gas. The default struct logger's cap
+		// never applies to a named tracer.
+		loop := map[string]any{"from": chain.sender, "to": traceRecipient, "gas": "0x186a0"}
+		config := map[string]any{
+			"tracer":         "callTracer",
+			"stateOverrides": map[string]any{traceRecipient.Hex(): map[string]any{"code": "0x365f5f375b5f5f365f5f60ee5af150600456"}},
+		}
+
+		budgeted := chain.client(t, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxTraceOutputBytes: 4096})
+		var got json.RawMessage
+		err := budgeted.CallContext(t.Context(), &got, "debug_traceCall", loop, "latest", config)
+		requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
+		require.ErrorContains(t, err, tracers.ErrOutputBudgetExceeded.Error())
+
+		// The same trace runs when no budget bounds it, so the budget is what refused it.
+		unbudgeted := chain.client(t, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes})
+		require.NoError(t, unbudgeted.CallContext(t.Context(), &got, "debug_traceCall", loop, "latest", config))
+		require.NotEmpty(t, got)
+	})
+
 	t.Run("an override above the limits is refused", func(t *testing.T) {
 		limited := chain.client(t, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxStateOverrideAccounts: 1})
 		config := map[string]any{"stateOverrides": map[string]any{
