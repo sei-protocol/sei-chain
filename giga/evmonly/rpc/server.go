@@ -168,6 +168,9 @@ func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig) (
 		rpcServer.Stop()
 		return nil, fmt.Errorf("listen for EVM-only WebSocket RPC on %s: %w", wsListenAddress, err)
 	}
+	if limits.MaxHTTPConnections > 0 {
+		listener = netutil.LimitListener(listener, limits.MaxHTTPConnections)
+	}
 	if limits.MaxWSConnections > 0 {
 		// Each WebSocket connection is hijacked and held with its own goroutine
 		// until the peer disconnects.
@@ -178,9 +181,18 @@ func Start(backend Backend, port int, wsPort int, limits gigaconfig.RPCConfig) (
 		http: &http.Server{
 			Handler:           httpHandler(rpcServer, limits.MaxRequestBodyBytes),
 			ReadHeaderTimeout: 5 * time.Second,
+			// Without it a body that never arrives holds one of MaxHTTPConnections' slots for good.
+			ReadTimeout: limits.ReadTimeout,
+			// A response is encoded in full before it is written, and stays in memory for as long
+			// as the write takes, so a client that stops reading holds it until this deadline.
+			WriteTimeout: limits.WriteTimeout,
+			IdleTimeout:  limits.IdleTimeout,
 		},
 		wsListener: wsListener,
 		ws: &http.Server{
+			// No write or idle deadline: a WebSocket connection is hijacked after the handshake,
+			// and a deadline set here would outlive net/http's management of the connection. The
+			// WebSocket codec sets its own per-message write deadline.
 			Handler:           websocketHandler(rpcServer),
 			ReadHeaderTimeout: 5 * time.Second,
 		},
