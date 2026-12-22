@@ -1,6 +1,7 @@
 package types
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -87,6 +88,9 @@ func (c ConsPubKeyCommitment) UnpackInterfaces(unpacker codectypes.AnyUnpacker) 
 
 // PubKey returns the committed key.
 func (c ConsPubKeyCommitment) PubKey() (cryptotypes.PubKey, error) {
+	if c.Pubkey == nil {
+		return nil, errors.New("commitment has no public key")
+	}
 	pk, ok := c.Pubkey.GetCachedValue().(cryptotypes.PubKey)
 	if !ok {
 		return nil, fmt.Errorf("expecting cryptotypes.PubKey, got %T", c.Pubkey.GetCachedValue())
