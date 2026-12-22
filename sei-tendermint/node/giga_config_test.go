@@ -32,12 +32,20 @@ func TestGenesisEpochUsesAutobahnEpochLength(t *testing.T) {
 	require.Equal(t, atypes.RoadHeight(3), utils.OrPanic1(genDoc.GetAutobahn().GetEpochParams()).EpochLength())
 }
 
-func genesisAt(initialHeight int64) *types.GenesisDoc {
+func genesisAt(initialHeight int64, validators ...atypes.PublicKey) *types.GenesisDoc {
+	if len(validators) == 0 {
+		validators = []atypes.PublicKey{makeTestValidatorKey([]byte("genesis-validator")).Public()}
+	}
+	genesisValidators := make([]types.AutobahnGenesisValidator, len(validators))
+	for i, key := range validators {
+		genesisValidators[i] = types.AutobahnGenesisValidator{ValidatorKey: key}
+	}
 	return &types.GenesisDoc{
 		InitialHeight: initialHeight,
 		Autobahn: utils.Some(types.AutobahnParams{
 			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
 			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+			Validators: genesisValidators,
 		}),
 	}
 }
@@ -105,6 +113,7 @@ func TestMakeEVMApplicationEVMOnlyUsesConfiguredChainID(t *testing.T) {
 		Autobahn: utils.Some(types.AutobahnParams{
 			EVMChainID: utils.Some(jsonutil.Uint64(713701)),
 			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+			Validators: []types.AutobahnGenesisValidator{{ValidatorKey: validator.ValidatorKey}},
 		}),
 	}
 
@@ -132,9 +141,38 @@ func TestMakeEVMApplicationRequiresGenesisEVMAlloc(t *testing.T) {
 		InitialHeight: 1,
 		Autobahn: utils.Some(types.AutobahnParams{
 			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			Validators: []types.AutobahnGenesisValidator{{ValidatorKey: validator.ValidatorKey}},
 		}),
 	})
 	require.ErrorContains(t, err, "sets no evm_alloc")
+}
+
+func TestMakeEVMApplicationRequiresGenesisValidators(t *testing.T) {
+	addressBookVal := makeValidator([]byte("addressbook-validator"), []byte("addressbook-node"), "localhost:26660")
+	genesisKey := makeTestValidatorKey([]byte("genesis-only-validator")).Public()
+	autobahnConfigFile := writeAutobahnConfig(t, defaultFileConfig(t, []config.AutobahnValidator{addressBookVal}))
+
+	_, _, _, err := makeEVMApplication(storageContext(t), &config.Config{
+		AutobahnConfigFile: autobahnConfigFile,
+	}, gigaconfig.DefaultConfig, &types.GenesisDoc{
+		InitialHeight: 1,
+		Autobahn: utils.Some(types.AutobahnParams{
+			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
+			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+		}),
+	})
+	require.ErrorContains(t, err, "sets no validators")
+
+	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
+		AutobahnConfigFile: autobahnConfigFile,
+	}, gigaconfig.DefaultConfig, genesisAt(1, genesisKey))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, manager.Close()) })
+	registry, err := app.EpochRegistry()
+	require.NoError(t, err)
+	committee := registry.Epochs()[0].Committee()
+	require.Equal(t, uint64(1), committee.Weight(genesisKey))
+	require.Equal(t, uint64(0), committee.Weight(addressBookVal.ValidatorKey))
 }
 
 func TestMakeEVMApplicationRemovesTheStagingDirOfAStoppedImport(t *testing.T) {

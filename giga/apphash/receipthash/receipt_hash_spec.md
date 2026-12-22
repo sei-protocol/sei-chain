@@ -1,26 +1,28 @@
 # Giga Receipt Hash
 
-**Depends on:** [Giga App Hash](../apphash_spec.md), schema version 1.
+**Depends on:** [Giga App Hash](../apphash_spec.md), schema version 2.
 
 This document defines `receiptHash`, the field of `appHashData` in the
 [App Hash specification](../apphash_spec.md#the-app-hash) that commits to the transaction receipts
 produced by executing the block.
 
-It defines a commitment scheme only — what `receiptHash` is a hash of, and how an individual
-receipt or log can be proven against it. It does not define how receipts are stored, pruned, or
-served over RPC; that remains the unmodified concern of the existing receipt store
-(`sei-db/receipt_db/`). A field appears in this commitment only if it is an execution outcome
-that cannot be derived from a transaction plus already-committed prior state without executing it;
-see [Rationale](#rationale-non-normative) for the complete reasoning.
+It defines what `receiptHash` is a hash of, and how an individual receipt or log can be proven
+against it. It does not define how receipts are serialized, stored, pruned, or served over RPC; that
+remains the concern of the receipt store (`sei-db/receipt_db/`). A field appears in this commitment
+if the receipt store holds it and it cannot be derived from the block's other committed receipt
+fields, so a block's receipts can be rebuilt from its receipt data alone; see
+[Rationale](#rationale-non-normative) for the complete reasoning.
 
-This document defines receipt hash version 1. The version is committed in `receiptHash` itself, so a
-future change to anything here ships as a new version.
+This document defines receipt hash version 2. Version 1 was used on a public testnet before any
+permanent network, and is not supported. The version is committed in `receiptHash` itself, so a future
+change to anything here ships as a new version.
 
 ## Notation
 
 In addition to the notation defined in the [App Hash specification](../apphash_spec.md#notation):
 
 - `u8(x)` is `x` as a single unsigned byte.
+- `u96be(x)` is `x` as 12 bytes, unsigned, big-endian.
 - A *tag* is a single domain-separation byte prefixed onto data before it is hashed.
 
 ## `receiptHash`
@@ -33,7 +35,7 @@ receiptHash(N) = SHA-256("sei-receipts" ‖ u8(version) ‖ u64be(n) ‖ MTH([ r
 leaf for each entry of `D`, defined in [Merkle tree construction](#merkle-tree-construction-mth).
 
 `"sei-receipts"` is a domain separation tag: its 12 ASCII bytes, with no terminator or length prefix.
-`version` is `1`, the receipt hash version this document defines. `n` is the number of receipts in
+`version` is `2`, the receipt hash version this document defines. `n` is the number of receipts in
 `receipts(N)`, committed so that a proof cannot claim a different count and index for the same root
 (see [Rationale](#logcount)).
 
@@ -47,30 +49,42 @@ appears in at most one receipt.
 Each receipt `r` in `receipts(N)` is a leaf of the receipts tree:
 
 ```
-receiptPreimage(r) = u8(r.status) ‖ r.txHash ‖ varint(r.blockIndex) ‖ varint(r.gasUsed) ‖ varint(r.logCount) ‖ logsRoot(r)
+receiptPreimage(r)     = receiptFields(r) ‖ logsRoot(r)
+
+receiptFields(r)       = u8(r.status) ‖ r.txHash ‖ varint(r.gasUsed) ‖ varint(r.logCount)
+                       ‖ u8(r.txType) ‖ r.from ‖ optAddress(r.to) ‖ optAddress(r.contractAddress)
+                       ‖ u96be(r.effectiveGasPrice)
+
+optAddress(a)          = u8(0)       if a is absent
+                       = u8(1) ‖ a   otherwise
 ```
 
-| Field | Encoding |
-|---|---|
-| `status` | `u8`; `0` = failed, `1` = success |
-| `txHash` | raw bytes; the hash of the receipt's transaction |
-| `blockIndex` | `varint`; the transaction's position in block `N`'s transaction list, counting every transaction, rejected ones included |
-| `gasUsed` | `varint`; gas used by this transaction alone, not cumulative across the block |
-| `logCount` | `varint`; `len(r.logs)` — see [Rationale](#logcount) for why this is committed here |
-| `logsRoot` | raw bytes, see below |
+| Field               | Encoding     | Meaning                                                             |
+|---------------------|--------------|---------------------------------------------------------------------|
+| `status`            | `u8`         | `0` = failed, `1` = succeeded                                       |
+| `txHash`            | 32 raw bytes | the hash of the receipt's transaction                               |
+| `gasUsed`           | `varint`     | gas used by this transaction alone, not cumulative across the block |
+| `logCount`          | `varint`     | `len(r.logs)`; see [Rationale](#logcount) for why it is committed   |
+| `txType`            | `u8`         | the transaction's EIP-2718 type, `0` for a legacy transaction       |
+| `from`              | 20 raw bytes | the account that sent the transaction                               |
+| `to`                | `optAddress` | the transaction's recipient, absent for a contract creation         |
+| `contractAddress`   | `optAddress` | the address a contract creation deploys to, absent otherwise        |
+| `effectiveGasPrice` | `u96be`      | the price per unit of gas the transaction paid, in wei              |
+| `logsRoot`          | 32 raw bytes | the root of the receipt's logs tree, see [`logsRoot`](#logsroot)    |
 
-`blockIndex`, `gasUsed`, and `logCount` are LEB128, not fixed-width, matching the same choice
-`blockHash` already makes for `totalGasWanted`/`totalGasEstimated`/`block_number` in the App Hash
-specification: these
+A `to` of the zero address is a recipient, distinct from an absent `to`. A contract creation has a
+`contractAddress` even when it reverts.
+
+`gasUsed` and `logCount` are LEB128, not fixed-width, matching the same choice `blockHash` already
+makes for `totalGasWanted`/`totalGasEstimated`/`block_number` in the App Hash specification: these
 figures are almost always far smaller than 2⁶⁴, so a realistic value fits in a few bytes instead of
-a fixed-width field. `varint` is self-delimiting — every byte but the last has its continuation bit
-set, and that last byte (continuation bit clear) is *included* in the value it terminates, not a
-separator before the next field. So each varint runs through and including its first
-clear-continuation-bit byte, the next field starts at the byte immediately after that, and
-`logsRoot` starts immediately after `logCount`'s varint ends. `receiptPreimage` is therefore not a
-fixed size: it is 68 to 95 bytes — 1 (`status`) plus 32 (`txHash`) plus 1 to 10 for each of the
-three varints, per the App Hash specification's own bound on `varint`, plus 32 (`logsRoot`). It is
-not itself a leaf hash — `MTH` applies the leaf tag (`0x00`) when hashing it.
+a fixed-width field. `effectiveGasPrice` is fixed-width instead, since nothing bounds it below 2⁶⁴
+(see [Rationale](#effectivegasprice)). `varint` is self-delimiting — every byte but the last has its
+continuation bit set, and that last byte (continuation bit clear) is *included* in the value it
+terminates, not a separator before the next field. So each varint runs through and including its
+first clear-continuation-bit byte, and the next field starts at the byte immediately after that.
+`receiptPreimage` is therefore not a fixed size: it is 102 to 160 bytes long. It is not itself a
+leaf hash — `MTH` applies the leaf tag (`0x00`) when hashing it.
 
 #### `logsRoot`
 
@@ -168,42 +182,46 @@ logsRoot({logLeaf(0), logLeaf(1)}) = c6ab01a590f123c121f3dad8fcc5e8a59ef73156492
 logsRoot({})                       = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-**Receipt 0** — `status` 1, `txHash` 32 bytes of `0xaa`, `blockIndex` 0 (`varint` = `00`),
-`gasUsed` 21000 (`varint` = `88a401`), `logCount` 2 (`varint` = `02`), `logsRoot` as computed above
-from the two logs.
+**Receipt 0** — `status` 1, `txHash` 32 bytes of `0xaa`, `gasUsed` 21000 (`varint` = `88a401`),
+`logCount` 2 (`varint` = `02`), `txType` 2, `from` 20 bytes of `0x44`, `to` 20 bytes of `0x55`, no
+`contractAddress`, `effectiveGasPrice` 1000000000 (`u96be` = `00000000000000003b9aca00`), and
+`logsRoot` as computed above from the two logs.
 
 ```
-receiptPreimage(0) = 01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 00 88a401 02 c6ab01a590f123c121f3dad8fcc5e8a59ef73156492f384931e0158cd6d12e4e
+receiptPreimage(0) = 01 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 88a401 02
+                     02 4444444444444444444444444444444444444444 01 5555555555555555555555555555555555555555 00 00000000000000003b9aca00
+                     c6ab01a590f123c121f3dad8fcc5e8a59ef73156492f384931e0158cd6d12e4e
 ```
 
-**Receipt 1** — `status` 0 (failed), `txHash` 32 bytes of `0xbb`, `blockIndex` 2 (`varint` = `02`;
-the transaction at position 1 was rejected, so it has no receipt), `gasUsed` 250000
-(`varint` = `90a10f`), `logCount` 0 (`varint` = `00`), no logs.
+**Receipt 1** — `status` 0 (failed), `txHash` 32 bytes of `0xbb`, `gasUsed` 250000
+(`varint` = `90a10f`), `logCount` 0, `txType` 0, `from` 20 bytes of `0x66`, `to` 20 bytes of `0x55`,
+no `contractAddress`, `effectiveGasPrice` 7, and no logs.
 
 ```
-receiptPreimage(1) = 00 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 02 90a10f 00 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+receiptPreimage(1) = 00 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 90a10f 00
+                     00 6666666666666666666666666666666666666666 01 5555555555555555555555555555555555555555 00 000000000000000000000007
+                     e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-**Receipt 2** — `status` 1, `txHash` 32 bytes of `0xcc`, `blockIndex` 3 (`varint` = `03`),
-`gasUsed` 50000 (`varint` = `d08603`), `logCount` 1 (`varint` = `01`), and Log 1 as its only log,
-so `logsRoot` is the leaf hash of `logLeaf(1)`.
+**Receipt 2** — `status` 1, `txHash` 32 bytes of `0xcc`, `gasUsed` 50000 (`varint` = `d08603`),
+`logCount` 1, `txType` 2, `from` 20 bytes of `0x44`, no `to`, `contractAddress` 20 bytes of `0x77`,
+`effectiveGasPrice` 1000000000, and Log 1 as its only log, so `logsRoot` is the
+leaf hash of `logLeaf(1)`.
 
 ```
-receiptPreimage(2) = 01 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc 03 d08603 01 17cfcd0320b8675c9e08a6306059ce867f9e113f50c52f987a81cc2abdc4d71c
+receiptPreimage(2) = 01 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc d08603 01
+                     02 4444444444444444444444444444444444444444 00 01 7777777777777777777777777777777777777777 00000000000000003b9aca00
+                     17cfcd0320b8675c9e08a6306059ce867f9e113f50c52f987a81cc2abdc4d71c
 ```
 
 ```
-receiptHash({})                                                           = b76c94e23577845473017e9ffd350313a3a8fe4e63fd7ac0a869ae9ff2f9129b
-receiptHash({receiptPreimage(0)})                                         = 32b95177fd02367881c7fbadad25ace4c913704bfb0461a4933801f6707f84c8
-receiptHash({receiptPreimage(0), receiptPreimage(1)})                     = dcb5777bf0270f28d32b8753e0234b9c2944f80f6ebcae7aa6d1f29699700b37
-receiptHash({receiptPreimage(0), receiptPreimage(1), receiptPreimage(2)}) = 3bc5f724a5daab50b2875110abf0c268a7d3e0fd6d23b91f5537a51d9cccb358
+receiptHash({})                                                           = 9f16add2e709f5ab1f19738f6582eec8caf098a8621da124e611149602db86dd
+receiptHash({receiptPreimage(0)})                                         = 0fb6fc395bf510ce75a320f0b64e0108ebeb717d472e37ca3d3567e870c089e4
+receiptHash({receiptPreimage(0), receiptPreimage(1)})                     = 043f4cf6df59862a97fa3386694e3590b1c38e2cdd8edfd4ef4cff776532acdb
+receiptHash({receiptPreimage(0), receiptPreimage(1), receiptPreimage(2)}) = 53654830f2503e000ff55116cf9453518727b19a1fe7736ec415b9806969d257
 ```
 
-(All three preimages happen to be 70 bytes here — each `blockIndex` and `logCount` needs 1 LEB128
-byte and each `gasUsed` needs 3 — so the lengths coincide even though the field values differ. That's
-an artifact of these particular example values, not a general property: `receiptPreimage` ranges
-from 68 to 95 bytes, and `MTH` handles that variation the same as it handles any other
-variable-length tree entry.)
+Verified by [`TestReceiptHashSpecVector`](receipt_hash_spec_vector_test.go).
 
 ## Rationale (non-normative)
 
@@ -212,32 +230,30 @@ was chosen, for anyone evaluating or revising it later.
 
 ### Why these fields, and not others
 
-A field belongs in the commitment if and only if it is an execution outcome that cannot be derived
-from the transaction plus already-committed prior state without actually running the EVM. Everything
-below fails that test and is deliberately excluded as implied:
+A node must be able to rebuild block `N`'s receipts from block `N`'s receipt data alone, and check them
+against the app hash, so that receipts can move between nodes across a trust boundary. A field
+therefore belongs in the commitment if the receipt store holds it and it cannot be derived from the
+block's other committed receipt fields. Data that crosses a trust boundary carries only fields
+`receiptHash` commits to.
 
-| Field | Why it's implied |
-|---|---|
-| `tx_type`, `to` | literal fields of the transaction itself, already covered by the block's committed transaction list (`blockHash`) |
-| `from` | ECDSA-recoverable from the transaction's own signature |
-| `effective_gas_price` | a pure function of the transaction's fee fields and the block's base fee |
-| `contract_address` (CREATE) | deterministic from `from` and the sender's nonce (or `from`+salt+initcode-hash for CREATE2) — pure arithmetic over the transaction plus `stateHash`'s pre-state |
-| `logs_bloom` | a pure, deterministic function of the logs already committed via `logsRoot` |
-| `error_code` | a diagnostic refinement of `status`; nothing is identified as needing to cryptographically prove *which* failure occurred, only that one did |
+`txHash` identifies the transaction a receipt belongs to, since a transaction hash appears in at most
+one receipt.
 
-`status`, `gasUsed`, and the logs themselves are the only fields that fail this test in the
-*include* direction — none are derivable without executing, which is the entire reason this
-commitment needs to exist at all.
+What the commitment leaves out is derivable from the fields it commits, or is not receipt data:
 
-`txHash` and `blockIndex` identify the transaction a receipt belongs to. `receipts(N)` leaves out
-rejected transactions, and which transactions were rejected is itself only known by executing, so
-a receipt's position in the tree does not identify its transaction. `txHash` identifies it without
-the block; `blockIndex` places it in the block's transaction list, which can hold the same
-transaction more than once.
+| Field                                     | Why it is left out                                                                                 |
+|-------------------------------------------|----------------------------------------------------------------------------------------------------|
+| cumulative gas used                       | the running sum of `gasUsed` in block order; a rejected transaction uses no gas and has no receipt |
+| block number                              | `N`, the block whose app hash commits `receiptHash`                                                |
+| transaction index                         | the receipt's position in `receipts(N)`                                                            |
+| log index                                 | the running count of logs across the block's receipts, in block order                              |
+| `logs_bloom`                              | a pure function of the logs                                                                        |
+| pre-execution failure, log synthetic flag | never set by Giga                                                                                  |
+| base fee, rewards, reward percentiles     | block data the receipt store keeps for fee history, not receipt data                               |
 
 No version byte appears in either preimage: `receiptHash` commits the version once, so a
-per-receipt version tag would be redundant. The stored receipt format keeps its own, separate versioning (`receiptDataV1` in
-`sei-db/receipt_db/littidx/codec.go`) — a storage concern, decoupled from this document.
+per-receipt version tag would be redundant. How receipts are serialized and stored is versioned
+separately, in `giga/apphash/receipthash/receipt_codec.go` and `sei-db/receipt_db/littidx/codec.go`.
 
 ### Receipts and logs trees use the same tags
 
@@ -275,6 +291,13 @@ its count directly. The receipts tree's count is `n` in `receiptHash`: `receipts
 rejected transactions, so the block's transaction count that `blockHash` commits is not its size. A
 logs tree's count is `logCount`, in `receiptPreimage`: nothing else commits how many logs a given
 transaction emitted.
+
+### `effectiveGasPrice`
+
+Nothing in the EVM bounds a transaction's effective gas price below 2⁶⁴, so a 64-bit field could not
+commit to every price a transaction can pay. 96 bits is wide enough for any price a sender can pay. A
+price wider than 96 bits has no `receiptPreimage`, so a block whose receipts hold one has no receipt
+hash.
 
 ### Deviations from Ethereum, and why
 
@@ -335,10 +358,9 @@ there is no separate expected-length check to perform.
 
 - `giga/apphash/apphash_spec.md` — the parent App Hash specification this document fills in
 - `giga/apphash/bud/bud_spec.md` — the BUD tree, which uses the same construction as `MTH`
-- `sei-db/receipt_db/receipt_store.go`, `littidx/receipt_store.go`, `littidx/codec.go` — the existing,
-  unmodified receipt store
-- `proto/evm/receipt.proto`, `x/evm/types/receipt.pb.go` — the current stored receipt encoding,
-  unaffected by this document
+- `giga/apphash/receipthash/receipt_codec.go` — the serialization of the receipt fields this document
+  commits to
+- `sei-db/receipt_db/littidx/receipt_store.go`, `littidx/codec.go` — the receipt store
 - RFC 6962 (Certificate Transparency) §2.1 — Merkle Tree Hash construction; §2.1.1 — Merkle Audit
   Path (does not itself authenticate tree size or leaf index); §3.2 — Signed Tree Head size/root
   binding

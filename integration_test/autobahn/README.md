@@ -168,7 +168,7 @@ the row says otherwise:
 | `max_concurrent_send_calls` | 4096 | `eth_sendRawTransaction` calls in flight across HTTP and WebSocket; excess calls are refused before decoding or proxying; `0` disables transaction submission |
 | `max_concurrent_trace_calls` | 10 | `debug_trace*` calls running at once; a call past it is refused |
 | `trace_timeout` | `30s` | how long one `debug_trace*` call may run |
-| `max_trace_struct_log_bytes` | 33554432 (32 MiB) | output of the default struct logger for each traced transaction |
+| `max_trace_struct_log_bytes` | 33554432 (32 MiB) | output of the default struct logger for each traced transaction; a trace past it fails with `-32005`, unless the request sets a `limit` at or below it, which truncates the output instead |
 | `max_state_override_accounts` | 100 | accounts one `eth_call`, `eth_estimateGas`, `eth_estimateGasAfterCalls`, or `debug_traceCall` state override may name |
 | `max_state_override_slots` | 1000 | storage slots such a state override may set for one account |
 | `default_timeout` | `30s` | how long a method with no `method_timeouts` entry may run, over HTTP and WebSocket, before it fails with error `-32002` |

@@ -16,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 func TestConvertBlockReceiptsConvertsExecutorResults(t *testing.T) {
@@ -171,10 +172,11 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	require.NoError(t, hasher.Close())
 
 	require.True(t, result.Txs[1].Rejected)
-	second := *result.Receipts[2]
-	second.TransactionIndex = 1
-	want, err := receipthash.ComputeReceiptHash([]*ethtypes.Receipt{result.Receipts[0], &second})
+	first, err := receipthash.ConvertEthReceiptToHashableReceipt(result.Receipts[0], sender, utils.Some(recipient))
 	require.NoError(t, err)
+	second, err := receipthash.ConvertEthReceiptToHashableReceipt(result.Receipts[2], sender, utils.Some(recipient))
+	require.NoError(t, err)
+	want := receipthash.ComputeReceiptHash([]receipthash.HashableReceipt{first, second})
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
 }
 

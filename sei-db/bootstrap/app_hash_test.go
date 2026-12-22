@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"math/big"
 	"os"
 	"os/exec"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const testAppHashChainID uint64 = 713700
@@ -86,9 +88,7 @@ func TestAppHashesBuiltFromCommittedBlocks(t *testing.T) {
 		require.Equal(t, testBlockHash(height), appHash.BlockHash())
 		require.NotEqual(t, [32]byte{}, appHash.StateHash())
 		require.NotEqual(t, apphash.BUDHash{}, appHash.BUDHash())
-		emptyReceipts, err := receipthash.ComputeReceiptHash(nil)
-		require.NoError(t, err)
-		require.Equal(t, emptyReceipts, appHash.ReceiptHash())
+		require.Equal(t, receipthash.ComputeReceiptHash(nil), appHash.ReceiptHash())
 	}
 	_, highest, ok, err := manager.AppHashBuilder().Bounds()
 	require.NoError(t, err)
@@ -185,18 +185,16 @@ func TestRecoveredStateThatDisagreesWithTheVaultStopsTheNode(t *testing.T) {
 // The receipt hash of each block is the hash of the receipts submitted to the manager's receipt hasher.
 func TestAppHashCommitsToTheSubmittedReceipts(t *testing.T) {
 	manager, _ := openManager(t, disableSS)
-	receipts := []*ethtypes.Receipt{{
-		Status:  ethtypes.ReceiptStatusSuccessful,
-		TxHash:  common.Hash{1},
-		GasUsed: 21000,
-	}}
+	receipt, err := receipthash.NewHashableReceipt(true, common.Hash{1}, 21000, ethtypes.DynamicFeeTxType,
+		common.Address{}, utils.None[common.Address](), utils.None[common.Address](), big.NewInt(1), nil)
+	require.NoError(t, err)
+	receipts := []receipthash.HashableReceipt{receipt}
 
 	reportTestBlockHash(t, manager, 1)
 	require.NoError(t, manager.StateDB().CommitStateChanges(1, evmBlock(1, 1)))
 	writeBlockReceipts(t, manager, 1)
 	require.NoError(t, manager.ReceiptHasher().Submit(t.Context(), 1, receipts))
 
-	want, err := receipthash.ComputeReceiptHash(receipts)
-	require.NoError(t, err)
-	require.Equal(t, want, publishedAppHashes(t, manager, 1, 1)[0].ReceiptHash())
+	published := publishedAppHashes(t, manager, 1, 1)[0]
+	require.Equal(t, receipthash.ComputeReceiptHash(receipts), published.ReceiptHash())
 }

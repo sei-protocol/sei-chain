@@ -93,6 +93,7 @@ func makeTestGigaDeps() (*abevm.Proxy, *types.GenesisDoc) {
 		Autobahn: utils.Some(types.AutobahnParams{
 			EVMChainID: utils.Some(jsonutil.Uint64(testEVMChainID)),
 			EVMAlloc:   map[common.Address]types.EVMGenesisAccount{{0xf1}: stakingTestAccount(big.NewInt(1))},
+			Validators: []types.AutobahnGenesisValidator{{ValidatorKey: makeTestValidatorKey([]byte("val-seed")).Public()}},
 		}),
 	}
 	return app, genDoc
@@ -345,7 +346,7 @@ func TestMakeEVMApplicationAutobahnUsesEVMOnly(t *testing.T) {
 
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: autobahnConfigFile,
-	}, gigaconfig.DefaultConfig, genesisAt(1))
+	}, gigaconfig.DefaultConfig, genesisAt(1, validator.ValidatorKey))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 	require.NotNil(t, manager.BlockStore())
@@ -373,6 +374,7 @@ func TestCreateRouterTakesTheChainIDFromEVMChainID(t *testing.T) {
 			_, genDoc := makeTestGigaDeps()
 			params := genDoc.GetAutobahn()
 			params.EVMChainID = utils.Some(jsonutil.Uint64(atypes.OtherTestChainID))
+			params.Validators = []types.AutobahnGenesisValidator{{ValidatorKey: makeTestValidatorKey(valSeed).Public()}}
 			genDoc.Autobahn = utils.Some(params)
 			app, manager, start, err := makeEVMApplication(storageContext(t), cfg, gigaconfig.DefaultConfig, genDoc)
 			require.NoError(t, err)

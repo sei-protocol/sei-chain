@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math/big"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -12,8 +13,9 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // recordReceiptHashGolden rewrites the current version's golden file from this build instead of verifying against it.
@@ -50,8 +52,8 @@ type receiptHashGoldenRecord struct {
 	ReceiptHash string `json:"receiptHash"`
 }
 
-// receiptHashGoldenReceipt is one recorded receipt. Integers are decimal strings, so readers without exact 64-bit
-// JSON numbers keep every digit, and byte fields are lowercase hex.
+// receiptHashGoldenReceipt is one recorded receipt. Integers are decimal strings, so readers without exact 64-bit or
+// wider JSON numbers keep every digit, and byte fields are lowercase hex.
 type receiptHashGoldenReceipt struct {
 	// The receipt's status.
 	Status string `json:"status"`
@@ -59,14 +61,26 @@ type receiptHashGoldenReceipt struct {
 	// The hash of the receipt's transaction.
 	TxHash string `json:"txHash"`
 
-	// The transaction's position in the block, counting every transaction.
-	BlockIndex string `json:"blockIndex"`
-
 	// The gas used by the transaction alone.
 	GasUsed string `json:"gasUsed"`
 
 	// The logs the transaction emitted, in emission order.
 	Logs []receiptHashGoldenLog `json:"logs"`
+
+	// The type of the transaction.
+	TxType string `json:"txType"`
+
+	// The account that sent the transaction.
+	From string `json:"from"`
+
+	// The transaction's recipient. Empty for a contract creation.
+	To string `json:"to,omitempty"`
+
+	// The contract the transaction created. Empty unless it created one.
+	ContractAddress string `json:"contractAddress,omitempty"`
+
+	// The price per unit of gas the transaction paid.
+	EffectiveGasPrice string `json:"effectiveGasPrice"`
 }
 
 // receiptHashGoldenLog is one recorded log. Byte fields are lowercase hex.
@@ -81,9 +95,10 @@ type receiptHashGoldenLog struct {
 	Data string `json:"data"`
 }
 
-// TestReceiptHashGolden requires the current version's golden file to verify against this build.
+// TestReceiptHashGolden requires the current version's golden file to verify against this build: each block's receipts
+// produce its recorded receipt hash.
 func TestReceiptHashGolden(t *testing.T) {
-	path := receiptHashGoldenFilePath(receiptHashVersion)
+	path := receiptHashGoldenFilePath()
 	if *recordReceiptHashGolden {
 		recordReceiptHashGoldenFile(t, path)
 		return
@@ -98,11 +113,11 @@ func TestReceiptHashGolden(t *testing.T) {
 	require.Len(t, file.Records, len(receiptHashGoldenCounts))
 
 	for i, record := range file.Records {
-		receipts := make([]*ethtypes.Receipt, 0, len(record.Receipts))
+		receipts := make([]HashableReceipt, 0, len(record.Receipts))
 		for j, recorded := range record.Receipts {
 			receipts = append(receipts, decodeReceiptHashGoldenReceipt(t, recorded, i, j))
 		}
-		receiptHash := receiptHashOf(t, receipts)
+		receiptHash := ComputeReceiptHash(receipts)
 		require.Equal(t, record.ReceiptHash, hex.EncodeToString(receiptHash[:]), "record %d", i)
 	}
 }
@@ -116,36 +131,57 @@ func decodeReceiptHashGoldenReceipt(
 	recordIndex int,
 	// The position of the receipt in its record.
 	receiptIndex int,
-) *ethtypes.Receipt {
+) HashableReceipt {
 	t.Helper()
 
 	context := fmt.Sprintf("record %d receipt %d", recordIndex, receiptIndex)
-	status, err := strconv.ParseUint(recorded.Status, 10, 64)
-	require.NoError(t, err, context)
-	blockIndex, err := strconv.ParseUint(recorded.BlockIndex, 10, 64)
-	require.NoError(t, err, context)
-	gasUsed, err := strconv.ParseUint(recorded.GasUsed, 10, 64)
-	require.NoError(t, err, context)
-	receipt := &ethtypes.Receipt{
-		Status:           status,
-		TxHash:           common.BytesToHash(decodeReceiptHashGoldenHex(t, recorded.TxHash, context)),
-		TransactionIndex: uint(blockIndex),
-		GasUsed:          gasUsed,
-		Logs:             make([]*ethtypes.Log, 0, len(recorded.Logs)),
+	status := decodeReceiptHashGoldenUint(t, recorded.Status, 1, context)
+	effectiveGasPrice, ok := new(big.Int).SetString(recorded.EffectiveGasPrice, 10)
+	require.True(t, ok, "%s: effective gas price %q", context, recorded.EffectiveGasPrice)
+	receipt := HashableReceipt{
+		succeeded:         status == 1,
+		txHash:            common.BytesToHash(decodeReceiptHashGoldenHex(t, recorded.TxHash, context)),
+		gasUsed:           decodeReceiptHashGoldenUint(t, recorded.GasUsed, 64, context),
+		logs:              make([]HashableLog, 0, len(recorded.Logs)),
+		txType:            uint8(decodeReceiptHashGoldenUint(t, recorded.TxType, 8, context)),
+		from:              common.BytesToAddress(decodeReceiptHashGoldenHex(t, recorded.From, context)),
+		to:                decodeReceiptHashGoldenAddress(t, recorded.To, context),
+		contractAddress:   decodeReceiptHashGoldenAddress(t, recorded.ContractAddress, context),
+		effectiveGasPrice: effectiveGasPrice,
 	}
 	for _, recordedLog := range recorded.Logs {
-		log := &ethtypes.Log{
-			Address: common.BytesToAddress(decodeReceiptHashGoldenHex(t, recordedLog.Address, context)),
-			Topics:  make([]common.Hash, 0, len(recordedLog.Topics)),
-			Data:    decodeReceiptHashGoldenHex(t, recordedLog.Data, context),
+		log := HashableLog{
+			address: common.BytesToAddress(decodeReceiptHashGoldenHex(t, recordedLog.Address, context)),
+			topics:  make([]common.Hash, 0, len(recordedLog.Topics)),
+			data:    decodeReceiptHashGoldenHex(t, recordedLog.Data, context),
 		}
 		for _, topic := range recordedLog.Topics {
 			topicBytes := decodeReceiptHashGoldenHex(t, topic, context)
-			log.Topics = append(log.Topics, common.BytesToHash(topicBytes))
+			log.topics = append(log.topics, common.BytesToHash(topicBytes))
 		}
-		receipt.Logs = append(receipt.Logs, log)
+		receipt.logs = append(receipt.logs, log)
 	}
 	return receipt
+}
+
+// decodeReceiptHashGoldenUint decodes one recorded integer of at most bits bits, failing the test if it does not
+// parse.
+func decodeReceiptHashGoldenUint(t *testing.T, recorded string, bits int, context string) uint64 {
+	t.Helper()
+
+	decoded, err := strconv.ParseUint(recorded, 10, bits)
+	require.NoError(t, err, "%s: %q", context, recorded)
+	return decoded
+}
+
+// decodeReceiptHashGoldenAddress decodes one recorded optional address, failing the test if it does not parse.
+func decodeReceiptHashGoldenAddress(t *testing.T, recorded string, context string) utils.Option[common.Address] {
+	t.Helper()
+
+	if recorded == "" {
+		return utils.None[common.Address]()
+	}
+	return utils.Some(common.BytesToAddress(decodeReceiptHashGoldenHex(t, recorded, context)))
 }
 
 // decodeReceiptHashGoldenHex decodes one recorded byte field, failing the test if it does not parse.
@@ -157,9 +193,9 @@ func decodeReceiptHashGoldenHex(t *testing.T, recorded string, context string) [
 	return decoded
 }
 
-// receiptHashGoldenFilePath returns the path of the golden file for a receipt hash version.
-func receiptHashGoldenFilePath(version uint8) string {
-	return filepath.Join(receiptHashGoldenDir, fmt.Sprintf("receipt-hash-v%d.json", version))
+// receiptHashGoldenFilePath returns the path of the golden file for the current receipt hash version.
+func receiptHashGoldenFilePath() string {
+	return filepath.Join(receiptHashGoldenDir, fmt.Sprintf("receipt-hash-v%d.json", receiptHashVersion))
 }
 
 // recordReceiptHashGoldenFile rewrites the current version's golden file from seeded random blocks.
@@ -172,35 +208,43 @@ func recordReceiptHashGoldenFile(t *testing.T, path string) {
 		Records:            make([]receiptHashGoldenRecord, 0, len(receiptHashGoldenCounts)),
 	}
 	for _, count := range receiptHashGoldenCounts {
-		file.Records = append(file.Records, newReceiptHashGoldenRecord(t, randomReceipts(rng, count)))
+		file.Records = append(file.Records, newReceiptHashGoldenRecord(t, randomHashableReceipts(rng, count)))
 	}
 	writeReceiptHashGoldenFile(t, path, file)
 }
 
 // newReceiptHashGoldenRecord returns the golden record of one block's receipts.
-func newReceiptHashGoldenRecord(t *testing.T, receipts []*ethtypes.Receipt) receiptHashGoldenRecord {
+func newReceiptHashGoldenRecord(t *testing.T, receipts []HashableReceipt) receiptHashGoldenRecord {
 	t.Helper()
 
-	receiptHash := receiptHashOf(t, receipts)
+	receiptHash := ComputeReceiptHash(receipts)
 	record := receiptHashGoldenRecord{
 		Receipts:    make([]receiptHashGoldenReceipt, 0, len(receipts)),
 		ReceiptHash: hex.EncodeToString(receiptHash[:]),
 	}
 	for _, receipt := range receipts {
-		recorded := receiptHashGoldenReceipt{
-			Status:     strconv.FormatUint(receipt.Status, 10),
-			TxHash:     hex.EncodeToString(receipt.TxHash[:]),
-			BlockIndex: strconv.FormatUint(uint64(receipt.TransactionIndex), 10),
-			GasUsed:    strconv.FormatUint(receipt.GasUsed, 10),
-			Logs:       make([]receiptHashGoldenLog, 0, len(receipt.Logs)),
+		status := "0"
+		if receipt.succeeded {
+			status = "1"
 		}
-		for _, log := range receipt.Logs {
+		recorded := receiptHashGoldenReceipt{
+			Status:            status,
+			TxHash:            hex.EncodeToString(receipt.txHash[:]),
+			GasUsed:           strconv.FormatUint(receipt.gasUsed, 10),
+			Logs:              make([]receiptHashGoldenLog, 0, len(receipt.logs)),
+			TxType:            strconv.FormatUint(uint64(receipt.txType), 10),
+			From:              hex.EncodeToString(receipt.from[:]),
+			To:                goldenAddressHex(receipt.to),
+			ContractAddress:   goldenAddressHex(receipt.contractAddress),
+			EffectiveGasPrice: receipt.EffectiveGasPrice().String(),
+		}
+		for _, log := range receipt.logs {
 			recordedLog := receiptHashGoldenLog{
-				Address: hex.EncodeToString(log.Address[:]),
-				Topics:  make([]string, 0, len(log.Topics)),
-				Data:    hex.EncodeToString(log.Data),
+				Address: hex.EncodeToString(log.address[:]),
+				Topics:  make([]string, 0, len(log.topics)),
+				Data:    hex.EncodeToString(log.data),
 			}
-			for _, topic := range log.Topics {
+			for _, topic := range log.topics {
 				recordedLog.Topics = append(recordedLog.Topics, hex.EncodeToString(topic[:]))
 			}
 			recorded.Logs = append(recorded.Logs, recordedLog)
@@ -208,6 +252,15 @@ func newReceiptHashGoldenRecord(t *testing.T, receipts []*ethtypes.Receipt) rece
 		record.Receipts = append(record.Receipts, recorded)
 	}
 	return record
+}
+
+// goldenAddressHex returns the lowercase hex of an optional address, without the 0x prefix, or "" for an absent one.
+func goldenAddressHex(address utils.Option[common.Address]) string {
+	value, ok := address.Get()
+	if !ok {
+		return ""
+	}
+	return hex.EncodeToString(value[:])
 }
 
 // writeReceiptHashGoldenFile writes a golden file. It refuses to run on CI.
