@@ -19,9 +19,11 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
+	sm "github.com/sei-protocol/sei-chain/sei-tendermint/internal/state"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -481,4 +483,24 @@ func TestP2PRouterOptions_PacingAndBudgetWiring(t *testing.T) {
 			require.Equal(t, utils.Some(tc.wantInbound), opts.MaxConcurrentAccepts)
 		})
 	}
+}
+
+func TestOnlyValidatorIsUs(t *testing.T) {
+	current := crypto.TestEd25519PrivKey([]byte("only-current")).Public()
+	next := crypto.TestEd25519PrivKey([]byte("only-next")).Public()
+	other := crypto.TestEd25519PrivKey([]byte("only-other")).Public()
+	stateWith := func(pks ...crypto.PubKey) sm.State {
+		vals := make([]*types.Validator, len(pks))
+		for i, pk := range pks {
+			vals[i] = types.NewValidator(pk, 10)
+		}
+		return sm.State{Validators: types.NewValidatorSet(vals)}
+	}
+	held := []crypto.PubKey{current, next}
+
+	require.True(t, onlyValidatorIsUs(stateWith(current), held))
+	require.True(t, onlyValidatorIsUs(stateWith(next), held), "after the set moves to the next key")
+	require.False(t, onlyValidatorIsUs(stateWith(other), held))
+	require.False(t, onlyValidatorIsUs(stateWith(next, other), held))
+	require.False(t, onlyValidatorIsUs(stateWith(current), nil), "not a validator node")
 }

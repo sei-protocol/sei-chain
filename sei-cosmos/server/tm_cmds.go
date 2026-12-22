@@ -158,8 +158,8 @@ func printConsPubKey(cmd *cobra.Command, pk tmcrypto.PubKey) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(bz))
-	return nil
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(bz))
+	return err
 }
 
 // ShowAddressCmd - show this node's validator address

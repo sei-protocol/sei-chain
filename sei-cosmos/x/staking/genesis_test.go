@@ -303,6 +303,12 @@ func TestValidateGenesis(t *testing.T) {
 			data.Validators = genValidators()
 			data.ConsPubKeyCommitments = commitments(t, valAddr, -1, mldsa44)
 		}, true},
+		{"key commitment without a key", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = []types.ValidatorConsPubKeyCommitments{{
+				ValidatorAddress: valAddr, Commitments: []types.ConsPubKeyCommitment{{}},
+			}}
+		}, true},
 		{"committed key not committable", func(data *types.GenesisState) {
 			data.Validators = genValidators()
 			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, ed25519.GenPrivKey().PubKey())

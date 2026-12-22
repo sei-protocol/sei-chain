@@ -467,3 +467,102 @@ func TestDecommitLostKey(t *testing.T) {
 	require.Equal(t, sdk.GetConsAddress(lost).String(), decommits[0][types.AttributeKeyConsAddress])
 	require.Equal(t, strconv.FormatInt(f.sh.Ctx.BlockHeight(), 10), decommits[0][types.AttributeKeyCommitHeight])
 }
+
+// endBlockAt ends the block at height and blockTime.
+func (f *rotationFixture) endBlockAt(height int64, blockTime time.Time) {
+	f.sh.Ctx = f.sh.Ctx.WithBlockHeight(height).WithBlockTime(blockTime)
+	staking.EndBlocker(f.sh.Ctx, f.app.StakingKeeper)
+}
+
+// resolves reports whether addr still resolves to val.
+func (f *rotationFixture) resolves(addr sdk.ConsAddress, val sdk.ValAddress) bool {
+	v, found := f.app.StakingKeeper.GetValidatorByConsAddr(f.sh.Ctx, addr)
+	return found && v.GetOperator().Equals(val)
+}
+
+// TestRotationHistoryOutlivesEvidenceAgainstTheLastSignedBlock covers the
+// window from the block the old key last signs, a block after its rotation,
+// with evidence still valid while its age equals the max age.
+func TestRotationHistoryOutlivesEvidenceAgainstTheLastSignedBlock(t *testing.T) {
+	f := newRotationFixture(t)
+	val, oldAddr := f.vals[0], sdk.GetConsAddress(f.oldPks[0])
+	_, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	require.NoError(t, err)
+	rotated, start := f.sh.Ctx.BlockHeight(), f.sh.Ctx.BlockTime()
+	f.endBlockAt(rotated, start)
+
+	// Evidence params: 100 blocks and an hour.
+	lastSigned, lastSignedTime := rotated+1, start.Add(10*time.Minute)
+	f.endBlockAt(lastSigned, lastSignedTime)
+
+	f.endBlockAt(lastSigned+101, start.Add(time.Hour+time.Minute))
+	require.True(t, f.resolves(oldAddr, val), "evidence from the last signed block is not yet an hour old")
+	f.endBlockAt(lastSigned+102, lastSignedTime.Add(time.Hour))
+	require.True(t, f.resolves(oldAddr, val), "evidence exactly an hour old is valid")
+	f.endBlockAt(lastSigned+103, lastSignedTime.Add(time.Hour+time.Second))
+	require.False(t, f.resolves(oldAddr, val))
+}
+
+// TestReplacedRotationHistoryKeepsItsOwnExpiry covers a key rotated away twice,
+// whose first history's queue entry outlives the history that replaced it.
+func TestReplacedRotationHistoryKeepsItsOwnExpiry(t *testing.T) {
+	f := newRotationFixture(t)
+	k := f.app.StakingKeeper
+	val := f.vals[0]
+	cooldown := k.UnbondingTime(f.sh.Ctx) + time.Second
+	height, now := f.sh.Ctx.BlockHeight(), f.sh.Ctx.BlockTime()
+	next := func(d time.Duration) {
+		height, now = height+1, now.Add(d)
+		f.endBlockAt(height, now)
+	}
+
+	firstPk, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "first")
+	require.NoError(t, err)
+	firstAddr := sdk.GetConsAddress(firstPk)
+	next(0)
+	next(cooldown)
+	secondPk, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "second")
+	require.NoError(t, err)
+	next(0)
+	next(time.Minute) // The first key's first history starts its expiry.
+	next(cooldown)
+	require.NoError(t, f.activate(t, val, firstPk))
+	next(0)
+	next(cooldown)
+	require.NoError(t, f.activate(t, val, secondPk))
+	next(0)
+	next(time.Minute) // The first key's second history starts its expiry.
+	replacedAt, replacedTime := height, now
+
+	// Past the second history's height but not its time.
+	f.endBlockAt(replacedAt+101, replacedTime.Add(30*time.Minute))
+	require.True(t, f.resolves(firstAddr, val))
+	f.endBlockAt(replacedAt+102, replacedTime.Add(time.Hour+time.Second))
+	require.False(t, f.resolves(firstAddr, val))
+}
+
+// TestRemovedValidatorLeavesNoRotationState covers a validator recreated at the
+// operator address of one that rotated keys and was removed.
+func TestRemovedValidatorLeavesNoRotationState(t *testing.T) {
+	f := newRotationFixture(t)
+	k := f.app.StakingKeeper
+	val, oldAddr := f.vals[0], sdk.GetConsAddress(f.oldPks[0])
+	_, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	require.NoError(t, err)
+	f.endBlockAt(f.sh.Ctx.BlockHeight(), f.sh.Ctx.BlockTime())
+
+	self, found := k.GetDelegation(f.sh.Ctx, sdk.AccAddress(val), val)
+	require.True(t, found)
+	f.sh.Undelegate(sdk.AccAddress(val), val, self.Shares.TruncateInt(), true)
+	f.endBlockAt(f.sh.Ctx.BlockHeight()+1, f.sh.Ctx.BlockTime())
+	f.endBlockAt(f.sh.Ctx.BlockHeight()+1, f.sh.Ctx.BlockTime().Add(k.UnbondingTime(f.sh.Ctx)+time.Second))
+	_, found = k.GetValidator(f.sh.Ctx, val)
+	require.False(t, found, "the validator was removed")
+	require.False(t, f.resolves(oldAddr, val), "evidence against the removed validator's old key does not reach a new one")
+
+	_, pk := f.key(t, tmcrypto.KeyTypeEd25519, "recreated")
+	f.sh.Handle(f.sh.CreateValidatorMsg(val, pk, k.TokensFromConsensusPower(f.sh.Ctx, 10)), true)
+	require.False(t, f.resolves(oldAddr, val))
+	_, err = f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "recreated-rotated")
+	require.NoError(t, err, "the removed validator's last activation does not limit the new one")
+}

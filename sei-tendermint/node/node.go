@@ -381,7 +381,7 @@ func makeNode(
 		)
 
 		// Determine whether we should attempt state sync.
-		stateSync := cfg.StateSync.Enable && !onlyValidatorIsUs(state, pubKey)
+		stateSync := cfg.StateSync.Enable && !onlyValidatorIsUs(state, validatorKeys)
 		if stateSync && opts.freezeHeight > 0 {
 			logger.Info("Freeze mode disables state sync; falling back to block sync", "freeze_height", opts.freezeHeight)
 			stateSync = false
@@ -392,7 +392,7 @@ func makeNode(
 		}
 		// Determine whether we should do block sync. This must happen after the handshake, since the
 		// app may modify the validator set, specifying ourself as the only validator.
-		blockSync := !onlyValidatorIsUs(state, pubKey)
+		blockSync := !onlyValidatorIsUs(state, validatorKeys)
 		waitSync := stateSync || blockSync
 
 		consensusWAL, err := consensus.OpenWAL(cfg.Consensus.WalFile())
