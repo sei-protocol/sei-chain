@@ -1,6 +1,7 @@
 package privval
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -120,4 +121,26 @@ func TestGenNextFilePVKeyKeepsPubKeyFile(t *testing.T) {
 	bz, err := os.ReadFile(filepath.Join(filepath.Dir(keyFile), "validator_pubkey.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "validator:"+pv.Key.PubKey.String(), string(bz))
+}
+
+// TestGenNextFilePVKeyNeverReplacesAKey covers a next key that appears after
+// the check for one, as when two runs overlap.
+func TestGenNextFilePVKeyNeverReplacesAKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "priv_validator_key_next.json")
+	require.NoError(t, os.WriteFile(path, []byte("first"), 0600))
+
+	require.ErrorIs(t, writeNewFile(path, []byte("second"), 0600), fs.ErrExist)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "first", string(got))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no temporary file is left behind")
+
+	fresh := filepath.Join(dir, "fresh.json")
+	require.NoError(t, writeNewFile(fresh, []byte("data"), 0600))
+	info, err := os.Stat(fresh)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }

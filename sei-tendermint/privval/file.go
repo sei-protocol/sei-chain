@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -271,9 +272,6 @@ func PrevKeyFilePath(keyFilePath string) string {
 // key file at keyFilePath. It refuses to replace an existing next key.
 func GenNextFilePVKey(keyFilePath, keyType string) (FilePVKey, error) {
 	path := NextKeyFilePath(keyFilePath)
-	if tmos.FileExists(path) {
-		return FilePVKey{}, fmt.Errorf("next validator key %s already exists", path)
-	}
 	privKey, err := crypto.GeneratePrivKey(keyType)
 	if err != nil {
 		return FilePVKey{}, fmt.Errorf("key type: %w", err)
@@ -284,7 +282,44 @@ func GenNextFilePVKey(keyFilePath, keyType string) (FilePVKey, error) {
 		PrivKey:  privKey,
 		filePath: path,
 	}
-	return key, key.saveKeyFile()
+	data, err := tmjson.MarshalIndent(key, "", "  ")
+	if err != nil {
+		return FilePVKey{}, err
+	}
+	if err := writeNewFile(path, data, 0600); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return FilePVKey{}, fmt.Errorf("next validator key %s already exists", path)
+		}
+		return FilePVKey{}, err
+	}
+	return key, nil
+}
+
+// writeNewFile writes data to a new file at path, failing with fs.ErrExist
+// when path already exists. The file appears complete or not at all.
+func writeNewFile(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// Unlike a rename, a link never replaces an existing file.
+	return os.Link(tmp.Name(), path)
 }
 
 // LoadFilePVKey reads the key file at path.

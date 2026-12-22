@@ -40,8 +40,10 @@ schemes. It must keep an ML-DSA or SLH-DSA-SHA2-128s scheme, and may add any
 of them; classical schemes can be kept but not added. Validators can activate
 committed keys of any scheme the transition allows.
 
-At the switch time the transition is cancelled unless validators holding more
-than two thirds of the bonded tokens have an eligible key. Each validator whose
+At the switch time, and again in the next block, the transition is cancelled
+unless validators holding more than two thirds of the bonded tokens have an
+eligible key. Cancelled in the next block, it leaves both the old and new
+schemes allowed. Each validator whose
 active key is not eligible switches to its earliest eligible committed key, or
 is jailed if it has none.
 

@@ -64,6 +64,7 @@ var (
 	ConsPubKeyTypeRemovalKey     = []byte{0x69} // prefix for a consensus key scheme a key transition removed, to its removal height
 	KeyTransitionNoticeFloorKey  = []byte{0x6a} // key for the KeyTransitionNoticeFloor
 	MinKeyTransitionNoticeKey    = []byte{0x6b} // key for the least key transition notice genesis set
+	RotationHistoryStartKey      = []byte{0x6c} // prefix for rotation history whose expiry has not started, to the old key's last signing height
 )
 
 // GetConsAddrRotationHistoryKey returns the key of the rotation history of a rotated-away consensus address.
@@ -74,6 +75,11 @@ func GetConsAddrRotationHistoryKey(addr sdk.ConsAddress) []byte {
 // GetRotationHistoryQueueKey returns the queue key of a rotation history entry expiring at expiry.
 func GetRotationHistoryQueueKey(expiry time.Time, addr sdk.ConsAddress) []byte {
 	return append(append(RotationHistoryQueueKey, sdk.FormatTimeBytes(expiry)...), address.MustLengthPrefix(addr)...)
+}
+
+// GetRotationHistoryStartKey returns the key of the rotation history of addr while its expiry has not started.
+func GetRotationHistoryStartKey(addr sdk.ConsAddress) []byte {
+	return append(RotationHistoryStartKey, address.MustLengthPrefix(addr)...)
 }
 
 // GetLastConsPubKeyRotationKey returns the key of a validator's last key activation time.
