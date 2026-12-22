@@ -238,10 +238,10 @@ func prepareRPCBench(t *testing.T, heights []uint64, first uint64) (*evmOnlyAppl
 		records := receipts.Or(nil)
 		require.Len(t, records, rpcBenchTxs, "block %d", height)
 		for i, record := range records {
-			require.Equal(t, uint32(ethtypes.ReceiptStatusSuccessful), record.Receipt.Status, "block %d, tx %d", height, i)
+			require.True(t, record.Receipt.Succeeded(), "block %d, tx %d", height, i)
 		}
 	}
-	require.NoError(t, local.PruneHistory(rpcBenchTip))
+	require.NoError(t, local.SetPruningHeight(rpcBenchTip))
 	require.Equal(t, uint64(rpcBenchTip), app.storage.Archive().LatestBlock())
 	view := app.storage.StateDB().OpenView()
 	require.Equal(t, int64(rpcBenchTip), view.GetBlockHeight())
