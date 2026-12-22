@@ -998,7 +998,8 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 }
 
 // reportForkRuleDrops logs the transactions of the block at height that the fork rules of the block
-// do not admit, and counts them. Each index counts in the transactions that the parser kept.
+// do not admit, and counts them. Each index is a position in the transactions that execution passed
+// to the app.
 func reportForkRuleDrops(height int64, dropped []abevm.DroppedTx) {
 	first := dropped[0]
 	logger.Warn("Dropped transactions that the fork rules of the block do not admit",
