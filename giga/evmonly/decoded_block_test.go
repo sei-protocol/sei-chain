@@ -90,7 +90,7 @@ func TestPrepareDecodedBlockChecksFork(t *testing.T) {
 		require.Equal(t, want, dropped[i].Index)
 		require.ErrorIs(t, dropped[i].Err, ethtypes.ErrTxTypeNotSupported)
 	}
-	// The legacy transactions around it stay, in input order, with their senders.
+	// The legacy transactions stay, in input order, with their senders.
 	require.Len(t, prepared.Txs, 2)
 	for i, want := range []abevm.EvmTx{block.Txs[0], block.Txs[2]} {
 		require.Equal(t, want.Transaction().Hash(), prepared.Txs[i].Transaction().Hash())
