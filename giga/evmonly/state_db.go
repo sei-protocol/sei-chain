@@ -248,10 +248,7 @@ func (s *nativeStateDB) reset(source StateReader) {
 	clearAccountMap(&s.accounts)
 	clearAccountMap(&s.base)
 	s.refund = 0
-	if s.logs != nil {
-		clear(s.logs)
-		s.logs = s.logs[:0]
-	}
+	s.clearLogs()
 	clearBytesMap(&s.preimages)
 	s.accessList.reset()
 	clearNestedHashMaps(s.transientStates)
@@ -777,6 +774,15 @@ func (s *nativeStateDB) AddLog(log *ethtypes.Log) {
 	log.TxIndex = s.txIndexUint
 	log.Index = uint(len(s.logs))
 	s.logs = append(s.logs, log)
+}
+
+// clearLogs drops the logs recorded so far. Log indices restart at zero after it.
+func (s *nativeStateDB) clearLogs() {
+	if s.logs == nil {
+		return
+	}
+	clear(s.logs)
+	s.logs = s.logs[:0]
 }
 
 func (s *nativeStateDB) AddPreimage(hash common.Hash, preimage []byte) {
