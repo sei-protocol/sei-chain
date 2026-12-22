@@ -168,7 +168,7 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	// same transactions and executes the rest of the block.
 	txs, dropped := e.cfg.Signer.ParseValidTxs(raw)
 	if len(dropped) > 0 {
-		reportDroppedTxs(b, dropped)
+		reportParseDrops(b, dropped)
 	}
 
 	e.cfg.Signer.ForgetTxs(txs)
@@ -185,8 +185,8 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	return executedBlock{height: header.Height(), gasUsed: resp.GasUsed, timestamp: header.Timestamp()}, nil
 }
 
-// reportDroppedTxs logs the transactions of b that the parser dropped, and counts them.
-func reportDroppedTxs(b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
+// reportParseDrops logs the transactions of b that the parser dropped, and counts them.
+func reportParseDrops(b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
 	first := dropped[0]
 	logger.Warn("Dropped unparseable transactions from a committed block",
 		"height", b.Header().Height(),
