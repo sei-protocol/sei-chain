@@ -123,4 +123,9 @@ func requireV69OfflineUnupgradedHalt(t *testing.T, root string, sourceHeight, up
 	require.Contains(t, msg, fmt.Sprintf("height: %d", upgradeHeight))
 	require.Equal(t, sourceHeight, testApp.LastBlockHeight())
 	closeOfflineUpgradeApp(t, testApp)
+
+	reopened := openOfflineUpgradeApp(t, haltRoot, false)
+	defer closeOfflineUpgradeApp(t, reopened)
+	require.Equal(t, sourceHeight, reopened.LastBlockHeight(),
+		"v6.8 left committed state behind after halting at the v6.9 plan height")
 }
