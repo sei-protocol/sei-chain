@@ -64,8 +64,10 @@ func TestLatestUpgradeLeavesNoOrphanedModuleVersions(t *testing.T) {
 	for name := range retainedStores {
 		versionMap[name] = 1
 	}
-	for _, name := range v68DeletedStores {
-		versionMap[name] = 1
+	if LatestUpgrade == "v6.8" {
+		for _, name := range v68DeletedStores {
+			versionMap[name] = 1
+		}
 	}
 	for name, upgrade := range removedModulesWithoutStores {
 		if upgrade == LatestUpgrade {
