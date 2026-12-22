@@ -215,7 +215,16 @@ func newReader(cfg clickhouse.Config, latest func() uint64) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := clickhouse.Open(cfg, clickhouse.Options{Name: "sei-archive-reader", MaxConns: readerConns})
+	client, err := clickhouse.Open(cfg, clickhouse.Options{
+		Name:     "sei-archive-reader",
+		MaxConns: readerConns,
+		// A truncated undo lookup can make a changed key look unchanged and return live state.
+		Settings: []ch.Setting{
+			{Key: "timeout_overflow_mode", Value: "throw", Important: true},
+			{Key: "read_overflow_mode", Value: "throw", Important: true},
+			{Key: "result_overflow_mode", Value: "throw", Important: true},
+		},
+	})
 	if err != nil {
 		return nil, err
 	}

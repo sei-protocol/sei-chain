@@ -33,6 +33,31 @@ func testReader(t *testing.T, cfg clickhouse.Config, head uint64) *Reader {
 	return r
 }
 
+func TestReaderRejectsPartialResults(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Database = "default"
+	r := testReader(t, cfg, 1)
+
+	// Override the server defaults on the fresh reader's only open connection.
+	require.NoError(t, r.client.Do(t.Context(), ch.Query{
+		Body: `SET timeout_overflow_mode = 'break', read_overflow_mode = 'break', result_overflow_mode = 'break'`,
+	}))
+	var modes proto.ColUInt64
+	require.NoError(t, r.client.Do(t.Context(), ch.Query{
+		Body: `SELECT count() AS modes FROM system.settings
+WHERE name IN ('timeout_overflow_mode', 'read_overflow_mode', 'result_overflow_mode')
+  AND value = 'throw'`,
+		Result: proto.Results{{Name: "modes", Data: &modes}},
+	}))
+	require.Equal(t, proto.ColUInt64{3}, modes)
+
+	err := r.client.Do(t.Context(), ch.Query{
+		Body:   "SELECT number FROM numbers(2) SETTINGS max_result_rows = 1",
+		Result: proto.Results{{Name: "number", Data: new(proto.ColUInt64)}},
+	})
+	require.True(t, ch.IsErr(err, proto.ErrTooManyRowsOrBytes), "expected a result limit error, got %v", err)
+}
+
 // requireTransaction requires that got is transaction index of block.
 func requireTransaction(t *testing.T, block archive.ExecutedBlock, index uint32, got *archive.Transaction) {
 	t.Helper()
