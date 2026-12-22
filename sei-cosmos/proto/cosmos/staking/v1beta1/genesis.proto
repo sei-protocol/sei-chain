@@ -62,8 +62,10 @@ message GenesisState {
 
   // min_key_transition_notice is the least key transition notice; zero means
   // the default of one day.
-  google.protobuf.Duration min_key_transition_notice = 14
-      [(gogoproto.nullable) = false, (gogoproto.stdduration) = true];
+  google.protobuf.Duration min_key_transition_notice = 14 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdduration) = true
+  ];
 }
 
 // LastValidatorPower required for validator set update logic.
