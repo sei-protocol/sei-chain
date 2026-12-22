@@ -534,3 +534,41 @@ func TestRunPublishesExecutedBlocksInRoadOrder(t *testing.T) {
 	}
 	require.Equal(t, env.road(3), executed.latest().height)
 }
+
+// TestInitAppRestoresTipHeaderFromSeededBlockStore verifies that execution restores the tip
+// timestamp from a header-only seeded BlockStore and then executes the next road block.
+func TestInitAppRestoresTipHeaderFromSeededBlockStore(t *testing.T) {
+	rng := utils.TestRng()
+	env := newTestEnv(t, rng, 2)
+	seedQC := env.blocks[0].QC().QC()
+	seedAppQC := atypes.GenAppQCFor(rng, atypes.NewAppProposal(atypes.TestChainID, seedQC.View(), atypes.GenAppHash(rng)))
+
+	cfg, err := blockstore.DefaultConfig(t.TempDir())
+	require.NoError(t, err)
+	cfg.Litt.Fsync = false
+	cfg.Seed = utils.Some(blockstore.Seed{CommitQC: seedQC, AppQC: seedAppQC})
+	seeded, err := blockstore.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = seeded.Close() })
+	env.store = seeded
+
+	app := newRecordingApp(env.events, int64(seedQC.Height()))
+	metrics.HeadBlockTimestamp.Set(0)
+	executor := env.executor(app)
+
+	next, err := executor.initApp(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, env.road(1), next)
+	for state := range app.state.Lock() {
+		require.Equal(t, utils.Some(seedQC.Header().Timestamp()), state.lastHeader)
+	}
+	require.Equal(t, seedQC.Header().Timestamp().Unix(), headBlockTimestamp(t))
+
+	require.NoError(t, env.write(t.Context(), 1, 2, true))
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
+		return waitExecuted(ctx, executor, env.road(1))
+	}))
+	require.Equal(t, 1, len(app.finalized()))
+	require.Equal(t, env.road(1), app.finalized()[0].Height)
+}

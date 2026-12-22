@@ -9,6 +9,7 @@ import (
 	dbutils "github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake/blocklake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/cdkdatalake"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -136,4 +137,27 @@ func TestUploadLocalStorageThatUploadsNothingStillRecoversTheStores(t *testing.T
 		requireObjectsExist(t, config, storeName, false, 8)
 		requireStoreKeys(t, config, storeName, someKeys(1, 5))
 	}
+}
+
+func TestPlanLocalStorageUploadOfASeededBlockDB(t *testing.T) {
+	rng := utils.TestRng()
+	stateDir := t.TempDir()
+	seedQC := types.GenFullCommitQCAt(rng, 5, 1).QC()
+	seedAppQC := types.GenAppQCFor(rng, types.GenAppProposalAt(rng, 5))
+	storeCfg, err := blockstore.DefaultConfig(dbutils.GetAutobahnBlockDBPath(stateDir))
+	require.NoError(t, err)
+	storeCfg.Seed = utils.Some(blockstore.Seed{CommitQC: seedQC, AppQC: seedAppQC})
+	store, err := blockstore.New(storeCfg)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	writeLocalRoads(t, rng, stateDir, 6, 8)
+
+	plan := planLocalUpload(t, newTestBucket(t), stateDir)
+	require.Equal(t, LocalUploadPlan{
+		BlockDBPath: dbutils.GetAutobahnBlockDBPath(stateDir),
+		Stores: []LocalStoreUpload{
+			{StoreName: blocklake.BlocksStoreName, NodeFirst: 6, NodeNext: 8, UploadFrom: 6},
+			{StoreName: blocklake.AppQCsStoreName, NodeFirst: 5, NodeNext: 8, UploadFrom: 5},
+		},
+	}, plan)
 }

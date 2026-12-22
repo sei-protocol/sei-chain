@@ -142,15 +142,15 @@ func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 	}
 	// Blocks execute only once durable, so the app tip is in the BlockStore
 	// unless retention has passed it.
-	block, err := e.cfg.BlockStore.WaitForBlock(ctx, last)
+	header, err := e.cfg.BlockStore.WaitForHeader(ctx, last)
 	if err != nil {
 		if errors.Is(err, atypes.ErrPruned) {
 			return 0, fmt.Errorf("app tip %d is below the BlockStore retention floor, so its header cannot be loaded: %w", last, err)
 		}
-		return 0, fmt.Errorf("WaitForBlock(%v): %w", last, err)
+		return 0, fmt.Errorf("WaitForHeader(%v): %w", last, err)
 	}
-	app.RestoreBlockTime(block.Header().Timestamp())
-	metrics.HeadBlockTimestamp.Set(block.Header().Timestamp().Unix())
+	app.RestoreBlockTime(header.Timestamp())
+	metrics.HeadBlockTimestamp.Set(header.Timestamp().Unix())
 	return last + 1, nil
 }
 

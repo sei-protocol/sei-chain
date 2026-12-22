@@ -60,14 +60,22 @@ func (e *blockEntry) FullBlock() utils.Option[*types.RoadBlock] {
 	return utils.Some(types.NewRoadBlock(e.qc, blocks))
 }
 
+// seedEntry holds the CommitQC and epoch of a header-only state-sync seed road
+// until persisted.First advances past it.
+type seedEntry struct {
+	commitQC *types.CommitQC
+	epoch    *types.Epoch
+}
+
 type inner struct {
+	seed           utils.Option[seedEntry]                        // present only when seeded without lane blocks at persisted.First < first
 	blocks         map[types.RoadHeight]*blockEntry               // [first, nextPartialBlock)
-	appProposals   map[types.RoadHeight]*types.AppProposal        // [first, nextAppProposal)
-	appQCs         map[types.RoadHeight]*types.AppQC              // [first, nextAppQC)
+	appProposals   map[types.RoadHeight]*types.AppProposal        // [first, nextAppProposal) (plus seed height while seed is set)
+	appQCs         map[types.RoadHeight]*types.AppQC              // [first, nextAppQC) (plus seed height while seed is set)
 	byHash         map[types.RoadBlockHeaderHash]types.RoadHeight // all blocks (including partial ones) by RoadBlockHeaderHash.
 	laneBlockCount uint64                                         // Total lane blocks (present and missing) of all partial and full blocks.
 
-	// first is the inclusive low end of retained in-memory state: maps keep [first, next*).
+	// first is the inclusive low end of retained in-memory block state: blocks keeps [first, nextPartialBlock).
 	// Advanced by runPersist(). Durable copies below first live in BlockStore.
 	// Heights below first have a persisted AppQC that matched local execution.
 	// first <= nextAppQC <= nextAppProposal <= nextFullBlock <= nextPartialBlock
@@ -79,8 +87,17 @@ type inner struct {
 	persisted        blockstore.SuffixRange
 
 	// Anchor represents the highest fully processed row:
-	// CommitQC, Blocks, AppProposal, AppQC present and persisted.
+	// CommitQC, AppProposal, AppQC present and persisted.
 	anchor utils.AtomicSend[Anchor]
+}
+
+// roadQCAndEpoch returns the CommitQC and epoch of road n from either blocks or seed.
+func (i *inner) roadQCAndEpoch(n types.RoadHeight) (*types.CommitQC, *types.Epoch) {
+	if seed, ok := i.seed.Get(); ok && n == seed.commitQC.Height() {
+		return seed.commitQC, seed.epoch
+	}
+	e := i.blocks[n]
+	return e.qc.QC(), e.epoch
 }
 
 // lastCommitQC returns the CommitQC of the road block at height i.nextPartialBlock - 1, or None
@@ -88,6 +105,9 @@ type inner struct {
 func (i *inner) lastCommitQC() utils.Option[*types.CommitQC] {
 	if i.nextPartialBlock > i.first {
 		return utils.Some(i.blocks[i.nextPartialBlock-1].qc.QC())
+	}
+	if seed, ok := i.seed.Get(); ok {
+		return utils.Some(seed.commitQC)
 	}
 	return utils.None[*types.CommitQC]()
 }
@@ -103,7 +123,7 @@ func (i *inner) insertAppQC(appQC *types.AppQC) error {
 	if n != i.nextAppQC {
 		return fmt.Errorf("AppQC gap: got %d, want %d", n, i.nextAppQC)
 	}
-	ep := i.blocks[n].epoch
+	_, ep := i.roadQCAndEpoch(n)
 	if err := appQC.Verify(ep.Committee()); err != nil {
 		return fmt.Errorf("appQC.Verify(): %w", err)
 	}
@@ -123,8 +143,8 @@ func (i *inner) insertAppProposal(appProposal *types.AppProposal) error {
 	if n != i.nextAppProposal {
 		return fmt.Errorf("AppProposal gap: got %d, want %d", n, i.nextAppProposal)
 	}
-	entry := i.blocks[n]
-	if err := appProposal.Verify(entry.epoch.Committee(), entry.qc.QC()); err != nil {
+	commitQC, ep := i.roadQCAndEpoch(n)
+	if err := appProposal.Verify(ep.Committee(), commitQC); err != nil {
 		return fmt.Errorf("appProposal.Verify(): %w", err)
 	}
 	i.appProposals[n] = appProposal
@@ -259,6 +279,27 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 		persisted:        status,
 		anchor:           utils.NewAtomicSend(Anchor{}),
 	}
+	seedQC, hasSeed := suffix.Seed.Get()
+	if hasSeed {
+		seedHeight := seedQC.Height()
+		if seedHeight != status.First {
+			return nil, fmt.Errorf("seed CommitQC height %d does not match suffix first %d", seedHeight, status.First)
+		}
+		if len(suffix.AppProposals) == 0 || len(suffix.AppQCs) == 0 {
+			return nil, fmt.Errorf("incomplete state sync seed at road %d: missing AppProposal or AppQC", seedHeight)
+		}
+		seedEpoch, err := registry.Epoch(seedQC.View().EpochIndex)
+		if err != nil {
+			return nil, fmt.Errorf("load seed CommitQC from BlockStore: %w", err)
+		}
+		if err := seedQC.VerifyWithoutParent(seedEpoch); err != nil {
+			return nil, fmt.Errorf("load seed CommitQC %d from BlockStore: %w", seedHeight, err)
+		}
+		inner.seed = utils.Some(seedEntry{commitQC: seedQC, epoch: seedEpoch})
+		inner.first = seedHeight + 1
+		inner.nextPartialBlock = seedHeight + 1
+		inner.nextFullBlock = seedHeight + 1
+	}
 	loadedAt := time.Now()
 	for _, block := range suffix.Blocks {
 		epoch, err := registry.Epoch(block.QC().QC().View().EpochIndex)
@@ -270,8 +311,8 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 			return nil, fmt.Errorf("QC gap: got %d, want %d", n, inner.nextPartialBlock)
 		}
 		// The parent of the first stored road block may be pruned, so that road block is checked
-		// against its parent only at the first road height of the chain, where it has none.
-		if n > inner.first || (epoch.EpochIndex() == 0 && n == epoch.RoadRange().First) {
+		// against its parent only when a seed supplies its parent or at the first road of the chain.
+		if n > inner.first || hasSeed || (epoch.EpochIndex() == 0 && n == epoch.RoadRange().First) {
 			err = block.Verify(epoch, inner.lastCommitQC())
 		} else {
 			err = block.VerifyWithoutParent(epoch)
@@ -314,7 +355,7 @@ func (s *State) First() types.RoadHeight {
 		}
 		panic("unreachable")
 	}
-	return s.blockStore.First()
+	return s.blockStore.FirstBlock()
 }
 
 // GenesisTimestamp returns the timestamp of the first proposal.
@@ -597,7 +638,7 @@ func (s *State) blockFromDB(n types.LaneBlockPos) (*types.LaneBlock, error) {
 	}
 	b, ok := opt.Get()
 	if !ok {
-		if n.Height < s.blockStore.First() {
+		if n.Height < s.blockStore.FirstBlock() {
 			return nil, types.ErrPruned
 		}
 		return nil, types.ErrNotFound
@@ -735,6 +776,9 @@ func (i *inner) nextToExecute(lane types.LaneID) types.LaneHeight {
 	if i.first < i.nextAppProposal {
 		return i.blocks[i.nextAppProposal-1].qc.QC().LaneRange(lane).Next()
 	}
+	if seed, ok := i.seed.Get(); ok {
+		return seed.commitQC.LaneRange(lane).Next()
+	}
 	// Genesis state: i.first == i.nextPartialBlock
 	return 0
 }
@@ -848,14 +892,21 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 			}
 		}
 		for inner, ctrl := range s.inner.Lock() {
+			prevFirst := inner.persisted.First
 			inner.persisted = status
 			// The anchor moves when the persisted low end advances, or when no anchor is
 			// set yet and status persists an AppQC.
-			if inner.first < status.First || (!inner.anchor.Load().First.IsPresent() && status.First < status.NextAppQC) {
+			if prevFirst < status.First || (!inner.anchor.Load().First.IsPresent() && status.First < status.NextAppQC) {
 				inner.setAnchor(epochs)
 				if anchor := inner.anchor.Load(); anchor.First.IsPresent() {
 					s.metrics.SetAppQCEpoch(anchor.Epochs[0].EpochIndex())
 				}
+			}
+			if seed, ok := inner.seed.Get(); ok && seed.commitQC.Height() < inner.persisted.First {
+				h := seed.commitQC.Height()
+				delete(inner.appQCs, h)
+				delete(inner.appProposals, h)
+				inner.seed = utils.None[seedEntry]()
 			}
 			t := time.Now()
 			for inner.first < inner.persisted.First {
@@ -882,8 +933,9 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 func (i *inner) setAnchor(epochs [2]*types.Epoch) {
 	a := Anchor{Epochs: epochs}
 	if i.persisted.First < i.persisted.NextAppQC {
+		commitQC, _ := i.roadQCAndEpoch(i.persisted.First)
 		a.First = utils.Some(AnchorFirst{
-			CommitQC: i.blocks[i.persisted.First].qc.QC(),
+			CommitQC: commitQC,
 			AppQC:    i.appQCs[i.persisted.First],
 		})
 	}

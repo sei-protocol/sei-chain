@@ -399,3 +399,25 @@ func TestTheBlockDataLakeIsReportedOnlyWhenItIsOn(t *testing.T) {
 	defer func() { require.NoError(t, with.Close()) }()
 	require.Same(t, with.blockDataLake, with.BlockDataLake())
 }
+
+func TestSeededBlockStoreRepairsAndWritesNextRoad(t *testing.T) {
+	rng := utils.TestRng()
+	seedBlock := genRoadBlock(rng, 5)
+	seedProposal := types.GenAppProposalAt(rng, 5)
+	seedAppQC := types.GenAppQCFor(rng, seedProposal)
+	storeCfg, err := blockstore.DefaultConfig(t.TempDir())
+	require.NoError(t, err)
+	storeCfg.Seed = utils.Some(blockstore.Seed{CommitQC: seedBlock.QC().QC(), AppQC: seedAppQC})
+	store, err := blockstore.New(storeCfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
+	require.NoError(t, err)
+	writeRoads(t, rng, store, 6, 8)
+	require.NoError(t, lake.Close())
+
+	requireStoreRecords(t, config, blocklake.BlocksStoreName, store.ReadBlockRecord, 6, 8)
+	requireStoreRecords(t, config, blocklake.AppQCsStoreName, store.ReadAppQCRecord, 5, 8)
+}

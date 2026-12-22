@@ -28,7 +28,7 @@ func TestExporterWritesPersistedCheckpoint(t *testing.T) {
 
 	decoded := env.readProof(t, env.height)
 	require.Equal(t, env.height, decoded.Height())
-	require.Equal(t, env.block.Header().Hash(), decoded.RoadBlock().Header().Hash())
+	require.Equal(t, env.commitQC.Header().Hash(), decoded.CommitQC().Header().Hash())
 	require.Equal(t, env.appQC.Proposal().Height(), decoded.AppQC().Proposal().Height())
 	require.Equal(t, env.appHashData, decoded.AppHashData())
 }
@@ -88,11 +88,11 @@ func TestExporterCatchesCheckpointAfterAppQC(t *testing.T) {
 
 func TestExporterSkipsMissingOrPrunedInputs(t *testing.T) {
 	cases := map[string]func(*exportEnv){
-		"pruned block": func(env *exportEnv) {
-			env.store.readBlockErr = types.ErrPruned
+		"pruned CommitQC": func(env *exportEnv) {
+			env.store.readCommitQCErr = types.ErrPruned
 		},
-		"missing block": func(env *exportEnv) {
-			delete(env.store.blocks, env.height)
+		"missing CommitQC": func(env *exportEnv) {
+			delete(env.store.commitQCs, env.height)
 		},
 		"pruned AppProposal": func(env *exportEnv) {
 			env.store.readProposalErr = types.ErrPruned
@@ -124,8 +124,8 @@ func TestExporterSkipsMissingOrPrunedInputs(t *testing.T) {
 
 func TestExporterReturnsReadErrors(t *testing.T) {
 	cases := map[string]func(*exportEnv){
-		"block": func(env *exportEnv) {
-			env.store.readBlockErr = errors.New("block read failed")
+		"CommitQC": func(env *exportEnv) {
+			env.store.readCommitQCErr = errors.New("commit qc read failed")
 		},
 		"AppProposal": func(env *exportEnv) {
 			env.store.readProposalErr = errors.New("proposal read failed")
@@ -152,7 +152,7 @@ func TestExporterReturnsReadErrors(t *testing.T) {
 func TestExporterSkipsInconsistentRecords(t *testing.T) {
 	cases := map[string]func(*exportEnv, utils.Rng){
 		"AppHash mismatch": func(env *exportEnv, _ utils.Rng) {
-			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.block.QC().QC().View(), []byte{9, 9, 9})
+			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.commitQC.View(), []byte{9, 9, 9})
 		},
 		"AppQC of another road": func(env *exportEnv, rng utils.Rng) {
 			next := env.addNextRoad(rng)
@@ -162,21 +162,26 @@ func TestExporterSkipsInconsistentRecords(t *testing.T) {
 			env.checkpoints = []types.RoadHeight{env.height}
 		},
 		"AppQC of another epoch": func(env *exportEnv, _ utils.Rng) {
-			view := env.block.QC().QC().View()
+			view := env.commitQC.View()
 			view.EpochIndex++
 			proposal := types.NewAppProposal(types.TestChainID, view, env.appQC.Proposal().AppHash())
 			env.store.appQCs[env.height] = data.TestAppQC(env.keys, proposal)
 		},
-		"road block of another road": func(env *exportEnv, rng utils.Rng) {
+		"CommitQC of another road": func(env *exportEnv, rng utils.Rng) {
 			next := env.addNextRoad(rng)
-			env.store.blocks[env.height] = env.store.blocks[next.Proposal().Height()]
+			env.store.commitQCs[env.height] = env.store.commitQCs[next.Proposal().Height()]
 			env.checkpoints = []types.RoadHeight{env.height}
 		},
 		"app hash data the AppQC does not sign": func(env *exportEnv, rng utils.Rng) {
-			env.appHashRecords[env.height] = genAppHashData(rng, env.height)
+			env.appHashRecords[env.height] = genAppHashData(rng, env.height, [32]byte(env.commitQC.Header().Hash()))
 		},
 		"app hash data of another road": func(env *exportEnv, rng utils.Rng) {
-			env.signAppHashData(genAppHashData(rng, env.height+1))
+			env.signAppHashData(genAppHashData(rng, env.height+1, [32]byte(env.commitQC.Header().Hash())))
+		},
+		"app hash data of another block hash": func(env *exportEnv, rng utils.Rng) {
+			otherBlockHash := [32]byte(env.commitQC.Header().Hash())
+			otherBlockHash[0] ^= 1
+			env.signAppHashData(genAppHashData(rng, env.height, otherBlockHash))
 		},
 	}
 	for name, corrupt := range cases {
@@ -197,14 +202,14 @@ func TestExporterSkipsInconsistentRecords(t *testing.T) {
 func TestExporterSweepContinuesOnIOError(t *testing.T) {
 	rng := utils.TestRng()
 	env := newExportEnv(t, rng)
-	env.store.readBlockErr = errors.New("disk failed")
+	env.store.readCommitQCErr = errors.New("disk failed")
 	before := exportFailureCount(t)
 
 	require.Error(t, env.exporter.Sweep())
 	require.Error(t, env.exporter.Sweep())
 	require.Equal(t, before+2, exportFailureCount(t))
 
-	env.store.readBlockErr = nil
+	env.store.readCommitQCErr = nil
 	require.NoError(t, env.exporter.Sweep())
 	require.Equal(t, before+2, exportFailureCount(t))
 	require.FileExists(t, env.proofPath(env.height))
@@ -213,7 +218,7 @@ func TestExporterSweepContinuesOnIOError(t *testing.T) {
 func TestExporterKeepsValidExistingProof(t *testing.T) {
 	rng := utils.TestRng()
 	env := newExportEnv(t, rng)
-	old, err := Encode(env.block, env.appQC, env.appHashData)
+	old, err := Encode(env.commitQC, env.appQC, env.appHashData)
 	require.NoError(t, err)
 	// An unknown field keeps the file valid and makes its bytes differ from a fresh export.
 	old = protowire.AppendTag(old, 99, protowire.BytesType)
@@ -235,7 +240,7 @@ func TestExporterProofSurvivesLossOfUnflushedRecords(t *testing.T) {
 	require.NoError(t, err)
 
 	// A crash before BlockStore.Flush loses the records of the road, and LastAppQC moves back.
-	delete(env.store.blocks, env.height)
+	delete(env.store.commitQCs, env.height)
 	delete(env.store.appProposals, env.height)
 	delete(env.store.appQCs, env.height)
 	env.lastAppQC = utils.None[types.RoadHeight]()
@@ -249,7 +254,7 @@ func TestExporterProofSurvivesLossOfUnflushedRecords(t *testing.T) {
 	require.True(t, bytes.Equal(written, got))
 	proof, err := Decode(got, env.height)
 	require.NoError(t, err)
-	require.NoError(t, proof.RoadBlock().VerifyWithoutParent(env.epoch))
+	require.NoError(t, proof.CommitQC().VerifyWithoutParent(env.epoch))
 	require.NoError(t, proof.AppQC().Verify(env.epoch.Committee()))
 	require.Equal(t, failures, exportFailureCount(t))
 	require.Equal(t, inconsistent, inconsistentRecordCount(t))
@@ -263,17 +268,26 @@ func TestExporterReplacesInvalidProofAtStartup(t *testing.T) {
 		"wrong road": func(env *exportEnv, rng utils.Rng) []byte {
 			next := env.addNextRoad(rng)
 			nextHeight := next.Proposal().Height()
-			encoded, err := Encode(env.store.blocks[nextHeight], next, env.appHashRecords[nextHeight])
+			encoded, err := Encode(env.store.commitQCs[nextHeight], next, env.appHashRecords[nextHeight])
 			require.NoError(t, err)
 			env.checkpoints = []types.RoadHeight{env.height}
 			return encoded
 		},
 		"no app hash data": func(env *exportEnv, _ utils.Rng) []byte {
 			return frame(&pb.StateSyncProof{
-				CommitQc: types.FullCommitQCConv.Encode(env.block.QC()),
-				Blocks:   types.LaneBlockConv.EncodeSlice(env.block.LaneBlocks()),
-				AppQc:    types.AppQCConv.Encode(env.appQC),
+				CommitQcV2: types.CommitQCConv.Encode(env.commitQC),
+				AppQc:      types.AppQCConv.Encode(env.appQC),
 			})
+		},
+		"legacy commit_qc field": func(env *exportEnv, _ utils.Rng) []byte {
+			recordBytes, err := env.appHashData.Serialize()
+			require.NoError(t, err)
+			encoded := frame(&pb.StateSyncProof{
+				AppQc:       types.AppQCConv.Encode(env.appQC),
+				AppHashData: recordBytes,
+			})
+			encoded = protowire.AppendTag(encoded, 1, protowire.BytesType)
+			return protowire.AppendBytes(encoded, []byte("legacy"))
 		},
 	}
 	for name, invalid := range cases {
@@ -285,7 +299,7 @@ func TestExporterReplacesInvalidProofAtStartup(t *testing.T) {
 			require.NoError(t, env.exporter.Sweep())
 
 			decoded := env.readProof(t, env.height)
-			require.Equal(t, env.block.Header().Hash(), decoded.RoadBlock().Header().Hash())
+			require.Equal(t, env.commitQC.Header().Hash(), decoded.CommitQC().Header().Hash())
 		})
 	}
 }
@@ -293,7 +307,7 @@ func TestExporterReplacesInvalidProofAtStartup(t *testing.T) {
 func TestExporterRemovesInvalidProofOfPrunedCheckpoint(t *testing.T) {
 	rng := utils.TestRng()
 	env := newExportEnv(t, rng)
-	env.store.readBlockErr = types.ErrPruned
+	env.store.readCommitQCErr = types.ErrPruned
 	env.writeProof(t, env.height, []byte("garbage"))
 
 	require.NoError(t, env.exporter.Sweep())
@@ -331,13 +345,13 @@ func TestExporterSkipsSettledCheckpoints(t *testing.T) {
 	cases := map[string]func(*exportEnv){
 		"exported": func(*exportEnv) {},
 		"pruned": func(env *exportEnv) {
-			env.store.readBlockErr = types.ErrPruned
+			env.store.readCommitQCErr = types.ErrPruned
 		},
 		"missing": func(env *exportEnv) {
-			delete(env.store.blocks, env.height)
+			delete(env.store.commitQCs, env.height)
 		},
 		"inconsistent": func(env *exportEnv) {
-			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.block.QC().QC().View(), []byte{9, 9, 9})
+			env.store.appProposals[env.height] = types.NewAppProposal(types.TestChainID, env.commitQC.View(), []byte{9, 9, 9})
 		},
 		"pruned app hash data": func(env *exportEnv) {
 			env.appHashDataErr = fmt.Errorf("app hash data: %w", types.ErrPruned)
@@ -350,9 +364,9 @@ func TestExporterSkipsSettledCheckpoints(t *testing.T) {
 			mutate(env)
 
 			require.NoError(t, env.exporter.Sweep())
-			blockReads := env.store.blockReads
+			commitQCReads := env.store.commitQCReads
 			require.NoError(t, env.exporter.Sweep())
-			require.Equal(t, blockReads, env.store.blockReads)
+			require.Equal(t, commitQCReads, env.store.commitQCReads)
 		})
 	}
 }
@@ -364,13 +378,13 @@ func TestExporterReadErrorDoesNotBlockOtherCheckpoints(t *testing.T) {
 	nextHeight := next.Proposal().Height()
 	env.checkpoints = []types.RoadHeight{env.height, nextHeight}
 	env.lastAppQC = utils.Some(nextHeight)
-	env.store.readBlockErrAt = map[types.RoadHeight]error{env.height: errors.New("disk failed")}
+	env.store.readCommitQCErrAt = map[types.RoadHeight]error{env.height: errors.New("disk failed")}
 
 	require.Error(t, env.exporter.Sweep())
 	require.NoFileExists(t, env.proofPath(env.height))
 	require.FileExists(t, env.proofPath(nextHeight))
 
-	env.store.readBlockErrAt = nil
+	env.store.readCommitQCErrAt = nil
 	require.NoError(t, env.exporter.Sweep())
 	require.FileExists(t, env.proofPath(env.height))
 }
@@ -478,7 +492,7 @@ type exportEnv struct {
 	keys        []types.SecretKey
 	epoch       *types.Epoch
 	height      types.RoadHeight
-	block       *types.RoadBlock
+	commitQC    *types.CommitQC
 	appQC       *types.AppQC
 	appHashData *apphash.AppHashData
 	store       *fakeBlockStore
@@ -496,14 +510,14 @@ func newExportEnv(t *testing.T, rng utils.Rng) *exportEnv {
 	t.Helper()
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
-	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-	block := types.NewRoadBlock(qc, blocks)
-	height := block.QC().Height()
-	record := genAppHashData(rng, height)
-	proposal := appProposalOf(block, record)
+	qc, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+	commitQC := qc.QC()
+	height := commitQC.Height()
+	record := genAppHashData(rng, height, [32]byte(commitQC.Header().Hash()))
+	proposal := appProposalOf(commitQC, record)
 	appQC := data.TestAppQC(keys, proposal)
 	store := &fakeBlockStore{
-		blocks:       map[types.RoadHeight]*types.RoadBlock{height: block},
+		commitQCs:    map[types.RoadHeight]*types.CommitQC{height: commitQC},
 		appProposals: map[types.RoadHeight]*types.AppProposal{height: proposal},
 		appQCs:       map[types.RoadHeight]*types.AppQC{height: appQC},
 	}
@@ -512,7 +526,7 @@ func newExportEnv(t *testing.T, rng utils.Rng) *exportEnv {
 		keys:           keys,
 		epoch:          epoch,
 		height:         height,
-		block:          block,
+		commitQC:       commitQC,
 		appQC:          appQC,
 		appHashData:    record,
 		store:          store,
@@ -549,16 +563,16 @@ func (e *exportEnv) newExporter() *Exporter {
 	})
 }
 
-// addNextRoad stores the road after env.index with its AppProposal, AppQC and app hash record,
+// addNextRoad stores the road after env.height with its AppProposal, AppQC and app hash record,
 // makes it the only retained checkpoint, and returns its AppQC. LastAppQC does not change.
 func (e *exportEnv) addNextRoad(rng utils.Rng) *types.AppQC {
-	qc, blocks := data.TestCommitQC(rng, e.epoch, e.keys, utils.Some(e.block.QC().QC()))
-	block := types.NewRoadBlock(qc, blocks)
-	height := block.QC().Height()
-	record := genAppHashData(rng, height)
-	proposal := appProposalOf(block, record)
+	qc, _ := data.TestCommitQC(rng, e.epoch, e.keys, utils.Some(e.commitQC))
+	commitQC := qc.QC()
+	height := commitQC.Height()
+	record := genAppHashData(rng, height, [32]byte(commitQC.Header().Hash()))
+	proposal := appProposalOf(commitQC, record)
 	appQC := data.TestAppQC(e.keys, proposal)
-	e.store.blocks[height] = block
+	e.store.commitQCs[height] = commitQC
 	e.store.appProposals[height] = proposal
 	e.store.appQCs[height] = appQC
 	e.appHashRecords[height] = record
@@ -569,16 +583,16 @@ func (e *exportEnv) addNextRoad(rng utils.Rng) *types.AppQC {
 // signAppHashData makes record the app hash record of env.height, and replaces the AppProposal and
 // AppQC of env.height with ones over its app hash.
 func (e *exportEnv) signAppHashData(record *apphash.AppHashData) {
-	proposal := appProposalOf(e.block, record)
+	proposal := appProposalOf(e.commitQC, record)
 	e.store.appProposals[e.height] = proposal
 	e.store.appQCs[e.height] = data.TestAppQC(e.keys, proposal)
 	e.appHashRecords[e.height] = record
 }
 
-// appProposalOf returns the AppProposal on the test chain of the road of block over the app hash of record.
-func appProposalOf(block *types.RoadBlock, record *apphash.AppHashData) *types.AppProposal {
+// appProposalOf returns the AppProposal on the test chain of the road of commitQC over the app hash of record.
+func appProposalOf(commitQC *types.CommitQC, record *apphash.AppHashData) *types.AppProposal {
 	appHash := record.AppHash()
-	return types.NewAppProposal(types.TestChainID, block.QC().QC().View(), appHash[:])
+	return types.NewAppProposal(types.TestChainID, commitQC.View(), appHash[:])
 }
 
 func exportFailureCount(t *testing.T) float64 {
@@ -615,29 +629,29 @@ func (e *exportEnv) readProof(t *testing.T, height types.RoadHeight) *Proof {
 }
 
 type fakeBlockStore struct {
-	blocks          map[types.RoadHeight]*types.RoadBlock
-	appProposals    map[types.RoadHeight]*types.AppProposal
-	appQCs          map[types.RoadHeight]*types.AppQC
-	readBlockErr    error
-	readBlockErrAt  map[types.RoadHeight]error
-	readProposalErr error
-	readAppQCErr    error
-	blockReads      int
+	commitQCs         map[types.RoadHeight]*types.CommitQC
+	appProposals      map[types.RoadHeight]*types.AppProposal
+	appQCs            map[types.RoadHeight]*types.AppQC
+	readCommitQCErr   error
+	readCommitQCErrAt map[types.RoadHeight]error
+	readProposalErr   error
+	readAppQCErr      error
+	commitQCReads     int
 }
 
-func (s *fakeBlockStore) ReadBlock(height types.RoadHeight) (utils.Option[*types.RoadBlock], error) {
-	s.blockReads++
-	if s.readBlockErr != nil {
-		return utils.None[*types.RoadBlock](), s.readBlockErr
+func (s *fakeBlockStore) ReadCommitQC(height types.RoadHeight) (utils.Option[*types.CommitQC], error) {
+	s.commitQCReads++
+	if s.readCommitQCErr != nil {
+		return utils.None[*types.CommitQC](), s.readCommitQCErr
 	}
-	if err, ok := s.readBlockErrAt[height]; ok {
-		return utils.None[*types.RoadBlock](), err
+	if err, ok := s.readCommitQCErrAt[height]; ok {
+		return utils.None[*types.CommitQC](), err
 	}
-	block, ok := s.blocks[height]
+	qc, ok := s.commitQCs[height]
 	if !ok {
-		return utils.None[*types.RoadBlock](), nil
+		return utils.None[*types.CommitQC](), nil
 	}
-	return utils.Some(block), nil
+	return utils.Some(qc), nil
 }
 
 func (s *fakeBlockStore) ReadAppProposal(height types.RoadHeight) (utils.Option[*types.AppProposal], error) {

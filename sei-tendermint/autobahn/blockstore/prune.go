@@ -2,6 +2,7 @@ package blockstore
 
 import (
 	"fmt"
+	"sync/atomic"
 
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -25,6 +26,12 @@ func (k ledgerKey) reclaimable(watermark types.RoadHeight) (bool, error) {
 		height = key.Height
 	case kindQC:
 		key, err := k.decodeQC()
+		if err != nil {
+			return false, err
+		}
+		height = key.Height
+	case kindCommitQC:
+		key, err := k.decodeCommitQC()
 		if err != nil {
 			return false, err
 		}
@@ -84,20 +91,41 @@ func (s *Store) PruneBefore(blockHeight types.RoadHeight) error {
 // setPruneWatermark raises the floor below which reads return ErrPruned to n, and
 // leaves it unchanged when it already sits at or above n.
 func (s *Store) setPruneWatermark(n types.RoadHeight) {
+	raiseAtomicFloor(&s.firstBlock, n)
+	if raiseAtomicFloor(&s.first, n) {
+		Global.pruneWatermarkAt().Set(utils.Clamp[int64](n))
+	}
+}
+
+// setSeedWatermarks sets the initial retention floors for a store seeded at road
+// without lane blocks: record reads begin at road, and full block reads begin at road+1.
+func (s *Store) setSeedWatermarks(road types.RoadHeight) {
+	raiseAtomicFloor(&s.firstBlock, road+1)
+	if raiseAtomicFloor(&s.first, road) {
+		Global.pruneWatermarkAt().Set(utils.Clamp[int64](road))
+	}
+}
+
+func raiseAtomicFloor(floor *atomic.Uint64, n types.RoadHeight) bool {
 	for {
-		current := s.first.Load()
+		current := floor.Load()
 		if uint64(n) <= current {
-			return
+			return false
 		}
-		if s.first.CompareAndSwap(current, uint64(n)) {
-			Global.pruneWatermarkAt().Set(utils.Clamp[int64](n))
-			return
+		if floor.CompareAndSwap(current, uint64(n)) {
+			return true
 		}
 	}
 }
 
+// First returns the lowest road height whose records have not been pruned.
 func (s *Store) First() types.RoadHeight {
 	return types.RoadHeight(s.first.Load())
+}
+
+// FirstBlock returns the lowest road height whose full road block has not been pruned.
+func (s *Store) FirstBlock() types.RoadHeight {
+	return types.RoadHeight(s.firstBlock.Load())
 }
 
 // SetPruningHeight advances the retention watermark to height, capping it at the newest retained

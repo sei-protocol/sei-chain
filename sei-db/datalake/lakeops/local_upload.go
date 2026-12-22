@@ -80,12 +80,11 @@ func PlanLocalStorageUpload(
 	if !ok {
 		return plan, nil
 	}
-	first := uint64(store.First())
-	blocks, err := planLocalStoreUpload(ctx, config, blocklake.BlocksStoreName, first, uint64(status.NextBlock))
+	blocks, err := planLocalStoreUpload(ctx, config, blocklake.BlocksStoreName, uint64(store.FirstBlock()), uint64(status.NextBlock))
 	if err != nil {
 		return LocalUploadPlan{}, err
 	}
-	appQCs, err := planLocalStoreUpload(ctx, config, blocklake.AppQCsStoreName, first, uint64(status.NextAppQC))
+	appQCs, err := planLocalStoreUpload(ctx, config, blocklake.AppQCsStoreName, uint64(store.First()), uint64(status.NextAppQC))
 	if err != nil {
 		return LocalUploadPlan{}, err
 	}

@@ -337,7 +337,7 @@ func writeMissingBlocks(
 		// around.
 		return nil
 	}
-	first := blockStore.First()
+	first := blockStore.FirstBlock()
 	last := status.NextBlock - 1
 	next := lake.NextBlock().Or(first)
 	if err := requireNoGap(uint64(next), uint64(first)); err != nil {

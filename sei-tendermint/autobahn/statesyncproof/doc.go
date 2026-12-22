@@ -8,10 +8,10 @@
 //	body: "SEISSP" magic | version byte | StateSyncProof protobuf
 //
 // FileName and ParseFileName convert between the road height and the name. The
-// protobuf holds the CommitQC, the lane blocks, the AppQC and the app hash
-// record of road H. Encode builds a body, and Decode checks a body against the
-// road in its name. Version 1 lets a reader verify the road block and the
-// AppHash against the epoch, and the state hash of road H against the AppHash.
+// protobuf holds the CommitQC, the AppQC and the app hash record of road H.
+// Encode builds a body, and Decode checks a body against the road in its name.
+// Version 1 lets a reader verify the CommitQC and the AppHash against the
+// epoch, and the state hash of road H against the AppHash.
 //
 // NewExporter returns the writer. Each call to Sweep writes the file of each
 // retained checkpoint whose AppQC is in BlockStore and whose app hash record is
