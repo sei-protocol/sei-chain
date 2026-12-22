@@ -396,7 +396,7 @@ index d30f8fd..cc4c063 100644
 +    Osaka,
 +    deployed=False,
 +):
-+    """Sei chain: Osaka plus the Amsterdam EIPs Sei activates at v6.9."""
++    """Sei chain: Osaka plus the Amsterdam EIPs Sei activates at v6.10."""
 +
 +    pass
 diff --git a/packages/testing/src/execution_testing/rpc/rpc.py b/packages/testing/src/execution_testing/rpc/rpc.py
