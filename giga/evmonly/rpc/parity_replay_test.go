@@ -102,6 +102,7 @@ func replayFixture(t *testing.T, fixture *parity.Fixture) *replayBackend {
 		})
 		require.NoError(t, err, "execute block %d", block.Header.Number)
 		result.Release()
+		resultBlock.BaseFee = blockCtx.BaseFee
 		backend.blocks = append(backend.blocks, resultBlock)
 		backend.byHash[block.Header.Hash] = resultBlock
 		backend.baseFees[blockCtx.Number] = blockCtx.BaseFee
@@ -213,26 +214,28 @@ func (b *replayBackend) EvmNextBaseFee() *big.Int {
 	return new(big.Int).Set(b.tip.BaseFee)
 }
 
-func (b *replayBackend) EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error) {
+func (b *replayBackend) EvmBaseFeeAt(ctx context.Context, height uint64) (abevm.BaseFee, error) {
 	fees, err := b.EvmBaseFeesAt(ctx, height, height)
 	if err != nil {
-		return utils.None[*big.Int](), fmt.Errorf("read the base fee of block %d: %w", height, err)
+		return abevm.BaseFee{}, fmt.Errorf("read the base fee of block %d: %w", height, err)
 	}
-	fee, ok := fees[height]
-	if !ok {
-		return utils.None[*big.Int](), nil
-	}
-	return utils.Some(fee), nil
+	return fees[height], nil
 }
 
-// EvmBaseFeesAt answers the base fee each replayed block ran at, and EvmNextBaseFee for the block after the tip.
-func (b *replayBackend) EvmBaseFeesAt(_ context.Context, from uint64, to uint64) (map[uint64]*big.Int, error) {
-	fees := make(map[uint64]*big.Int)
+// EvmBaseFeesAt answers the base fee each replayed block ran at, and EvmNextBaseFee() for the block after the tip.
+func (b *replayBackend) EvmBaseFeesAt(_ context.Context, from uint64, to uint64) (map[uint64]abevm.BaseFee, error) {
+	fees := make(map[uint64]abevm.BaseFee)
 	for height := from; height <= to; height++ {
-		if fee, ok := b.baseFees[height]; ok {
-			fees[height] = new(big.Int).Set(fee)
-		} else if height == b.tip.Number+1 {
-			fees[height] = b.EvmNextBaseFee()
+		fee, ok := b.baseFees[height]
+		switch {
+		case ok:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockFound, Fee: new(big.Int).Set(fee)}
+		case height == b.tip.Number+1:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockFound, Fee: b.EvmNextBaseFee()}
+		case height > b.tip.Number+1:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockAboveHead}
+		default:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockPruned}
 		}
 	}
 	return fees, nil

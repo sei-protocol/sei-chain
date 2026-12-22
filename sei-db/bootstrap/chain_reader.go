@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -125,20 +124,6 @@ func (r *ChainReader) BlockStatsRange(
 		maps.Copy(rows, older)
 	}
 	return rows, nil
-}
-
-// ArchivedBaseFees returns the base fee of each block in [from, to] the archive holds, and none when no archive is
-// configured.
-func (r *ChainReader) ArchivedBaseFees(ctx context.Context, from uint64, to uint64) (map[uint64]*big.Int, error) {
-	if r.archive == nil {
-		return map[uint64]*big.Int{}, nil
-	}
-	fees, err := r.archive.BaseFeeRange(ctx, from, to)
-	if err != nil {
-		message := fmt.Sprintf("read the base fees of blocks %d through %d from the archive", from, to)
-		return nil, archiveError(ctx, err, message)
-	}
-	return fees, nil
 }
 
 // LatestReceiptVersion is the highest block whose receipts are queryable.
@@ -470,7 +455,8 @@ func evmBlockOf(block *archive.Block) *abevm.EvmBlock {
 		Hash:       block.Hash,
 		Height:     types.RoadHeight(block.Number),
 		Time:       time.Unix(0, tmutils.Clamp[int64](block.UnixNano)),
-		Execution:  tmutils.Some(abevm.BlockExecution{BaseFee: block.BaseFee, GasUsed: block.GasUsed}),
+		BaseFee:    block.BaseFee,
+		Execution:  tmutils.Some(abevm.BlockExecution{GasUsed: block.GasUsed}),
 		Txs:        txs,
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -364,6 +365,51 @@ func TestGetTransactionByHashReturnsNullBeforeBlockCommit(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Nil(t, got)
+}
+
+// A transaction is answered by the status of its block's base fee: null while that base fee is above the head, and an
+// error once it is pruned or when this node does not store it.
+func TestGetTransactionByHashFollowsItsBlocksBaseFeeStatus(t *testing.T) {
+	tx, receipt := receipttest.NewDummyReceiptBuilder(0).Build(t)
+	raw, err := tx.MarshalBinary()
+	require.NoError(t, err)
+	store := evmonly.NewMemoryReceiptStore()
+	storeReceipts(t, store, 7, receipt)
+	tests := []struct {
+		name    string
+		status  abevm.BlockStatus
+		wantErr string
+	}{
+		{name: "above head", status: abevm.BlockAboveHead},
+		{name: "pruned", status: abevm.BlockPruned, wantErr: "height is not available (requested height: 7)"},
+		{name: "not stored", status: abevm.DataTypeNotStored, wantErr: "this node does not store the base fee of block 7"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := &testBackend{
+				// The block carries its base fee, so only the transaction's own lookup reads baseFeesAt.
+				block: func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+					return &abevm.EvmBlock{
+						Height:  7,
+						Time:    time.Unix(1_700_000_000, 0),
+						Txs:     []abevm.RawTx{raw},
+						BaseFee: new(big.Int),
+					}, nil
+				},
+				baseFeesAt: map[uint64]abevm.BaseFee{7: {Status: tt.status}},
+			}
+
+			got, err := (&txAPI{backend: withStore(backend, store)}).GetTransactionByHash(t.Context(), tx.Hash())
+
+			require.Nil(t, got)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestGetTransactionByHashEndToEnd(t *testing.T) {

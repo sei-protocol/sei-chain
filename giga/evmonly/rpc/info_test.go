@@ -596,6 +596,38 @@ func TestMaxPriorityFeePerGas(t *testing.T) {
 	}
 }
 
+// A congested block's suggestion falls back to the default while its base fee is above the head, and fails once that
+// base fee is pruned or when this node does not store it.
+func TestMaxPriorityFeePerGasFollowsTheBaseFeeStatus(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  abevm.BlockStatus
+		wantErr string
+	}{
+		{name: "above head", status: abevm.BlockAboveHead},
+		{name: "pruned", status: abevm.BlockPruned, wantErr: "height is not available (requested height: 1)"},
+		{name: "not stored", status: abevm.DataTypeNotStored, wantErr: "this node does not store the base fee of block 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := evmonly.NewMemoryReceiptStore()
+			storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 500})
+			backend := testInfoBackend(1000, 1)
+			backend.baseFeesAt = map[uint64]abevm.BaseFee{1: {Status: tt.status}}
+			api := &infoAPI{backend: withStore(backend, store)}
+
+			got, err := api.MaxPriorityFeePerGas(t.Context())
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				require.Equal(t, big.NewInt(defaultPriorityFeePerGas), got.ToInt())
+				return
+			}
+			requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestMaxPriorityFeePerGasRecomputesUnstoredMedian(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	storeRewardedBlock(t, store, 1, rewardedReceipt{gasUsed: 900, effectiveGasPrice: 500})
@@ -709,7 +741,11 @@ func TestFeeHistoryReportsEachBlocksBaseFee(t *testing.T) {
 	storeReceipts(t, store, 2)
 	backend := testInfoBackend(1000, 1)
 	backend.blockNumber = func() uint64 { return 2 }
-	backend.baseFeesAt = map[uint64]*big.Int{1: big.NewInt(7), 2: big.NewInt(8), 3: big.NewInt(9)}
+	backend.baseFeesAt = map[uint64]abevm.BaseFee{
+		1: foundBaseFee(big.NewInt(7)),
+		2: foundBaseFee(big.NewInt(8)),
+		3: foundBaseFee(big.NewInt(9)),
+	}
 	api := &infoAPI{backend: withStore(backend, store)}
 
 	latest, err := api.FeeHistory(t.Context(), 2, ethrpc.LatestBlockNumber, nil)
@@ -719,6 +755,52 @@ func TestFeeHistoryReportsEachBlocksBaseFee(t *testing.T) {
 	past, err := api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(1), nil)
 	require.NoError(t, err)
 	require.Equal(t, []*big.Int{big.NewInt(7), big.NewInt(8)}, toBigInts(past.BaseFee))
+}
+
+// A block whose base fee is above the head ends the range two blocks before it, since the block before it is reported
+// with its base fee.
+func TestFeeHistoryEndsBeforeABaseFeeAboveTheHead(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	for height := uint64(1); height <= 4; height++ {
+		storeReceipts(t, store, height)
+	}
+	backend := testInfoBackend(1000, 1)
+	backend.blockNumber = func() uint64 { return 4 }
+	backend.baseFeesAt = map[uint64]abevm.BaseFee{
+		1: foundBaseFee(big.NewInt(7)),
+		2: foundBaseFee(big.NewInt(8)),
+		3: foundBaseFee(big.NewInt(9)),
+		4: {Status: abevm.BlockAboveHead},
+		5: {Status: abevm.BlockAboveHead},
+	}
+	api := &infoAPI{backend: withStore(backend, store)}
+
+	result, err := api.FeeHistory(t.Context(), 4, ethrpc.LatestBlockNumber, nil)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(1), result.OldestBlock.ToInt())
+	require.Len(t, result.GasUsedRatio, 2)
+	require.Equal(t, []*big.Int{big.NewInt(7), big.NewInt(8), big.NewInt(9)}, toBigInts(result.BaseFee))
+
+	_, err = api.FeeHistory(t.Context(), 1, ethrpc.BlockNumber(4), nil)
+	requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+	require.EqualError(t, err, "the base fee of block 4 is not yet available")
+}
+
+// The base fee of the block after the newest one reported fails the request when this node does not store it.
+func TestFeeHistoryFailsWhenTheNextBaseFeeIsNotStored(t *testing.T) {
+	store := evmonly.NewMemoryReceiptStore()
+	storeReceipts(t, store, 1)
+	backend := testInfoBackend(1000, 1)
+	backend.blockNumber = func() uint64 { return 1 }
+	backend.baseFeesAt = map[uint64]abevm.BaseFee{
+		1: foundBaseFee(big.NewInt(7)),
+		2: {Status: abevm.DataTypeNotStored},
+	}
+	api := &infoAPI{backend: withStore(backend, store)}
+
+	_, err := api.FeeHistory(t.Context(), 1, ethrpc.LatestBlockNumber, nil)
+	requireErrorCode(t, err, rpcerr.CodeResourceUnavailable)
+	require.EqualError(t, err, "this node does not store the base fee of block 2")
 }
 
 func TestFeeHistorySkipsPrunedHeights(t *testing.T) {
@@ -887,7 +969,7 @@ func TestFeeHistoryRecomputesRewardsAboveTheBaseFee(t *testing.T) {
 	receipts, txs := rewardedReceipts(t, 1, rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
 	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), 1, receipts))
 	backend := testInfoBackend(1000, 1)
-	backend.baseFeesAt = map[uint64]*big.Int{1: big.NewInt(400), 2: big.NewInt(401)}
+	backend.baseFeesAt = map[uint64]abevm.BaseFee{1: foundBaseFee(big.NewInt(400)), 2: foundBaseFee(big.NewInt(401))}
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{Txs: txs}, nil
 	}
@@ -906,7 +988,7 @@ func TestFeeHistoryRewardsAStoredPercentileAboveTheBaseFee(t *testing.T) {
 	txs := storeRewardedBlock(t, store, 1,
 		rewardedReceipt{gasUsed: 10, effectiveGasPrice: 999})
 	backend := testInfoBackend(1000, 1)
-	backend.baseFeesAt = map[uint64]*big.Int{1: big.NewInt(400), 2: big.NewInt(401)}
+	backend.baseFeesAt = map[uint64]abevm.BaseFee{1: foundBaseFee(big.NewInt(400)), 2: foundBaseFee(big.NewInt(401))}
 	backend.block = func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return &abevm.EvmBlock{Txs: txs}, nil
 	}

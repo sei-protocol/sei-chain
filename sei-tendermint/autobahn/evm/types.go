@@ -150,12 +150,13 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        []RawTx
-	Execution  utils.Option[BlockExecution]
+	// BaseFee is the base fee the block runs at, or nil when the reader that returned the block does not supply it.
+	BaseFee   *big.Int
+	Execution utils.Option[BlockExecution]
 }
 
 // BlockExecution holds the execution results available with a finalized block.
 type BlockExecution struct {
-	BaseFee *big.Int
 	GasUsed uint64
 }
 

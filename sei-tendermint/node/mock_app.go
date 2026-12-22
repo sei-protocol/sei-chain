@@ -254,11 +254,11 @@ func (app *MockApp) EvmBaseFee() *big.Int { return new(big.Int) }
 
 func (app *MockApp) EvmNextBaseFee() *big.Int { return new(big.Int) }
 
-func (app *MockApp) EvmBaseFeeAt(context.Context, uint64) (utils.Option[*big.Int], error) {
-	return utils.None[*big.Int](), errMockAppNoExecution
+func (app *MockApp) EvmBaseFeeAt(context.Context, uint64) (abevm.BaseFee, error) {
+	return abevm.BaseFee{}, errMockAppNoExecution
 }
 
-func (app *MockApp) EvmBaseFeesAt(context.Context, uint64, uint64) (map[uint64]*big.Int, error) {
+func (app *MockApp) EvmBaseFeesAt(context.Context, uint64, uint64) (map[uint64]abevm.BaseFee, error) {
 	return nil, errMockAppNoExecution
 }
 

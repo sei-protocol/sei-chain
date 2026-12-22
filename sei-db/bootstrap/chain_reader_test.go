@@ -452,7 +452,8 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 		Hash:       hash,
 		Height:     1,
 		Time:       time.Unix(0, 1_700_000_000_123_456_789),
-		Execution:  utils.Some(abevm.BlockExecution{BaseFee: big.NewInt(7), GasUsed: 21_000}),
+		BaseFee:    big.NewInt(7),
+		Execution:  utils.Some(abevm.BlockExecution{GasUsed: 21_000}),
 		Txs:        []abevm.RawTx{raw},
 	}
 	byNumber, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))

@@ -14,7 +14,6 @@ import (
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -117,7 +116,8 @@ func TestEVMOnlyApplicationSetsTheBaseFeeTwoBlocksAhead(t *testing.T) {
 }
 
 // The base fee of a committed block is read from its state, and the block after the newest runs at the one its
-// parent set. A block no committed state sets a base fee for is not held.
+// parent set. A later block is above the head, and an earlier one is not stored by a node that holds only its newest
+// state and no archive.
 func TestEVMOnlyApplicationReadsTheBaseFeesOfBlocks(t *testing.T) {
 	app := newEVMOnlyBaseFeeTestApp(t)
 	raised := raisedBaseFee(*uint256.NewInt(evmOnlyGenesisMinFeePerGas))
@@ -125,16 +125,19 @@ func TestEVMOnlyApplicationReadsTheBaseFeesOfBlocks(t *testing.T) {
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 
-	fees, err := app.EvmBaseFeesAt(t.Context(), 3, 5)
+	fees, err := app.EvmBaseFeesAt(t.Context(), 2, 5)
 	require.NoError(t, err)
-	require.Equal(t, map[uint64]*big.Int{3: raised.ToBig(), 4: app.EvmNextBaseFee()}, fees)
-	found, err := app.EvmBaseFeeAt(t.Context(), 3)
-	require.NoError(t, err)
-	require.Equal(t, utils.Some(raised.ToBig()), found)
-
-	found, err = app.EvmBaseFeeAt(t.Context(), 5)
-	require.NoError(t, err)
-	require.False(t, found.IsPresent(), "block 5 is not held")
+	require.Equal(t, map[uint64]abevm.BaseFee{
+		2: {Status: abevm.DataTypeNotStored},
+		3: {Status: abevm.BlockFound, Fee: raised.ToBig()},
+		4: {Status: abevm.BlockFound, Fee: app.EvmNextBaseFee()},
+		5: {Status: abevm.BlockAboveHead},
+	}, fees)
+	for height, want := range fees {
+		found, err := app.EvmBaseFeeAt(t.Context(), height)
+		require.NoError(t, err)
+		require.Equal(t, want, found, "block %d", height)
+	}
 }
 
 // A chain starts at its minimum fee, and empty blocks do not lower the base fee below it.

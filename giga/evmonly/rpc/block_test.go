@@ -107,7 +107,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 		Time:   time.Unix(1, 0),
 	}
 	wantErr := "block height 9223372036854775808 exceeds int64 range"
-	header, err := executionHeader(t.Context(), api.backend, block)
+	header, err := executionHeader(api.backend, block)
 	require.Nil(t, header)
 	require.EqualError(t, err, wantErr)
 

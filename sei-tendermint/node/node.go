@@ -775,6 +775,7 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 		if chain := storage.ChainReader(); chain != nil {
 			evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
 			evmEnv.ChainReader = chain
+			evmEnv.HistoricalHead = storage.StateReader().HistoricalHead()
 			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits)
 			if err != nil {
 				return err

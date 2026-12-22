@@ -50,9 +50,10 @@ var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
 // Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
-	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
-	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
+	// BlockByNumber returns a finalized block with its base fee, using the latest servable height when omitted.
+	// A block not yet servable returns None; non-positive and pruned heights return abevm.ErrPruned.
 	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
+	// BlockByHash returns the finalized block with hash with its base fee, or None when no servable block has it.
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
@@ -61,12 +62,11 @@ type Backend interface {
 	EvmHoldState() (height int64, release func())
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
-	// EvmBaseFeeAt returns the base fee the block at height runs at, or None when neither this node nor the archive
-	// holds it.
-	EvmBaseFeeAt(ctx context.Context, height uint64) (utils.Option[*big.Int], error)
-	// EvmBaseFeesAt returns the base fee each block in [from, to] runs at, leaving out the blocks whose base fee
-	// neither this node nor the archive holds.
-	EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]*big.Int, error)
+	// EvmBaseFeeAt looks up the base fee the block at height runs at, in this node's state and then in the archive.
+	EvmBaseFeeAt(ctx context.Context, height uint64) (abevm.BaseFee, error)
+	// EvmBaseFeesAt looks up, as EvmBaseFeeAt() does, the base fee of each block in [from, to], returning an entry
+	// for every height.
+	EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]abevm.BaseFee, error)
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before the block or any state within it. A nil state
 	// answers only the parent's hash.

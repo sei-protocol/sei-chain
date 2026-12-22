@@ -178,7 +178,7 @@ func TestCallMessagesArePricedAtTheirExecutionBlocksBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	storeReceipts(t, store, 5)
 	backend := withStore(pastBlocksBackend(5), store)
-	backend.baseFeesAt = map[uint64]*big.Int{5: big.NewInt(10 * gwei)}
+	backend.baseFeesAt = map[uint64]abevm.BaseFee{5: foundBaseFee(big.NewInt(10 * gwei))}
 	backend.baseFee = func() *big.Int { return big.NewInt(12 * gwei) }
 	prices := make(chan *big.Int, 1)
 	backend.callAt = func(_ context.Context, msg *core.Message, _ abevm.BlockRef) (*core.ExecutionResult, error) {

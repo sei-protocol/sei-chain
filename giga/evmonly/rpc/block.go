@@ -58,6 +58,19 @@ func TranslateBlockError(err error, height utils.Option[int64]) error {
 	return rpcerr.ResourceUnavailable(err)
 }
 
+// baseFeeError returns the error answering a lookup of the base fee of the block at height that found no fee and
+// whose status is not abevm.BlockAboveHead.
+func baseFeeError(status abevm.BlockStatus, height uint64) error {
+	switch status {
+	case abevm.BlockPruned:
+		return TranslateBlockError(abevm.ErrPruned, utils.Some(utils.Clamp[int64](height)))
+	case abevm.DataTypeNotStored:
+		return rpcerr.ResourceUnavailable(fmt.Errorf("this node does not store the base fee of block %d", height))
+	default:
+		return fmt.Errorf("unexpected status %d for the base fee of block %d", status, height)
+	}
+}
+
 type blockAPI struct {
 	backend Backend
 }
@@ -136,12 +149,8 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	baseFee, err := executionBaseFee(ctx, api.backend, block)
-	if err != nil {
-		return nil, err
-	}
 	chainConfig := api.backend.EvmChainConfig()
-	return api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+	return api.rpcTransaction(ctx, block, i, blockUnix, block.BaseFee, chainConfig)
 }
 
 // transactionCount returns the number of transactions in block, counting every
@@ -213,46 +222,30 @@ func executionBlockAt(ctx context.Context, backend Backend, height int64) (abevm
 	if block == nil {
 		return abevm.BlockRef{}, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, height))
 	}
-	return executionBlockRef(ctx, backend, block)
-}
-
-func executionBaseFee(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*big.Int, error) {
-	if execution, ok := block.Execution.Get(); ok {
-		return execution.BaseFee, nil
-	}
-	found, err := backend.EvmBaseFeeAt(ctx, uint64(block.Height))
-	if err != nil {
-		return nil, fmt.Errorf("read the base fee of block %d: %w", block.Height, err)
-	}
-	baseFee, ok := found.Get()
-	if !ok {
-		return nil, TranslateBlockError(abevm.ErrPruned, utils.Some(utils.Clamp[int64](block.Height)))
-	}
-	return baseFee, nil
+	return executionBlockRef(block)
 }
 
 // executionBlockRef returns the execution context block executed at.
-func executionBlockRef(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.BlockRef, error) {
+func executionBlockRef(block *abevm.EvmBlock) (abevm.BlockRef, error) {
+	if _, ok := utils.SafeCast[int64](block.Height); !ok {
+		return abevm.BlockRef{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
 	unixNano, ok := utils.SafeCast[uint64](block.Time.UnixNano())
 	if !ok {
 		return abevm.BlockRef{}, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
-	}
-	baseFee, err := executionBaseFee(ctx, backend, block)
-	if err != nil {
-		return abevm.BlockRef{}, err
 	}
 	return abevm.BlockRef{
 		Height:     block.Height,
 		UnixNano:   unixNano,
 		ParentHash: block.ParentHash,
-		BaseFee:    baseFee,
+		BaseFee:    block.BaseFee,
 		PrevRandao: evmonly.PrevRandao(block.Time),
 	}, nil
 }
 
 // executionHeader returns block's header with the fields its execution context reads.
-func executionHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*ethtypes.Header, error) {
-	ref, err := executionBlockRef(ctx, backend, block)
+func executionHeader(backend Backend, block *abevm.EvmBlock) (*ethtypes.Header, error) {
+	ref, err := executionBlockRef(block)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +266,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	if !ok {
 		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
-	header, err := executionHeader(ctx, api.backend, block)
+	header, err := executionHeader(api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -346,8 +339,13 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
-func encodeHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
-	header, err := executionHeader(ctx, backend, block)
+func encodeHeader(
+	backend Backend,
+	block *abevm.EvmBlock,
+	gasUsed uint64,
+	logsBloom ethtypes.Bloom,
+) (map[string]any, error) {
+	header, err := executionHeader(backend, block)
 	if err != nil {
 		return nil, err
 	}

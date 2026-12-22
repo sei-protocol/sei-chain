@@ -73,12 +73,16 @@ func (api *txAPI) GetTransactionByHash(ctx context.Context, hash common.Hash) (*
 	baseFee := tx.BaseFee
 	if baseFee == nil {
 		found, err := api.backend.EvmBaseFeeAt(ctx, tx.BlockNumber)
-		if err != nil {
+		switch {
+		case err != nil:
 			return nil, fmt.Errorf("read the base fee of block %d: %w", tx.BlockNumber, err)
+		case found.Status == abevm.BlockAboveHead:
+			// The block is not yet servable, so neither is its transaction.
+			return nil, nil
+		case found.Status != abevm.BlockFound:
+			return nil, baseFeeError(found.Status, tx.BlockNumber)
 		}
-		if baseFee, ok = found.Get(); !ok {
-			return nil, TranslateBlockError(abevm.ErrPruned, utils.Some(utils.Clamp[int64](tx.BlockNumber)))
-		}
+		baseFee = found.Fee
 	}
 	result := export.NewRPCTransaction(tx.Tx, tx.BlockHash, tx.BlockNumber, blockUnix, uint64(tx.Index),
 		baseFee, api.backend.EvmChainConfig())

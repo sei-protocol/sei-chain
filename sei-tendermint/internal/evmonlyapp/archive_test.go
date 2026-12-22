@@ -547,23 +547,24 @@ func TestBaseFeesAtPrunedHeightsAreReadFromTheArchive(t *testing.T) {
 	// Block 5 is not yet committed; block 4 sets its base fee.
 	want, err := reference.EvmBaseFeesAt(t.Context(), 1, 6)
 	require.NoError(t, err)
-	require.Len(t, want, 5, "blocks 1 through 5")
 	got, err := archived.EvmBaseFeesAt(t.Context(), 1, 6)
 	require.NoError(t, err)
-	require.Len(t, got, len(want))
 	for height := uint64(1); height <= 5; height++ {
-		require.Zero(t, want[height].Cmp(got[height]),
-			"block %d: base fee %s, want %s", height, got[height], want[height])
+		require.Equal(t, abevm.BlockFound, want[height].Status, "block %d", height)
+		require.Equal(t, abevm.BlockFound, got[height].Status, "block %d", height)
+		require.Zero(t, want[height].Fee.Cmp(got[height].Fee),
+			"block %d: base fee %s, want %s", height, got[height].Fee, want[height].Fee)
 		found, err := archived.EvmBaseFeeAt(t.Context(), height)
 		require.NoError(t, err, "block %d", height)
-		fee, ok := found.Get()
-		require.True(t, ok, "block %d", height)
-		require.Zero(t, want[height].Cmp(fee), "block %d: base fee %s, want %s", height, fee, want[height])
+		require.Equal(t, abevm.BlockFound, found.Status, "block %d", height)
+		require.Zero(t, want[height].Fee.Cmp(found.Fee),
+			"block %d: base fee %s, want %s", height, found.Fee, want[height].Fee)
 	}
-
+	require.Equal(t, abevm.BaseFee{Status: abevm.BlockAboveHead}, want[6])
+	require.Equal(t, abevm.BaseFee{Status: abevm.BlockAboveHead}, got[6])
 	found, err := archived.EvmBaseFeeAt(t.Context(), 6)
 	require.NoError(t, err)
-	require.False(t, found.IsPresent(), "block 6 is not held")
+	require.Equal(t, abevm.BaseFee{Status: abevm.BlockAboveHead}, found)
 }
 
 // Parity: the archive answers eth_getLogs filters as the local stores do.
