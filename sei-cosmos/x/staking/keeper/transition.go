@@ -193,14 +193,18 @@ func (k Keeper) setKeyTransitionNoticeFloor(ctx sdk.Context, f types.KeyTransiti
 // applyKeyTransition runs the scheduled key transition once its switch time is
 // reached, in two blocks, since Tendermint accepts a validator's new key only
 // when its type is allowed at the start of the block. The first block allows
-// the current and the new schemes, or cancels the transition when the bonded
-// validators that would have an eligible key hold no more than two thirds of
-// the bonded tokens. The next block switches every validator whose active key
-// is not eligible to its earliest activatable committed key, jails those that
-// have none, allows only the new schemes, and records the removed ones.
+// the current and the new schemes. The next block switches every validator
+// whose active key is not eligible to its earliest activatable committed key,
+// jails those that have none, allows only the new schemes, and records the
+// removed ones. Either block cancels the transition when the bonded validators
+// that would have an eligible key hold no more than two thirds of the bonded
+// tokens; cancelled in the second, it leaves both schemes allowed.
 func (k Keeper) applyKeyTransition(ctx sdk.Context) {
 	t, found := k.GetKeyTransition(ctx)
 	if !found || ctx.BlockTime().Before(t.SwitchTime) {
+		return
+	}
+	if k.cancelUnreadyKeyTransition(ctx, t) {
 		return
 	}
 	if !t.Widened {
@@ -219,6 +223,21 @@ func (k Keeper) applyKeyTransition(ctx sdk.Context) {
 	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeKeyTransitionApplied,
 		strconv.FormatInt(height, 10), strings.Join(t.PubKeyTypes, ","), strings.Join(removed, ","),
 	))
+}
+
+// cancelUnreadyKeyTransition cancels t and reports true when the bonded
+// validators that would have an eligible key under it hold no more than two
+// thirds of the bonded tokens.
+func (k Keeper) cancelUnreadyKeyTransition(ctx sdk.Context, t types.KeyTransition) bool {
+	eligible, total := k.eligibleTokens(ctx, t.PubKeyTypes, k.KeyCommitCutoffHeight(ctx)), k.TotalBondedTokens(ctx)
+	if moreThanTwoThirds(eligible, total) {
+		return false
+	}
+	k.deleteKeyTransition(ctx)
+	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeKeyTransitionCancelled,
+		strings.Join(t.PubKeyTypes, ","), eligible.String(), total.String(),
+	))
+	return true
 }
 
 // consPubKeyTypeRemovalHeight returns the first height signed by a validator
@@ -245,6 +264,8 @@ func (k Keeper) IsEvidenceSlashable(ctx sdk.Context, consAddr sdk.ConsAddress, i
 		return true
 	}
 	removal, removed := k.consPubKeyTypeRemovalHeight(ctx, keyType)
+	// Evidence included once the scheme is removed could be forged with a broken
+	// classical key, so none slashes, including for the last classical heights.
 	return !removed || infractionHeight >= removal || ctx.BlockHeight() < removal
 }
 
@@ -265,18 +286,8 @@ func (k Keeper) consPubKeyType(ctx sdk.Context, consAddr sdk.ConsAddress) (strin
 	return pk.Type(), true
 }
 
-// widenForKeyTransition allows both the current and t's schemes, or cancels t
-// when the bonded validators that would have an eligible key under it hold no
-// more than two thirds of the bonded tokens.
+// widenForKeyTransition allows both the current and t's schemes.
 func (k Keeper) widenForKeyTransition(ctx sdk.Context, t types.KeyTransition) {
-	eligible, total := k.eligibleTokens(ctx, t.PubKeyTypes, k.KeyCommitCutoffHeight(ctx)), k.TotalBondedTokens(ctx)
-	if !moreThanTwoThirds(eligible, total) {
-		k.deleteKeyTransition(ctx)
-		ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeKeyTransitionCancelled,
-			strings.Join(t.PubKeyTypes, ","), eligible.String(), total.String(),
-		))
-		return
-	}
 	cp := k.consensus.GetConsensusParams(ctx)
 	k.setAllowedPubKeyTypes(ctx, union(cp.Validator.PubKeyTypes, t.PubKeyTypes))
 	t.Widened = true

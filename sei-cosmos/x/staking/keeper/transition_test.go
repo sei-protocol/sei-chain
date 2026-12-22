@@ -329,6 +329,39 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	require.Equal(t, k.TotalBondedTokens(f.sh.Ctx).String(), cancelled[0][types.AttributeKeyBondedTokens])
 }
 
+// TestKeyTransitionCancelledAfterWidening cancels a transition when validators
+// withdraw their keys between the widening block and the switch, leaving both
+// schemes allowed.
+func TestKeyTransitionCancelledAfterWidening(t *testing.T) {
+	f := newTransitionFixture(t)
+	k := f.app.StakingKeeper
+	pqPks := f.commitAll(t, 8)
+	f.atHeight(15)
+	switchTime := f.now().Add(f.notice())
+	require.NoError(t, f.pass([]string{pq}, switchTime))
+
+	f.sh.Ctx = f.sh.Ctx.WithBlockTime(switchTime)
+	require.Empty(t, f.endBlock(t, 30))
+	widened, found := k.GetKeyTransition(f.sh.Ctx)
+	require.True(t, found)
+	require.True(t, widened.Widened)
+
+	// The validators of powers 30 and 40 withdraw their keys in the next block.
+	f.atHeight(31)
+	require.NoError(t, f.decommit(t, f.vals[2], pqPks[1]))
+	require.NoError(t, f.decommit(t, f.vals[3], pqPks[2]))
+	require.Empty(t, f.endBlock(t, 31))
+	_, found = k.GetKeyTransition(f.sh.Ctx)
+	require.False(t, found)
+	require.Equal(t, []string{tmcrypto.KeyTypeEd25519, pq}, f.storedKeyTypes())
+	for _, v := range f.vals {
+		f.sh.CheckValidator(v, types.Bonded, false)
+	}
+	require.True(t, k.IsEvidenceSlashable(f.sh.Ctx.WithBlockHeight(40), sdk.GetConsAddress(f.oldPks[0]), 30),
+		"no scheme was removed")
+	require.Len(t, eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeKeyTransitionCancelled), 1)
+}
+
 // TestKeyCommitCutoff switches only to keys committed before a cutoff set in
 // genesis, and freezes stake while it holds.
 func TestKeyCommitCutoff(t *testing.T) {
