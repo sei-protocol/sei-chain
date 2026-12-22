@@ -34,7 +34,7 @@ type HashableReceipt struct {
 	// The transaction's recipient. None for a contract creation.
 	to utils.Option[common.Address]
 
-	// The contract the transaction created. None unless it created one.
+	// The address a contract creation deploys to, even one that reverted. None for any other transaction.
 	contractAddress utils.Option[common.Address]
 
 	// The price per unit of gas the transaction paid, in wei. Never negative, and at most maxEffectiveGasPriceBits
@@ -72,7 +72,7 @@ func NewHashableReceipt(
 	from common.Address,
 	// The transaction's recipient. None for a contract creation.
 	to utils.Option[common.Address],
-	// The contract the transaction created. None unless it created one.
+	// The address a contract creation deploys to, even one that reverted. None for any other transaction.
 	contractAddress utils.Option[common.Address],
 	// The price per unit of gas the transaction paid, in wei. Copied, so the caller may mutate it afterward.
 	effectiveGasPrice *big.Int,
@@ -145,7 +145,8 @@ func (r *HashableReceipt) To() utils.Option[common.Address] {
 	return r.to
 }
 
-// ContractAddress returns the contract the transaction created, or None unless it created one.
+// ContractAddress returns the address a contract creation deploys to, even one that reverted, or None for
+// any other transaction.
 func (r *HashableReceipt) ContractAddress() utils.Option[common.Address] {
 	return r.contractAddress
 }

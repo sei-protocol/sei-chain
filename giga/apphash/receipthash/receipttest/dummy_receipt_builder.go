@@ -54,7 +54,7 @@ type DummyReceiptBuilder struct {
 	// The price per unit of gas the transaction paid, in wei.
 	EffectiveGasPrice *big.Int
 
-	// The contract the transaction created. None unless it created one.
+	// The address a contract creation deploys to, even one that reverted. None for any other transaction.
 	ContractAddress utils.Option[common.Address]
 
 	// The logs the transaction emitted, in emission order.

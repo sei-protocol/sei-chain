@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -87,9 +88,13 @@ func (e *Executor) newEVM(evmCtx vm.BlockContext, stateDB *nativeStateDB, chainC
 	return evm
 }
 
-// applyMessage executes msg on evm and returns its result. It reports whether ctx ended during the
-// execution, in which case the result is incomplete.
+// applyMessage executes msg on evm and returns its result, running an unpriced msg at a zero base
+// fee. It reports whether ctx ended during the execution, in which case the result is incomplete.
 func applyMessage(ctx context.Context, evm *vm.EVM, msg *core.Message) (*core.ExecutionResult, bool, error) {
+	// go-ethereum's eth_call does the same, keeping BASEFEE at or below what the message pays.
+	if msg.GasPrice.Sign() == 0 {
+		evm.Context.BaseFee = new(big.Int)
+	}
 	evm.SetTxContext(core.NewEVMTxContext(msg))
 
 	// core.ApplyMessage does not itself respect ctx, so cancel the EVM directly.

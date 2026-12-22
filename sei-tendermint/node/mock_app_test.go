@@ -373,7 +373,7 @@ func TestMakeEVMApplicationAutobahnMockAppKeepsMockApp(t *testing.T) {
 			MockApp: true,
 		},
 		AutobahnConfigFile: autobahnConfigFile,
-	}, gigaconfig.DefaultConfig, genesisAt(1))
+	}, gigaconfig.DefaultConfig, genesisAt(1, validator.ValidatorKey))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, manager.Close()) })
 

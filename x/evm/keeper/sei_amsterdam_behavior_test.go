@@ -22,7 +22,7 @@ var (
 	saContract     = common.HexToAddress("0x00000000000000000000000000000000005a0002")
 )
 
-// TestSeiAmsterdamBehavior pins the Osaka and Sei Amsterdam EIPs the v6.9 binary activates.
+// TestSeiAmsterdamBehavior pins the Osaka and Sei Amsterdam EIPs the v6.10 binary activates.
 func TestSeiAmsterdamBehavior(t *testing.T) {
 	key := mustKey(t, anvilKey0Hex)
 

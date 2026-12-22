@@ -9,7 +9,7 @@ persistent Sei chain, for Osaka plus the four Amsterdam EIPs Sei activates
 The patch defines that rule set as the EEST fork `SeiAmsterdam`, and the suite
 runs with `--fork SeiAmsterdam`. Upstream vectors that branch on those EIPs
 therefore expect Sei's post-state, and the EIPs' own tests under
-`tests/amsterdam/` run too. Sei activates these EIPs at v6.9; against an older
+`tests/amsterdam/` run too. Sei activates these EIPs at v6.10; against an older
 chain, run with `EEST_FORK=Osaka`. The twelve `test_eip_mainnet.py` smoke
 vectors under `tests/osaka/` are marked `valid_at("Osaka")` and so collect
 only under `EEST_FORK=Osaka`; the full test directories for the same EIPs run

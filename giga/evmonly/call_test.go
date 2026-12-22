@@ -385,6 +385,45 @@ func TestExecutorAppliesCallOverrides(t *testing.T) {
 	})
 }
 
+// baseFeeReturnCode returns BASEFEE as one 32-byte word.
+var baseFeeReturnCode = []byte{0x48, 0x60, 0x00, 0x52, 0x60, 0x20, 0x60, 0x00, 0xf3}
+
+func TestExecutorRunsAnUnpricedCallAtAZeroBaseFee(t *testing.T) {
+	sender := testAddress(0x01)
+	probe := testAddress(0xc1)
+	blockCtx := blockContext(big.NewInt(testChainID))
+	blockCtx.BaseFee = big.NewInt(7)
+	for _, tc := range []struct {
+		name  string
+		price uint64
+		want  int64
+	}{
+		{name: "unpriced", price: 0, want: 0},
+		{name: "priced", price: 8, want: 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := newMemoryGigaSnapshot(7)
+			view.code[probe] = baseFeeReturnCode
+			view.balances[sender] = common.BigToHash(big.NewInt(1_000_000_000_000_000_000))
+			executor := NewExecutor(Config{}, withTestState(NewMemoryState()))
+			msg := callMessage(sender, &probe)
+			msg.GasPrice = uint256.NewInt(tc.price)
+			msg.GasFeeCap = uint256.NewInt(tc.price)
+			want := common.BigToHash(big.NewInt(tc.want)).Bytes()
+
+			result, err := executor.CallAt(t.Context(), view, blockCtx, msg, abevm.CallOverrides{})
+			require.NoError(t, err)
+			require.NoError(t, result.Err)
+			require.Equal(t, want, result.Return(), "eth_call")
+
+			_, result, err = executor.CreateAccessListAt(t.Context(), view, blockCtx, msg)
+			require.NoError(t, err)
+			require.NoError(t, result.Err)
+			require.Equal(t, want, result.Return(), "eth_createAccessList")
+		})
+	}
+}
+
 func TestExecutorCallRejectsMissingStateStore(t *testing.T) {
 	executor := NewExecutor(Config{})
 

@@ -2,6 +2,7 @@
 
 # Input parameters
 NODE_ID=${ID:-0}
+CLUSTER_SIZE=${CLUSTER_SIZE:-1}
 
 echo "Preparing genesis file"
 
@@ -92,9 +93,20 @@ if [ "$AUTOBAHN" = "true" ]; then
   fi
   seid tendermint gen-evm-alloc --evm-alloc "$EVM_ALLOC_JSON" "$@" --evm-chain-id 713700 --output "$MERGED_ALLOC_JSON" ||
     { echo "ERROR: gen-evm-alloc failed" >&2; exit 1; }
-  jq --slurpfile alloc "$MERGED_ALLOC_JSON" '.autobahn.evm_alloc = $alloc[0]' ~/.sei/config/genesis.json > ~/.sei/config/tmp_genesis.json &&
+  VALIDATORS_JSON="[]"
+  for i in $(seq 0 $((CLUSTER_SIZE - 1))); do
+    PUBKEY_FILE="build/generated/node_${i}/validator_pubkey.txt"
+    [ -s "$PUBKEY_FILE" ] || { echo "ERROR: missing $PUBKEY_FILE" >&2; exit 1; }
+    VAL_KEY=$(tr -d ' \t\r\n' < "$PUBKEY_FILE")
+    [ -n "$VAL_KEY" ] || { echo "ERROR: empty $PUBKEY_FILE" >&2; exit 1; }
+    VALIDATORS_JSON=$(printf '%s' "$VALIDATORS_JSON" | jq --arg key "$VAL_KEY" '. + [{"validator_key": $key}]') ||
+      { echo "ERROR: building autobahn.validators JSON failed" >&2; exit 1; }
+  done
+  jq --slurpfile alloc "$MERGED_ALLOC_JSON" --argjson validators "$VALIDATORS_JSON" \
+    '.autobahn.evm_alloc = $alloc[0] | .autobahn.validators = $validators' \
+    ~/.sei/config/genesis.json > ~/.sei/config/tmp_genesis.json &&
     mv ~/.sei/config/tmp_genesis.json ~/.sei/config/genesis.json ||
-    { echo "ERROR: patching autobahn.evm_alloc into genesis.json failed" >&2; exit 1; }
+    { echo "ERROR: patching autobahn genesis fields into genesis.json failed" >&2; exit 1; }
   rm -f "$MERGED_ALLOC_JSON"
 fi
 

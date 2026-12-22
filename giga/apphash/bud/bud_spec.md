@@ -513,7 +513,7 @@ The app hash data of the block, in hex. `appHashData9` stands for its serializat
 
 | Field             | Height 9           |
 |-------------------|--------------------|
-| `version`         | `01`               |
+| `version`         | `02`               |
 | `chainID`         | `1112131415161718` |
 | `blockHeight`     | `0000000000000009` |
 | `blockHash`       | 32 bytes of `a9`   |
@@ -525,7 +525,7 @@ The app hash data of the block, in hex. `appHashData9` stands for its serializat
 Its app hash, which the verifier must authenticate:
 
 ```
-appHash9 = de4690aca7eee0df79120d1711a1494be8a19bd8e8ae1318333c08cc3ab8a189
+appHash9 = b50bfa201f611678f73f99211beb79024b9f0b0feab554643411994ab1752464
 ```
 
 The serialized BUD state proof, one field per line, in hex:

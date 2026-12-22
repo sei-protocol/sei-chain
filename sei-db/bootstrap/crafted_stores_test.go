@@ -263,8 +263,7 @@ func writeAppHashes(t *testing.T, cfg *config.GigaStorageConfig, through byte) {
 // hash is a function of its height alone.
 func appendAppHashes(t *testing.T, cfg *config.GigaStorageConfig, stateHashes [][32]byte, budHashes [][32]byte) {
 	t.Helper()
-	noReceipts, err := receipthash.ComputeReceiptHash(nil)
-	require.NoError(t, err)
+	noReceipts := receipthash.ComputeReceiptHash(nil)
 	appHashConfig := cfg.AppHashBuilderConfig
 	hashVault, err := vault.NewStandardHashVault(
 		appHashConfig.HashVaultConfig, appHashConfig.ChainID, appHashConfig.GigaActivationHeight)
