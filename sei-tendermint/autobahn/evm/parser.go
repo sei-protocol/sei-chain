@@ -90,9 +90,8 @@ type DroppedTx struct {
 	Err error
 }
 
-// ParseTxs parses replay-protected transactions, reusing cached senders or recovering them.
-// Results follow input order. It fails when any transaction is rejected, and reports the one with
-// the lowest index.
+// ParseTxs is the strict form of ParseValidTxs. It fails when any transaction is rejected, and
+// reports the rejected transaction with the lowest index.
 func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 	txs, dropped := s.ParseValidTxs(raw)
 	if len(dropped) > 0 {
@@ -101,9 +100,9 @@ func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 	return txs, nil
 }
 
-// ParseValidTxs parses replay-protected transactions as ParseTxs does, but drops each rejected
-// transaction instead of failing. It returns the parsed transactions in input order, and one
-// DroppedTx per rejected transaction in index order.
+// ParseValidTxs parses replay-protected transactions, reusing cached senders or recovering them.
+// It returns the parsed transactions in input order, and one DroppedTx per rejected transaction in
+// index order.
 func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 	if len(raw) == 0 {
 		return []EvmTx{}, nil
