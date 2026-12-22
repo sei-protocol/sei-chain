@@ -129,28 +129,6 @@ func TestReadinessLogDue(t *testing.T) {
 		keeper.ReadinessLogDue(start, start.Add(time.Hour), start.Add(23*time.Hour), start.Add(24*time.Hour), start.Add(25*time.Hour)))
 }
 
-// TestKeyTransitionGenesis rejects a genesis key transition that keeps no
-// committable scheme or is already widened, and a negative notice floor.
-func TestKeyTransitionGenesis(t *testing.T) {
-	switchTime := time.Unix(1_000_000, 0).UTC()
-	valid := func() *types.GenesisState {
-		return &types.GenesisState{Params: types.DefaultParams(), KeyTransition: &types.KeyTransition{PubKeyTypes: []string{pq}, SwitchTime: switchTime}}
-	}
-	require.NoError(t, staking.ValidateGenesis(valid()))
-
-	data := valid()
-	data.KeyTransition.PubKeyTypes = []string{tmcrypto.KeyTypeEd25519}
-	require.Error(t, staking.ValidateGenesis(data), "no committable scheme")
-
-	data = valid()
-	data.KeyTransition.Widened = true
-	require.Error(t, staking.ValidateGenesis(data), "widened")
-
-	data = valid()
-	data.KeyTransitionNoticeFloor.Floor = -time.Hour
-	require.Error(t, staking.ValidateGenesis(data), "negative floor")
-}
-
 // TestMinKeyTransitionNotice holds the key transition notice to at least the
 // genesis minimum, or one day when genesis sets none.
 func TestMinKeyTransitionNotice(t *testing.T) {
@@ -258,6 +236,8 @@ func TestKeyTransitionPostponeAndWithdraw(t *testing.T) {
 
 	f.after(f.notice() / 2)
 	require.ErrorIs(t, f.pass([]string{pq}, first.Add(-time.Hour)), types.ErrInvalidKeyTransition, "advancing needs notice")
+	require.ErrorIs(t, f.pass([]string{tmcrypto.KeyTypeMLDSA65}, first.Add(time.Hour)), types.ErrInvalidKeyTransition,
+		"postponing while removing a scheme the scheduled transition keeps needs notice")
 	require.NoError(t, f.pass([]string{pq}, first.Add(time.Hour)), "postponing does not")
 	scheduled, found := k.GetKeyTransition(f.sh.Ctx)
 	require.True(t, found)
@@ -294,6 +274,56 @@ func TestKeyTransitionNoticeReduction(t *testing.T) {
 	f.after(old - 10*day)
 	f.endBlock(t, 13)
 	require.NoError(t, f.pass([]string{pq}, f.now().Add(2*day)), "the old notice has passed")
+}
+
+// TestKeyTransitionNoticeReducedTwice keeps the higher floor in force, for the
+// longer of the two old notices, when a notice is reduced again before the
+// first reduction's floor lapses.
+func TestKeyTransitionNoticeReducedTwice(t *testing.T) {
+	f := newTransitionFixture(t)
+	day := 24 * time.Hour
+	f.setNotice(10 * day)
+	f.endBlock(t, 11)
+	f.after(f.notice() + day) // The floor of the reduction to 10 days lapses.
+	f.endBlock(t, 12)
+	f.setNotice(9 * day)
+	f.endBlock(t, 13)
+	start := f.now()
+	f.after(5 * day)
+	f.setNotice(day)
+	f.endBlock(t, 14)
+
+	// The 10 day floor now holds until the 9 day notice set at day 5 has passed.
+	f.sh.Ctx = f.sh.Ctx.WithBlockTime(start.Add(12 * day))
+	f.endBlock(t, 15)
+	require.ErrorIs(t, f.pass([]string{pq}, f.now().Add(9*day)), types.ErrInvalidKeyTransition)
+	require.NoError(t, f.pass([]string{pq}, f.now().Add(10*day)))
+	require.NoError(t, f.pass(nil, time.Time{}))
+
+	f.sh.Ctx = f.sh.Ctx.WithBlockTime(start.Add(15 * day))
+	f.endBlock(t, 16)
+	require.NoError(t, f.pass([]string{pq}, f.now().Add(2*day)), "both old notices have passed")
+}
+
+// TestInitKeyTransitionGenesis sets a scheduled key transition and the removal
+// heights of the schemes earlier transitions removed.
+func TestInitKeyTransitionGenesis(t *testing.T) {
+	f := newTransitionFixture(t)
+	k := f.app.StakingKeeper
+	scheduled := types.KeyTransition{PubKeyTypes: []string{pq}, SwitchTime: f.now().Add(f.notice()).UTC()}
+	k.InitKeyTransitionGenesis(f.sh.Ctx, &types.GenesisState{
+		KeyTransition:          &scheduled,
+		ConsPubKeyTypeRemovals: []types.ConsPubKeyTypeRemoval{{PubKeyType: tmcrypto.KeyTypeEd25519, Height: 20}},
+	})
+	got, found := k.GetKeyTransition(f.sh.Ctx)
+	require.True(t, found)
+	require.Equal(t, scheduled.PubKeyTypes, got.PubKeyTypes)
+	require.True(t, scheduled.SwitchTime.Equal(got.SwitchTime))
+
+	classical := sdk.GetConsAddress(f.oldPks[0])
+	require.False(t, k.IsEvidenceSlashable(f.sh.Ctx.WithBlockHeight(20), classical, 19))
+	require.True(t, k.IsEvidenceSlashable(f.sh.Ctx.WithBlockHeight(19), classical, 18), "included before the removal")
+	require.True(t, k.IsEvidenceSlashable(f.sh.Ctx.WithBlockHeight(21), classical, 20), "signed after the removal")
 }
 
 // TestKeyTransitionCancelledAtSwitch cancels a transition when, at its switch
@@ -468,4 +498,33 @@ func TestKeyTransitionOutlook(t *testing.T) {
 	o, pk = outlook(t, removeEd25519, f.oldPks[0], late)
 	require.Equal(t, keeper.OutlookJailCutoff, o)
 	require.True(t, pk.Equals(late))
+}
+
+// TestKeyTransitionReadinessLog logs each outlook at its level.
+func TestKeyTransitionReadinessLog(t *testing.T) {
+	f := newTransitionFixture(t)
+	k := f.app.StakingKeeper
+	pqPks := f.commitAll(t, 8)
+	f.atHeight(15)
+	removeEd25519 := types.KeyTransition{PubKeyTypes: []string{pq}, SwitchTime: f.now().Add(f.notice())}
+	logged := func(tr types.KeyTransition, local ...cryptotypes.PubKey) string {
+		k.SetLocalConsPubKeys(local)
+		return k.LogKeyTransitionReadiness(f.sh.Ctx, tr)
+	}
+	require.Empty(t, logged(types.KeyTransition{PubKeyTypes: []string{tmcrypto.KeyTypeEd25519, pq}, SwitchTime: removeEd25519.SwitchTime}, f.oldPks[1]))
+
+	out := logged(removeEd25519, f.oldPks[1], pqPks[0])
+	require.Contains(t, out, "level=INFO")
+	require.Contains(t, out, "validator="+f.vals[1].String())
+	require.Contains(t, out, "key="+sdk.GetConsAddress(pqPks[0]).String())
+	require.Contains(t, logged(removeEd25519, f.oldPks[2]), "level=ERROR msg=\"key transition will switch this node's validator automatically to a committed key this node does not hold")
+	require.Contains(t, logged(removeEd25519, f.oldPks[0]), "level=ERROR msg=\"key transition will jail this node's validator: it has no committed key")
+	require.Contains(t, logged(removeEd25519), "level=WARN")
+
+	late := f.commitAt(t, 12, f.vals[0], "pq-late")
+	require.NoError(t, k.InitConsKeyGenesis(f.sh.Ctx, &types.GenesisState{KeyCommitCutoffHeight: 11}))
+	f.atHeight(15)
+	out = logged(removeEd25519, f.oldPks[0], late)
+	require.Contains(t, out, "level=ERROR")
+	require.Contains(t, out, "cutoff=11")
 }

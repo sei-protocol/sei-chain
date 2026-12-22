@@ -1,6 +1,8 @@
 package keeper
 
 import (
+	"bytes"
+	"log/slog"
 	"time"
 
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
@@ -35,4 +37,15 @@ func ReadinessLogDue(blockTimes ...time.Time) []bool {
 		due[i] = l.readinessLogDue(bt)
 	}
 	return due
+}
+
+// LogKeyTransitionReadiness logs how t affects this node's validator and
+// returns what it logged.
+func (k Keeper) LogKeyTransitionReadiness(ctx sdk.Context, t types.KeyTransition) string {
+	var buf bytes.Buffer
+	saved := logger
+	logger = slog.New(slog.NewTextHandler(&buf, nil))
+	defer func() { logger = saved }()
+	k.logKeyTransitionReadiness(ctx, t)
+	return buf.String()
 }
