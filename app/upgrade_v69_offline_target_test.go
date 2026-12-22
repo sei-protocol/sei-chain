@@ -105,8 +105,7 @@ func applyV69OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offli
 
 // requireV69OfflineMigrated checks a reopened migrated database: the upgrade is
 // recorded, the module version map is unchanged, the allowed consensus key types
-// are unchanged, and no other key the source recorded in the retained stores
-// changed.
+// are unchanged, and no other key in the retained stores changed or was added.
 func requireV69OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	ctx := offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())
@@ -119,18 +118,20 @@ func requireV69OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgra
 	require.Equal(t, []string{"ed25519"}, testApp.GetConsensusParams(ctx).Validator.PubKeyTypes,
 		"v6.9 changed the allowed consensus key types")
 	requireOfflineUpgradeRetainedStoresExcept(t, testApp, artifact.Stores, v69OfflineTouchedKey)
+	requireOfflineUpgradeAddedKeysExcept(t, testApp, artifact.Stores, v69OfflineTouchedKey)
 }
 
 // v69OfflineTouchedKey reports the retained-store keys the v6.9 upgrade block is
-// specified to change: the plan and done entries of the upgrade store, the
-// migration rate in the params store, the historical info staking records every
-// block, the key transition notice staking first records at the upgrade block,
-// the bank entries block rewards move every block, and the block time gov
-// records every block for proposal deadlines.
+// specified to change or add: the plan, done and protocol version entries of the
+// upgrade store, the migration rate in the params store, the historical info
+// staking records every block, the key transition notice staking first records
+// at the upgrade block, the bank entries block rewards move every block, and the
+// block time gov records every block for proposal deadlines.
 func v69OfflineTouchedKey(storeName string, key []byte) bool {
 	switch storeName {
 	case upgradetypes.StoreKey:
-		return len(key) > 0 && (key[0] == upgradetypes.PlanByte || key[0] == upgradetypes.DoneByte)
+		return len(key) > 0 && (key[0] == upgradetypes.PlanByte || key[0] == upgradetypes.DoneByte ||
+			key[0] == upgradetypes.ProtocolVersionByte)
 	case paramstypes.StoreKey:
 		// BeginBlock stores the migration rate the first time it finds it unset. The source
 		// phase commits without running a block, so here that is the upgrade block.
@@ -189,8 +190,8 @@ func finalizeV69OfflineUpgrade(t *testing.T, testApp *App, height int64) {
 }
 
 // testV69OfflineUpgradeTargetSnapshot applies v6.9 to a real pre-v6.9 node home
-// and requires the module version map and the allowed consensus key types to
-// stay as they were.
+// and requires the upgrade to be committed and recorded, and the module version
+// map and the allowed consensus key types to stay as they were.
 func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
 	home := requireOfflineUpgradeSnapshotHome(t)
 	t.Setenv("UPGRADE_VERSION_LIST", v69OfflineUpgradeName)
@@ -216,7 +217,10 @@ func testV69OfflineUpgradeTargetSnapshot(t *testing.T) {
 
 	reopened := openOfflineUpgradeSnapshotApp(t, home, chainID)
 	defer closeOfflineUpgradeApp(t, reopened)
-	ctx := offlineUpgradeContext(reopened, reopened.LastBlockHeight(), chainID)
+	require.Equal(t, upgradeHeight, reopened.LastBlockHeight(), "the upgrade was not committed")
+	ctx := offlineUpgradeContext(reopened, upgradeHeight, chainID)
+	require.Equal(t, upgradeHeight, reopened.UpgradeKeeper.GetDoneHeight(ctx, v69OfflineUpgradeName),
+		"v6.9 is not recorded as done")
 	require.Equal(t, wantVersions, reopened.UpgradeKeeper.GetModuleVersionMap(ctx),
 		"v6.9 changed the module version map")
 	require.Equal(t, keyTypes, reopened.GetConsensusParams(ctx).Validator.PubKeyTypes,

@@ -3,7 +3,9 @@
 package app_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +14,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/signing"
 	paramstypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/params/types"
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
+	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/sei-protocol/sei-chain/testutil/processblock"
 	"github.com/sei-protocol/sei-chain/testutil/processblock/msgs"
 	"github.com/sei-protocol/sei-chain/upgradetest"
@@ -92,7 +96,19 @@ func TestV69UnupgradedBinaryHaltsAtPlanHeight(t *testing.T) {
 	}))
 	a.RunBlock(nil)
 	a.RunBlock(nil)
-	require.Panics(t, func() { a.RunBlock(nil) })
+	// FinalizeBlock directly: RunBlock's deferred commit would replace the halt panic.
+	var panicked any
+	func() {
+		defer func() { panicked = recover() }()
+		_, err := a.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
+			Hash:   []byte("v69-unupgraded-halt"),
+			Header: &tmproto.Header{ChainID: a.ChainID, Height: a.LastBlockHeight() + 1},
+		})
+		require.NoError(t, err, "FinalizeBlock returned without panicking")
+	}()
+	require.NotNil(t, panicked, "the binary produced the v6.9 plan height")
+	require.Contains(t, fmt.Sprint(panicked), `UPGRADE "v6.9" NEEDED`)
+	require.Contains(t, fmt.Sprint(panicked), "height: 3")
 }
 
 // TestV69KeepsParams applies v6.9 to a chain and requires the params store,
