@@ -161,7 +161,7 @@ type BlockExecution struct {
 
 // EffectiveGasTip returns the effective tip at baseFee and whether it is valid.
 func (tx EvmTx) EffectiveGasTip(baseFee uint256.Int) (uint256.Int, bool) {
-	tip, err := tx.tx.EffectiveGasTipUint256(&baseFee)
+	tip, err := tx.EffectiveGasTipUint256(&baseFee)
 	if err != nil {
 		return uint256.Int{}, false
 	}
