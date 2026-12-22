@@ -17,8 +17,9 @@ import (
 )
 
 type estimateAPI struct {
-	backend Backend
-	limits  overrideLimits
+	backend     Backend
+	limits      overrideLimits
+	simulations simulationLimiter
 	// maxCalls caps the calls one eth_estimateGasAfterCalls request may apply; zero disables the
 	// cap.
 	maxCalls int
@@ -60,6 +61,10 @@ func (api *estimateAPI) estimateAfterCalls(
 	block *ethrpc.BlockNumberOrHash,
 	overrides abevm.CallOverrides,
 ) (hexutil.Uint64, error) {
+	if err := api.simulations.acquire(); err != nil {
+		return 0, err
+	}
+	defer api.simulations.release()
 	selector := ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber)
 	if block != nil {
 		selector = *block

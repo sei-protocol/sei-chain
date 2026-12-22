@@ -29,8 +29,9 @@ func callGasCap(cfg *params.ChainConfig) uint64 {
 }
 
 type callAPI struct {
-	backend Backend
-	limits  overrideLimits
+	backend     Backend
+	limits      overrideLimits
+	simulations simulationLimiter
 }
 
 // Call executes args as a read-only EVM message call against the committed
@@ -38,6 +39,10 @@ type callAPI struct {
 // block overrides applied, and returns the return data. A head tag names the
 // request's pinned head. It creates no transaction and persists no state change.
 func (api *callAPI) Call(ctx context.Context, args export.TransactionArgs, block ethrpc.BlockNumberOrHash, stateOverrides *export.StateOverride, blockOverrides *export.BlockOverrides) (hexutil.Bytes, error) {
+	if err := api.simulations.acquire(); err != nil {
+		return nil, err
+	}
+	defer api.simulations.release()
 	overrides, err := api.limits.callOverrides(stateOverrides, blockOverrides)
 	if err != nil {
 		return nil, err
