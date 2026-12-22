@@ -39,6 +39,11 @@ func requireProofsRecomputeReceiptHash(t *testing.T, receipts []HashableReceipt)
 		require.Equal(t, receipt.gasUsed, proof.GasUsed())
 		require.Equal(t, uint64(len(receipt.logs)), proof.LogCount())
 		require.Equal(t, uint64(i), proof.Index()) //nolint:gosec // G115 - a slice index is never negative
+		require.Equal(t, receipt.txType, proof.TxType())
+		require.Equal(t, receipt.from, proof.From())
+		require.Equal(t, receipt.to, proof.To())
+		require.Equal(t, receipt.contractAddress, proof.ContractAddress())
+		require.Equal(t, receipt.effectiveGasPrice, proof.EffectiveGasPrice())
 
 		for j, log := range receipt.logs {
 			logProof, err := BuildLogProof(receipts, i, j)
@@ -52,6 +57,14 @@ func requireProofsRecomputeReceiptHash(t *testing.T, receipts []HashableReceipt)
 			require.Equal(t, uint64(j), logProof.LogIndex()) //nolint:gosec // G115 - a slice index
 			require.Equal(t, receipt.txHash, logProof.TxHash())
 			require.Equal(t, uint64(i), logProof.ReceiptIndex()) //nolint:gosec // G115 - a slice index
+			require.Equal(t, receipt.succeeded, logProof.Succeeded())
+			require.Equal(t, receipt.gasUsed, logProof.GasUsed())
+			require.Equal(t, uint64(len(receipt.logs)), logProof.ReceiptLogCount())
+			require.Equal(t, receipt.txType, logProof.TxType())
+			require.Equal(t, receipt.from, logProof.From())
+			require.Equal(t, receipt.to, logProof.To())
+			require.Equal(t, receipt.contractAddress, logProof.ContractAddress())
+			require.Equal(t, receipt.effectiveGasPrice, logProof.EffectiveGasPrice())
 		}
 	}
 }

@@ -2,11 +2,13 @@ package receipthash
 
 import (
 	"fmt"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/merkle"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 // ReceiptProof proves that a receipt is a leaf of the receipts tree under a receipt hash. A ReceiptProof is
@@ -168,6 +170,32 @@ func (p *ReceiptProof) Index() uint64 {
 	return p.index
 }
 
+// TxType returns the EIP-2718 type of the proven receipt's transaction.
+func (p *ReceiptProof) TxType() uint8 {
+	return p.receipt.TxType()
+}
+
+// From returns the account that sent the proven receipt's transaction.
+func (p *ReceiptProof) From() common.Address {
+	return p.receipt.From()
+}
+
+// To returns the recipient of the proven receipt's transaction, or None for a contract creation.
+func (p *ReceiptProof) To() utils.Option[common.Address] {
+	return p.receipt.To()
+}
+
+// ContractAddress returns the address the proven receipt's transaction deploys a contract to, even if it reverted, or
+// None unless that transaction is a contract creation.
+func (p *ReceiptProof) ContractAddress() utils.Option[common.Address] {
+	return p.receipt.ContractAddress()
+}
+
+// EffectiveGasPrice returns a copy of the price per unit of gas the proven receipt's transaction paid, in wei.
+func (p *ReceiptProof) EffectiveGasPrice() *big.Int {
+	return p.receipt.EffectiveGasPrice()
+}
+
 // ComputeReceiptHash returns the receipt hash of the receipts tree the proof places its log's receipt in. The proof
 // shows that a block's transaction emitted the log only when the result equals that block's receipt hash, taken from
 // a trusted source. It returns an error unless, in both the logs tree and the receipts tree, the proof's index is
@@ -216,4 +244,46 @@ func (p *LogProof) TxHash() common.Hash {
 // the block of the transaction that emitted the log.
 func (p *LogProof) ReceiptIndex() uint64 {
 	return p.receiptIndex
+}
+
+// Succeeded returns whether the transaction that emitted the proven log succeeded.
+func (p *LogProof) Succeeded() bool {
+	return p.receipt.Succeeded()
+}
+
+// GasUsed returns the gas used by the transaction that emitted the proven log, alone.
+func (p *LogProof) GasUsed() uint64 {
+	return p.receipt.GasUsed()
+}
+
+// ReceiptLogCount returns the number of logs emitted by the transaction that emitted the proven log.
+func (p *LogProof) ReceiptLogCount() uint64 {
+	return p.receiptLogCount
+}
+
+// TxType returns the EIP-2718 type of the transaction that emitted the proven log.
+func (p *LogProof) TxType() uint8 {
+	return p.receipt.TxType()
+}
+
+// From returns the account that sent the transaction that emitted the proven log.
+func (p *LogProof) From() common.Address {
+	return p.receipt.From()
+}
+
+// To returns the recipient of the transaction that emitted the proven log, or None for a contract creation.
+func (p *LogProof) To() utils.Option[common.Address] {
+	return p.receipt.To()
+}
+
+// ContractAddress returns the address the transaction that emitted the proven log deploys a contract to, even if it
+// reverted, or None unless that transaction is a contract creation.
+func (p *LogProof) ContractAddress() utils.Option[common.Address] {
+	return p.receipt.ContractAddress()
+}
+
+// EffectiveGasPrice returns a copy of the price per unit of gas paid by the transaction that emitted the proven log,
+// in wei.
+func (p *LogProof) EffectiveGasPrice() *big.Int {
+	return p.receipt.EffectiveGasPrice()
 }

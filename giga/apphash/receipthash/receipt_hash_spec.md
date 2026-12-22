@@ -68,11 +68,12 @@ optAddress(a)          = u8(0)       if a is absent
 | `txType`            | `u8`         | the transaction's EIP-2718 type, `0` for a legacy transaction       |
 | `from`              | 20 raw bytes | the account that sent the transaction                               |
 | `to`                | `optAddress` | the transaction's recipient, absent for a contract creation         |
-| `contractAddress`   | `optAddress` | the contract the transaction created, absent unless it created one  |
+| `contractAddress`   | `optAddress` | the address a contract creation deploys to, absent otherwise        |
 | `effectiveGasPrice` | `u96be`      | the price per unit of gas the transaction paid, in wei              |
 | `logsRoot`          | 32 raw bytes | the root of the receipt's logs tree, see [`logsRoot`](#logsroot)    |
 
-A `to` of the zero address is a recipient, distinct from an absent `to`.
+A `to` of the zero address is a recipient, distinct from an absent `to`. A contract creation has a
+`contractAddress` even when it reverts.
 
 `gasUsed` and `logCount` are LEB128, not fixed-width, matching the same choice `blockHash` already
 makes for `totalGasWanted`/`totalGasEstimated`/`block_number` in the App Hash specification: these
