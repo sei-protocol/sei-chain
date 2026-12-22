@@ -86,6 +86,14 @@ type RPCConfig struct {
 	BatchResponseMaxSize int `mapstructure:"batch_response_max_size"`
 	// MaxWSConnections caps simultaneously open WebSocket connections.
 	MaxWSConnections int `mapstructure:"max_ws_connections"`
+	// MaxHTTPConnections caps simultaneously open HTTP connections.
+	MaxHTTPConnections int `mapstructure:"max_http_connections"`
+	// WriteTimeout bounds how long one HTTP exchange may hold its connection, measured from the
+	// end of the request header. It covers the method's own run, so it must exceed the longest
+	// deadline in MethodTimeouts or a method is cut short before it answers.
+	WriteTimeout time.Duration `mapstructure:"write_timeout"`
+	// IdleTimeout bounds how long a kept-alive HTTP connection may wait for its next request.
+	IdleTimeout time.Duration `mapstructure:"idle_timeout"`
 	// MaxEstimateGasCalls caps the calls one eth_estimateGasAfterCalls request may apply.
 	MaxEstimateGasCalls int `mapstructure:"max_estimate_gas_calls"`
 	// FilterTimeout is how long an eth_newFilter or eth_newBlockFilter filter lives without being
@@ -205,6 +213,9 @@ var DefaultConfig = Config{
 		BatchRequestLimit:             100,
 		BatchResponseMaxSize:          25 * 1000 * 1000,
 		MaxWSConnections:              2000,
+		MaxHTTPConnections:            2000,
+		WriteTimeout:                  6 * time.Minute,
+		IdleTimeout:                   120 * time.Second,
 		MaxEstimateGasCalls:           100,
 		FilterTimeout:                 120 * time.Second,
 		MaxFilters:                    1000,
@@ -244,6 +255,9 @@ const (
 	FlagRPCBatchRequestLimit             = "giga.rpc.batch_request_limit"
 	FlagRPCBatchResponseMaxSize          = "giga.rpc.batch_response_max_size"
 	FlagRPCMaxWSConnections              = "giga.rpc.max_ws_connections"
+	FlagRPCMaxHTTPConnections            = "giga.rpc.max_http_connections"
+	FlagRPCWriteTimeout                  = "giga.rpc.write_timeout"
+	FlagRPCIdleTimeout                   = "giga.rpc.idle_timeout"
 	FlagRPCMaxEstimateGasCalls           = "giga.rpc.max_estimate_gas_calls"
 	FlagRPCFilterTimeout                 = "giga.rpc.filter_timeout"
 	FlagRPCMaxFilters                    = "giga.rpc.max_filters"
@@ -358,6 +372,21 @@ func ReadConfig(opts AppOptions) (Config, error) {
 	if v := opts.Get(FlagRPCMaxWSConnections); v != nil {
 		if cfg.RPC.MaxWSConnections, err = cast.ToIntE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxWSConnections, err)
+		}
+	}
+	if v := opts.Get(FlagRPCMaxHTTPConnections); v != nil {
+		if cfg.RPC.MaxHTTPConnections, err = cast.ToIntE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxHTTPConnections, err)
+		}
+	}
+	if v := opts.Get(FlagRPCWriteTimeout); v != nil {
+		if cfg.RPC.WriteTimeout, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCWriteTimeout, err)
+		}
+	}
+	if v := opts.Get(FlagRPCIdleTimeout); v != nil {
+		if cfg.RPC.IdleTimeout, err = cast.ToDurationE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCIdleTimeout, err)
 		}
 	}
 	if v := opts.Get(FlagRPCMaxEstimateGasCalls); v != nil {
@@ -487,6 +516,15 @@ func (c Config) Validate() error {
 	if c.RPC.MaxWSConnections < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxWSConnections, c.RPC.MaxWSConnections)
 	}
+	if c.RPC.MaxHTTPConnections < 0 {
+		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxHTTPConnections, c.RPC.MaxHTTPConnections)
+	}
+	if c.RPC.WriteTimeout < 0 {
+		return fmt.Errorf("%s: must be >= 0, got %s", FlagRPCWriteTimeout, c.RPC.WriteTimeout)
+	}
+	if c.RPC.IdleTimeout < 0 {
+		return fmt.Errorf("%s: must be >= 0, got %s", FlagRPCIdleTimeout, c.RPC.IdleTimeout)
+	}
 	if c.RPC.MaxEstimateGasCalls < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxEstimateGasCalls, c.RPC.MaxEstimateGasCalls)
 	}
@@ -610,6 +648,18 @@ batch_response_max_size = {{ .Giga.RPC.BatchResponseMaxSize }}
 
 # max_ws_connections caps simultaneously open WebSocket connections.
 max_ws_connections = {{ .Giga.RPC.MaxWSConnections }}
+
+# max_http_connections caps simultaneously open HTTP connections.
+max_http_connections = {{ .Giga.RPC.MaxHTTPConnections }}
+
+# write_timeout bounds how long one HTTP exchange may hold its connection, measured from the end
+# of the request header. It covers the method's own run, so it must exceed the longest deadline in
+# method_timeouts or a method is cut short before it answers. Set to 0 to disable.
+write_timeout = "{{ .Giga.RPC.WriteTimeout }}"
+
+# idle_timeout bounds how long a kept-alive HTTP connection may wait for its next request.
+# Set to 0 to disable.
+idle_timeout = "{{ .Giga.RPC.IdleTimeout }}"
 
 # max_estimate_gas_calls caps the calls one eth_estimateGasAfterCalls request may apply.
 max_estimate_gas_calls = {{ .Giga.RPC.MaxEstimateGasCalls }}

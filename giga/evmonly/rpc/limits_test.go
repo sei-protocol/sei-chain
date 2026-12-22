@@ -299,6 +299,103 @@ func TestRequestBodyLimit(t *testing.T) {
 	}
 }
 
+func TestStartLimitsHTTPConnections(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		maxConnections int
+		wantSecondWait bool
+	}{
+		{name: "a second connection waits for the first to close", maxConnections: 1, wantSecondWait: true},
+		{name: "zero disables the limit", maxConnections: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &testBackend{blockNumber: func() uint64 { return 42 }, store: evmonly.NewMemoryReceiptStore()}
+			server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, MaxHTTPConnections: tc.maxConnections})
+			require.NoError(t, err)
+			t.Cleanup(server.Stop)
+			go func() { _ = server.Serve(t.Context()) }()
+			url := "http://" + server.listener.Addr().String()
+			// Each client keeps its own connection alive, so one holds one of the listener's slots.
+			dial := func() (*ethrpc.Client, *http.Transport) {
+				transport := &http.Transport{}
+				client, err := ethrpc.DialOptions(t.Context(), url, ethrpc.WithHTTPClient(&http.Client{Transport: transport}))
+				require.NoError(t, err)
+				return client, transport
+			}
+			blockNumber := func(ctx context.Context, client *ethrpc.Client) error {
+				var got hexutil.Uint64
+				err := client.CallContext(ctx, &got, "eth_blockNumber")
+				if err == nil {
+					require.Equal(t, hexutil.Uint64(42), got)
+				}
+				return err
+			}
+
+			first, firstTransport := dial()
+			require.NoError(t, blockNumber(t.Context(), first))
+
+			// The capped listener never accepts the second connection while the first is open, so
+			// the request on it runs out its deadline rather than being refused.
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			second, secondTransport := dial()
+			defer secondTransport.CloseIdleConnections()
+			err = blockNumber(ctx, second)
+			if !tc.wantSecondWait {
+				require.NoError(t, err)
+				firstTransport.CloseIdleConnections()
+				return
+			}
+			require.Error(t, err)
+
+			firstTransport.CloseIdleConnections()
+			third, thirdTransport := dial()
+			t.Cleanup(thirdTransport.CloseIdleConnections)
+			require.NoError(t, blockNumber(t.Context(), third))
+		})
+	}
+}
+
+// http.Server measures write_timeout from the end of the request header, so it bounds how long one
+// exchange holds its connection, and with it the response the connection keeps in memory.
+func TestStartWriteTimeoutEndsALongExchange(t *testing.T) {
+	const writeTimeout = 100 * time.Millisecond
+	for _, tc := range []struct {
+		name         string
+		writeTimeout time.Duration
+		wantErr      bool
+	}{
+		{name: "an exchange past the timeout gets no answer", writeTimeout: writeTimeout, wantErr: true},
+		{name: "zero disables the timeout", writeTimeout: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &testBackend{
+				blockNumber: func() uint64 {
+					time.Sleep(3 * writeTimeout)
+					return 42
+				},
+				store: evmonly.NewMemoryReceiptStore(),
+			}
+			server, err := Start(backend, 0, 0, gigaconfig.RPCConfig{MaxRequestBodyBytes: testRequestBodyBytes, WriteTimeout: tc.writeTimeout})
+			require.NoError(t, err)
+			t.Cleanup(server.Stop)
+			go func() { _ = server.Serve(t.Context()) }()
+
+			client, err := ethrpc.DialHTTP("http://" + server.listener.Addr().String())
+			require.NoError(t, err)
+			var got hexutil.Uint64
+			err = client.CallContext(t.Context(), &got, "eth_blockNumber")
+
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, hexutil.Uint64(42), got)
+		})
+	}
+}
+
 func TestStartLimitsWebsocketConnections(t *testing.T) {
 	for _, tc := range []struct {
 		name           string

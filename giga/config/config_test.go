@@ -67,6 +67,23 @@ func TestRPCDefaultsMatchTheV2EVMRPC(t *testing.T) {
 	require.Equal(t, v2.MaxBlockFilterHashes, r.MaxBlockFilterHashes)
 }
 
+// write_timeout covers a method's own run, not only the write of its answer, so a method allowed
+// to run longer than it would be cut off before it could answer.
+func TestDefaultWriteTimeoutOutlastsEveryMethodDeadline(t *testing.T) {
+	r := gigaconfig.DefaultConfig.RPC
+	deadlines, err := r.DeadlineConfig()
+	require.NoError(t, err)
+
+	require.Less(t, deadlines.Default, r.WriteTimeout, "default_timeout")
+	require.Less(t, r.TraceTimeout, r.WriteTimeout, "trace_timeout")
+	for method, deadline := range deadlines.Overrides {
+		require.Less(t, deadline, r.WriteTimeout, method)
+	}
+	for prefix, deadline := range deadlines.PrefixOverrides {
+		require.Less(t, deadline, r.WriteTimeout, prefix)
+	}
+}
+
 // TestRPCMethodDeadlinesMatchTheV2EVMRPC holds the default [giga.rpc] method deadlines to the ones
 // the v2 EVM RPC applies out of the box.
 func TestRPCMethodDeadlinesMatchTheV2EVMRPC(t *testing.T) {
@@ -238,6 +255,9 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.rpc.batch_request_limit":                 "10",
 		"giga.rpc.batch_response_max_size":             "1000",
 		"giga.rpc.max_ws_connections":                  "7",
+		"giga.rpc.max_http_connections":                "11",
+		"giga.rpc.write_timeout":                       "7m",
+		"giga.rpc.idle_timeout":                        "90s",
 		"giga.rpc.max_estimate_gas_calls":              "9",
 		"giga.rpc.filter_timeout":                      "45s",
 		"giga.rpc.max_filters":                         "12",
@@ -314,6 +334,9 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			BatchRequestLimit:             10,
 			BatchResponseMaxSize:          1000,
 			MaxWSConnections:              7,
+			MaxHTTPConnections:            11,
+			WriteTimeout:                  7 * time.Minute,
+			IdleTimeout:                   90 * time.Second,
 			MaxEstimateGasCalls:           9,
 			FilterTimeout:                 45 * time.Second,
 			MaxFilters:                    12,
@@ -402,6 +425,11 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"negative batch limit":            {"giga.rpc.batch_request_limit": "-1"},
 		"negative batch response size":    {"giga.rpc.batch_response_max_size": "-1"},
 		"negative ws connections":         {"giga.rpc.max_ws_connections": "-1"},
+		"negative http connections":       {"giga.rpc.max_http_connections": "-1"},
+		"non-numeric http connections":    {"giga.rpc.max_http_connections": "many"},
+		"negative write timeout":          {"giga.rpc.write_timeout": "-1s"},
+		"non-duration write timeout":      {"giga.rpc.write_timeout": "later"},
+		"negative idle timeout":           {"giga.rpc.idle_timeout": "-1s"},
 		"negative send calls":             {"giga.rpc.max_concurrent_send_calls": "-1"},
 		"non-numeric send calls":          {"giga.rpc.max_concurrent_send_calls": "many"},
 		"negative trace calls":            {"giga.rpc.max_concurrent_trace_calls": "-1"},
