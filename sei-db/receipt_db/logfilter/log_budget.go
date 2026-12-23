@@ -17,9 +17,8 @@ const (
 	DefaultMaxLogBytes = 64 << 20 // 64 MiB
 
 	// DefaultMaxScannedBytes is the default stored receipt bytes a single eth_getLogs query may
-	// decode before it errors. A wide query over ordinary receipts reads tens of megabytes, so it
-	// binds only on a range of unusually large receipts.
-	DefaultMaxScannedBytes = 256 << 20 // 256 MiB
+	// decode before it errors.
+	DefaultMaxScannedBytes = 1 << 30 // 1 GiB
 
 	// Per-log heap overhead beyond Address/Data/Topics payload bytes: the slice
 	// slot pointer, struct fields, and topics slice header. This bounds peak
