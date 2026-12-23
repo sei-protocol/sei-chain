@@ -19,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -310,6 +311,40 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 			}
 		})
 	}
+}
+
+// scanCappedStore refuses a log query wider than one block with ErrTooManyScannedBytes and
+// records the ranges it was asked for.
+type scanCappedStore struct {
+	*evmonly.MemoryReceiptStore
+	ranges *[][2]uint64
+}
+
+func (s scanCappedStore) FilterLogs(ctx sdk.Context, from, to uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error) {
+	*s.ranges = append(*s.ranges, [2]uint64{from, to})
+	if to > from {
+		return nil, logfilter.NewTooManyScannedBytesError(logfilter.DefaultMaxScannedBytes)
+	}
+	return s.MemoryReceiptStore.FilterLogs(ctx, from, to, crit, budget)
+}
+
+func TestScannedBytesCapIsALogCap(t *testing.T) {
+	var ranges [][2]uint64
+	store := scanCappedStore{MemoryReceiptStore: filterFixtureStore(t), ranges: &ranges}
+	backend := withStore(filterFixtureBackend(t, 9), store)
+	api := &filterAPI{backend: backend, filters: newFilterRegistry(0, 0)}
+
+	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(8)})
+	requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
+	require.ErrorIs(t, err, logfilter.ErrTooManyScannedBytes)
+
+	id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5)})
+	require.NoError(t, err)
+	ranges = nil
+	got, err := api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 5, 5}, logBlocks(got.([]*ethtypes.Log)))
+	require.Equal(t, [][2]uint64{{5, 9}, {5, 7}, {5, 6}, {5, 5}}, ranges)
 }
 
 func TestGetFilterChangesPollsBlockHashes(t *testing.T) {
