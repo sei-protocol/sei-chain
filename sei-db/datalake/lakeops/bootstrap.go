@@ -206,7 +206,7 @@ func planBlockDBInstall(
 }
 
 // requireMatchingEnd returns an error unless the last block (or seed CommitQC) and the last AppQC
-// store holds, per status, match the data lake's objects for them. AppQCs are not checked when
+// store holds, per status, are of the same chain as the data lake's. AppQCs are not checked when
 // appQCs is nil.
 func requireMatchingEnd(
 	ctx context.Context,
@@ -220,43 +220,36 @@ func requireMatchingEnd(
 		if err := requireMatchingSeedBlock(ctx, blocks, store, lastBlock); err != nil {
 			return err
 		}
-	} else {
-		stored, err := store.ReadBlockRecord(lastBlock)
-		if err != nil {
-			return fmt.Errorf("read block %d from the block DB: %w", lastBlock, err)
-		}
-		local, ok := stored.Get()
-		if !ok {
-			return fmt.Errorf("the block DB lacks its last block %d", lastBlock)
-		}
-		if err := requireSameObject(ctx, blocks, uint64(lastBlock), local, "block"); err != nil {
-			return err
-		}
+	} else if err := requireMatchingBlock(ctx, blocks, store, lastBlock); err != nil {
+		return err
 	}
 	// status.First is the road of the last AppQC, or NextAppQC when the store holds no AppQC.
 	if appQCs == nil || status.NextAppQC <= status.First {
 		return nil
 	}
 	lastAppQC := status.NextAppQC - 1
-	stored, err := store.ReadAppQCRecord(lastAppQC)
-	if err != nil {
-		return fmt.Errorf("read AppQC %d from the block DB: %w", lastAppQC, err)
+	if lastAppQC < store.First() && startsAfter(appQCs, lastAppQC) {
+		// The data lake has no AppQC to compare with the one of the seed. The block check covers the chain.
+		return nil
 	}
-	local, ok := stored.Get()
-	if !ok {
-		return fmt.Errorf("the block DB lacks its last AppQC %d", lastAppQC)
-	}
-	return requireSameObject(ctx, appQCs, uint64(lastAppQC), local, "AppQC")
+	return requireMatchingAppQC(ctx, appQCs, store, lastAppQC)
 }
 
-// requireMatchingSeedBlock returns an error unless the data lake's block at road has the same road
-// block header hash as the seed CommitQC stored in store.
+// startsAfter returns whether the first key of lake is the road after road, as in the data lake of a node
+// restored at road.
+func startsAfter(lake *cdkdatalake.ReadOnlyDataLake, road types.RoadHeight) bool {
+	first, ok := lake.GetFirstKey()
+	return ok && first == uint64(road)+1
+}
+
+// requireMatchingSeedBlock returns an error unless the seed CommitQC of road in store is for the data lake's
+// block of road, or for the parent of its first block when the data lake starts at the road after.
 func requireMatchingSeedBlock(
 	ctx context.Context,
 	blocks *cdkdatalake.ReadOnlyDataLake,
 	store *blockstore.Store,
 	road types.RoadHeight,
-) (err error) {
+) error {
 	stored, err := store.ReadCommitQC(road)
 	if err != nil {
 		return fmt.Errorf("read seed CommitQC %d from the block DB: %w", road, err)
@@ -265,49 +258,114 @@ func requireMatchingSeedBlock(
 	if !ok {
 		return fmt.Errorf("the block DB lacks its seed CommitQC %d", road)
 	}
-	iterator, err := blocks.Iterator(ctx, uint64(road), false, false)
-	if err != nil {
-		return fmt.Errorf("iterate the data lake's blocks: %w", err)
-	}
-	defer func() { err = errors.Join(err, iterator.Close()) }()
-	value, err := nextValue(ctx, iterator, uint64(road))
+	lakeHash, err := readLakeBlockHash(ctx, blocks, road)
 	if err != nil {
 		return fmt.Errorf("check the block DB's seed %d against the data lake: %w", road, err)
 	}
-	lakeBlock, err := blockstore.DecodeBlock(value)
-	if err != nil {
-		return fmt.Errorf("decode data lake block %d: %w", road, err)
-	}
-	if lakeBlock.Header().Hash() != seedQC.Header().Hash() {
+	if lakeHash != utils.Some(seedQC.Header().Hash()) {
 		return fmt.Errorf("the block DB's seed %d differs from the data lake's block, so the block DB holds a "+
 			"different chain", road)
 	}
 	return nil
 }
 
-// requireSameObject returns an error unless lake holds key with exactly the bytes local. kind names what the key
-// holds in messages, such as "block".
-func requireSameObject(
+// readLakeBlockHash returns the header hash of the block of road in the data lake. When the data lake starts at
+// the road after, it returns the parent hash that its first block names, which is None if it names none.
+func readLakeBlockHash(
 	ctx context.Context,
-	lake *cdkdatalake.ReadOnlyDataLake,
-	key uint64,
-	local []byte,
-	kind string,
-) (err error) {
-	iterator, err := lake.Iterator(ctx, key, false, false)
-	if err != nil {
-		return fmt.Errorf("iterate the data lake's %ss: %w", kind, err)
+	blocks *cdkdatalake.ReadOnlyDataLake,
+	road types.RoadHeight,
+) (utils.Option[types.RoadBlockHeaderHash], error) {
+	none := utils.None[types.RoadBlockHeaderHash]()
+	readParent := startsAfter(blocks, road)
+	if readParent {
+		road++
 	}
-	defer func() { err = errors.Join(err, iterator.Close()) }()
-	value, err := nextValue(ctx, iterator, key)
+	value, err := readLakeValue(ctx, blocks, uint64(road))
 	if err != nil {
-		return fmt.Errorf("check the block DB's last %s %d against the data lake: %w", kind, key, err)
+		return none, err
+	}
+	block, err := blockstore.DecodeBlock(value)
+	if err != nil {
+		return none, fmt.Errorf("decode data lake block %d: %w", road, err)
+	}
+	if readParent {
+		return block.Header().ParentHash(), nil
+	}
+	return utils.Some(block.Header().Hash()), nil
+}
+
+// requireMatchingBlock returns an error unless the data lake holds exactly the bytes that store holds for the
+// block of road.
+func requireMatchingBlock(
+	ctx context.Context,
+	blocks *cdkdatalake.ReadOnlyDataLake,
+	store *blockstore.Store,
+	road types.RoadHeight,
+) error {
+	stored, err := store.ReadBlockRecord(road)
+	if err != nil {
+		return fmt.Errorf("read block %d from the block DB: %w", road, err)
+	}
+	local, ok := stored.Get()
+	if !ok {
+		return fmt.Errorf("the block DB lacks its last block %d", road)
+	}
+	value, err := readLakeValue(ctx, blocks, uint64(road))
+	if err != nil {
+		return fmt.Errorf("check the block DB's last block %d against the data lake: %w", road, err)
 	}
 	if !bytes.Equal(value, local) {
-		return fmt.Errorf("the block DB's %s %d differs from the data lake's, so the block DB holds a "+
-			"different chain", kind, key)
+		return fmt.Errorf("the block DB's block %d differs from the data lake's, so the block DB holds a "+
+			"different chain", road)
 	}
 	return nil
+}
+
+// requireMatchingAppQC returns an error unless the AppQCs of road in store and in the data lake certify the same
+// AppProposal. Their signatures can differ, because each validator builds an AppQC from the votes it receives first.
+func requireMatchingAppQC(
+	ctx context.Context,
+	appQCs *cdkdatalake.ReadOnlyDataLake,
+	store *blockstore.Store,
+	road types.RoadHeight,
+) error {
+	stored, err := store.ReadAppQC(road)
+	if err != nil {
+		return fmt.Errorf("read AppQC %d from the block DB: %w", road, err)
+	}
+	local, ok := stored.Get()
+	if !ok {
+		return fmt.Errorf("the block DB lacks its last AppQC %d", road)
+	}
+	value, err := readLakeValue(ctx, appQCs, uint64(road))
+	if err != nil {
+		return fmt.Errorf("check the block DB's last AppQC %d against the data lake: %w", road, err)
+	}
+	lakeAppQC, err := types.AppQCConv.Unmarshal(value)
+	if err != nil {
+		return fmt.Errorf("decode data lake AppQC %d: %w", road, err)
+	}
+	if appVoteHash(local) != appVoteHash(lakeAppQC) {
+		return fmt.Errorf("the block DB's AppQC %d is for a different AppProposal than the data lake's, so the "+
+			"block DB holds a different chain", road)
+	}
+	return nil
+}
+
+// appVoteHash returns the hash of the vote that the signers of appQC signed.
+func appVoteHash(appQC *types.AppQC) types.Hash[*types.AppVote] {
+	return types.NewHashed(types.NewAppVote(appQC.Proposal())).Hash()
+}
+
+// readLakeValue returns the value of key in lake.
+func readLakeValue(ctx context.Context, lake *cdkdatalake.ReadOnlyDataLake, key uint64) (value []byte, err error) {
+	iterator, err := lake.Iterator(ctx, key, false, false)
+	if err != nil {
+		return nil, fmt.Errorf("iterate the data lake: %w", err)
+	}
+	defer func() { err = errors.Join(err, iterator.Close()) }()
+	return nextValue(ctx, iterator, key)
 }
 
 // describeAppQCs describes the AppQCs the data lake holds.

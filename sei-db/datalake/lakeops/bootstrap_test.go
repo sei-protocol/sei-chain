@@ -335,3 +335,116 @@ func TestBootstrapLocalStorageRefusesToResumeASeededBlockDBOfADifferentChain(t *
 		requireBlockDBStatus(t, stateDir, 6, 6)
 	})
 }
+
+// otherSigners returns an AppQC over the AppProposal of appQC, signed by a different key.
+func otherSigners(t *testing.T, rng utils.Rng, appQC *types.AppQC) *types.AppQC {
+	t.Helper()
+	other := types.GenAppQCFor(rng, appQC.Proposal())
+	require.NotEqual(t, types.AppQCConv.Marshal(appQC), types.AppQCConv.Marshal(other))
+	return other
+}
+
+func TestBootstrapLocalStorageResumesWithAnAppQCOfOtherSigners(t *testing.T) {
+	config := newTestBucket(t)
+	source := populateLake(t, config, 1, 21)
+	rng := utils.TestRngFromSeed(99)
+	storedAppQC, err := source.ReadAppQC(5)
+	require.NoError(t, err)
+	appQC := otherSigners(t, rng, storedAppQC.OrPanic("source AppQC 5"))
+
+	t.Run("seed", func(t *testing.T) {
+		stateDir := t.TempDir()
+		seedQC, err := source.ReadCommitQC(5)
+		require.NoError(t, err)
+		seedLocalBlockDB(t, stateDir, seedQC.OrPanic("seed CommitQC"), appQC)
+
+		requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(6, 20), someKeys(6, 20))
+		requireBlockDBStatus(t, stateDir, 21, 21)
+	})
+
+	t.Run("block", func(t *testing.T) {
+		stateDir := t.TempDir()
+		block, err := source.ReadBlock(5)
+		require.NoError(t, err)
+		store := openBlockStore(t, dbutils.GetAutobahnBlockDBPath(stateDir))
+		require.NoError(t, store.WriteBlock(t.Context(), block.OrPanic("source block 5")))
+		require.NoError(t, store.WriteAppProposal(appQC.Proposal()))
+		require.NoError(t, store.WriteAppQC(t.Context(), appQC))
+		require.NoError(t, store.Close())
+
+		requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(6, 20), someKeys(6, 20))
+		requireBlockDBStatus(t, stateDir, 21, 21)
+	})
+}
+
+// writeChildRoad writes the block and AppQC of the road after parent to store. The block names parent as its parent.
+func writeChildRoad(t *testing.T, rng utils.Rng, store *blockstore.Store, parent *types.CommitQC) {
+	t.Helper()
+	road := parent.Height() + 1
+	committee, keys := types.GenCommittee(rng, 1)
+	proposal := types.ProposalWithParent(
+		types.GenEpochWithCommittee(rng, committee), types.View{Height: road}, utils.Some(parent))
+	vote := types.NewCommitVote(types.BuildPrepareQC(keys, proposal))
+	laneBlock := types.GenLaneBlock(rng)
+	qc := types.NewFullCommitQC(
+		types.NewCommitQC([]*types.Signed[*types.CommitVote]{keys[0].Sign(vote)}),
+		[]*types.LaneBlockHeader{laneBlock.Header()})
+	require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(qc, []*types.LaneBlock{laneBlock})))
+	appProposal := types.GenAppProposalAt(rng, road)
+	require.NoError(t, store.WriteAppProposal(appProposal))
+	require.NoError(t, store.WriteAppQC(t.Context(), types.GenAppQCFor(rng, appProposal)))
+}
+
+// TestBootstrapLocalStorageResumesASeededBlockDBFromARestoredNode resumes from the data lake of a node that was
+// restored at road 5, which holds roads from 6 on.
+func TestBootstrapLocalStorageResumesASeededBlockDBFromARestoredNode(t *testing.T) {
+	config := newTestBucket(t)
+	rng := utils.TestRng()
+	seedQC := types.GenFullCommitQCAt(rng, 5, 1).QC()
+	seedAppQC := types.GenAppQCFor(rng, types.GenAppProposalAt(rng, 5))
+	restoredDir := t.TempDir()
+	seedLocalBlockDB(t, restoredDir, seedQC, seedAppQC)
+	source := openBlockDB(t, restoredDir)
+	writeChildRoad(t, rng, source, seedQC)
+	writeRoads(t, rng, source, 7, 21)
+	uploadRecords(t, config, source)
+	requireStoreKeys(t, config, blocklake.BlocksStoreName, someKeys(6, 20))
+	requireStoreKeys(t, config, blocklake.AppQCsStoreName, someKeys(6, 20))
+
+	t.Run("same chain", func(t *testing.T) {
+		stateDir := t.TempDir()
+		seedLocalBlockDB(t, stateDir, seedQC, seedAppQC)
+
+		requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(6, 20), someKeys(6, 20))
+		requireBlockDBStatus(t, stateDir, 21, 21)
+		requireSameRecords(t, source, openBlockDB(t, stateDir), 6, 20, 20)
+	})
+
+	t.Run("different chain", func(t *testing.T) {
+		stateDir := t.TempDir()
+		seedLocalBlockDB(t, stateDir, types.GenFullCommitQCAt(rng, 5, 1).QC(), seedAppQC)
+
+		_, _, err := bootstrap(config, stateDir, bootstrapRequest{resume: true})
+		require.ErrorContains(t, err, "different chain")
+		requireBlockDBStatus(t, stateDir, 6, 6)
+	})
+}
+
+// TestBootstrapLocalStorageResumesASeededBlockDBWithoutItsAppQC resumes from a data lake that holds the block of
+// the seed but holds AppQCs only from the road after it.
+func TestBootstrapLocalStorageResumesASeededBlockDBWithoutItsAppQC(t *testing.T) {
+	config := newTestBucket(t)
+	source := populateLake(t, config, 1, 21)
+	plan, err := PlanStorePrune(t.Context(), config, blocklake.AppQCsStoreName, 6)
+	require.NoError(t, err)
+	require.NoError(t, PruneStore(t.Context(), config, plan, NoProgress{}))
+	seedQC, err := source.ReadCommitQC(5)
+	require.NoError(t, err)
+	seedAppQC, err := source.ReadAppQC(5)
+	require.NoError(t, err)
+	stateDir := t.TempDir()
+	seedLocalBlockDB(t, stateDir, seedQC.OrPanic("seed CommitQC"), seedAppQC.OrPanic("seed AppQC"))
+
+	requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(6, 20), someKeys(6, 20))
+	requireBlockDBStatus(t, stateDir, 21, 21)
+}
