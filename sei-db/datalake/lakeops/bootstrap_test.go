@@ -377,20 +377,27 @@ func TestBootstrapLocalStorageResumesWithAnAppQCOfOtherSigners(t *testing.T) {
 	})
 }
 
-// writeChildRoad writes the block and AppQC of the road after parent to store. The block names parent as its parent.
-func writeChildRoad(t *testing.T, rng utils.Rng, store *blockstore.Store, parent *types.CommitQC) {
-	t.Helper()
-	road := parent.Height() + 1
-	committee, keys := types.GenCommittee(rng, 1)
+// childBlocks returns two road blocks that differ only in the signers of their CommitQC. They are for the road
+// after parent and name parent as their parent.
+func childBlocks(rng utils.Rng, parent *types.CommitQC) (*types.RoadBlock, *types.RoadBlock) {
+	committee, keys := types.GenCommittee(rng, 2)
 	proposal := types.ProposalWithParent(
-		types.GenEpochWithCommittee(rng, committee), types.View{Height: road}, utils.Some(parent))
+		types.GenEpochWithCommittee(rng, committee), types.View{Height: parent.Height() + 1}, utils.Some(parent))
 	vote := types.NewCommitVote(types.BuildPrepareQC(keys, proposal))
 	laneBlock := types.GenLaneBlock(rng)
-	qc := types.NewFullCommitQC(
-		types.NewCommitQC([]*types.Signed[*types.CommitVote]{keys[0].Sign(vote)}),
-		[]*types.LaneBlockHeader{laneBlock.Header()})
-	require.NoError(t, store.WriteBlock(t.Context(), types.NewRoadBlock(qc, []*types.LaneBlock{laneBlock})))
-	appProposal := types.GenAppProposalAt(rng, road)
+	signedBy := func(key types.SecretKey) *types.RoadBlock {
+		qc := types.NewCommitQC([]*types.Signed[*types.CommitVote]{key.Sign(vote)})
+		return types.NewRoadBlock(
+			types.NewFullCommitQC(qc, []*types.LaneBlockHeader{laneBlock.Header()}), []*types.LaneBlock{laneBlock})
+	}
+	return signedBy(keys[0]), signedBy(keys[1])
+}
+
+// writeRoad writes block and an AppQC of its road to store.
+func writeRoad(t *testing.T, rng utils.Rng, store *blockstore.Store, block *types.RoadBlock) {
+	t.Helper()
+	require.NoError(t, store.WriteBlock(t.Context(), block))
+	appProposal := types.GenAppProposalAt(rng, block.QC().Height())
 	require.NoError(t, store.WriteAppProposal(appProposal))
 	require.NoError(t, store.WriteAppQC(t.Context(), types.GenAppQCFor(rng, appProposal)))
 }
@@ -405,7 +412,8 @@ func TestBootstrapLocalStorageResumesASeededBlockDBFromARestoredNode(t *testing.
 	restoredDir := t.TempDir()
 	seedLocalBlockDB(t, restoredDir, seedQC, seedAppQC)
 	source := openBlockDB(t, restoredDir)
-	writeChildRoad(t, rng, source, seedQC)
+	block, otherBlock := childBlocks(rng, seedQC)
+	writeRoad(t, rng, source, block)
 	writeRoads(t, rng, source, 7, 21)
 	uploadRecords(t, config, source)
 	requireStoreKeys(t, config, blocklake.BlocksStoreName, someKeys(6, 20))
@@ -418,6 +426,22 @@ func TestBootstrapLocalStorageResumesASeededBlockDBFromARestoredNode(t *testing.
 		requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(6, 20), someKeys(6, 20))
 		requireBlockDBStatus(t, stateDir, 21, 21)
 		requireSameRecords(t, source, openBlockDB(t, stateDir), 6, 20, 20)
+	})
+
+	t.Run("first block has other signers", func(t *testing.T) {
+		stateDir := t.TempDir()
+		seedLocalBlockDB(t, stateDir, seedQC, seedAppQC)
+		store := openBlockStore(t, dbutils.GetAutobahnBlockDBPath(stateDir))
+		require.NoError(t, store.WriteBlock(t.Context(), otherBlock))
+		local, err := store.ReadBlockRecord(6)
+		require.NoError(t, err)
+		uploaded, err := source.ReadBlockRecord(6)
+		require.NoError(t, err)
+		require.NotEqual(t, uploaded.OrPanic("source block 6"), local.OrPanic("local block 6"))
+		require.NoError(t, store.Close())
+
+		requireBootstrap(t, config, stateDir, bootstrapRequest{resume: true}, someKeys(7, 20), someKeys(6, 20))
+		requireBlockDBStatus(t, stateDir, 21, 21)
 	})
 
 	t.Run("different chain", func(t *testing.T) {

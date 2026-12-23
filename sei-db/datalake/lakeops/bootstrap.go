@@ -1,7 +1,6 @@
 package lakeops
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -215,12 +214,7 @@ func requireMatchingEnd(
 	store *blockstore.Store,
 	status blockstore.SuffixRange,
 ) error {
-	lastBlock := status.NextBlock - 1
-	if lastBlock < store.First() {
-		if err := requireMatchingSeedBlock(ctx, blocks, store, lastBlock); err != nil {
-			return err
-		}
-	} else if err := requireMatchingBlock(ctx, blocks, store, lastBlock); err != nil {
+	if err := requireMatchingBlock(ctx, blocks, store, status.NextBlock-1); err != nil {
 		return err
 	}
 	// status.First is the road of the last AppQC, or NextAppQC when the store holds no AppQC.
@@ -242,9 +236,10 @@ func startsAfter(lake *cdkdatalake.ReadOnlyDataLake, road types.RoadHeight) bool
 	return ok && first == uint64(road)+1
 }
 
-// requireMatchingSeedBlock returns an error unless the seed CommitQC of road in store is for the data lake's
-// block of road, or for the parent of its first block when the data lake starts at the road after.
-func requireMatchingSeedBlock(
+// requireMatchingBlock returns an error unless the CommitQC of road in store, which can be the one of the seed, is
+// for the data lake's block of road, or for the parent of its first block when the data lake starts at the road
+// after. Their signatures can differ, because each validator builds a CommitQC from the votes it receives first.
+func requireMatchingBlock(
 	ctx context.Context,
 	blocks *cdkdatalake.ReadOnlyDataLake,
 	store *blockstore.Store,
@@ -252,18 +247,18 @@ func requireMatchingSeedBlock(
 ) error {
 	stored, err := store.ReadCommitQC(road)
 	if err != nil {
-		return fmt.Errorf("read seed CommitQC %d from the block DB: %w", road, err)
+		return fmt.Errorf("read CommitQC %d from the block DB: %w", road, err)
 	}
-	seedQC, ok := stored.Get()
+	local, ok := stored.Get()
 	if !ok {
-		return fmt.Errorf("the block DB lacks its seed CommitQC %d", road)
+		return fmt.Errorf("the block DB lacks its last CommitQC %d", road)
 	}
 	lakeHash, err := readLakeBlockHash(ctx, blocks, road)
 	if err != nil {
-		return fmt.Errorf("check the block DB's seed %d against the data lake: %w", road, err)
+		return fmt.Errorf("check the block DB's last block %d against the data lake: %w", road, err)
 	}
-	if lakeHash != utils.Some(seedQC.Header().Hash()) {
-		return fmt.Errorf("the block DB's seed %d differs from the data lake's block, so the block DB holds a "+
+	if lakeHash != utils.Some(local.Header().Hash()) {
+		return fmt.Errorf("the block DB's block %d differs from the data lake's, so the block DB holds a "+
 			"different chain", road)
 	}
 	return nil
@@ -293,33 +288,6 @@ func readLakeBlockHash(
 		return block.Header().ParentHash(), nil
 	}
 	return utils.Some(block.Header().Hash()), nil
-}
-
-// requireMatchingBlock returns an error unless the data lake holds exactly the bytes that store holds for the
-// block of road.
-func requireMatchingBlock(
-	ctx context.Context,
-	blocks *cdkdatalake.ReadOnlyDataLake,
-	store *blockstore.Store,
-	road types.RoadHeight,
-) error {
-	stored, err := store.ReadBlockRecord(road)
-	if err != nil {
-		return fmt.Errorf("read block %d from the block DB: %w", road, err)
-	}
-	local, ok := stored.Get()
-	if !ok {
-		return fmt.Errorf("the block DB lacks its last block %d", road)
-	}
-	value, err := readLakeValue(ctx, blocks, uint64(road))
-	if err != nil {
-		return fmt.Errorf("check the block DB's last block %d against the data lake: %w", road, err)
-	}
-	if !bytes.Equal(value, local) {
-		return fmt.Errorf("the block DB's block %d differs from the data lake's, so the block DB holds a "+
-			"different chain", road)
-	}
-	return nil
 }
 
 // requireMatchingAppQC returns an error unless the AppQCs of road in store and in the data lake certify the same

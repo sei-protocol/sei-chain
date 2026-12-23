@@ -281,24 +281,12 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 	}
 	seedQC, hasSeed := suffix.Seed.Get()
 	if hasSeed {
-		seedHeight := seedQC.Height()
-		if seedHeight != status.First {
-			return nil, fmt.Errorf("seed CommitQC height %d does not match suffix first %d", seedHeight, status.First)
-		}
 		if len(suffix.AppProposals) == 0 || len(suffix.AppQCs) == 0 {
-			return nil, fmt.Errorf("incomplete state sync seed at road %d: missing AppProposal or AppQC", seedHeight)
+			return nil, fmt.Errorf("incomplete state sync seed at road %d: missing AppProposal or AppQC", seedQC.Height())
 		}
-		seedEpoch, err := registry.Epoch(seedQC.View().EpochIndex)
-		if err != nil {
-			return nil, fmt.Errorf("load seed CommitQC from BlockStore: %w", err)
+		if err := inner.startAfterSeed(registry, seedQC); err != nil {
+			return nil, err
 		}
-		if err := seedQC.VerifyWithoutParent(seedEpoch); err != nil {
-			return nil, fmt.Errorf("load seed CommitQC %d from BlockStore: %w", seedHeight, err)
-		}
-		inner.seed = utils.Some(seedEntry{commitQC: seedQC, epoch: seedEpoch})
-		inner.first = seedHeight + 1
-		inner.nextPartialBlock = seedHeight + 1
-		inner.nextFullBlock = seedHeight + 1
 	}
 	loadedAt := time.Now()
 	for _, block := range suffix.Blocks {
@@ -346,6 +334,27 @@ func loadFromBlockStore(cfg *Config, blockStore *blockstore.Store) (*inner, erro
 	}
 	inner.setAnchor(epochs)
 	return inner, nil
+}
+
+// startAfterSeed verifies seedQC, the CommitQC of the first road of the suffix, and moves the block cursors to the
+// road after it. A seeded store holds no block at the road of the seed.
+func (i *inner) startAfterSeed(registry *types.EpochRegistry, seedQC *types.CommitQC) error {
+	height := seedQC.Height()
+	if height != i.first {
+		return fmt.Errorf("seed CommitQC height %d does not match suffix first %d", height, i.first)
+	}
+	epoch, err := registry.Epoch(seedQC.View().EpochIndex)
+	if err != nil {
+		return fmt.Errorf("load seed CommitQC from BlockStore: %w", err)
+	}
+	if err := seedQC.VerifyWithoutParent(epoch); err != nil {
+		return fmt.Errorf("load seed CommitQC %d from BlockStore: %w", height, err)
+	}
+	i.seed = utils.Some(seedEntry{commitQC: seedQC, epoch: epoch})
+	i.first = height + 1
+	i.nextPartialBlock = height + 1
+	i.nextFullBlock = height + 1
+	return nil
 }
 
 func (s *State) First() types.RoadHeight {
