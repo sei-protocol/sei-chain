@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/cli"
 	tmos "github.com/sei-protocol/sei-chain/sei-tendermint/libs/os"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/privval"
@@ -157,7 +158,7 @@ func ResetFilePV(privValKeyFile, privValStateFile string, keyType string) error 
 		logger.Info("Reset private validator file to genesis state", "keyFile", privValKeyFile,
 			"stateFile", privValStateFile)
 	} else {
-		pv, err := privval.GenFilePV(privValKeyFile, privValStateFile, keyType)
+		pv, err := privval.GenFilePV(privValKeyFile, privValStateFile, crypto.KeyType(keyType))
 		if err != nil {
 			return err
 		}

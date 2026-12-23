@@ -21,6 +21,10 @@ func TestValidatorSignMessageVectors(t *testing.T) {
 		{[]byte{}, "65dd4f37bf34526cfe3dc3ae9bd64d88f3e5cff85bd0b7349686e46597831547"},
 		{[]byte{0x01}, "d572b83b3807f65904cf2a8563ed4b8cb6a984bdef0c1c1c19756c1ba5246ade"},
 		{[]byte("vote"), "5719df9b13e35b4fc327e6987948799a8715149529534ce385a614f5b15fe56b"},
+		// 54 and 55 bytes put the list payload on either side of 55; 56 does the same for the string.
+		{[]byte(strings.Repeat("a", 54)), "4090ca5d40d0e242476f230397ed50c521c43ad75668b570ee836f4a0e802995"},
+		{[]byte(strings.Repeat("a", 55)), "af2b0ec69db14cba7b5b08e7187a6d982db8219d996c50789ebe070d5fc980ed"},
+		{[]byte(strings.Repeat("a", 56)), "d1718664eaf3906728548e6cce7874af45dc1a71b44ae3cf790eec1afb20b2c0"},
 		{[]byte(strings.Repeat("a", 120)), "6df68d50fb98c7ed6352a92fa423df13274340e64c6dc4f5cb8142da05f298b7"},
 	} {
 		require.Equal(t, tc.digest, hex.EncodeToString(ValidatorSignMessage(tc.signBytes)))

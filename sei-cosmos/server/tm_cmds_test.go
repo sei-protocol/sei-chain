@@ -116,7 +116,7 @@ func TestGenNextValidatorKeyAndShowValidator(t *testing.T) {
 	_, err := runCmd(ctx, ShowValidatorCmd(), "--next")
 	require.ErrorContains(t, err, "no next validator key")
 
-	out, err := runCmd(ctx, GenNextValidatorKeyCmd(), "--key", tmcrypto.KeyTypeMLDSA65)
+	out, err := runCmd(ctx, GenNextValidatorKeyCmd(), "--key", string(tmcrypto.KeyTypeMLDSA65))
 	require.NoError(t, err)
 	next, err := pvm.LoadFilePVKey(pvm.NextKeyFilePath(cfg.PrivValidator.KeyFile()))
 	require.NoError(t, err)

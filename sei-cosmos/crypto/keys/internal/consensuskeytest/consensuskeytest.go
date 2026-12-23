@@ -27,7 +27,7 @@ type PubKey interface {
 // Scheme describes an SDK consensus public key type.
 type Scheme[P PubKey] struct {
 	// KeyType is the Tendermint key type of the scheme.
-	KeyType string
+	KeyType tmcrypto.KeyType
 	// AminoName is the amino route of the public key.
 	AminoName string
 	// New returns a public key holding key, without validating it.
@@ -52,7 +52,7 @@ func (s Scheme[P]) key(seed string) (tmcrypto.PrivKey, P) {
 
 func (s Scheme[P]) testMatchesTendermint(t *testing.T) {
 	priv, pk := s.key("matches")
-	require.Equal(t, s.KeyType, pk.Type())
+	require.Equal(t, string(s.KeyType), pk.Type())
 	require.Equal(t, priv.Public().Bytes(), pk.Bytes())
 	require.Equal(t, priv.Public().Address(), pk.Address())
 	require.Contains(t, pk.String(), fmt.Sprintf("%X", pk.Bytes()))

@@ -14,14 +14,14 @@ import (
 
 func TestKeyTransitionProposal(t *testing.T) {
 	switchTime := time.Unix(1_800_000_000, 0)
-	p := types.NewKeyTransitionProposal("Retire ed25519", "description", []string{tmcrypto.KeyTypeMLDSA44}, switchTime)
+	p := types.NewKeyTransitionProposal("Retire ed25519", "description", []string{string(tmcrypto.KeyTypeMLDSA44)}, switchTime)
 	require.NoError(t, p.ValidateBasic())
 	require.False(t, p.IsWithdrawal())
 	require.Equal(t, "Retire ed25519", p.GetTitle())
 	require.Equal(t, "description", p.GetDescription())
 	require.Equal(t, types.RouterKey, p.ProposalRoute())
 	require.Equal(t, types.ProposalTypeKeyTransition, p.ProposalType())
-	require.Contains(t, p.String(), tmcrypto.KeyTypeMLDSA44)
+	require.Contains(t, p.String(), string(tmcrypto.KeyTypeMLDSA44))
 	require.Contains(t, p.String(), switchTime.UTC().Format(time.RFC3339))
 
 	withdrawal := types.NewKeyTransitionProposal("Withdraw", "description", nil, time.Time{})
@@ -29,14 +29,14 @@ func TestKeyTransitionProposal(t *testing.T) {
 	require.NoError(t, withdrawal.ValidateBasic())
 
 	for name, tc := range map[string]*types.KeyTransitionProposal{
-		"empty title":            types.NewKeyTransitionProposal(" ", "description", []string{tmcrypto.KeyTypeMLDSA44}, switchTime),
-		"long title":             types.NewKeyTransitionProposal(strings.Repeat("t", 141), "description", []string{tmcrypto.KeyTypeMLDSA44}, switchTime),
-		"empty description":      types.NewKeyTransitionProposal("title", "", []string{tmcrypto.KeyTypeMLDSA44}, switchTime),
-		"long description":       types.NewKeyTransitionProposal("title", strings.Repeat("d", 10001), []string{tmcrypto.KeyTypeMLDSA44}, switchTime),
+		"empty title":            types.NewKeyTransitionProposal(" ", "description", []string{string(tmcrypto.KeyTypeMLDSA44)}, switchTime),
+		"long title":             types.NewKeyTransitionProposal(strings.Repeat("t", 141), "description", []string{string(tmcrypto.KeyTypeMLDSA44)}, switchTime),
+		"empty description":      types.NewKeyTransitionProposal("title", "", []string{string(tmcrypto.KeyTypeMLDSA44)}, switchTime),
+		"long description":       types.NewKeyTransitionProposal("title", strings.Repeat("d", 10001), []string{string(tmcrypto.KeyTypeMLDSA44)}, switchTime),
 		"withdrawal switch time": types.NewKeyTransitionProposal("title", "description", nil, switchTime),
-		"no switch time":         types.NewKeyTransitionProposal("title", "description", []string{tmcrypto.KeyTypeMLDSA44}, time.Time{}),
+		"no switch time":         types.NewKeyTransitionProposal("title", "description", []string{string(tmcrypto.KeyTypeMLDSA44)}, time.Time{}),
 		"unknown key type":       types.NewKeyTransitionProposal("title", "description", []string{"rsa"}, switchTime),
-		"duplicate key type":     types.NewKeyTransitionProposal("title", "description", []string{tmcrypto.KeyTypeMLDSA44, tmcrypto.KeyTypeMLDSA44}, switchTime),
+		"duplicate key type":     types.NewKeyTransitionProposal("title", "description", []string{string(tmcrypto.KeyTypeMLDSA44), string(tmcrypto.KeyTypeMLDSA44)}, switchTime),
 	} {
 		require.ErrorIs(t, tc.ValidateBasic(), types.ErrInvalidKeyTransition, name)
 	}
@@ -44,12 +44,16 @@ func TestKeyTransitionProposal(t *testing.T) {
 
 func TestConsPubKeyTypeClasses(t *testing.T) {
 	require.ErrorIs(t, types.ValidatePubKeyTypes(nil), types.ErrInvalidKeyTransition)
-	require.NoError(t, types.ValidatePubKeyTypes(tmcrypto.KeyTypes))
+	allTypes := make([]string, 0, len(tmcrypto.KeyTypes))
+	for _, kt := range tmcrypto.KeyTypes {
+		allTypes = append(allTypes, string(kt))
+	}
+	require.NoError(t, types.ValidatePubKeyTypes(allTypes))
 
-	require.True(t, types.IsClassicalConsPubKeyType(tmcrypto.KeyTypeEd25519))
-	require.False(t, types.IsClassicalConsPubKeyType(tmcrypto.KeyTypeSLHDSASHA2128s))
-	require.True(t, types.KeepsActivatableConsPubKeyType([]string{tmcrypto.KeyTypeEd25519, tmcrypto.KeyTypeMLDSA87}))
-	require.False(t, types.KeepsActivatableConsPubKeyType([]string{tmcrypto.KeyTypeEd25519}))
+	require.True(t, types.IsClassicalConsPubKeyType(string(tmcrypto.KeyTypeEd25519)))
+	require.False(t, types.IsClassicalConsPubKeyType(string(tmcrypto.KeyTypeSLHDSASHA2128s)))
+	require.True(t, types.KeepsActivatableConsPubKeyType([]string{string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA87)}))
+	require.False(t, types.KeepsActivatableConsPubKeyType([]string{string(tmcrypto.KeyTypeEd25519)}))
 }
 
 func TestKeyTransitionNoticeParams(t *testing.T) {

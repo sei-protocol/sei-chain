@@ -323,63 +323,30 @@ func BlockFromProto(bp *tmproto.Block) (*Block, error) {
 
 //-----------------------------------------------------------------------------
 
-// MaxDataBytes returns the maximum size of block's data.
-//
-// XXX: Panics on negative result.
+// MaxDataBytes returns the maximum size of block's data, or 0 when the
+// header, last commit and evidence leave no room for it.
 func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
 	return MaxDataBytesForCommit(maxBytes, evidenceBytes, MaxCommitBytes(valsCount))
 }
 
 // MaxDataBytesForCommit returns the maximum size of block's data, given the
-// maximum size of its last commit.
-//
-// XXX: Panics on negative result.
+// maximum size of its last commit, or 0 when nothing is left for it.
 func MaxDataBytesForCommit(maxBytes, evidenceBytes, commitBytes int64) int64 {
-	maxDataBytes := maxBytes -
-		MaxOverheadForBlock -
-		MaxHeaderBytes -
-		commitBytes -
-		evidenceBytes
-
-	if maxDataBytes < 0 {
-		panic(fmt.Sprintf(
-			"Negative MaxDataBytes. Block.MaxBytes=%d is too small to accommodate header&lastCommit&evidence=%d",
-			maxBytes,
-			-(maxDataBytes - maxBytes),
-		))
-	}
-
-	return maxDataBytes
+	return max(0, maxBytes-MaxOverheadForBlock-MaxHeaderBytes-commitBytes-evidenceBytes)
 }
 
 // MaxDataBytesNoEvidence returns the maximum size of block's data when
-// evidence count is unknown. MaxEvidencePerBlock will be used for the size
-// of evidence.
-//
-// XXX: Panics on negative result.
+// evidence count is unknown, reserving no space for evidence, or 0 when
+// nothing is left for it.
 func MaxDataBytesNoEvidence(maxBytes int64, valsCount int) int64 {
 	return MaxDataBytesNoEvidenceForCommit(maxBytes, MaxCommitBytes(valsCount))
 }
 
-// MaxDataBytesNoEvidenceForCommit returns the maximum size of block's data when
-// evidence count is unknown, given the maximum size of its last commit.
-//
-// XXX: Panics on negative result.
+// MaxDataBytesNoEvidenceForCommit returns the maximum size of block's data
+// when evidence count is unknown, given the maximum size of its last commit,
+// or 0 when nothing is left for it.
 func MaxDataBytesNoEvidenceForCommit(maxBytes, commitBytes int64) int64 {
-	maxDataBytes := maxBytes -
-		MaxOverheadForBlock -
-		MaxHeaderBytes -
-		commitBytes
-
-	if maxDataBytes < 0 {
-		panic(fmt.Sprintf(
-			"Negative MaxDataBytesUnknownEvidence. Block.MaxBytes=%d is too small to accommodate header&lastCommit&evidence=%d",
-			maxBytes,
-			-(maxDataBytes - maxBytes),
-		))
-	}
-
-	return maxDataBytes
+	return MaxDataBytesForCommit(maxBytes, 0, commitBytes)
 }
 
 // MakeBlock returns a new block with an empty header, except what can be
@@ -708,7 +675,7 @@ func MaxCommitBytesForValidators(vals *ValidatorSet) int64 {
 
 // maxEncodedCommitSigBytes returns the maximum size of one commit sig by a
 // keyType validator, including its tag and length prefix in the commit.
-func maxEncodedCommitSigBytes(keyType string) int64 {
+func maxEncodedCommitSigBytes(keyType crypto.KeyType) int64 {
 	sigSize := int64(crypto.SignatureSize(keyType))
 	ed25519SigSize := int64(crypto.SignatureSize(crypto.KeyTypeEd25519))
 	sigBytes := MaxCommitSigBytes - ed25519SigSize + sigSize + varintSize(sigSize) - varintSize(ed25519SigSize)

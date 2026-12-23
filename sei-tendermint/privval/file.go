@@ -128,6 +128,9 @@ type FilePVLastSignState struct {
 	Step      int8             `json:"step"`
 	Signature []byte           `json:"signature,omitempty"`
 	SignBytes tmbytes.HexBytes `json:"signbytes,omitempty"`
+	// SignerAddress is the address of the key that made Signature. It is empty
+	// in a state written before it was recorded, when the signer was the key.
+	SignerAddress tmbytes.HexBytes `json:"signer_address,omitempty"`
 
 	filePath string
 }
@@ -138,6 +141,20 @@ func (lss *FilePVLastSignState) reset() {
 	lss.Step = 0
 	lss.Signature = nil
 	lss.SignBytes = nil
+	lss.SignerAddress = nil
+}
+
+// checkSigner returns an error unless Signature was made by the key at address,
+// where keyAddress is the address of the FilePV's key.
+func (lss *FilePVLastSignState) checkSigner(address, keyAddress crypto.Address) error {
+	signer := lss.SignerAddress
+	if len(signer) == 0 {
+		signer = keyAddress
+	}
+	if !bytes.Equal(address, signer) {
+		return fmt.Errorf("height %v round %v step %v was signed by key %v, not %v", lss.Height, lss.Round, lss.Step, signer, address)
+	}
+	return nil
 }
 
 // checkHRS checks the given height, round, step (HRS) against that of the
@@ -229,7 +246,7 @@ func NewFilePV(privKey crypto.PrivKey, keyFilePath, stateFilePath string) *FileP
 
 // GenFilePV generates a new validator with randomly generated private key
 // and sets the filePaths, but does not call Save().
-func GenFilePV(keyFilePath, stateFilePath, keyType string) (*FilePV, error) {
+func GenFilePV(keyFilePath, stateFilePath string, keyType crypto.KeyType) (*FilePV, error) {
 	if keyType == "" {
 		keyType = crypto.KeyTypeEd25519
 	}
@@ -270,7 +287,7 @@ func PrevKeyFilePath(keyFilePath string) string {
 
 // GenNextFilePVKey generates a keyType key and saves it as the next key of the
 // key file at keyFilePath. It refuses to replace an existing next key.
-func GenNextFilePVKey(keyFilePath, keyType string) (FilePVKey, error) {
+func GenNextFilePVKey(keyFilePath string, keyType crypto.KeyType) (FilePVKey, error) {
 	path := NextKeyFilePath(keyFilePath)
 	privKey, err := crypto.GeneratePrivKey(keyType)
 	if err != nil {
@@ -398,12 +415,17 @@ func LoadOrGenFilePV(keyFilePath, stateFilePath string) (*FilePV, error) {
 }
 
 // LoadOrGenFilePVWithKeyType loads a FilePV from the given filePaths or else
-// generates a new one with a keyType key and saves it. An empty keyType means ed25519.
-func LoadOrGenFilePVWithKeyType(keyFilePath, stateFilePath, keyType string) (*FilePV, error) {
+// generates a new one with a keyType key and saves it. It returns an error when
+// the loaded key is not of keyType. An empty keyType accepts a loaded key of
+// any type and generates an ed25519 one.
+func LoadOrGenFilePVWithKeyType(keyFilePath, stateFilePath string, keyType crypto.KeyType) (*FilePV, error) {
 	if tmos.FileExists(keyFilePath) {
 		pv, err := LoadFilePV(keyFilePath, stateFilePath)
 		if err != nil {
 			return nil, err
+		}
+		if got := pv.Key.PubKey.Type(); keyType != "" && got != keyType {
+			return nil, fmt.Errorf("%s holds a %s key, not %s", keyFilePath, got, keyType)
 		}
 		return pv, nil
 	}
@@ -515,6 +537,7 @@ func (pv *FilePV) signVote(chainID string, vote *tmproto.Vote) error {
 	}
 
 	signBytes := types.VoteSignBytes(chainID, vote)
+	key := pv.signingKey(vote.ValidatorAddress)
 
 	// We might crash before writing to the wal,
 	// causing us to try to re-sign for the same HRS.
@@ -522,6 +545,12 @@ func (pv *FilePV) signVote(chainID string, vote *tmproto.Vote) error {
 	// If they only differ by timestamp, use last timestamp and signature
 	// Otherwise, return error
 	if sameHRS {
+		// Sign bytes do not name the validator, so the last signature fits only
+		// a vote for its signer, and the sign state cannot tell whether another
+		// of our keys already signed this step.
+		if err := lss.checkSigner(key.Public().Address(), pv.Key.Address); err != nil {
+			return err
+		}
 		if bytes.Equal(signBytes, lss.SignBytes) {
 			vote.Signature = lss.Signature
 		} else {
@@ -543,9 +572,9 @@ func (pv *FilePV) signVote(chainID string, vote *tmproto.Vote) error {
 	}
 
 	// It passed the checks. Sign the vote
-	sig := pv.signingKey(vote.ValidatorAddress).Sign(signBytes)
+	sig := key.Sign(signBytes)
 	sigBytes := sig.Bytes()
-	if err := pv.saveSigned(height, round, step, signBytes, sigBytes); err != nil {
+	if err := pv.saveSigned(height, round, step, signBytes, sigBytes, key.Public().Address()); err != nil {
 		return err
 	}
 	vote.Signature = sigBytes
@@ -565,11 +594,15 @@ func (pv *FilePV) signProposal(chainID string, proposal *tmproto.Proposal) error
 	}
 
 	signBytes := types.ProposalSignBytes(chainID, proposal)
+	key := pv.signingKey(proposal.ProposerAddress)
 
 	// We might crash before writing to the wal,
 	// causing us to try to re-sign for the same HRS.
 	// If signbytes are the same, use the last signature.
 	if sameHRS {
+		if err := lss.checkSigner(key.Public().Address(), pv.Key.Address); err != nil {
+			return err
+		}
 		if !bytes.Equal(signBytes, lss.SignBytes) {
 			return errors.New("conflicting data")
 		}
@@ -578,22 +611,23 @@ func (pv *FilePV) signProposal(chainID string, proposal *tmproto.Proposal) error
 	}
 
 	// It passed the checks. Sign the proposal
-	sig := pv.signingKey(proposal.ProposerAddress).Sign(signBytes)
+	sig := key.Sign(signBytes)
 	sigBytes := sig.Bytes()
-	if err := pv.saveSigned(height, round, step, signBytes, sigBytes); err != nil {
+	if err := pv.saveSigned(height, round, step, signBytes, sigBytes, key.Public().Address()); err != nil {
 		return err
 	}
 	proposal.Signature = sigBytes
 	return nil
 }
 
-// Persist height/round/step and signature
-func (pv *FilePV) saveSigned(height int64, round int32, step int8, signBytes []byte, sig []byte) error {
+// Persist height/round/step, signature and the signer's address
+func (pv *FilePV) saveSigned(height int64, round int32, step int8, signBytes []byte, sig []byte, signer crypto.Address) error {
 	pv.LastSignState.Height = height
 	pv.LastSignState.Round = round
 	pv.LastSignState.Step = step
 	pv.LastSignState.Signature = sig
 	pv.LastSignState.SignBytes = signBytes
+	pv.LastSignState.SignerAddress = signer
 	return pv.LastSignState.Save()
 }
 
