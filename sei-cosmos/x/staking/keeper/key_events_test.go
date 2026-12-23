@@ -98,17 +98,17 @@ func TestKeyEventsRebuildCommittedKeys(t *testing.T) {
 	k := f.app.StakingKeeper
 	manual, forced := f.vals[0], f.vals[1]
 
-	kept, err := f.commit(t, manual, tmcrypto.KeyTypeMLDSA44, "kept")
+	kept, err := f.commit(t, manual, string(tmcrypto.KeyTypeMLDSA44), "kept")
 	require.NoError(t, err)
-	dropped, err := f.commit(t, manual, tmcrypto.KeyTypeMLDSA44, "dropped")
+	dropped, err := f.commit(t, manual, string(tmcrypto.KeyTypeMLDSA44), "dropped")
 	require.NoError(t, err)
 	require.NoError(t, f.decommit(t, manual, dropped))
 	require.NoError(t, f.activate(t, manual, kept))
-	switched, err := f.commit(t, forced, tmcrypto.KeyTypeMLDSA44, "switched")
+	switched, err := f.commit(t, forced, string(tmcrypto.KeyTypeMLDSA44), "switched")
 	require.NoError(t, err)
 
 	// ed25519 is no longer allowed, so forced switches to its committed key.
-	f.sh.Ctx = withKeyTypes(f.sh.Ctx, tmcrypto.KeyTypeMLDSA44)
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeMLDSA44))
 	k.BlockValidatorUpdates(f.sh.Ctx)
 
 	events := f.sh.Ctx.EventManager().Events()
@@ -122,13 +122,13 @@ func TestKeyEventsRebuildCommittedKeys(t *testing.T) {
 	for i, a := range creations {
 		require.Equal(t, f.vals[i].String(), a[types.AttributeKeyValidator])
 		require.Equal(t, b64(f.oldPks[i]), a[types.AttributeKeyConsPubKey])
-		require.Equal(t, tmcrypto.KeyTypeEd25519, a[types.AttributeKeyKeyType])
+		require.Equal(t, string(tmcrypto.KeyTypeEd25519), a[types.AttributeKeyKeyType])
 	}
 
 	decommits := eventsOfType(events, types.EventTypeDecommitConsPubKey)
 	require.Len(t, decommits, 1)
 	require.Equal(t, b64(dropped), decommits[0][types.AttributeKeyConsPubKey])
-	require.Equal(t, tmcrypto.KeyTypeMLDSA44, decommits[0][types.AttributeKeyKeyType])
+	require.Equal(t, string(tmcrypto.KeyTypeMLDSA44), decommits[0][types.AttributeKeyKeyType])
 
 	activations := eventsOfType(events, types.EventTypeActivateConsPubKey)
 	require.Len(t, activations, 2)
@@ -145,8 +145,8 @@ func TestKeyEventsRebuildCommittedKeys(t *testing.T) {
 		require.Equal(t, want.val.String(), a[types.AttributeKeyValidator])
 		require.Equal(t, b64(want.oldPk), a[types.AttributeKeyOldConsPubKey])
 		require.Equal(t, b64(want.newPk), a[types.AttributeKeyNewConsPubKey])
-		require.Equal(t, tmcrypto.KeyTypeEd25519, a[types.AttributeKeyOldKeyType])
-		require.Equal(t, tmcrypto.KeyTypeMLDSA44, a[types.AttributeKeyNewKeyType])
+		require.Equal(t, string(tmcrypto.KeyTypeEd25519), a[types.AttributeKeyOldKeyType])
+		require.Equal(t, string(tmcrypto.KeyTypeMLDSA44), a[types.AttributeKeyNewKeyType])
 		require.Equal(t, want.automatic, a[types.AttributeKeyAutomatic])
 	}
 
@@ -189,7 +189,7 @@ func TestKeyEventsRecordPredatingCommitment(t *testing.T) {
 	store.Delete(types.GetCommittedConsAddrKey(sdk.GetConsAddress(oldPk)))
 	f.sh.Ctx = f.sh.Ctx.WithEventManager(sdk.NewEventManager())
 
-	newPk, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	newPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
 	require.NoError(t, err)
 
 	commits := eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeCommitConsPubKey)
@@ -198,5 +198,5 @@ func TestKeyEventsRecordPredatingCommitment(t *testing.T) {
 	require.Equal(t, strconv.FormatInt(f.sh.Ctx.BlockHeight(), 10), commits[0][types.AttributeKeyCommitHeight])
 	require.Equal(t, b64(oldPk), commits[1][types.AttributeKeyConsPubKey], "activation records the predating key")
 	require.Equal(t, "0", commits[1][types.AttributeKeyCommitHeight])
-	require.Equal(t, tmcrypto.KeyTypeEd25519, commits[1][types.AttributeKeyKeyType])
+	require.Equal(t, string(tmcrypto.KeyTypeEd25519), commits[1][types.AttributeKeyKeyType])
 }

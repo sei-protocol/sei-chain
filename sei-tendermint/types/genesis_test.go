@@ -182,3 +182,25 @@ func randomGenesisDoc() *GenesisDoc {
 		AppHash:         []byte{1, 2, 3},
 	}
 }
+
+func TestGenesisRejectsDisallowedValidatorKeyType(t *testing.T) {
+	pk := crypto.TestPrivKey(crypto.KeyTypeMLDSA44, []byte("genesis-key-type")).Public()
+	genDoc := GenesisDoc{
+		ChainID:    "mychain",
+		Validators: []GenesisValidator{{PubKey: pk, Power: 10}},
+	}
+	err := genDoc.ValidateAndComplete()
+	require.ErrorContains(t, err, "pubkey type ml_dsa_44")
+}
+
+func TestGenesisAcceptsAllowedValidatorKeyType(t *testing.T) {
+	pk := crypto.TestPrivKey(crypto.KeyTypeMLDSA44, []byte("genesis-key-type")).Public()
+	params := DefaultConsensusParams()
+	params.Validator.PubKeyTypes = []string{ABCIPubKeyTypeEd25519, ABCIPubKeyTypeMLDSA44}
+	genDoc := GenesisDoc{
+		ChainID:         "mychain",
+		ConsensusParams: params,
+		Validators:      []GenesisValidator{{PubKey: pk, Power: 10}},
+	}
+	require.NoError(t, genDoc.ValidateAndComplete())
+}

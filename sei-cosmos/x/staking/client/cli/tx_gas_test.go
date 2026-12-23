@@ -104,7 +104,7 @@ func TestCreateValidatorCmdGasDefault(t *testing.T) {
 	cdc := testutil.MakeTestEncodingConfig(staking.AppModuleBasic{}).Codec
 	createArgs := func(keyType string) []string {
 		keyFile := filepath.Join(dir, keyType+".json")
-		pv, err := pvm.GenFilePV(keyFile, filepath.Join(dir, keyType+"-state.json"), keyType)
+		pv, err := pvm.GenFilePV(keyFile, filepath.Join(dir, keyType+"-state.json"), tmcrypto.KeyType(keyType))
 		require.NoError(t, err)
 		require.NoError(t, pv.Key.Save())
 		pk, err := cryptocodec.FromTmPubKeyInterface(pv.Key.PubKey)
@@ -118,10 +118,10 @@ func TestCreateValidatorCmdGasDefault(t *testing.T) {
 		}
 	}
 
-	pq := createArgs(tmcrypto.KeyTypeMLDSA65)
+	pq := createArgs(string(tmcrypto.KeyTypeMLDSA65))
 	require.Equal(t, cli.DefaultConsKeyGas, generatedGasLimit(t, cli.NewCreateValidatorCmd(), pq...))
 	require.Equal(t, uint64(123456), generatedGasLimit(t, cli.NewCreateValidatorCmd(), append(pq, "--"+flags.FlagGas, "123456")...))
-	ed25519 := createArgs(tmcrypto.KeyTypeEd25519)
+	ed25519 := createArgs(string(tmcrypto.KeyTypeEd25519))
 	require.Equal(t, uint64(flags.DefaultGasLimit), generatedGasLimit(t, cli.NewCreateValidatorCmd(), ed25519[:len(ed25519)-4]...),
 		"without a key file the general default applies")
 }
