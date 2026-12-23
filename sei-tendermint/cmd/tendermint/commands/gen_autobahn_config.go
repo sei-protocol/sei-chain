@@ -2,21 +2,14 @@ package commands
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/holiman/uint256"
-	"github.com/sei-protocol/sei-chain/app/upgradenames"
-
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/spf13/cobra"
 
-	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -25,20 +18,14 @@ import (
 )
 
 // MakeGenAutobahnConfigCommand creates a cobra command that generates an autobahn JSON config file.
-// Each node directory must contain validator_pubkey.txt, node_pubkey.txt,
-// autobahn_address.txt, evm_voter.txt when EVM governance is enabled, and
-// evm_stake_operator.txt when EVM staking is enabled.
+// Each node directory must contain validator_pubkey.txt, node_pubkey.txt, and
+// autobahn_address.txt.
 func MakeGenAutobahnConfigCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "gen-autobahn-config [node-dirs...]",
 		Short: "Generate autobahn JSON config from node pubkey files",
 		Long: `Generate an autobahn JSON config file by reading validator_pubkey.txt,
-node_pubkey.txt and autobahn_address.txt from each node
-directory. With --evm-governance-voting-period, each directory must also contain
-evm_voter.txt, the EVM address that votes for that validator. With
---evm-staking-self-delegation-sei, each directory must also contain
-evm_stake_operator.txt, the EVM address whose balance self-delegates that
-validator's stake.
+node_pubkey.txt and autobahn_address.txt from each node directory.
 Use --evmrpc to advertise the local validator's WebSocket EVM RPC URL; omit it for fullnodes.
 Output is written to the file specified by --output.`,
 		Args: cobra.MinimumNArgs(1),
@@ -51,13 +38,6 @@ Output is written to the file specified by --output.`,
 			if persistentStateDir == "" {
 				return fmt.Errorf("persistent-state-dir is required")
 			}
-			governancePeriod, _ := cmd.Flags().GetDuration("evm-governance-voting-period")
-			startingProposalID, _ := cmd.Flags().GetUint64("evm-governance-starting-proposal-id")
-			governance, err := buildGenEVMGovernance(governancePeriod, startingProposalID)
-			if err != nil {
-				return err
-			}
-			selfDelegationSei, _ := cmd.Flags().GetUint64("evm-staking-self-delegation-sei")
 
 			var validators []config.AutobahnValidator
 			for _, dir := range args {
@@ -88,26 +68,11 @@ Output is written to the file specified by --output.`,
 					return fmt.Errorf("parsing address from %s: %w", dir, err)
 				}
 
-				validator := config.AutobahnValidator{
+				validators = append(validators, config.AutobahnValidator{
 					ValidatorKey: valKey,
 					NodeKey:      nodeKey,
 					Address:      addr,
-				}
-				if governance.IsPresent() {
-					voter, err := readGenAddress(dir, "evm_voter.txt")
-					if err != nil {
-						return err
-					}
-					validator.EVMVoter = utils.Some(voter)
-				}
-				if selfDelegationSei > 0 {
-					operator, err := readGenAddress(dir, "evm_stake_operator.txt")
-					if err != nil {
-						return err
-					}
-					validator.EVMStake = utils.Some(genEVMStake(operator, selfDelegationSei))
-				}
-				validators = append(validators, validator)
+				})
 			}
 
 			cfg := config.AutobahnFileConfig{
@@ -122,10 +87,6 @@ Output is written to the file specified by --output.`,
 					return fmt.Errorf("local evmrpc URL: %w", err)
 				}
 				cfg.EVMRPC = utils.Some(endpoint)
-			}
-			cfg.EVMGovernance = governance
-			if selfDelegationSei > 0 {
-				cfg.EVMStaking = utils.Some(config.EVMStaking{})
 			}
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("generated config: %w", err)
@@ -145,58 +106,5 @@ Output is written to the file specified by --output.`,
 	cmd.Flags().StringP("output", "o", "", "output file path for the autobahn config")
 	cmd.Flags().String("evmrpc", "", "local validator WebSocket EVM RPC URL; omit for fullnodes")
 	cmd.Flags().String("persistent-state-dir", "data/autobahn", "directory to persist autobahn consensus state and BlockDB across restarts; relative paths are resolved against the node's --home dir")
-	cmd.Flags().Duration("evm-governance-voting-period", 0, "enable EVM governance with x/gov's default params, this voting and deposit period (at least 2s) and half of it for expedited voting, reading each node's evm_voter.txt; 0 disables it")
-	cmd.Flags().Uint64("evm-governance-starting-proposal-id", 0, "id of the first EVM governance proposal; 0 means 1")
-	cmd.Flags().Uint64("evm-staking-self-delegation-sei", 0, "enable EVM staking at its default params, each validator self-delegating this many whole SEI from the operator in its node's evm_stake_operator.txt, with a 1 SEI minimum; needs --evm-governance-voting-period; 0 disables it")
 	return cmd
-}
-
-// readGenAddress returns the EVM address in dir's file.
-func readGenAddress(dir, file string) (common.Address, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, file)) //nolint:gosec // G304: dir comes from command args; filepath.Join already calls Clean
-	if err != nil {
-		return common.Address{}, fmt.Errorf("reading %s from %s: %w", file, dir, err)
-	}
-	addr := strings.TrimSpace(string(raw))
-	if !common.IsHexAddress(addr) {
-		return common.Address{}, fmt.Errorf("parsing %s from %s: %q is not an address", file, dir, addr)
-	}
-	return common.HexToAddress(addr), nil
-}
-
-// weiPerSei is the wei in one SEI.
-var weiPerSei = uint256.NewInt(1_000_000_000_000_000_000)
-
-// genEVMStake returns operator's stake of selfDelegationSei whole SEI, with a
-// minimum self-delegation of 1 SEI.
-func genEVMStake(operator common.Address, selfDelegationSei uint64) config.EVMGenesisStake {
-	return config.EVMGenesisStake{
-		Operator:          operator,
-		SelfDelegation:    hexutil.U256(*new(uint256.Int).Mul(uint256.NewInt(selfDelegationSei), weiPerSei)),
-		MinSelfDelegation: hexutil.U256(*weiPerSei),
-	}
-}
-
-// buildGenEVMGovernance returns x/gov's default params with votingPeriod as the
-// voting and deposit period and half of it as the expedited voting period, or
-// None when votingPeriod is 0.
-func buildGenEVMGovernance(votingPeriod time.Duration, startingProposalID uint64) (utils.Option[config.EVMGovernance], error) {
-	if votingPeriod == 0 {
-		if startingProposalID != 0 {
-			return utils.None[config.EVMGovernance](), errors.New("--evm-governance-starting-proposal-id needs --evm-governance-voting-period")
-		}
-		return utils.None[config.EVMGovernance](), nil
-	}
-	if votingPeriod < 2*time.Second {
-		return utils.None[config.EVMGovernance](), fmt.Errorf("--evm-governance-voting-period %s must be at least 2s", votingPeriod)
-	}
-	params := gov.DefaultParams()
-	params.VotingPeriod = uint64(votingPeriod)
-	params.MaxDepositPeriod = params.VotingPeriod
-	params.ExpeditedVotingPeriod = params.VotingPeriod / 2
-	return utils.Some(config.EVMGovernance{
-		Params:             config.NewEVMGovernanceParams(params),
-		StartingProposalID: startingProposalID,
-		AppliedUpgrades:    upgradenames.Giga(),
-	}), nil
 }

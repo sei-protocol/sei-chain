@@ -76,6 +76,7 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		net.delegator.address: stakingTestAccount(sei(1_000)),
 	}
 	var entries []config.AutobahnValidator
+	var genesisValidators []types.AutobahnGenesisValidator
 	var nodeKeys []types.NodeKey
 	for i := range 4 {
 		v := &stakingNetworkValidator{
@@ -88,8 +89,11 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 			ValidatorKey: v.key.Public(),
 			NodeKey:      atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)).Public(),
 			Address:      tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+		})
+		genesisValidators = append(genesisValidators, types.AutobahnGenesisValidator{
+			ValidatorKey: v.key.Public(),
 			EVMVoter:     utils.Some(common.BigToAddress(big.NewInt(int64(0xc0 + i)))),
-			EVMStake: utils.Some(config.EVMGenesisStake{
+			EVMStake: utils.Some(types.EVMGenesisStake{
 				Operator:          v.operator.address,
 				SelfDelegation:    seiAmount(stakingNetworkSelfDelegation),
 				MinSelfDelegation: seiAmount(1),
@@ -100,11 +104,6 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		nodeKeys = append(nodeKeys, nodeKey)
 	}
 
-	genesisValidators := make([]types.AutobahnGenesisValidator, len(entries))
-	for i, entry := range entries {
-		genesisValidators[i] = types.AutobahnGenesisValidator{ValidatorKey: entry.ValidatorKey}
-	}
-
 	params := types.DefaultConsensusParams()
 	params.Block.MaxGas = testGenesisMaxGas
 	genDoc := &types.GenesisDoc{
@@ -112,12 +111,14 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		InitialHeight:   1,
 		ConsensusParams: params,
 		Autobahn: utils.Some(types.AutobahnParams{
-			EVMChainID:   utils.Some(jsonutil.Uint64(testEVMChainID)),
-			ViewTimeout:  utils.Some(jsonutil.Duration(500 * time.Millisecond)),
-			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
-			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
-			EVMAlloc:     alloc,
-			Validators:   genesisValidators,
+			EVMChainID:    utils.Some(jsonutil.Uint64(testEVMChainID)),
+			ViewTimeout:   utils.Some(jsonutil.Duration(500 * time.Millisecond)),
+			RoadInterval:  utils.Some(jsonutil.Duration(50 * time.Millisecond)),
+			EpochLength:   utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
+			EVMAlloc:      alloc,
+			Validators:    genesisValidators,
+			EVMGovernance: utils.Some(types.EVMGovernance{Params: types.NewEVMGovernanceParams(govParams)}),
+			EVMStaking:    utils.Some(types.EVMStaking{}),
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
@@ -125,8 +126,6 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 	for i, v := range net.validators {
 		fc := defaultFileConfig(t, entries)
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
-		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
-		fc.EVMStaking = utils.Some(config.EVMStaking{})
 		cfg := config.TestConfig().SetRoot(t.TempDir())
 		cfg.Mode = config.ModeValidator
 		cfg.P2P.ListenAddress = "tcp://" + entries[i].Address.String()

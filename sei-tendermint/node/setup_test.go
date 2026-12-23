@@ -117,6 +117,79 @@ func TestLoadAutobahnFileConfig_IgnoresRemovedKeys(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
+func TestLoadAutobahnFileConfig_RejectsMovedGenesisKeys(t *testing.T) {
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	base := defaultFileConfig(t, []config.AutobahnValidator{v1})
+	baseBytes := utils.OrPanic1(json.Marshal(base))
+
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+		want   string
+	}{
+		{
+			name:   "evm_governance",
+			mutate: func(m map[string]any) { m["evm_governance"] = map[string]any{} },
+			want:   "evm_governance moved to genesis.json",
+		},
+		{
+			name:   "evm_staking",
+			mutate: func(m map[string]any) { m["evm_staking"] = map[string]any{} },
+			want:   "evm_staking moved to genesis.json",
+		},
+		{
+			name:   "evm_distribution",
+			mutate: func(m map[string]any) { m["evm_distribution"] = map[string]any{} },
+			want:   "evm_distribution moved to genesis.json",
+		},
+		{
+			name: "validator evm_voter",
+			mutate: func(m map[string]any) {
+				m["validators"].([]any)[0].(map[string]any)["evm_voter"] = "0x0000000000000000000000000000000000000001"
+			},
+			want: "validators[0].evm_voter moved to genesis.json",
+		},
+		{
+			name: "validator evm_stake",
+			mutate: func(m map[string]any) {
+				m["validators"].([]any)[0].(map[string]any)["evm_stake"] = map[string]any{}
+			},
+			want: "validators[0].evm_stake moved to genesis.json",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(baseBytes, &fields))
+			tc.mutate(fields)
+			path := filepath.Join(t.TempDir(), "autobahn.json")
+			require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0600))
+
+			_, err := loadAutobahnFileConfig(path)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestMakeEVMApplication_RejectsUnmigratedAutobahnJSON(t *testing.T) {
+	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
+	base := defaultFileConfig(t, []config.AutobahnValidator{v1})
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(utils.OrPanic1(json.Marshal(base)), &fields))
+	fields["evm_governance"] = map[string]any{}
+	fields["validators"].([]any)[0].(map[string]any)["evm_voter"] = "0x0000000000000000000000000000000000000001"
+	path := filepath.Join(t.TempDir(), "autobahn.json")
+	require.NoError(t, os.WriteFile(path, utils.OrPanic1(json.Marshal(fields)), 0600))
+
+	_, genDoc := makeTestGigaDeps()
+	_, _, _, err := makeEVMApplication(storageContext(t), &config.Config{
+		BaseConfig:         config.BaseConfig{Mode: config.ModeValidator, RootDir: t.TempDir()},
+		AutobahnConfigFile: path,
+	}, gigaconfig.DefaultConfig, genDoc)
+	require.ErrorContains(t, err, "evm_governance moved to genesis.json")
+}
+
 func TestBuildGigaConfig_MissingPersistentStateDir(t *testing.T) {
 	v1 := makeValidator([]byte("val-seed"), []byte("node-seed"), "localhost:26660")
 	fc := defaultFileConfig(t, []config.AutobahnValidator{v1})
