@@ -428,6 +428,29 @@ func TestLittIdxFilterLogsScanLimit(t *testing.T) {
 	require.ErrorIs(t, err, logfilter.ErrTooManyScannedBytes)
 }
 
+// TestLittIdxFilterLogsScanLimitSkipsReceiptsWithoutLogs: an unfiltered query does not charge
+// receipts whose logs bloom is empty.
+func TestLittIdxFilterLogsScanLimitSkipsReceiptsWithoutLogs(t *testing.T) {
+	store, ctx := setupLittIdx(t, t.TempDir())
+	defer func() { _ = store.Close() }()
+
+	addr := common.HexToAddress("0x4444444444444444444444444444444444444444")
+	topic := common.HexToHash("0x1111aa")
+	for block := uint64(1); block <= 4; block++ {
+		receipts := make([]receipthash.HashableReceipt, 0, 51)
+		for txIndex := uint32(0); txIndex < 50; txIndex++ {
+			receipts = append(receipts, litReceiptWithLogs(t, litTxHash(block, txIndex)))
+		}
+		receipts = append(receipts, litReceipt(t, block, 50, addr, topic))
+		writeLitBlock(t, store, ctx, block, receipts...)
+	}
+
+	// Four log-bearing receipts fit in 4 KiB; the logless ones would not.
+	logs, err := store.FilterLogs(ctx, 1, 4, filters.FilterCriteria{}, logfilter.NewLogBudget(10_000, logfilter.DefaultMaxLogBytes, 4*1024))
+	require.NoError(t, err)
+	require.Len(t, logs, 4)
+}
+
 // TestLittIdxFilterLogsLimit: FilterLogs aborts with ErrTooManyLogs once the
 // matched logs exceed a positive limit, and returns the full result when the
 // match count is at or below it.

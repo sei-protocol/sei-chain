@@ -1,6 +1,7 @@
 package littidx
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -455,9 +456,12 @@ func (s *littReceiptStore) candidateBlockLogs(
 		if !exists {
 			continue
 		}
-		receipt, err := decodeScannedReceipt(ref.txHash, bz, budget)
+		receipt, hasLogs, err := decodeScannedReceipt(ref.txHash, bz, budget)
 		if err != nil {
 			return nil, err
+		}
+		if !hasLogs {
+			continue
 		}
 		logs, err = appendReceiptLogs(ctx, logs, &receipt, crit, budget)
 		if err != nil {
@@ -492,9 +496,12 @@ func (s *littReceiptStore) wholeBlockLogs(
 
 	var logs []*ethtypes.Log
 	for _, entry := range entries {
-		receipt, err := decodeScannedReceipt(entry.txHash, entry.record, budget)
+		receipt, hasLogs, err := decodeScannedReceipt(entry.txHash, entry.record, budget)
 		if err != nil {
 			return nil, err
+		}
+		if !hasLogs {
+			continue
 		}
 		logs, err = appendReceiptLogs(ctx, logs, &receipt, crit, budget)
 		if err != nil {
@@ -504,19 +511,33 @@ func (s *littReceiptStore) wholeBlockLogs(
 	return logs, nil
 }
 
-// decodeScannedReceipt charges record's stored length to budget and decodes it. Every receipt a
-// query reads passes through here, so the scan ceiling bounds decode work the result ceilings
-// never see. It returns the budget's error unwrapped, which the RPC layer shows to the caller.
-func decodeScannedReceipt(txHash common.Hash, record []byte, budget *logfilter.LogBudget) (receipthash.IndexedReceipt, error) {
+// decodeScannedReceipt charges record's stored length to budget and decodes it. hasLogs is false
+// when record holds no logs, in which case record is neither charged nor decoded. It returns the
+// budget's error unwrapped, which the RPC layer shows to the caller.
+func decodeScannedReceipt(txHash common.Hash, record []byte, budget *logfilter.LogBudget) (receipt receipthash.IndexedReceipt, hasLogs bool, err error) {
+	if receiptRecordHasNoLogs(record) {
+		return receipthash.IndexedReceipt{}, false, nil
+	}
 	if err := budget.ReserveScan(int64(len(record))); err != nil {
-		return receipthash.IndexedReceipt{}, err
+		return receipthash.IndexedReceipt{}, false, err
 	}
-	receipt, err := decodeReceiptRecord(record)
+	receipt, err = decodeReceiptRecord(record)
 	if err != nil {
-		return receipthash.IndexedReceipt{}, fmt.Errorf("decode receipt %s: %w", txHash, err)
+		return receipthash.IndexedReceipt{}, false, fmt.Errorf("decode receipt %s: %w", txHash, err)
 	}
-	return receipt, nil
+	return receipt, true, nil
 }
+
+// receiptRecordHasNoLogs reports whether record is a version 2 record whose logs bloom is empty.
+func receiptRecordHasNoLogs(record []byte) bool {
+	if len(record) < receiptRecordV2HeaderLen || record[0] != receiptRecordV2 {
+		return false
+	}
+	bloom := record[receiptRecordV2HeaderLen-logsBloomLen : receiptRecordV2HeaderLen]
+	return bytes.Equal(bloom, emptyLogsBloom[:])
+}
+
+var emptyLogsBloom [logsBloomLen]byte
 
 // appendReceiptLogs appends the logs of receipt that crit matches to logs, charging each to budget. Its only errors
 // are ctx's and the budget's, returned as they are: the RPC layer shows the budget's message to the caller.
