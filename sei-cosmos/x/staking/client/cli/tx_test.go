@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client/flags"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/ed25519"
 )
@@ -88,6 +89,27 @@ func TestPrepareConfigForTxCreateValidator(t *testing.T) {
 			require.NoError(t, err)
 
 			require.Equal(t, tc.expectedCfg, cvCfg)
+		})
+	}
+}
+
+func TestConsKeyGasDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		gas      uint64
+		simulate bool
+	}{
+		{name: "no --gas", gas: DefaultConsKeyGas},
+		{name: "explicit --gas", args: []string{"--gas=123456"}, gas: 123456},
+		{name: "--gas auto", args: []string{"--gas=auto"}, gas: 0, simulate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := NewActivateConsPubKeyCmd()
+			require.NoError(t, cmd.Flags().Parse(tc.args))
+			txf := consKeyTxFactory(client.Context{}, cmd.Flags())
+			require.Equal(t, tc.gas, txf.Gas())
+			require.Equal(t, tc.simulate, txf.SimulateAndExecute())
 		})
 	}
 }

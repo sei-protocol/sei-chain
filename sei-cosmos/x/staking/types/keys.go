@@ -51,7 +51,62 @@ var (
 	ValidatorQueueKey    = []byte{0x43} // prefix for the timestamps in validator queue
 
 	HistoricalInfoKey = []byte{0x50} // prefix for the historical info
+
+	ConsAddrRotationHistoryKey   = []byte{0x60} // prefix for a rotated-away consensus address, to its ConsPubKeyRotationHistory
+	RotationHistoryQueueKey      = []byte{0x61} // prefix for rotation history entries, by expiry time
+	LastConsPubKeyRotationKey    = []byte{0x62} // prefix for the time of a validator's last consensus key activation
+	PendingConsPubKeyRotationKey = []byte{0x63} // prefix for a bonded validator's consensus key change not yet sent to Tendermint, to the old key
+	ConsPubKeyCommitmentKey      = []byte{0x64} // prefix for a validator's committed consensus keys, to their ConsPubKeyCommitment
+	CommittedConsAddrKey         = []byte{0x65} // prefix for a committed consensus address, to its validator
+	KeyCommitCutoffHeightKey     = []byte{0x66} // key for the height at and after which committed keys are not eligible
+	ConsKeySequenceKey           = []byte{0x67} // prefix for a validator's key operation sequence
+	RotationHistoryStartKey      = []byte{0x6c} // prefix for rotation history whose expiry has not started, to the old key's last signing height
 )
+
+// GetConsAddrRotationHistoryKey returns the key of the rotation history of a rotated-away consensus address.
+func GetConsAddrRotationHistoryKey(addr sdk.ConsAddress) []byte {
+	return append(ConsAddrRotationHistoryKey, address.MustLengthPrefix(addr)...)
+}
+
+// GetRotationHistoryQueueKey returns the queue key of a rotation history entry expiring at expiry.
+func GetRotationHistoryQueueKey(expiry time.Time, addr sdk.ConsAddress) []byte {
+	return append(append(RotationHistoryQueueKey, sdk.FormatTimeBytes(expiry)...), address.MustLengthPrefix(addr)...)
+}
+
+// GetRotationHistoryStartKey returns the key of the rotation history of addr while its expiry has not started.
+func GetRotationHistoryStartKey(addr sdk.ConsAddress) []byte {
+	return append(RotationHistoryStartKey, address.MustLengthPrefix(addr)...)
+}
+
+// GetLastConsPubKeyRotationKey returns the key of a validator's last key activation time.
+func GetLastConsPubKeyRotationKey(valAddr sdk.ValAddress) []byte {
+	return append(LastConsPubKeyRotationKey, address.MustLengthPrefix(valAddr)...)
+}
+
+// GetPendingConsPubKeyRotationKey returns the key of a validator's pending key change.
+func GetPendingConsPubKeyRotationKey(valAddr sdk.ValAddress) []byte {
+	return append(PendingConsPubKeyRotationKey, address.MustLengthPrefix(valAddr)...)
+}
+
+// GetConsPubKeyCommitmentsKey returns the prefix of valAddr's committed keys.
+func GetConsPubKeyCommitmentsKey(valAddr sdk.ValAddress) []byte {
+	return append(append([]byte{}, ConsPubKeyCommitmentKey...), address.MustLengthPrefix(valAddr)...)
+}
+
+// GetConsPubKeyCommitmentKey returns the key of valAddr's commitment to consAddr.
+func GetConsPubKeyCommitmentKey(valAddr sdk.ValAddress, consAddr sdk.ConsAddress) []byte {
+	return append(GetConsPubKeyCommitmentsKey(valAddr), address.MustLengthPrefix(consAddr)...)
+}
+
+// GetCommittedConsAddrKey returns the key of the validator committed to consAddr.
+func GetCommittedConsAddrKey(consAddr sdk.ConsAddress) []byte {
+	return append(append([]byte{}, CommittedConsAddrKey...), address.MustLengthPrefix(consAddr)...)
+}
+
+// GetConsKeySequenceKey returns the key of valAddr's key operation sequence.
+func GetConsKeySequenceKey(valAddr sdk.ValAddress) []byte {
+	return append(ConsKeySequenceKey, address.MustLengthPrefix(valAddr)...)
+}
 
 // GetValidatorKey creates the key for the validator with address
 // VALUE: staking/Validator

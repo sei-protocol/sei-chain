@@ -11,11 +11,14 @@ import (
 
 // staking message types
 const (
-	TypeMsgUndelegate      = "begin_unbonding"
-	TypeMsgEditValidator   = "edit_validator"
-	TypeMsgCreateValidator = "create_validator"
-	TypeMsgDelegate        = "delegate"
-	TypeMsgBeginRedelegate = "begin_redelegate"
+	TypeMsgUndelegate         = "begin_unbonding"
+	TypeMsgEditValidator      = "edit_validator"
+	TypeMsgCreateValidator    = "create_validator"
+	TypeMsgDelegate           = "delegate"
+	TypeMsgBeginRedelegate    = "begin_redelegate"
+	TypeMsgCommitConsPubKey   = "commit_cons_pubkey"
+	TypeMsgDecommitConsPubKey = "decommit_cons_pubkey"
+	TypeMsgActivateConsPubKey = "activate_cons_pubkey"
 )
 
 var (
@@ -26,6 +29,12 @@ var (
 	_ sdk.Msg                            = &MsgDelegate{}
 	_ sdk.Msg                            = &MsgUndelegate{}
 	_ sdk.Msg                            = &MsgBeginRedelegate{}
+	_ sdk.Msg                            = &MsgCommitConsPubKey{}
+	_ sdk.Msg                            = &MsgDecommitConsPubKey{}
+	_ sdk.Msg                            = &MsgActivateConsPubKey{}
+	_ codectypes.UnpackInterfacesMessage = (*MsgCommitConsPubKey)(nil)
+	_ codectypes.UnpackInterfacesMessage = (*MsgDecommitConsPubKey)(nil)
+	_ codectypes.UnpackInterfacesMessage = (*MsgActivateConsPubKey)(nil)
 )
 
 // NewMsgCreateValidator creates a new MsgCreateValidator instance.
@@ -360,5 +369,161 @@ func (msg MsgUndelegate) ValidateBasic() error {
 		)
 	}
 
+	return nil
+}
+
+// NewMsgCommitConsPubKey creates a MsgCommitConsPubKey, submitted by submitter,
+// committing valAddr to pubKey, with proof pubKey's and activeSignature the
+// active key's signature over CommitConsPubKeySignBytes.
+func NewMsgCommitConsPubKey(submitter sdk.AccAddress, valAddr sdk.ValAddress, pubKey cryptotypes.PubKey, proof, activeSignature []byte) (*MsgCommitConsPubKey, error) {
+	pkAny, err := codectypes.NewAnyWithValue(pubKey)
+	if err != nil {
+		return nil, err
+	}
+	return &MsgCommitConsPubKey{
+		Submitter:        submitter.String(),
+		ValidatorAddress: valAddr.String(),
+		Pubkey:           pkAny,
+		Proof:            proof,
+		ActiveSignature:  activeSignature,
+	}, nil
+}
+
+// Route implements the sdk.Msg interface.
+func (msg MsgCommitConsPubKey) Route() string { return RouterKey }
+
+// Type implements the sdk.Msg interface.
+func (msg MsgCommitConsPubKey) Type() string { return TypeMsgCommitConsPubKey }
+
+// GetSigners implements the sdk.Msg interface.
+func (msg MsgCommitConsPubKey) GetSigners() []sdk.AccAddress {
+	return submitterSigners(msg.Submitter)
+}
+
+// GetSignBytes implements the sdk.Msg interface.
+func (msg MsgCommitConsPubKey) GetSignBytes() []byte {
+	return sdk.MustSortJSON(ModuleCdc.MustMarshalJSON(&msg))
+}
+
+// ValidateBasic implements the sdk.Msg interface.
+func (msg MsgCommitConsPubKey) ValidateBasic() error {
+	if err := validateKeyOp(msg.Submitter, msg.ValidatorAddress, msg.Pubkey, msg.Proof); err != nil {
+		return err
+	}
+	if len(msg.ActiveSignature) == 0 {
+		return ErrInvalidConsPubKeyProof
+	}
+	return nil
+}
+
+// UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
+func (msg MsgCommitConsPubKey) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	var pubKey cryptotypes.PubKey
+	return unpacker.UnpackAny(msg.Pubkey, &pubKey)
+}
+
+// NewMsgDecommitConsPubKey creates a MsgDecommitConsPubKey, submitted by
+// submitter, removing valAddr's commitment to pubKey, with activeSig the
+// validator's active key's signature over DecommitConsPubKeySignBytes.
+func NewMsgDecommitConsPubKey(submitter sdk.AccAddress, valAddr sdk.ValAddress, pubKey cryptotypes.PubKey, activeSig []byte) (*MsgDecommitConsPubKey, error) {
+	pkAny, err := codectypes.NewAnyWithValue(pubKey)
+	if err != nil {
+		return nil, err
+	}
+	return &MsgDecommitConsPubKey{Submitter: submitter.String(), ValidatorAddress: valAddr.String(), Pubkey: pkAny, ActiveSignature: activeSig}, nil
+}
+
+// Route implements the sdk.Msg interface.
+func (msg MsgDecommitConsPubKey) Route() string { return RouterKey }
+
+// Type implements the sdk.Msg interface.
+func (msg MsgDecommitConsPubKey) Type() string { return TypeMsgDecommitConsPubKey }
+
+// GetSigners implements the sdk.Msg interface.
+func (msg MsgDecommitConsPubKey) GetSigners() []sdk.AccAddress {
+	return submitterSigners(msg.Submitter)
+}
+
+// GetSignBytes implements the sdk.Msg interface.
+func (msg MsgDecommitConsPubKey) GetSignBytes() []byte {
+	return sdk.MustSortJSON(ModuleCdc.MustMarshalJSON(&msg))
+}
+
+// ValidateBasic implements the sdk.Msg interface.
+func (msg MsgDecommitConsPubKey) ValidateBasic() error {
+	return validateKeyOp(msg.Submitter, msg.ValidatorAddress, msg.Pubkey, msg.ActiveSignature)
+}
+
+// UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
+func (msg MsgDecommitConsPubKey) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	var pubKey cryptotypes.PubKey
+	return unpacker.UnpackAny(msg.Pubkey, &pubKey)
+}
+
+// NewMsgActivateConsPubKey creates a MsgActivateConsPubKey, submitted by
+// submitter, making pubKey valAddr's active key, with proof pubKey's signature
+// over ActivateConsPubKeySignBytes.
+func NewMsgActivateConsPubKey(submitter sdk.AccAddress, valAddr sdk.ValAddress, pubKey cryptotypes.PubKey, proof []byte) (*MsgActivateConsPubKey, error) {
+	pkAny, err := codectypes.NewAnyWithValue(pubKey)
+	if err != nil {
+		return nil, err
+	}
+	return &MsgActivateConsPubKey{Submitter: submitter.String(), ValidatorAddress: valAddr.String(), Pubkey: pkAny, Proof: proof}, nil
+}
+
+// Route implements the sdk.Msg interface.
+func (msg MsgActivateConsPubKey) Route() string { return RouterKey }
+
+// Type implements the sdk.Msg interface.
+func (msg MsgActivateConsPubKey) Type() string { return TypeMsgActivateConsPubKey }
+
+// GetSigners implements the sdk.Msg interface.
+func (msg MsgActivateConsPubKey) GetSigners() []sdk.AccAddress {
+	return submitterSigners(msg.Submitter)
+}
+
+// GetSignBytes implements the sdk.Msg interface.
+func (msg MsgActivateConsPubKey) GetSignBytes() []byte {
+	return sdk.MustSortJSON(ModuleCdc.MustMarshalJSON(&msg))
+}
+
+// ValidateBasic implements the sdk.Msg interface.
+func (msg MsgActivateConsPubKey) ValidateBasic() error {
+	return validateKeyOp(msg.Submitter, msg.ValidatorAddress, msg.Pubkey, msg.Proof)
+}
+
+// UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
+func (msg MsgActivateConsPubKey) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	var pubKey cryptotypes.PubKey
+	return unpacker.UnpackAny(msg.Pubkey, &pubKey)
+}
+
+// submitterSigners returns the submitter's account.
+func submitterSigners(submitter string) []sdk.AccAddress {
+	addr, err := sdk.AccAddressFromBech32(submitter)
+	if err != nil {
+		panic(err)
+	}
+	return []sdk.AccAddress{addr}
+}
+
+// validateKeyOp requires a valid submitter and operator address, a public key
+// and a signature.
+func validateKeyOp(submitter, valAddr string, pubKey *codectypes.Any, sig []byte) error {
+	if _, err := sdk.AccAddressFromBech32(submitter); err != nil {
+		return sdkerrors.Wrapf(sdkerrors.ErrInvalidAddress, "submitter: %s", err)
+	}
+	if valAddr == "" {
+		return ErrEmptyValidatorAddr
+	}
+	if _, err := sdk.ValAddressFromBech32(valAddr); err != nil {
+		return err
+	}
+	if pubKey == nil {
+		return ErrEmptyValidatorPubKey
+	}
+	if len(sig) == 0 {
+		return ErrInvalidConsPubKeyProof
+	}
 	return nil
 }

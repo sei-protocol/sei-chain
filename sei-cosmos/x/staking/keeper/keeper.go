@@ -23,6 +23,7 @@ type Keeper struct {
 	bankKeeper types.BankKeeper
 	hooks      types.StakingHooks
 	paramstore paramtypes.Subspace
+	tombstones types.TombstoneChecker
 }
 
 // NewKeeper creates a new staking Keeper instance

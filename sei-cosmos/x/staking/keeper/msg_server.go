@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
+	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/utils"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
 )
 
@@ -26,6 +26,9 @@ var _ types.MsgServer = msgServer{}
 // CreateValidator defines a method for creating a new validator
 func (k msgServer) CreateValidator(goCtx context.Context, msg *types.MsgCreateValidator) (*types.MsgCreateValidatorResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
+	if err := k.checkStakeNotFrozen(ctx); err != nil {
+		return nil, err
+	}
 
 	valAddr, err := sdk.ValAddressFromBech32(msg.ValidatorAddress)
 	if err != nil {
@@ -46,8 +49,8 @@ func (k msgServer) CreateValidator(goCtx context.Context, msg *types.MsgCreateVa
 		return nil, sdkerrors.Wrapf(sdkerrors.ErrInvalidType, "Expecting cryptotypes.PubKey, got %T", pk)
 	}
 
-	if _, found := k.GetValidatorByConsAddr(ctx, sdk.GetConsAddress(pk)); found {
-		return nil, types.ErrValidatorPubKeyExists
+	if err := k.checkConsPubKeyUnused(ctx, pk); err != nil {
+		return nil, err
 	}
 
 	bondDenom := k.BondDenom(ctx)
@@ -61,14 +64,8 @@ func (k msgServer) CreateValidator(goCtx context.Context, msg *types.MsgCreateVa
 		return nil, err
 	}
 
-	cp := ctx.ConsensusParams()
-	if cp != nil && cp.Validator != nil {
-		if !utils.StringInSlice(pk.Type(), cp.Validator.PubKeyTypes) {
-			return nil, sdkerrors.Wrapf(
-				types.ErrValidatorPubKeyTypeNotSupported,
-				"got: %s, expected: %s", pk.Type(), cp.Validator.PubKeyTypes,
-			)
-		}
+	if err := k.checkCreateConsPubKey(ctx, valAddr, pk, msg.ValidatorKeyNonce, msg.PubkeyProof); err != nil {
+		return nil, err
 	}
 
 	validator, err := types.NewValidator(valAddr, pk, msg.Description)
@@ -97,6 +94,10 @@ func (k msgServer) CreateValidator(goCtx context.Context, msg *types.MsgCreateVa
 	if err := k.SetValidatorByConsAddr(ctx, validator); err != nil {
 		return nil, err
 	}
+	if err := k.setCommitment(ctx, valAddr, pk, ctx.BlockHeight()); err != nil {
+		return nil, err
+	}
+	k.incrementConsKeySequence(ctx, valAddr)
 	k.SetNewValidatorByPowerIndex(ctx, validator)
 
 	// call the after-creation hook
@@ -192,6 +193,9 @@ func (k msgServer) EditValidator(goCtx context.Context, msg *types.MsgEditValida
 // Delegate defines a method for performing a delegation of coins from a delegator to a validator
 func (k msgServer) Delegate(goCtx context.Context, msg *types.MsgDelegate) (*types.MsgDelegateResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
+	if err := k.checkStakeNotFrozen(ctx); err != nil {
+		return nil, err
+	}
 	valAddr, valErr := sdk.ValAddressFromBech32(msg.ValidatorAddress)
 	if valErr != nil {
 		return nil, valErr
@@ -247,6 +251,9 @@ func (k msgServer) Delegate(goCtx context.Context, msg *types.MsgDelegate) (*typ
 // BeginRedelegate defines a method for performing a redelegation of coins from a delegator and source validator to a destination validator
 func (k msgServer) BeginRedelegate(goCtx context.Context, msg *types.MsgBeginRedelegate) (*types.MsgBeginRedelegateResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
+	if err := k.checkStakeNotFrozen(ctx); err != nil {
+		return nil, err
+	}
 	valSrcAddr, err := sdk.ValAddressFromBech32(msg.ValidatorSrcAddress)
 	if err != nil {
 		return nil, err
@@ -311,6 +318,9 @@ func (k msgServer) BeginRedelegate(goCtx context.Context, msg *types.MsgBeginRed
 // Undelegate defines a method for performing an undelegation from a delegate and a validator
 func (k msgServer) Undelegate(goCtx context.Context, msg *types.MsgUndelegate) (*types.MsgUndelegateResponse, error) {
 	ctx := sdk.UnwrapSDKContext(goCtx)
+	if err := k.checkStakeNotFrozen(ctx); err != nil {
+		return nil, err
+	}
 
 	addr, err := sdk.ValAddressFromBech32(msg.ValidatorAddress)
 	if err != nil {
@@ -363,4 +373,68 @@ func (k msgServer) Undelegate(goCtx context.Context, msg *types.MsgUndelegate) (
 	return &types.MsgUndelegateResponse{
 		CompletionTime: completionTime,
 	}, nil
+}
+
+// CommitConsPubKey commits a validator to a consensus key.
+func (k msgServer) CommitConsPubKey(goCtx context.Context, msg *types.MsgCommitConsPubKey) (*types.MsgCommitConsPubKeyResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	valAddr, pk, err := msgValidatorPubKey(msg.ValidatorAddress, msg.Pubkey)
+	if err != nil {
+		return nil, err
+	}
+	submitter, err := sdk.AccAddressFromBech32(msg.Submitter)
+	if err != nil {
+		return nil, err
+	}
+	if err := k.CommitConsKey(ctx, submitter, valAddr, pk, msg.Proof, msg.ActiveSignature); err != nil {
+		return nil, err
+	}
+	return &types.MsgCommitConsPubKeyResponse{}, nil
+}
+
+// DecommitConsPubKey removes a validator's committed consensus key.
+func (k msgServer) DecommitConsPubKey(goCtx context.Context, msg *types.MsgDecommitConsPubKey) (*types.MsgDecommitConsPubKeyResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	valAddr, pk, err := msgValidatorPubKey(msg.ValidatorAddress, msg.Pubkey)
+	if err != nil {
+		return nil, err
+	}
+	submitter, err := sdk.AccAddressFromBech32(msg.Submitter)
+	if err != nil {
+		return nil, err
+	}
+	if err := k.DecommitConsKey(ctx, submitter, valAddr, pk, msg.ActiveSignature); err != nil {
+		return nil, err
+	}
+	return &types.MsgDecommitConsPubKeyResponse{}, nil
+}
+
+// ActivateConsPubKey makes a validator's committed consensus key its active key.
+func (k msgServer) ActivateConsPubKey(goCtx context.Context, msg *types.MsgActivateConsPubKey) (*types.MsgActivateConsPubKeyResponse, error) {
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	valAddr, pk, err := msgValidatorPubKey(msg.ValidatorAddress, msg.Pubkey)
+	if err != nil {
+		return nil, err
+	}
+	submitter, err := sdk.AccAddressFromBech32(msg.Submitter)
+	if err != nil {
+		return nil, err
+	}
+	if err := k.ActivateConsKey(ctx, submitter, valAddr, pk, msg.Proof); err != nil {
+		return nil, err
+	}
+	return &types.MsgActivateConsPubKeyResponse{}, nil
+}
+
+// msgValidatorPubKey returns a message's operator address and public key.
+func msgValidatorPubKey(valAddr string, pkAny *codectypes.Any) (sdk.ValAddress, cryptotypes.PubKey, error) {
+	addr, err := sdk.ValAddressFromBech32(valAddr)
+	if err != nil {
+		return nil, nil, err
+	}
+	pk, ok := pkAny.GetCachedValue().(cryptotypes.PubKey)
+	if !ok {
+		return nil, nil, sdkerrors.Wrapf(sdkerrors.ErrInvalidType, "Expecting cryptotypes.PubKey, got %T", pkAny.GetCachedValue())
+	}
+	return addr, pk, nil
 }

@@ -39,7 +39,17 @@ func (k Keeper) GetValidatorByConsAddr(ctx sdk.Context, consAddr sdk.ConsAddress
 
 	opAddr := store.Get(types.GetValidatorByConsAddrKey(consAddr))
 	if opAddr == nil {
-		return validator, false
+		// A consensus address rotated away from still resolves to its validator
+		// while Tendermint may report it or evidence against it may arrive.
+		h, found := k.getRotationHistory(ctx, consAddr)
+		if !found {
+			return validator, false
+		}
+		valAddr, err := sdk.ValAddressFromBech32(h.ValidatorAddress)
+		if err != nil {
+			panic(err)
+		}
+		return k.GetValidator(ctx, valAddr)
 	}
 
 	return k.GetValidator(ctx, opAddr)
@@ -176,6 +186,9 @@ func (k Keeper) RemoveValidator(ctx sdk.Context, address sdk.ValAddress) {
 	store.Delete(types.GetValidatorKey(address))
 	store.Delete(types.GetValidatorByConsAddrKey(valConsAddr))
 	store.Delete(types.GetValidatorsByPowerIndexKey(validator, k.PowerReduction(ctx)))
+	k.deleteCommitments(ctx, address)
+	k.deleteRotationHistory(ctx, address)
+	k.deleteLastConsPubKeyRotation(ctx, address)
 
 	// call hooks
 	k.AfterValidatorRemoved(ctx, valConsAddr, validator.GetOperator())

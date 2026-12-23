@@ -29,7 +29,66 @@ service Msg {
   // Undelegate defines a method for performing an undelegation from a
   // delegate and a validator.
   rpc Undelegate(MsgUndelegate) returns (MsgUndelegateResponse);
+
+  // CommitConsPubKey adds a consensus key a validator may later activate.
+  rpc CommitConsPubKey(MsgCommitConsPubKey) returns (MsgCommitConsPubKeyResponse);
+
+  // DecommitConsPubKey removes a committed consensus key that is not active.
+  rpc DecommitConsPubKey(MsgDecommitConsPubKey) returns (MsgDecommitConsPubKeyResponse);
+
+  // ActivateConsPubKey makes a committed consensus key the validator's active key.
+  rpc ActivateConsPubKey(MsgActivateConsPubKey) returns (MsgActivateConsPubKeyResponse);
 }
+
+// MsgCommitConsPubKey commits a validator to a consensus key of a committable
+// scheme. proof is the new key's and active_signature the validator's active
+// key's signature over the commitment sign bytes; submitter is the validator's
+// operator account.
+message MsgCommitConsPubKey {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string submitter = 1;
+  string validator_address = 2 [(gogoproto.moretags) = "yaml:\"validator_address\""];
+  google.protobuf.Any pubkey = 3 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+  bytes proof = 4;
+  bytes active_signature = 5;
+}
+
+// MsgCommitConsPubKeyResponse is the response type for the Msg/CommitConsPubKey RPC.
+message MsgCommitConsPubKeyResponse {}
+
+// MsgDecommitConsPubKey removes a validator's committed consensus key.
+// active_signature is the validator's active key's signature over the
+// decommitment sign bytes; submitter is the validator's operator account.
+message MsgDecommitConsPubKey {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string submitter = 1;
+  string validator_address = 2 [(gogoproto.moretags) = "yaml:\"validator_address\""];
+  google.protobuf.Any pubkey = 3 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+  bytes active_signature = 4;
+}
+
+// MsgDecommitConsPubKeyResponse is the response type for the Msg/DecommitConsPubKey RPC.
+message MsgDecommitConsPubKeyResponse {}
+
+// MsgActivateConsPubKey makes a validator's committed consensus key its active
+// key. proof is that key's signature over the activation sign bytes; submitter
+// is the validator's operator account.
+message MsgActivateConsPubKey {
+  option (gogoproto.equal) = false;
+  option (gogoproto.goproto_getters) = false;
+
+  string submitter = 1;
+  string validator_address = 2 [(gogoproto.moretags) = "yaml:\"validator_address\""];
+  google.protobuf.Any pubkey = 3 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+  bytes proof = 4;
+}
+
+// MsgActivateConsPubKeyResponse is the response type for the Msg/ActivateConsPubKey RPC.
+message MsgActivateConsPubKeyResponse {}
 
 // MsgCreateValidator defines a SDK message for creating a new validator.
 message MsgCreateValidator {
@@ -47,6 +106,12 @@ message MsgCreateValidator {
   string validator_address = 5 [(gogoproto.moretags) = "yaml:\"validator_address\""];
   google.protobuf.Any pubkey = 6 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
   cosmos.base.v1beta1.Coin value = 7 [(gogoproto.nullable) = false];
+  // pubkey_proof is pubkey's signature over the creation sign bytes, required
+  // for keys of a committable scheme.
+  bytes pubkey_proof = 8;
+  // validator_key_nonce is the validator's key operation sequence pubkey_proof
+  // signs.
+  uint64 validator_key_nonce = 9;
 }
 
 // MsgCreateValidatorResponse defines the Msg/CreateValidator response type.

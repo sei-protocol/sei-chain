@@ -67,7 +67,7 @@ func (k Keeper) MinCommissionRate(ctx sdk.Context) (res sdk.Dec) {
 
 // Get all parameteras as types.Params
 func (k Keeper) GetParams(ctx sdk.Context) types.Params {
-	return types.NewParams(
+	p := types.NewParams(
 		k.UnbondingTime(ctx),
 		k.MaxValidators(ctx),
 		k.MaxEntries(ctx),
@@ -77,6 +77,7 @@ func (k Keeper) GetParams(ctx sdk.Context) types.Params {
 		k.MaxVotingPowerRatio(ctx),
 		k.MaxVotingPowerEnforcementThreshold(ctx),
 	)
+	return p
 }
 
 // set the params
