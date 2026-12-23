@@ -118,7 +118,7 @@ func (blockExec *BlockExecutor) CreateProposalBlock(
 	evidence, evSize := blockExec.evpool.PendingEvidence(state.ConsensusParams.Evidence.MaxBytes)
 
 	// Fetch a limited amount of valid txs
-	maxDataBytes := types.MaxDataBytes(maxBytes, evSize, state.Validators.Size())
+	maxDataBytes := types.MaxDataBytesForCommit(maxBytes, evSize, maxLastCommitBytes(state))
 
 	txs, _ := blockExec.mempool.ReapTxs(mempool.ReapLimits{
 		MaxBytes:        utils.Some(maxDataBytes),
