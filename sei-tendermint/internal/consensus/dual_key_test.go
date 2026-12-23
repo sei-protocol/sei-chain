@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -144,4 +145,29 @@ func TestRestartSignsWithTheKeyTheValidatorSetHolds(t *testing.T) {
 	key, ok := cs.privValidatorPubKey.Get()
 	require.True(t, ok)
 	require.Equal(t, nextKey.Public(), key)
+}
+
+// noKeysPV is a signer that reports no keys.
+type noKeysPV struct{ types.MockPV }
+
+func (noKeysPV) GetPubKeys(context.Context) ([]crypto.PubKey, error) { return nil, nil }
+
+func TestUpdatePrivValidatorPubKeyErrors(t *testing.T) {
+	cfg := configSetup(t)
+	key := crypto.TestEd25519PrivKey([]byte("update-errors"))
+	genDoc := factory.GenesisDoc(cfg, time.Now(), []*types.Validator{types.NewValidator(key.Public(), 10)}, factory.ConsensusParams())
+	state, err := sm.MakeGenesisState(genDoc)
+	require.NoError(t, err)
+	thisConfig, err := config.ResetTestRoot(t.TempDir(), "consensus_update_pubkey_errors_test")
+	require.NoError(t, err)
+	cs := newUnloadedState(t, thisConfig, state, kvstore.NewProxy(), store.NewBlockStore(dbm.NewMemDB()))
+
+	cs.privValidator = utils.Some[types.PrivValidator](types.NewErroringMockPV())
+	require.ErrorIs(t, cs.updatePrivValidatorPubKey(t.Context()), types.ErroringMockPVErr)
+
+	cs.privValidator = utils.Some[types.PrivValidator](noKeysPV{types.NewMockPVWithParams(key, false, false)})
+	err = cs.updatePrivValidatorPubKey(t.Context())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "returned no keys")
+	require.False(t, cs.privValidatorPubKey.IsPresent())
 }
