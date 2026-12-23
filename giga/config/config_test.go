@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"runtime"
 	"testing"
 	"text/template"
 	"time"
@@ -499,6 +500,17 @@ func TestTraceTimeoutZeroNeedsTraceDeadlines(t *testing.T) {
 		require.NoError(t, err, name)
 		require.Zero(t, cfg.RPC.TraceTimeout, name)
 	}
+}
+
+func TestSimulationConcurrencyLimitDefaultAndZero(t *testing.T) {
+	want := 4 * runtime.GOMAXPROCS(0)
+	require.Equal(t, want, gigaconfig.DefaultConfig.RPC.MaxConcurrentSimulationCalls)
+	absent, err := gigaconfig.ReadConfig(configtest.AppOpts{})
+	require.NoError(t, err)
+	require.Equal(t, want, absent.RPC.MaxConcurrentSimulationCalls)
+	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{"giga.rpc.max_concurrent_simulation_calls": "0"})
+	require.NoError(t, err)
+	require.Zero(t, cfg.RPC.MaxConcurrentSimulationCalls)
 }
 
 func TestSendConcurrencyLimitDefaultAndZero(t *testing.T) {

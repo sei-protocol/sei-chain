@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"time"
 
@@ -102,7 +103,7 @@ type RPCConfig struct {
 	// MaxConcurrentTraceCalls caps debug_trace* calls running at once; a call past it is refused.
 	MaxConcurrentTraceCalls int `mapstructure:"max_concurrent_trace_calls"`
 	// MaxConcurrentSimulationCalls caps the methods in simulationMethods running at once, across
-	// HTTP and WebSocket; a call past it is refused.
+	// HTTP and WebSocket; a call past it is refused. The default is four times GOMAXPROCS.
 	MaxConcurrentSimulationCalls int `mapstructure:"max_concurrent_simulation_calls"`
 	// TraceTimeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
 	// accepted only when MethodTimeouts gives every method in traceMethods a positive deadline.
@@ -183,6 +184,9 @@ func (c RPCConfig) DeadlineConfig() (ratelimiter.DeadlineConfig, error) {
 	}, nil
 }
 
+// simulationCallsPerProc is how many simulations the default cap admits per GOMAXPROCS.
+const simulationCallsPerProc = 4
+
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
 // sei-db ones, so there is a single place they are defined.
 var DefaultConfig = Config{
@@ -213,7 +217,7 @@ var DefaultConfig = Config{
 		MaxFilters:                    1000,
 		MaxBlockFilterHashes:          1000,
 		MaxConcurrentTraceCalls:       10,
-		MaxConcurrentSimulationCalls:  64,
+		MaxConcurrentSimulationCalls:  simulationCallsPerProc * runtime.GOMAXPROCS(0),
 		MaxConcurrentSendCalls:        4096,
 		TraceTimeout:                  30 * time.Second,
 		MaxTraceStructLogBytes:        32 * 1024 * 1024,
@@ -647,7 +651,8 @@ max_concurrent_trace_calls = {{ .Giga.RPC.MaxConcurrentTraceCalls }}
 
 # max_concurrent_simulation_calls caps eth_call, eth_estimateGas, eth_estimateGasAfterCalls and
 # eth_createAccessList running at once, across HTTP and WebSocket; a call past it is refused.
-max_concurrent_simulation_calls = {{ .Giga.RPC.MaxConcurrentSimulationCalls }}
+# When absent, it is four times GOMAXPROCS.
+#max_concurrent_simulation_calls = {{ .Giga.RPC.MaxConcurrentSimulationCalls }}
 
 # trace_timeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
 # accepted only when method_timeouts gives every debug_trace* method a positive deadline.
