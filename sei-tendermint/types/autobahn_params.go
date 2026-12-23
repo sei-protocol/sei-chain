@@ -46,12 +46,20 @@ type AutobahnParams struct {
 	// EVMGovernance enables the EVM-only gov precompile, voted on by the
 	// validators' evm_voter addresses, or with evm_staking by staked power once
 	// staking bonds its first set.
+	// TODO(PLT-2097): Group coupled precompile options (evm_governance,
+	// evm_staking, evm_distribution) under a single Option / nesting so invalid
+	// combinations (staking without gov, distribution without staking) are
+	// unrepresentable, or drop optional precompile modes altogether.
 	EVMGovernance utils.Option[EVMGovernance] `json:"evm_governance,omitzero"`
 	// EVMStaking enables the EVM-only staking precompile, starting from every
 	// validator's evm_stake.
+	// TODO(PLT-2097): Nest under EVMGovernance or group with coupled precompile
+	// options (or drop optional precompile modes).
 	EVMStaking utils.Option[EVMStaking] `json:"evm_staking,omitzero"`
 	// EVMDistribution enables the EVM-only distribution precompile, which pays
 	// staking rewards.
+	// TODO(PLT-2097): Nest under EVMStaking or group with coupled precompile
+	// options (or drop optional precompile modes).
 	EVMDistribution utils.Option[EVMDistribution] `json:"evm_distribution,omitzero"`
 	// ViewTimeout is the base consensus view timeout and proposal timestamp window.
 	ViewTimeout utils.Option[jsonutil.Duration] `json:"view_timeout,omitzero"`
@@ -235,10 +243,14 @@ type AutobahnGenesisValidator struct {
 	// governance. With evm_staking, it votes only until staking bonds its first
 	// set. Required for every validator when evm_governance is set, and
 	// forbidden otherwise.
+	// TODO(PLT-2097): Evaluate whether both evm_voter-only and evm_stake modes
+	// are needed, and group coupled per-validator fields with their parent Option.
 	EVMVoter utils.Option[common.Address] `json:"evm_voter,omitzero"`
 	// EVMStake is this validator's stake when EVM-only staking starts, with
 	// validator_key as its consensus key. Required for every validator when
 	// evm_staking is set, and forbidden otherwise.
+	// TODO(PLT-2097): Make evm_stake non-Option (or group with its parent Option)
+	// once optional precompile modes are resolved.
 	EVMStake utils.Option[EVMGenesisStake] `json:"evm_stake,omitzero"`
 }
 
