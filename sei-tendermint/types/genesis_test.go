@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmtime "github.com/sei-protocol/sei-chain/sei-tendermint/libs/time"
 )
 
@@ -94,7 +95,7 @@ func TestBasicGenesisDoc(t *testing.T) {
 	assert.NoError(t, err, "expected no error for good genDoc json")
 	assert.Equal(t, 1500*time.Millisecond, genDoc.Autobahn.ViewTimeout)
 
-	pubkey := ed25519.GenerateSecretKey().Public()
+	pubkey := crypto.GenerateEd25519PrivKey().Public()
 	// create a base gendoc from struct
 	baseGenDoc := &GenesisDoc{
 		ChainID:    "abc",
@@ -170,7 +171,7 @@ func TestGenesisValidatorHash(t *testing.T) {
 }
 
 func randomGenesisDoc() *GenesisDoc {
-	pubkey := ed25519.GenerateSecretKey().Public()
+	pubkey := crypto.GenerateEd25519PrivKey().Public()
 	return &GenesisDoc{
 		GenesisTime:     tmtime.Now(),
 		ChainID:         "abc",
@@ -180,4 +181,14 @@ func randomGenesisDoc() *GenesisDoc {
 		Autobahn:        DefaultAutobahnParams(),
 		AppHash:         []byte{1, 2, 3},
 	}
+}
+
+func TestGenesisRejectsDisallowedValidatorKeyType(t *testing.T) {
+	pk := crypto.TestPrivKey(crypto.KeyTypeMLDSA44, []byte("genesis-key-type")).Public()
+	genDoc := GenesisDoc{
+		ChainID:    "mychain",
+		Validators: []GenesisValidator{{PubKey: pk, Power: 10}},
+	}
+	err := genDoc.ValidateAndComplete()
+	require.ErrorContains(t, err, "pubkey type ml_dsa_44")
 }

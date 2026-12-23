@@ -13,10 +13,12 @@ import (
 	"github.com/sei-protocol/sei-chain/app/params"
 	"github.com/sei-protocol/sei-chain/app/seeds"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/cli"
 	tmos "github.com/sei-protocol/sei-chain/sei-tendermint/libs/os"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
@@ -39,6 +41,8 @@ const (
 
 	// FlagMode defines the node mode flag.
 	FlagMode = "mode"
+	// FlagConsensusKeyAlgo selects the validator consensus key type.
+	FlagConsensusKeyAlgo = "consensus-key-algo"
 )
 
 // isValidMode checks if the given node mode is valid
@@ -137,7 +141,7 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 				}
 			}
 
-			nodeID, _, err := genutil.InitializeNodeValidatorFilesFromMnemonic(tmConfig, mnemonic)
+			nodeID, _, err := genutil.InitializeNodeValidatorFilesWithKeyType(tmConfig, mnemonic, requestedConsensusKeyType(cmd.Flags()))
 			if err != nil {
 				return err
 			}
@@ -201,8 +205,20 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 	cmd.Flags().Bool(FlagRecover, false, "provide seed phrase to recover existing key instead of creating")
 	cmd.Flags().String(flags.FlagChainID, "", "chain-id to initialise for (required), e.g. pacific-1 or atlantic-2")
 	cmd.Flags().String(FlagMode, "full", "node mode: validator, full, seed, or archive")
+	cmd.Flags().String(FlagConsensusKeyAlgo, string(tmcrypto.KeyTypeEd25519),
+		"consensus key type: ed25519, ml_dsa_44, ml_dsa_65, ml_dsa_87 or slh_dsa_sha2_128s; the type must be in the chain's validator pub_key_types, and an existing key must be of this type")
 
 	return cmd
+}
+
+// requestedConsensusKeyType returns the --consensus-key-algo value when it is
+// set, and "" otherwise so that an existing key of any type is kept.
+func requestedConsensusKeyType(flags *pflag.FlagSet) tmcrypto.KeyType {
+	if !flags.Changed(FlagConsensusKeyAlgo) {
+		return ""
+	}
+	keyAlgo, _ := flags.GetString(FlagConsensusKeyAlgo)
+	return tmcrypto.KeyType(keyAlgo)
 }
 
 // applyDefaultBootstrapPeers sets bootstrap-peers to the Sei Labs seeds for

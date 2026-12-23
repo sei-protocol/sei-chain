@@ -13,7 +13,6 @@ import (
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	pbcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -102,7 +101,7 @@ func TestValidatorInfoJSONReencoding(t *testing.T) {
 			VotingPower: 0,
 		},
 		"validator": {
-			PubKey:      utils.Some(ed25519.TestSecretKey([]byte("validator-info-json")).Public()),
+			PubKey:      utils.Some(crypto.TestEd25519PrivKey([]byte("validator-info-json")).Public()),
 			VotingPower: 123,
 		},
 	}

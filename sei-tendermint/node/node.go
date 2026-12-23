@@ -300,7 +300,11 @@ func makeNode(
 	// uses the key to check that a validator-mode node is in the committee.
 	gigaValidatorKey := utils.None[atypes.SecretKey]()
 	if gigaEnabled {
-		gigaValidatorKey = utils.Some(atypes.SecretKeyFromED25519(filePrivval.Key.PrivKey))
+		key, ok := filePrivval.Key.PrivKey.Ed25519()
+		if !ok {
+			return nil, fmt.Errorf("autobahn requires an %s validator key, got %s", crypto.KeyTypeEd25519, filePrivval.Key.PrivKey.Type())
+		}
+		gigaValidatorKey = utils.Some(atypes.SecretKeyFromED25519(key))
 	}
 	router, peerCloser, _, err := createRouter(
 		node.NodeInfo,

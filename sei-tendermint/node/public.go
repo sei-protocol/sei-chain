@@ -242,7 +242,7 @@ func evmOnlyValidatorUpdates(fc *config.AutobahnFileConfig) ([]abci.ValidatorUpd
 			return nil, fmt.Errorf("validator %d public key: %w", i, err)
 		}
 		// BuildDataState assigns unit voting power to every configured Autobahn validator.
-		validators[i] = abci.ValidatorUpdate{PubKey: crypto.PubKeyToProto(key), Power: 1}
+		validators[i] = abci.ValidatorUpdate{PubKey: crypto.PubKeyToProto(crypto.PubKeyFromEd25519(key)), Power: 1}
 	}
 	return validators, nil
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/app/legacyabci"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -206,7 +206,7 @@ func validatorSet(n int) ([]*tmtypes.Validator, []tmtypes.CommitSig) {
 	vals := make([]*tmtypes.Validator, n)
 	sigs := make([]tmtypes.CommitSig, n)
 	for i := range n {
-		pk := ed25519.GenerateSecretKey().Public()
+		pk := crypto.GenerateEd25519PrivKey().Public()
 		vals[i] = tmtypes.NewValidator(pk, int64(n-i))
 		sigs[i] = tmtypes.CommitSig{
 			BlockIDFlag:      tmtypes.BlockIDFlagCommit,

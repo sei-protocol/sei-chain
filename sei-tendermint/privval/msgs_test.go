@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	cryptoproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/crypto"
 	privproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/privval"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -50,7 +49,7 @@ func exampleProposal() *types.Proposal {
 
 func TestPrivvalVectors(t *testing.T) {
 	// WARNING: this key has to be stable for hashes to match.
-	pk := ed25519.TestSecretKey([]byte("it's a secret")).Public()
+	pk := crypto.TestEd25519PrivKey([]byte("it's a secret")).Public()
 	ppk := crypto.PubKeyToProto(pk)
 
 	// Generate a simple vote

@@ -203,6 +203,9 @@ func (h *Handshaker) ReplayBlocks(
 		if err != nil {
 			return nil, err
 		}
+		if err := sm.ValidateValidatorUpdates(res.Validators, state.ConsensusParams.Validator); err != nil {
+			return nil, fmt.Errorf("ResponseInitChain.Validators: %w", err)
+		}
 		// The validator set from genesis is expected to match the output of InitChain.
 		if len(h.genDoc.Validators) > 0 {
 			valUpdates := h.genDoc.ValidatorUpdates()

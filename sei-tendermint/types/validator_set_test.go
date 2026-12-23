@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmmath "github.com/sei-protocol/sei-chain/sei-tendermint/libs/math"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -206,7 +205,7 @@ func TestIncrementProposerPriorityPositiveTimes(t *testing.T) {
 func BenchmarkValidatorSetCopy(b *testing.B) {
 	vset := NewValidatorSet([]*Validator{})
 	for range 1000 {
-		privKey := ed25519.GenerateSecretKey()
+		privKey := crypto.GenerateEd25519PrivKey()
 		pubKey := privKey.Public()
 		val := NewValidator(pubKey, 10)
 		err := vset.UpdateWithChangeSet([]*Validator{val})
@@ -345,7 +344,7 @@ func TestProposerSelection3(t *testing.T) {
 	proposerOrder := make([]*Validator, 4)
 	for i := range 4 {
 		// need to give all validators to have keys
-		pk := ed25519.GenerateSecretKey().Public()
+		pk := crypto.GenerateEd25519PrivKey().Public()
 		vset.Validators[i].PubKey = pk
 		proposerOrder[i] = vset.GetProposer()
 		vset.IncrementProposerPriority(1)
@@ -400,7 +399,7 @@ func newValidator(address []byte, power int64) *Validator {
 }
 
 func randPubKey() crypto.PubKey {
-	return ed25519.GenerateSecretKey().Public()
+	return crypto.GenerateEd25519PrivKey().Public()
 }
 
 func randModuloValidator(totalVotingPower int64) *Validator {
@@ -1653,7 +1652,7 @@ func deterministicValidatorSet(ctx context.Context, t *testing.T) (*ValidatorSet
 
 	for i := range 10 {
 		// WARNING: this key has to be stable, otherwise hashes break.
-		val, privValidator := deterministicValidator(ctx, t, ed25519.TestSecretKey(fmt.Appendf(nil, "key: %x", i)))
+		val, privValidator := deterministicValidator(ctx, t, crypto.TestEd25519PrivKey(fmt.Appendf(nil, "key: %x", i)))
 		valz[i] = val
 		privValidators[i] = privValidator
 	}

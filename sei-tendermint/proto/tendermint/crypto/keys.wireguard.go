@@ -8,7 +8,11 @@ import (
 func init() {
 	// Register the wireguard.Schema generated for tendermint.crypto.PublicKey.
 	runtime.MustRegister[*PublicKey](runtime.Schema{
-		1: {MaxCount: 1},
+		1:  {MaxCount: 1},
+		7:  {MaxCount: 1},
+		8:  {MaxCount: 1},
+		9:  {MaxCount: 1},
+		16: {MaxCount: 1},
 	})
 
 }

@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmnet "github.com/sei-protocol/sei-chain/sei-tendermint/libs/net"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -101,7 +101,7 @@ func TestNodeInfoValidate(t *testing.T) {
 }
 
 func testNodeID() NodeID {
-	return NodeIDFromPubKey(ed25519.GenerateSecretKey().Public())
+	return NodeIDFromPubKey(crypto.GenerateEd25519PrivKey().Public())
 }
 
 func testNodeInfo(t *testing.T, id NodeID, name string) NodeInfo {

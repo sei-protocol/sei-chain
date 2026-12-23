@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/pb"
@@ -70,7 +71,7 @@ func (s NodeChallengeSig) Verify(challenge conn.Challenge) error {
 }
 
 func (k NodePublicKey) NodeID() types.NodeID {
-	return types.NodeIDFromPubKey(ed25519.PublicKey(k))
+	return types.NodeIDFromPubKey(crypto.PubKeyFromEd25519(ed25519.PublicKey(k)))
 }
 
 var nodePublicKeyConv = protoutils.Conv[NodePublicKey, *pb.NodePublicKey]{

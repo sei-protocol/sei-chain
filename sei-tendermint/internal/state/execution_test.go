@@ -13,7 +13,6 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	abcimocks "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types/mocks"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/pubsub"
@@ -299,8 +298,8 @@ func TestProcessProposal(t *testing.T) {
 }
 
 func TestValidateValidatorUpdates(t *testing.T) {
-	pubkey1 := ed25519.GenerateSecretKey().Public()
-	pubkey2 := ed25519.GenerateSecretKey().Public()
+	pubkey1 := crypto.GenerateEd25519PrivKey().Public()
+	pubkey2 := crypto.GenerateEd25519PrivKey().Public()
 	pk1 := crypto.PubKeyToProto(pubkey1)
 	pk2 := crypto.PubKeyToProto(pubkey2)
 
@@ -353,9 +352,9 @@ func TestValidateValidatorUpdates(t *testing.T) {
 }
 
 func TestUpdateValidators(t *testing.T) {
-	pubkey1 := ed25519.GenerateSecretKey().Public()
+	pubkey1 := crypto.GenerateEd25519PrivKey().Public()
 	val1 := types.NewValidator(pubkey1, 10)
-	pubkey2 := ed25519.GenerateSecretKey().Public()
+	pubkey2 := crypto.GenerateEd25519PrivKey().Public()
 	val2 := types.NewValidator(pubkey2, 20)
 
 	pk := crypto.PubKeyToProto(pubkey1)
@@ -458,7 +457,7 @@ func TestFinalizeBlockValidatorUpdates(t *testing.T) {
 	require.NoError(t, err)
 	blockID := types.BlockID{Hash: block.Hash(), PartSetHeader: bps.Header()}
 
-	pubkey := ed25519.GenerateSecretKey().Public()
+	pubkey := crypto.GenerateEd25519PrivKey().Public()
 	pk := crypto.PubKeyToProto(pubkey)
 	app.ValidatorUpdates = []abci.ValidatorUpdate{
 		{PubKey: pk, Power: 10},
