@@ -57,7 +57,7 @@ func TestEstimateAfterCallsLimitIsHalfTheSimulationLimit(t *testing.T) {
 // simulation methods keep the rest.
 func TestEstimateAfterCallsLimitLeavesRoomForOtherSimulations(t *testing.T) {
 	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	started := make(chan struct{}, 2)
+	started := make(chan struct{}, 1)
 	gate := make(chan struct{})
 	backend := &testBackend{
 		chainID: func() uint64 { return 713700 },
@@ -72,19 +72,17 @@ func TestEstimateAfterCallsLimitLeavesRoomForOtherSimulations(t *testing.T) {
 		},
 	}
 	limits := noRPCLimits
-	limits.MaxConcurrentSimulationCalls = 4
+	// Half of 2 is 1, so one held eth_estimateGasAfterCalls fills its own cap.
+	limits.MaxConcurrentSimulationCalls = 2
 	client := dialHandler(t, backend, limits)
 	call := map[string]any{"to": to}
 	afterCalls := []any{call, []any{call}, "latest"}
 
-	held := make(chan error, 2)
-	for range 2 {
-		go func() {
-			var got hexutil.Uint64
-			held <- client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", afterCalls...)
-		}()
-	}
-	<-started
+	held := make(chan error, 1)
+	go func() {
+		var got hexutil.Uint64
+		held <- client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", afterCalls...)
+	}()
 	<-started
 
 	var got hexutil.Uint64
@@ -95,7 +93,6 @@ func TestEstimateAfterCallsLimitLeavesRoomForOtherSimulations(t *testing.T) {
 	require.NoError(t, client.CallContext(t.Context(), &result, "eth_call", call, "latest"))
 
 	close(gate)
-	require.NoError(t, <-held)
 	require.NoError(t, <-held)
 
 	require.NoError(t, client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", afterCalls...))
