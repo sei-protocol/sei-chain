@@ -12,6 +12,8 @@ import (
 	"github.com/sei-protocol/sei-chain/app"
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
+	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,6 +54,23 @@ var firstTxFailingJSTracer = map[string]interface{}{
 	"tracer": `{result: function(ctx, db) { if (ctx.txIndex == 0) { throw new Error('no result'); } return {nonce: db.getNonce(ctx.from), balance: db.getBalance(ctx.from).toString()}; }, fault: function() {}}`,
 }
 
+// feeCheckingTracerAnteHandler has the tracer's ante handler repeat the check of the fee cap
+// against the base fee, after it associated the sender.
+func feeCheckingTracerAnteHandler(_ sdk.Context, a *app.App) {
+	anteHandler := a.TracerAnteHandler
+	a.TracerAnteHandler = func(ctx sdk.Context, tx sdk.Tx) (sdk.Context, error) {
+		newCtx, err := anteHandler(ctx, tx)
+		if err != nil {
+			return newCtx, err
+		}
+		ethTx, _ := evmtypes.MustGetEVMTransactionMessage(tx).AsTransaction()
+		if ethTx.GasFeeCap().Cmp(a.EvmKeeper.GetNextBaseFeePerGas(ctx).TruncateInt().BigInt()) < 0 {
+			return ctx, sdkerrors.ErrInsufficientFee
+		}
+		return newCtx, nil
+	}
+}
+
 // TestTraceTxFailingBeforeExecution traces a block whose first transaction fails before
 // execution, followed by a transaction of the same sender. The chain keeps the failed
 // transaction with its sender's nonce bumped, so every tracer has to report it as a
@@ -60,16 +79,25 @@ func TestTraceTxFailingBeforeExecution(t *testing.T) {
 	sender := getAddrWithMnemonic(mnemonic1)
 	recipient := common.HexToAddress("0x00000000000000000000000000000000000a0001")
 	for _, tc := range []struct {
-		name    string
-		failed  *ethtypes.DynamicFeeTx
-		txErr   string
-		gasUsed uint64
+		name         string
+		failed       *ethtypes.DynamicFeeTx
+		initializers []func(sdk.Context, *app.App)
+		txErr        string
+		gasUsed      uint64
 	}{
 		{
 			// Fails in the ante handler, which charges nothing.
 			name:   "fee cap below base fee",
 			failed: &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: big.NewInt(999999999), Gas: 21000, To: &recipient, Value: big.NewInt(2000), ChainID: chainId},
 			txErr:  "max fee per gas less than block base fee",
+		},
+		{
+			// Fails in the ante handler as well, and the tracer's ante handler repeats the
+			// check, so that the replay does not reach the state transition.
+			name:         "fee cap below base fee, checked by the tracer ante handler",
+			failed:       &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: big.NewInt(999999999), Gas: 21000, To: &recipient, Value: big.NewInt(2000), ChainID: chainId},
+			initializers: []func(sdk.Context, *app.App){feeCheckingTracerAnteHandler},
+			txErr:        "insufficient fee",
 		},
 		{
 			// Fails after the ante handler charged the gas limit: 100 non-zero bytes of
@@ -85,7 +113,8 @@ func TestTraceTxFailingBeforeExecution(t *testing.T) {
 			failedTx := signTxWithMnemonic(tc.failed, mnemonic1)
 			nextTx := signTxWithMnemonic(next, mnemonic1)
 			blocks := [][][]byte{{encodeEvmTx(tc.failed, failedTx), encodeEvmTx(next, nextTx)}}
-			SetupTestServer(t, blocks, mnemonicInitializer(mnemonic1)).Run(func(port int) {
+			initializers := append([]func(sdk.Context, *app.App){mnemonicInitializer(mnemonic1)}, tc.initializers...)
+			SetupTestServer(t, blocks, initializers...).Run(func(port int) {
 				receipt := sendRequestWithNamespace("eth", port, "getTransactionReceipt", failedTx.Hash().Hex())["result"].(map[string]interface{})
 				require.Equal(t, "0x0", receipt["status"])
 				require.Equal(t, hexutil.Uint64(tc.gasUsed).String(), receipt["gasUsed"])
@@ -130,12 +159,12 @@ func TestTraceTxFailingBeforeExecution(t *testing.T) {
 			})
 
 			parallelized := func(cfg *evmrpcconfig.Config) { cfg.EnableParallelizedBlockTrace = true }
-			SetupTestServerWithConfig(t, parallelized, blocks, mnemonicInitializer(mnemonic1)).Run(func(port int) {
+			SetupTestServerWithConfig(t, parallelized, blocks, initializers...).Run(func(port int) {
 				requireBlockTraceMatchesTxTraces(t, port, "parallelized structLogger", failedTxTracers["structLogger"], failedTx, nextTx)
 			})
 
 			allowJS := func(cfg *evmrpcconfig.Config) { cfg.TraceAllowJSTracers = true }
-			SetupTestServerWithConfig(t, allowJS, blocks, mnemonicInitializer(mnemonic1)).Run(func(port int) {
+			SetupTestServerWithConfig(t, allowJS, blocks, initializers...).Run(func(port int) {
 				requireBlockTraceMatchesTxTraces(t, port, "js", jsTracer, failedTx, nextTx)
 
 				// The failed transaction keeps its nonce bump when its result fails.
@@ -185,9 +214,18 @@ func unassociatedInitializer(mnemonic string) func(ctx sdk.Context, a *app.App) 
 // its sender as it was, and the next transaction reads the balance of the unassociated
 // sender.
 func TestTraceFailedFeeCheckOfUnassociatedSender(t *testing.T) {
+	for name, feeCap := range map[string]*big.Int{
+		"fee cap below base fee": big.NewInt(999999999),
+		"no fee":                 new(big.Int),
+	} {
+		t.Run(name, func(t *testing.T) { testTraceFailedFeeCheckOfUnassociatedSender(t, feeCap) })
+	}
+}
+
+func testTraceFailedFeeCheckOfUnassociatedSender(t *testing.T, feeCap *big.Int) {
 	sender := getAddrWithMnemonic(unassociatedMnemonic)
 	recipient := common.HexToAddress("0x00000000000000000000000000000000000a0001")
-	failed := &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: big.NewInt(999999999), Gas: 21000, To: &recipient, Value: big.NewInt(2000), ChainID: chainId}
+	failed := &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: feeCap, Gas: 21000, To: &recipient, Value: big.NewInt(2000), ChainID: chainId}
 	read := &ethtypes.DynamicFeeTx{Nonce: 0, GasFeeCap: big.NewInt(1000000000), Gas: 100000, To: &balanceReaderAddr, ChainID: chainId}
 	failedTx := signTxWithMnemonic(failed, unassociatedMnemonic)
 	readTx := signTxWithMnemonic(read, mnemonic1)

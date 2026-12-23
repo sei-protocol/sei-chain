@@ -1040,26 +1040,27 @@ func (b *Backend) GetCustomPrecompiles(int64) map[common.Address]vm.CustomPrecom
 func (b *Backend) KeepsFailedTxs() bool { return true }
 
 // FailedTxCharged reports whether the chain charged the block transaction txHash, which
-// failed with err before execution, its gas limit. It does when the transaction fails
-// after the ante handler charged its fee, which keeps the changes of the ante handler,
-// such as the association of the sender, and marks the receipt PreExecutionFailure. A
-// transaction that fails in the ante handler is charged nothing and keeps none of them,
-// and its receipt charges no gas: one that does otherwise belongs to a transaction the
-// chain executed, which FailedTxCharged reports as an error. Before v6.7 the receipts of
-// both kinds of failure were alike, so a transaction from then, or one without a
-// receipt, is told apart by where its replay failed.
+// failed with err before execution, its gas limit. It returns an error if the chain
+// executed the transaction, or charged it although its replay failed before that.
 func (b *Backend) FailedTxCharged(ctx context.Context, txHash common.Hash, err error) (bool, error) {
 	receipt, receiptErr := b.keeper.GetReceipt(b.ctxProvider(LatestCtxHeight).WithContext(ctx), txHash)
 	switch {
 	case receiptErr == nil && receipt.PreExecutionFailure:
+		// It failed after the ante handler charged its fee.
+		if !failedAfterGasPurchase(err) {
+			return false, fmt.Errorf("the chain charged transaction %s, whose replay failed before that: %w", txHash.Hex(), err)
+		}
 		return true, nil
 	case receiptErr == nil && receipt.GasUsed > 0:
 		return false, fmt.Errorf("the chain executed transaction %s, whose replay failed: %w", txHash.Hex(), err)
 	case receiptErr == nil && b.isV67ActiveAtHeight(int64(receipt.BlockNumber)): //nolint:gosec
+		// It failed in the ante handler, which discards its changes.
 		return false, nil
 	case receiptErr != nil && !errors.Is(receiptErr, receiptdb.ErrNotFound):
 		return false, receiptErr
 	}
+	// Receipts from before v6.7 do not tell the two failures apart, so where the replay
+	// failed decides, as it does without a receipt.
 	return failedAfterGasPurchase(err), nil
 }
 

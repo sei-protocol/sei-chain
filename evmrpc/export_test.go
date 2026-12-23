@@ -170,6 +170,20 @@ func ProfiledTraceBlockParallelForTest(
 	return api.profiledTraceBlockParallel(ctx, block, metadata, config, statedb, signer, blockHash, results, threads)
 }
 
+func ProfiledTraceBlockSequentialForTest(
+	api *DebugAPI,
+	ctx context.Context,
+	block *ethtypes.Block,
+	metadata []tracersutils.TraceBlockMetadata,
+	config *tracers.TraceConfig,
+	statedb vm.SeiStateDB,
+	blockCtx vm.BlockContext,
+	signer ethtypes.Signer,
+	results []*tracers.TxTraceResult,
+) ([]*tracers.TxTraceResult, error) {
+	return api.profiledTraceBlockSequential(ctx, block, metadata, config, statedb, blockCtx, signer, block.Hash(), results)
+}
+
 func NewTraceBackendForTest(keeper *keeper.Keeper, ctxProvider func(int64) sdk.Context) *Backend {
 	return &Backend{
 		keeper:      keeper,

@@ -1682,7 +1682,8 @@ func TestFailedTxCharged(t *testing.T) {
 		want                bool
 		wantErr             bool
 	}{
-		{name: "marked receipt", height: v67UpgradeHeight, gasUsed: 22600, preExecutionFailure: true, err: beforeCharge, want: true},
+		{name: "marked receipt, failed after the charge", height: v67UpgradeHeight, gasUsed: 22600, preExecutionFailure: true, err: afterCharge, want: true},
+		{name: "marked receipt, failed before the charge", height: v67UpgradeHeight, gasUsed: 22600, preExecutionFailure: true, err: beforeCharge, wantErr: true},
 		{name: "unmarked receipt since v6.7", height: v67UpgradeHeight, err: afterCharge, want: false},
 		{name: "unmarked receipt before v6.7, failed after the charge", height: v67UpgradeHeight - 1, err: afterCharge, want: true},
 		{name: "unmarked receipt before v6.7, failed before the charge", height: v67UpgradeHeight - 1, err: beforeCharge, want: false},
