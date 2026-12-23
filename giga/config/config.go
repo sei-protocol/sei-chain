@@ -103,7 +103,8 @@ type RPCConfig struct {
 	// MaxConcurrentTraceCalls caps debug_trace* calls running at once; a call past it is refused.
 	MaxConcurrentTraceCalls int `mapstructure:"max_concurrent_trace_calls"`
 	// MaxConcurrentSimulationCalls caps the methods in simulationMethods running at once, across
-	// HTTP and WebSocket; a call past it is refused. The default is four times GOMAXPROCS.
+	// HTTP and WebSocket; a call past it is refused. eth_estimateGasAfterCalls may hold at most
+	// half of it. The default is four times GOMAXPROCS.
 	MaxConcurrentSimulationCalls int `mapstructure:"max_concurrent_simulation_calls"`
 	// TraceTimeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
 	// accepted only when MethodTimeouts gives every method in traceMethods a positive deadline.
@@ -651,6 +652,7 @@ max_concurrent_trace_calls = {{ .Giga.RPC.MaxConcurrentTraceCalls }}
 
 # max_concurrent_simulation_calls caps eth_call, eth_estimateGas, eth_estimateGasAfterCalls and
 # eth_createAccessList running at once, across HTTP and WebSocket; a call past it is refused.
+# eth_estimateGasAfterCalls may hold at most half of it.
 # When absent, it is four times GOMAXPROCS.
 #max_concurrent_simulation_calls = {{ .Giga.RPC.MaxConcurrentSimulationCalls }}
 

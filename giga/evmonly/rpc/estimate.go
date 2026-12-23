@@ -20,6 +20,8 @@ type estimateAPI struct {
 	backend     Backend
 	limits      overrideLimits
 	simulations simulationLimiter
+	// afterCalls caps eth_estimateGasAfterCalls within simulations.
+	afterCalls simulationLimiter
 	// maxCalls caps the calls one eth_estimateGasAfterCalls request may apply; zero disables the
 	// cap.
 	maxCalls int
@@ -49,6 +51,10 @@ func (api *estimateAPI) EstimateGasAfterCalls(ctx context.Context, args export.T
 	if err != nil {
 		return 0, err
 	}
+	if err := api.afterCalls.acquire(); err != nil {
+		return 0, err
+	}
+	defer api.afterCalls.release()
 	return api.estimateAfterCalls(ctx, args, calls, block, overrides)
 }
 

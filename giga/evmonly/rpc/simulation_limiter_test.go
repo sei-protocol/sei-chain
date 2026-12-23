@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
@@ -34,6 +35,70 @@ func TestSimulationLimiterZeroValueIsUnlimited(t *testing.T) {
 		require.NoError(t, limiter.acquire())
 	}
 	limiter.release()
+}
+
+func TestEstimateAfterCallsLimitIsHalfTheSimulationLimit(t *testing.T) {
+	for _, tc := range []struct {
+		maxConcurrent int
+		want          int
+	}{
+		{maxConcurrent: 0, want: 0},
+		{maxConcurrent: 1, want: 1},
+		{maxConcurrent: 3, want: 1},
+		{maxConcurrent: 4, want: 2},
+		{maxConcurrent: 240, want: 120},
+	} {
+		limiter := newEstimateAfterCallsLimiter(tc.maxConcurrent)
+		require.Equal(t, tc.want, cap(limiter.slots), "max concurrent %d", tc.maxConcurrent)
+	}
+}
+
+// eth_estimateGasAfterCalls may hold only half of the shared simulation slots, so the other
+// simulation methods keep the rest.
+func TestEstimateAfterCallsLimitLeavesRoomForOtherSimulations(t *testing.T) {
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	started := make(chan struct{}, 2)
+	gate := make(chan struct{})
+	backend := &testBackend{
+		chainID: func() uint64 { return 713700 },
+		baseFee: func() *big.Int { return new(big.Int) },
+		callAt: func(context.Context, *core.Message, abevm.BlockRef) (*core.ExecutionResult, error) {
+			return &core.ExecutionResult{ReturnData: []byte{0x01}}, nil
+		},
+		estimateGasAfterCallsAt: func(context.Context, []*core.Message, *core.Message, uint64, abevm.BlockRef) (uint64, []byte, error) {
+			started <- struct{}{}
+			<-gate
+			return 21_000, nil, nil
+		},
+	}
+	limits := noRPCLimits
+	limits.MaxConcurrentSimulationCalls = 4
+	client := dialHandler(t, backend, limits)
+	call := map[string]any{"to": to}
+	afterCalls := []any{call, []any{call}, "latest"}
+
+	held := make(chan error, 2)
+	for range 2 {
+		go func() {
+			var got hexutil.Uint64
+			held <- client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", afterCalls...)
+		}()
+	}
+	<-started
+	<-started
+
+	var got hexutil.Uint64
+	err := client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", afterCalls...)
+	requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
+
+	var result hexutil.Bytes
+	require.NoError(t, client.CallContext(t.Context(), &result, "eth_call", call, "latest"))
+
+	close(gate)
+	require.NoError(t, <-held)
+	require.NoError(t, <-held)
+
+	require.NoError(t, client.CallContext(t.Context(), &got, "eth_estimateGasAfterCalls", afterCalls...))
 }
 
 // The simulation methods draw on one budget, so a call holding the last slot refuses the others.

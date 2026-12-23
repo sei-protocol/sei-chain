@@ -24,6 +24,15 @@ func newSimulationLimiter(maxConcurrent int) simulationLimiter {
 	return simulationLimiter{slots: make(chan struct{}, maxConcurrent)}
 }
 
+// newEstimateAfterCallsLimiter caps eth_estimateGasAfterCalls at half of maxConcurrent, and at
+// least one when maxConcurrent is positive. A maxConcurrent of zero leaves it unbounded.
+func newEstimateAfterCallsLimiter(maxConcurrent int) simulationLimiter {
+	if maxConcurrent <= 0 {
+		return simulationLimiter{}
+	}
+	return newSimulationLimiter(max(1, maxConcurrent/2))
+}
+
 // acquire reserves a simulation slot, refusing at once when every slot is taken. Each successful
 // call must be matched by exactly one release.
 func (l simulationLimiter) acquire() error {
