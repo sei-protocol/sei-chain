@@ -103,6 +103,7 @@ func (env *Environment) Status(ctx context.Context) (*coretypes.ResultStatus, er
 	// during the last block.
 	validatorInfo := coretypes.ValidatorInfo{PubKey: env.PubKey}
 	if val, ok := env.validatorAtHeight(env.latestUncommittedHeight()).Get(); ok {
+		validatorInfo.PubKey = utils.Some(val.PubKey)
 		validatorInfo.VotingPower = val.VotingPower
 	}
 	var applicationInfo coretypes.ApplicationInfo
@@ -185,36 +186,36 @@ func nextHeightToExecute(state sm.State) int64 {
 	return height
 }
 
+// validatorAtHeight returns the validator at height h that signs with one of
+// the node's validator keys.
 func (env *Environment) validatorAtHeight(h int64) utils.Option[*types.Validator] {
 	none := utils.None[*types.Validator]()
-	k, ok := env.PubKey.Get()
-	if !ok {
-		return none
-	}
 	valsWithH, err := env.StateStore.LoadValidators(h)
 	if err != nil {
 		return none
 	}
-	privValAddress := k.Address()
 
 	// Skip the in-memory consensus-state lookup under Autobahn: the CometBFT
 	// consensus State is never advanced, so GetValidators would nil-deref
 	// on an unpopulated validator set. The state-store lookup below is kept
 	// in sync under both engines.
+	var current []*types.Validator
 	if consensusState, ok := env.ConsensusState.Get(); ok && !env.gigaRouter().IsPresent() {
-		lastBlockHeight, vals := consensusState.GetValidators()
-		if lastBlockHeight == h {
-			for _, val := range vals {
-				if bytes.Equal(val.Address, privValAddress) {
-					return utils.Some(val)
-				}
-			}
+		if lastBlockHeight, vals := consensusState.GetValidators(); lastBlockHeight == h {
+			current = vals
 		}
 	}
 
-	_, val, ok := valsWithH.GetByAddress(privValAddress)
-	if ok {
-		return utils.Some(val)
+	for _, k := range env.ValidatorKeys {
+		addr := k.Address()
+		for _, val := range current {
+			if bytes.Equal(val.Address, addr) {
+				return utils.Some(val)
+			}
+		}
+		if _, val, ok := valsWithH.GetByAddress(addr); ok {
+			return utils.Some(val)
+		}
 	}
 	return none
 }

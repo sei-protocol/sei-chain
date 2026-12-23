@@ -27,6 +27,9 @@ const (
 // that signs votes and proposals, and never double signs.
 type PrivValidator interface {
 	GetPubKey(context.Context) (crypto.PubKey, error)
+	// GetPubKeys returns every key the validator can sign with, its GetPubKey
+	// key first.
+	GetPubKeys(context.Context) ([]crypto.PubKey, error)
 
 	SignVote(ctx context.Context, chainID string, vote *tmproto.Vote) error
 	SignProposal(ctx context.Context, chainID string, proposal *tmproto.Proposal) error
@@ -80,6 +83,11 @@ func NewMockPVWithParams(privKey crypto.PrivKey, breakProposalSigning, breakVote
 // Implements PrivValidator.
 func (pv MockPV) GetPubKey(ctx context.Context) (crypto.PubKey, error) {
 	return pv.PrivKey.Public(), nil
+}
+
+// Implements PrivValidator.
+func (pv MockPV) GetPubKeys(ctx context.Context) ([]crypto.PubKey, error) {
+	return []crypto.PubKey{pv.PrivKey.Public()}, nil
 }
 
 // Implements PrivValidator.
@@ -138,6 +146,11 @@ var ErroringMockPVErr = errors.New("erroringMockPV always returns an error")
 // Implements PrivValidator.
 func (pv *ErroringMockPV) GetPubKey(ctx context.Context) (crypto.PubKey, error) {
 	return crypto.PubKey{}, ErroringMockPVErr
+}
+
+// Implements PrivValidator.
+func (pv *ErroringMockPV) GetPubKeys(ctx context.Context) ([]crypto.PubKey, error) {
+	return nil, ErroringMockPVErr
 }
 
 // Implements PrivValidator.

@@ -71,6 +71,15 @@ func (sc *RetrySignerClient) GetPubKey(ctx context.Context) (crypto.PubKey, erro
 	return pk, fmt.Errorf("exhausted all attempts to get pubkey: %w", err)
 }
 
+// GetPubKeys returns the remote signer's key.
+func (sc *RetrySignerClient) GetPubKeys(ctx context.Context) ([]crypto.PubKey, error) {
+	pk, err := sc.GetPubKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []crypto.PubKey{pk}, nil
+}
+
 func (sc *RetrySignerClient) SignVote(ctx context.Context, chainID string, vote *tmproto.Vote) error {
 	var err error
 	for i := 0; i < sc.retries || sc.retries == 0; i++ {

@@ -164,3 +164,40 @@ func TestSignerClient_SignProposal(t *testing.T) {
 
 	assert.Equal(t, pbWant.Signature, pbHave.Signature)
 }
+
+func TestSignerClient_GetPubKeys(t *testing.T) {
+	ctx := t.Context()
+
+	for name, tc := range map[string]struct {
+		pv      types.PrivValidator
+		wantErr bool
+	}{
+		"mock":     {pv: types.NewMockPV()},
+		"erroring": {pv: types.NewErroringMockPV(), wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, dialer := dialer(t, tc.pv)
+			defer srv.Stop()
+
+			conn, err := grpc.DialContext(ctx, "",
+				grpc.WithTransportCredentials(insecure.NewCredentials()),
+				grpc.WithContextDialer(dialer),
+			)
+			require.NoError(t, err)
+			defer conn.Close()
+
+			client, err := tmgrpc.NewSignerClient(conn, chainID)
+			require.NoError(t, err)
+
+			keys, err := client.GetPubKeys(ctx)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			want, err := tc.pv.GetPubKeys(ctx)
+			require.NoError(t, err)
+			require.Equal(t, want, keys)
+		})
+	}
+}

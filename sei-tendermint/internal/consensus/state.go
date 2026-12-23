@@ -97,8 +97,10 @@ type State struct {
 	config        *config.ConsensusConfig
 	metrics       utils.Mutex[*latencyMetrics]
 	privValidator utils.Option[types.PrivValidator] // for signing votes
-	// privValidator pubkey, memoized for the duration of one block
+	// privValidator pubkeys, memoized for the duration of one block
 	// to avoid extra requests to HSM
+	privValidatorPubKeys []crypto.PubKey
+	// privValidatorPubKey is the one of privValidatorPubKeys the validator set signs with.
 	privValidatorPubKey utils.Option[crypto.PubKey]
 
 	// store blocks and commits
@@ -634,6 +636,7 @@ func (cs *State) updateToState(state sm.State) {
 	}
 
 	cs.roundState.SetValidators(validators)
+	cs.selectPrivValidatorPubKey()
 	cs.roundState.SetProposal(nil)
 	cs.roundState.SetProposalReceiveTime(time.Time{})
 	cs.roundState.SetProposalBlock(nil)
@@ -2754,12 +2757,39 @@ func (cs *State) updatePrivValidatorPubKey(ctx context.Context) error {
 	// this helps in avoiding blocking of the remote signer connection.
 	ctxto, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	pubKey, err := privValidator.GetPubKey(ctxto)
+	pubKeys, err := privValidator.GetPubKeys(ctxto)
 	if err != nil {
-		return fmt.Errorf("privValidator.GetPubKey(): %w", err)
+		return fmt.Errorf("privValidator.GetPubKeys(): %w", err)
 	}
-	cs.privValidatorPubKey = utils.Some(pubKey)
+	if len(pubKeys) == 0 {
+		return errors.New("privValidator.GetPubKeys() returned no keys")
+	}
+	cs.privValidatorPubKeys = pubKeys
+	cs.selectPrivValidatorPubKey()
 	return nil
+}
+
+// selectPrivValidatorPubKey sets privValidatorPubKey to the key the current
+// validator set holds, so it follows a validator set that changes keys.
+func (cs *State) selectPrivValidatorPubKey() {
+	if len(cs.privValidatorPubKeys) == 0 {
+		return
+	}
+	cs.privValidatorPubKey = utils.Some(activePubKey(cs.privValidatorPubKeys, cs.roundState.Validators()))
+}
+
+// activePubKey returns the first of keys whose address is in vals, or the first
+// key when none is. A validator holding its current and next consensus key signs
+// with whichever one the validator set of the height holds.
+func activePubKey(keys []crypto.PubKey, vals *types.ValidatorSet) crypto.PubKey {
+	if vals != nil {
+		for _, key := range keys {
+			if vals.HasAddress(key.Address()) {
+				return key
+			}
+		}
+	}
+	return keys[0]
 }
 
 // look back to check existence of the node's consensus votes before joining consensus
