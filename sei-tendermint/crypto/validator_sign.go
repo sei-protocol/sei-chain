@@ -16,8 +16,9 @@ const authKindValSign byte = 0x05
 
 // SIP-5 authorization kinds of validator key operations.
 const (
-	AuthKindValRotate   byte = 0x06
-	AuthKindValPop      byte = 0x07
+	AuthKindValRotate byte = 0x06
+	AuthKindValPop    byte = 0x07
+	// 0x0c and 0x0d are assigned here, ahead of their addition to SIP-5.
 	AuthKindValDecommit byte = 0x0c
 	AuthKindValActivate byte = 0x0d
 )
@@ -25,7 +26,8 @@ const (
 // consensusAlgIDs are the SIP-5 algorithm identifiers of the consensus key
 // schemes a validator key operation may name.
 var consensusAlgIDs = map[KeyType]uint8{
-	KeyTypeMLDSA44:        0x01,
+	KeyTypeMLDSA44: 0x01,
+	// The identifiers below are assigned here, ahead of their addition to SIP-5.
 	KeyTypeMLDSA65:        0x02,
 	KeyTypeMLDSA87:        0x03,
 	KeyTypeSLHDSASHA2128s: 0x10,

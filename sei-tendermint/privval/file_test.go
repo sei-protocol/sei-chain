@@ -82,6 +82,25 @@ func TestLoadOrGenValidator(t *testing.T) {
 	assert.Equal(t, addr, privVal.GetAddress(), "expected privval addr to be the same")
 }
 
+func TestLoadOrGenFilePVWithKeyTypeChecksAnExistingKey(t *testing.T) {
+	dir := t.TempDir()
+	keyFile, stateFile := dir+"/key.json", dir+"/state.json"
+
+	pv, err := LoadOrGenFilePVWithKeyType(keyFile, stateFile, crypto.KeyTypeMLDSA44)
+	require.NoError(t, err)
+	addr := pv.GetAddress()
+
+	for _, keyType := range []crypto.KeyType{"", crypto.KeyTypeMLDSA44} {
+		pv, err = LoadOrGenFilePVWithKeyType(keyFile, stateFile, keyType)
+		require.NoError(t, err, keyType)
+		require.Equal(t, addr, pv.GetAddress())
+	}
+
+	_, err = LoadOrGenFilePVWithKeyType(keyFile, stateFile, crypto.KeyTypeEd25519)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "holds a ml_dsa_44 key, not ed25519")
+}
+
 func TestUnmarshalValidatorState(t *testing.T) {
 	// create some fixed values
 	serialized := `{

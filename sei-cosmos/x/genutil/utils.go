@@ -66,13 +66,11 @@ func InitializeNodeValidatorFilesFromMnemonic(config *cfg.Config, mnemonic strin
 }
 
 // InitializeNodeValidatorFilesWithKeyType creates private validator and p2p
-// configuration files, generating a keyType consensus key. An empty keyType
-// means ed25519; an empty mnemonic means a random key.
+// configuration files with a keyType consensus key, returning an error when an
+// existing key is of another type. An empty keyType keeps an existing key of
+// any type and generates an ed25519 one; an empty mnemonic means a random key.
 func InitializeNodeValidatorFilesWithKeyType(config *cfg.Config, mnemonic string, keyType tmcrypto.KeyType) (nodeID string, valPubKey cryptotypes.PubKey, err error) {
-	if keyType == "" {
-		keyType = tmcrypto.KeyTypeEd25519
-	}
-	if tmcrypto.SignatureSize(keyType) == 0 {
+	if keyType != "" && tmcrypto.SignatureSize(keyType) == 0 {
 		return "", nil, fmt.Errorf("unsupported consensus key type %q", keyType)
 	}
 	if len(mnemonic) > 0 && !bip39.IsMnemonicValid(mnemonic) {
@@ -103,7 +101,11 @@ func InitializeNodeValidatorFilesWithKeyType(config *cfg.Config, mnemonic string
 			return "", nil, err
 		}
 	} else {
-		filePV = privval.NewFilePV(tmcrypto.TestPrivKey(keyType, []byte(mnemonic)), pvKeyFile, pvStateFile)
+		seedKeyType := keyType
+		if seedKeyType == "" {
+			seedKeyType = tmcrypto.KeyTypeEd25519
+		}
+		filePV = privval.NewFilePV(tmcrypto.TestPrivKey(seedKeyType, []byte(mnemonic)), pvKeyFile, pvStateFile)
 	}
 
 	tmValPubKey, err := filePV.GetPubKey(context.Background())
