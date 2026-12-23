@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
+	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -18,7 +19,7 @@ func testKeys() []PrivKey {
 func TestSignVerify(t *testing.T) {
 	msg := []byte("vote sign bytes")
 	for _, sk := range testKeys() {
-		t.Run(sk.Type(), func(t *testing.T) {
+		t.Run(string(sk.Type()), func(t *testing.T) {
 			pk := sk.Public()
 			require.Equal(t, sk.Type(), pk.Type())
 			sig := sk.Sign(msg)
@@ -56,6 +57,24 @@ func TestProtoRoundTrip(t *testing.T) {
 		require.Equal(t, pk, got)
 		require.Equal(t, pk.Address(), got.Address())
 	}
+}
+
+type unknownPubKey struct{}
+
+func (unknownPubKey) Bytes() []byte             { return []byte{1} }
+func (unknownPubKey) Address() tmbytes.HexBytes { return nil }
+func (unknownPubKey) Type() string              { return "unknown" }
+func (unknownPubKey) TypeTag() string           { return "unknown" }
+func (unknownPubKey) String() string            { return "unknown" }
+
+func TestPubKeyToProtoRejectsUnknownType(t *testing.T) {
+	require.Panics(t, func() { PubKeyToProto(PubKey{k: unknownPubKey{}}) })
+}
+
+func TestZeroPubKeyProtoRoundTrip(t *testing.T) {
+	got, err := PubKeyFromProto(PubKeyToProto(PubKey{}))
+	require.NoError(t, err)
+	require.Equal(t, PubKey{}, got)
 }
 
 func TestTaggedJSONRoundTrip(t *testing.T) {

@@ -24,7 +24,7 @@ const (
 
 // consensusAlgIDs are the SIP-5 algorithm identifiers of the consensus key
 // schemes a validator key operation may name.
-var consensusAlgIDs = map[string]uint8{
+var consensusAlgIDs = map[KeyType]uint8{
 	KeyTypeMLDSA44:        0x01,
 	KeyTypeMLDSA65:        0x02,
 	KeyTypeMLDSA87:        0x03,
@@ -37,7 +37,7 @@ var consensusAlgIDs = map[string]uint8{
 
 // ConsensusAlgID returns the SIP-5 algorithm identifier of keyType, when a
 // validator key operation may name it.
-func ConsensusAlgID(keyType string) (uint8, bool) {
+func ConsensusAlgID(keyType KeyType) (uint8, bool) {
 	id, ok := consensusAlgIDs[keyType]
 	return id, ok
 }
@@ -80,7 +80,7 @@ func ValidatorSignMessage(signBytes []byte) []byte {
 
 // signedMessage returns the message a key of keyType signs for msg: msg itself
 // for ed25519, and its validator sign message for every other scheme.
-func signedMessage(keyType string, msg []byte) []byte {
+func signedMessage(keyType KeyType, msg []byte) []byte {
 	if keyType == KeyTypeEd25519 {
 		return msg
 	}

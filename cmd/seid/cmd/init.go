@@ -141,7 +141,7 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 			}
 
 			keyAlgo, _ := cmd.Flags().GetString(FlagConsensusKeyAlgo)
-			nodeID, _, err := genutil.InitializeNodeValidatorFilesWithKeyType(tmConfig, mnemonic, keyAlgo)
+			nodeID, _, err := genutil.InitializeNodeValidatorFilesWithKeyType(tmConfig, mnemonic, tmcrypto.KeyType(keyAlgo))
 			if err != nil {
 				return err
 			}
@@ -205,7 +205,7 @@ For validator or seed nodes, pass --mode validator or --mode seed so RPC and P2P
 	cmd.Flags().Bool(FlagRecover, false, "provide seed phrase to recover existing key instead of creating")
 	cmd.Flags().String(flags.FlagChainID, "", "chain-id to initialise for (required), e.g. pacific-1 or atlantic-2")
 	cmd.Flags().String(FlagMode, "full", "node mode: validator, full, seed, or archive")
-	cmd.Flags().String(FlagConsensusKeyAlgo, tmcrypto.KeyTypeEd25519,
+	cmd.Flags().String(FlagConsensusKeyAlgo, string(tmcrypto.KeyTypeEd25519),
 		"consensus key type: ed25519, ml_dsa_44, ml_dsa_65, ml_dsa_87 or slh_dsa_sha2_128s; the type must be in the chain's validator pub_key_types")
 
 	return cmd

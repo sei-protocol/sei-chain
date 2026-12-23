@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmstrings "github.com/sei-protocol/sei-chain/sei-tendermint/libs/strings"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -248,13 +250,9 @@ func (t TimeoutParams) CommitTime(ti time.Time) time.Time {
 	return ti.Add(t.Commit)
 }
 
-func (val *ValidatorParams) IsValidPubkeyType(pubkeyType string) bool {
-	for i := 0; i < len(val.PubKeyTypes); i++ {
-		if val.PubKeyTypes[i] == pubkeyType {
-			return true
-		}
-	}
-	return false
+// IsValidPubkeyType reports whether val allows keys of keyType.
+func (val *ValidatorParams) IsValidPubkeyType(keyType crypto.KeyType) bool {
+	return slices.Contains(val.PubKeyTypes, string(keyType))
 }
 
 func (params *ConsensusParams) Complete() {

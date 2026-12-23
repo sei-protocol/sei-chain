@@ -218,7 +218,7 @@ func NewFilePV(privKey crypto.PrivKey, keyFilePath, stateFilePath string) *FileP
 
 // GenFilePV generates a new validator with randomly generated private key
 // and sets the filePaths, but does not call Save().
-func GenFilePV(keyFilePath, stateFilePath, keyType string) (*FilePV, error) {
+func GenFilePV(keyFilePath, stateFilePath string, keyType crypto.KeyType) (*FilePV, error) {
 	if keyType == "" {
 		keyType = crypto.KeyTypeEd25519
 	}
@@ -288,7 +288,7 @@ func LoadOrGenFilePV(keyFilePath, stateFilePath string) (*FilePV, error) {
 
 // LoadOrGenFilePVWithKeyType loads a FilePV from the given filePaths or else
 // generates a new one with a keyType key and saves it. An empty keyType means ed25519.
-func LoadOrGenFilePVWithKeyType(keyFilePath, stateFilePath, keyType string) (*FilePV, error) {
+func LoadOrGenFilePVWithKeyType(keyFilePath, stateFilePath string, keyType crypto.KeyType) (*FilePV, error) {
 	if tmos.FileExists(keyFilePath) {
 		pv, err := LoadFilePV(keyFilePath, stateFilePath)
 		if err != nil {
