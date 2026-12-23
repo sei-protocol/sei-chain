@@ -355,7 +355,7 @@ func (s *State) First() types.RoadHeight {
 		}
 		panic("unreachable")
 	}
-	return s.blockStore.FirstBlock()
+	return s.blockStore.First()
 }
 
 // GenesisTimestamp returns the timestamp of the first proposal.
@@ -638,7 +638,7 @@ func (s *State) blockFromDB(n types.LaneBlockPos) (*types.LaneBlock, error) {
 	}
 	b, ok := opt.Get()
 	if !ok {
-		if n.Height < s.blockStore.FirstBlock() {
+		if n.Height < s.blockStore.First() {
 			return nil, types.ErrPruned
 		}
 		return nil, types.ErrNotFound

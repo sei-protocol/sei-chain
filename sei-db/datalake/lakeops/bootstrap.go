@@ -156,14 +156,14 @@ func planBlockDBInstall(
 	var install blockDBInstall
 	if status, ok := store.Status().Get(); ok {
 		if !resume {
-			if store.FirstBlock() >= status.NextBlock {
+			if store.First() >= status.NextBlock {
 				return blockDBInstall{}, fmt.Errorf(
 					"the block DB at %s already holds a seed at %d; resume to continue from its end",
-					blockDir, store.First())
+					blockDir, status.NextBlock-1)
 			}
 			return blockDBInstall{}, fmt.Errorf(
 				"the block DB at %s already holds blocks %s; resume to continue from its end",
-				blockDir, keySpan(uint64(store.FirstBlock()), uint64(status.NextBlock)-1))
+				blockDir, keySpan(uint64(store.First()), uint64(status.NextBlock)-1))
 		}
 		if err := requireMatchingEnd(ctx, blocks, appQCs, store, status); err != nil {
 			return blockDBInstall{}, err
@@ -216,7 +216,7 @@ func requireMatchingEnd(
 	status blockstore.SuffixRange,
 ) error {
 	lastBlock := status.NextBlock - 1
-	if lastBlock < store.FirstBlock() {
+	if lastBlock < store.First() {
 		if err := requireMatchingSeedBlock(ctx, blocks, store, lastBlock); err != nil {
 			return err
 		}
@@ -233,7 +233,8 @@ func requireMatchingEnd(
 			return err
 		}
 	}
-	if appQCs == nil || status.NextAppQC <= store.First() {
+	// status.First is the road of the last AppQC, or NextAppQC when the store holds no AppQC.
+	if appQCs == nil || status.NextAppQC <= status.First {
 		return nil
 	}
 	lastAppQC := status.NextAppQC - 1

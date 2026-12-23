@@ -37,29 +37,26 @@ var logger = seilog.NewLogger("tendermint", "autobahn", "blockstore")
 //
 // Each write stream must advance by one RoadHeight. At each road, WriteBlock must
 // precede WriteAppProposal, which must precede WriteAppQC. Rejected writes store
-// nothing. Record reads below First and full-block reads below FirstBlock return
-// ErrPruned; absent records at or above their floor return None. Hash lookups
-// return None for unknown or pruned SuperBlocks.
+// nothing. Reads below First return ErrPruned; absent records at or above First
+// return None. Hash lookups return None for unknown or pruned SuperBlocks.
+//
+// A store that starts from a Seed has no road block at the road of the seed, so
+// First is the road after it. The CommitQC, AppProposal and AppQC of the seed stay
+// readable until they are pruned.
 type Store struct {
-	status     utils.Watch[*storeStatus]
-	first      atomic.Uint64
-	firstBlock atomic.Uint64
-	db         littdb.DB
-	table      littdb.Table
-}
-
-// floors holds the recovered record and full-block retention floors.
-type floors struct {
-	records types.RoadHeight
-	blocks  types.RoadHeight
+	status utils.Watch[*storeStatus]
+	// pruneFloor is the lowest road whose records are not pruned.
+	pruneFloor atomic.Uint64
+	// seedRoad is the road of the seed that the store started from. It is set only while the store opens.
+	seedRoad utils.Option[types.RoadHeight]
+	db       littdb.DB
+	table    littdb.Table
 }
 
 // storeStatus is the store's write cursors and the road blocks they cover.
 type storeStatus struct {
 	suffix utils.Option[SuffixRange]
-	// seed holds the CommitQC of a seeded road while suffix.First still sits at that road.
-	seed utils.Option[*types.CommitQC]
-	// blocks holds the road blocks of roads [max(suffix.First, firstBlock), suffix.NextBlock).
+	// blocks holds the road blocks of roads [suffix.First, suffix.NextBlock), other than the road of a seed.
 	blocks map[types.RoadHeight]*types.RoadBlock
 	// nextDurable is the lowest road whose block or seed is not durable yet.
 	nextDurable types.RoadHeight
@@ -128,19 +125,22 @@ func New(config *Config) (*Store, error) {
 		return nil, fmt.Errorf("db.BuildTable(): %w", err)
 	}
 	s.table = table
-	recovered, err := s.recoverWatermark()
+	first, seeded, err := s.recoverWatermark()
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("s.recoverWatermark(): %w", err)
+	}
+	if seeded {
+		s.seedRoad = utils.Some(first)
 	}
 	suffix, err := s.readSuffix()
 	if err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("s.readSuffix(): %w", err)
 	}
-	if err := s.restore(recovered, suffix); err != nil {
+	if err := s.restore(first, suffix); err != nil {
 		_ = s.Close()
-		return nil, fmt.Errorf("s.restore(%+v): %w", recovered, err)
+		return nil, fmt.Errorf("s.restore(%v): %w", first, err)
 	}
 	if seed, ok := config.Seed.Get(); ok {
 		if err := s.seed(seed); err != nil {
@@ -152,64 +152,65 @@ func New(config *Config) (*Store, error) {
 	return s, nil
 }
 
-// recoverWatermark restores the record and full-block floors from the oldest surviving SuperBlock
-// or seeded CommitQC. A non-empty store without either cannot supply a recovery anchor.
-func (s *Store) recoverWatermark() (floors, error) {
+// recoverWatermark restores the floor from the oldest surviving SuperBlock or seed CommitQC, and
+// reports whether it is a seed CommitQC. A non-empty store without either cannot supply a recovery
+// anchor.
+func (s *Store) recoverWatermark() (first types.RoadHeight, seeded bool, err error) {
 	it, err := s.table.Iterator(false)
 	if err != nil {
-		return floors{}, fmt.Errorf("s.table.Iterator(false): %w", err)
+		return 0, false, fmt.Errorf("s.table.Iterator(false): %w", err)
 	}
 	defer func() { _ = it.Close() }()
 	empty := true
 	for {
 		ok, err := it.Next()
 		if err != nil {
-			return floors{}, fmt.Errorf("it.Next(): %w", err)
+			return 0, false, fmt.Errorf("it.Next(): %w", err)
 		}
 		if !ok {
 			break
 		}
 		key, isPrimary, err := it.GetKey()
 		if err != nil {
-			return floors{}, fmt.Errorf("it.GetKey(): %w", err)
+			return 0, false, fmt.Errorf("it.GetKey(): %w", err)
 		}
 		if !isPrimary {
 			continue
 		}
 		recordKey, err := decodeLedgerKey(key)
 		if err != nil {
-			return floors{}, fmt.Errorf("decodeLedgerKey(): %w", err)
+			return 0, false, fmt.Errorf("decodeLedgerKey(): %w", err)
 		}
 		empty = false
 		switch recordKey.kind {
 		case kindBlock:
 			key, err := recordKey.decodeBlock()
 			if err != nil {
-				return floors{}, fmt.Errorf("recordKey.decodeBlock(): %w", err)
+				return 0, false, fmt.Errorf("recordKey.decodeBlock(): %w", err)
 			}
-			return floors{records: key.Height, blocks: key.Height}, nil
+			return key.Height, false, nil
 		case kindCommitQC:
 			key, err := recordKey.decodeCommitQC()
 			if err != nil {
-				return floors{}, fmt.Errorf("recordKey.decodeCommitQC(): %w", err)
+				return 0, false, fmt.Errorf("recordKey.decodeCommitQC(): %w", err)
 			}
-			return floors{records: key.Height, blocks: key.Height + 1}, nil
+			return key.Height, true, nil
 		case kindAppQC:
 			if _, err := recordKey.decodeAppQC(); err != nil {
-				return floors{}, fmt.Errorf("recordKey.decodeAppQC(): %w", err)
+				return 0, false, fmt.Errorf("recordKey.decodeAppQC(): %w", err)
 			}
 		case kindAppProp:
 			if _, err := recordKey.decodeAppProposal(); err != nil {
-				return floors{}, fmt.Errorf("recordKey.decodeAppProposal(): %w", err)
+				return 0, false, fmt.Errorf("recordKey.decodeAppProposal(): %w", err)
 			}
 		default:
-			return floors{}, fmt.Errorf("invalid primary ledger key %x", key)
+			return 0, false, fmt.Errorf("invalid primary ledger key %x", key)
 		}
 	}
 	if !empty {
-		return floors{}, fmt.Errorf("corrupt store: no SuperBlock or seed CommitQC in non-empty store")
+		return 0, false, fmt.Errorf("corrupt store: no SuperBlock or seed CommitQC in non-empty store")
 	}
-	return floors{}, nil
+	return 0, false, nil
 }
 
 // getRecord reads the serialized payload at key.
@@ -433,9 +434,6 @@ func (s *Store) WriteAppQC(ctx context.Context, appQC *types.AppQC) error {
 		for n := current.First; n < height; n++ {
 			delete(status.blocks, n)
 		}
-		if seed, ok := status.seed.Get(); ok && seed.Height() < height {
-			status.seed = utils.None[*types.CommitQC]()
-		}
 		current.First = height
 		current.NextAppQC = height + 1
 		status.suffix = utils.Some(current)
@@ -513,22 +511,22 @@ func (s *Store) writeSeedCommitQC(commitQC *types.CommitQC) error {
 		if err := s.table.Put(record.Key.bytes(), record.Value, record.Aliases...); err != nil {
 			return fmt.Errorf("s.table.Put(%x): %w", record.Key.bytes(), err)
 		}
-		// Reads below the seed return ErrPruned; full block reads start at height+1.
-		s.setSeedWatermarks(height)
+		// Reads below the seed must return ErrPruned before and after reopening.
+		s.setPruneWatermark(height)
+		s.seedRoad = utils.Some(height)
 		status.suffix = utils.Some(SuffixRange{
 			First:           height,
 			NextBlock:       height + 1,
 			NextAppProposal: height,
 			NextAppQC:       height,
 		})
-		status.seed = utils.Some(commitQC)
 		return nil
 	}
 	panic("unreachable")
 }
 
 func (s *Store) ReadLaneBlock(pos types.LaneBlockPos) (utils.Option[*types.LaneBlock], error) {
-	if pos.Height < s.FirstBlock() {
+	if pos.Height < s.First() {
 		return utils.None[*types.LaneBlock](), types.ErrPruned
 	}
 	value, exists, err := s.getRecord((laneBlockKey{Height: pos.Height, Offset: pos.Offset}).encode())
@@ -546,7 +544,7 @@ func (s *Store) ReadLaneBlock(pos types.LaneBlockPos) (utils.Option[*types.LaneB
 }
 
 func (s *Store) ReadBlock(n types.RoadHeight) (utils.Option[*types.RoadBlock], error) {
-	if n < s.FirstBlock() {
+	if n < s.First() {
 		return utils.None[*types.RoadBlock](), types.ErrPruned
 	}
 	value, exists, err := s.getRecord((blockKey{Height: n}).encode())
@@ -572,14 +570,14 @@ func (s *Store) ReadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*t
 		return utils.None[*types.RoadBlock](), nil
 	}
 	// Pruned hash lookups do not decode values that are no longer served.
-	if len(value) >= 8 && types.RoadHeight(binary.BigEndian.Uint64(value)) < s.FirstBlock() {
+	if len(value) >= 8 && types.RoadHeight(binary.BigEndian.Uint64(value)) < s.First() {
 		return utils.None[*types.RoadBlock](), nil
 	}
 	block, err := DecodeBlock(value)
 	if err != nil {
 		return utils.None[*types.RoadBlock](), fmt.Errorf("DecodeBlock(): %w", err)
 	}
-	if block.QC().Height() < s.FirstBlock() {
+	if block.QC().Height() < s.First() {
 		return utils.None[*types.RoadBlock](), nil
 	}
 	if block.Header().Hash() != hash {
@@ -590,7 +588,7 @@ func (s *Store) ReadBlockByHash(hash types.RoadBlockHeaderHash) (utils.Option[*t
 
 func (s *Store) ReadQC(n types.RoadHeight) (utils.Option[*types.FullCommitQC], error) {
 	// Below-watermark blocks are not served, so neither is their covering QC.
-	if n < s.FirstBlock() {
+	if n < s.First() {
 		return utils.None[*types.FullCommitQC](), types.ErrPruned
 	}
 	value, exists, err := s.getRecord((qcKey{Height: n}).encode())
@@ -607,9 +605,10 @@ func (s *Store) ReadQC(n types.RoadHeight) (utils.Option[*types.FullCommitQC], e
 	return utils.Some(qc), nil
 }
 
-// ReadCommitQC returns the CommitQC of road n. Reads below First return ErrPruned.
+// ReadCommitQC returns the CommitQC of road n, which can be the road of the seed. It returns
+// ErrPruned when the CommitQC is pruned.
 func (s *Store) ReadCommitQC(n types.RoadHeight) (utils.Option[*types.CommitQC], error) {
-	if n < s.First() {
+	if n < s.recordFloor() {
 		return utils.None[*types.CommitQC](), types.ErrPruned
 	}
 	value, exists, err := s.getRecord((qcKey{Height: n}).encode())
@@ -638,7 +637,7 @@ func (s *Store) ReadCommitQC(n types.RoadHeight) (utils.Option[*types.CommitQC],
 }
 
 func (s *Store) ReadAppProposal(n types.RoadHeight) (utils.Option[*types.AppProposal], error) {
-	if n < s.First() {
+	if n < s.recordFloor() {
 		return utils.None[*types.AppProposal](), types.ErrPruned
 	}
 	value, exists, err := s.getRecord((appProposalKey{Height: n}).encode())
@@ -656,7 +655,7 @@ func (s *Store) ReadAppProposal(n types.RoadHeight) (utils.Option[*types.AppProp
 }
 
 func (s *Store) ReadAppQC(n types.RoadHeight) (utils.Option[*types.AppQC], error) {
-	if n < s.First() {
+	if n < s.recordFloor() {
 		return utils.None[*types.AppQC](), types.ErrPruned
 	}
 	value, exists, err := s.getRecord((appQCKey{Height: n}).encode())
@@ -673,15 +672,15 @@ func (s *Store) ReadAppQC(n types.RoadHeight) (utils.Option[*types.AppQC], error
 	return utils.Some(appQC), nil
 }
 
-// ReadBlockRecord returns the bytes the store keeps for the block of road n. Reads below FirstBlock return ErrPruned.
+// ReadBlockRecord returns the bytes the store keeps for the block of road n. Reads below First return ErrPruned.
 func (s *Store) ReadBlockRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
-	return s.readRecord(n, s.FirstBlock(), (blockKey{Height: n}).encode())
+	return s.readRecord(n, s.First(), (blockKey{Height: n}).encode())
 }
 
-// ReadAppQCRecord returns the bytes the store keeps for the AppQC of road n, which types.AppQCConv decodes. Reads
-// below First return ErrPruned.
+// ReadAppQCRecord returns the bytes the store keeps for the AppQC of road n, which types.AppQCConv decodes. The
+// road can be the one of the seed. It returns ErrPruned when the AppQC is pruned.
 func (s *Store) ReadAppQCRecord(n types.RoadHeight) (utils.Option[[]byte], error) {
-	return s.readRecord(n, s.First(), (appQCKey{Height: n}).encode())
+	return s.readRecord(n, s.recordFloor(), (appQCKey{Height: n}).encode())
 }
 
 // readRecord returns the bytes stored at key, the record of road n.
@@ -708,13 +707,13 @@ func (s *Store) nextBlock() types.RoadHeight {
 }
 
 // WaitForBlock returns the block of road n, waiting until a Flush has made it
-// durable. It returns ErrPruned when n is below FirstBlock.
+// durable. It returns ErrPruned when n is below First.
 func (s *Store) WaitForBlock(ctx context.Context, n types.RoadHeight) (*types.RoadBlock, error) {
 	for status, ctrl := range s.status.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return n < status.nextDurable }); err != nil {
 			return nil, err
 		}
-		if n < s.FirstBlock() {
+		if n < s.First() {
 			return nil, types.ErrPruned
 		}
 		if block, ok := status.blocks[n]; ok {
@@ -732,21 +731,15 @@ func (s *Store) WaitForBlock(ctx context.Context, n types.RoadHeight) (*types.Ro
 	return block, nil
 }
 
-// WaitForHeader returns the road block header of road n, waiting until a Flush has made it
-// durable. It serves both full road blocks and seeded roads, returning ErrPruned below First.
+// WaitForHeader returns the road block header of road n, which can be the road of the seed, waiting
+// until a Flush has made it durable. It returns ErrPruned when the header is pruned.
 func (s *Store) WaitForHeader(ctx context.Context, n types.RoadHeight) (*types.RoadBlockHeader, error) {
 	for status, ctrl := range s.status.Lock() {
 		if err := ctrl.WaitUntil(ctx, func() bool { return n < status.nextDurable }); err != nil {
 			return nil, err
 		}
-		if n < s.First() {
-			return nil, types.ErrPruned
-		}
 		if block, ok := status.blocks[n]; ok {
 			return block.Header(), nil
-		}
-		if seed, ok := status.seed.Get(); ok && seed.Height() == n {
-			return seed.Header(), nil
 		}
 	}
 	stored, err := s.ReadCommitQC(n)
@@ -767,24 +760,22 @@ func (s *Store) Status() utils.Option[SuffixRange] {
 	panic("unreachable")
 }
 
-// restore initializes the cursors and floors from retained records.
-func (s *Store) restore(recovered floors, suffix Suffix) error {
+// restore initializes the cursors and floor from retained records.
+func (s *Store) restore(first types.RoadHeight, suffix Suffix) error {
 	suffix, err := validateSuffix(suffix)
 	if err != nil {
 		return err
 	}
 	for status := range s.status.Lock() {
 		status.suffix = suffix.Status
-		status.seed = suffix.Seed
 		for _, block := range suffix.Blocks {
 			status.blocks[block.QC().Height()] = block
 		}
 		if current, ok := suffix.Status.Get(); ok {
 			status.nextDurable = current.NextBlock
 		}
-		s.first.Store(uint64(recovered.records))
-		s.firstBlock.Store(uint64(recovered.blocks))
-		Global.pruneWatermarkAt().Set(utils.Clamp[int64](recovered.records))
+		s.pruneFloor.Store(uint64(first))
+		Global.pruneWatermarkAt().Set(utils.Clamp[int64](first))
 	}
 	return nil
 }

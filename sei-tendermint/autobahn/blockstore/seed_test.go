@@ -36,8 +36,7 @@ func TestNewWritesTheSeedToAnEmptyStore(t *testing.T) {
 
 	store := openPersistedStore(t, seededConfig(t, dir, seed))
 	require.Equal(t, seededRange(road), status(t, store))
-	require.Equal(t, road, store.First())
-	require.Equal(t, road+1, store.FirstBlock())
+	require.Equal(t, road+1, store.First())
 	latest, err := store.GetLatestBlock()
 	require.NoError(t, err)
 	require.Equal(t, uint64(road), latest)
@@ -70,8 +69,7 @@ func TestNewWritesTheSeedToAnEmptyStore(t *testing.T) {
 	reopened := openPersistedStore(t, persistenceConfig(t, dir))
 	defer func() { _ = reopened.Close() }()
 	require.Equal(t, seededRange(road), status(t, reopened))
-	require.Equal(t, road, reopened.First())
-	require.Equal(t, road+1, reopened.FirstBlock())
+	require.Equal(t, road+1, reopened.First())
 	suffix, err := reopened.ReadSuffix()
 	require.NoError(t, err)
 	require.Equal(t, seed.CommitQC.Header().Hash(), suffix.Seed.OrPanic("seed in suffix").Header().Hash())
@@ -128,11 +126,13 @@ func TestSeededStoreAdvancesAndPrunesAcrossNextRoad(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, nextBlock.Header().Hash(), gotNextHeader.Hash())
 
-	// Pruning before nextRoad raises First to nextRoad and marks the seed CommitQC reclaimable.
+	// The seed CommitQC is not reclaimable until a prune passes it.
+	reclaim, err := after.gcFilter((commitQCKey{Height: road}).encode().bytes(), false)
+	require.NoError(t, err)
+	require.False(t, reclaim)
 	require.NoError(t, after.PruneBefore(nextRoad))
 	require.Equal(t, nextRoad, after.First())
-	require.Equal(t, nextRoad, after.FirstBlock())
-	reclaim, err := after.gcFilter((commitQCKey{Height: road}).encode().bytes(), false)
+	reclaim, err = after.gcFilter((commitQCKey{Height: road}).encode().bytes(), false)
 	require.NoError(t, err)
 	require.True(t, reclaim)
 	_, err = after.ReadCommitQC(road)
@@ -169,8 +169,7 @@ func TestNewCompletesTheSeedThatAnEarlierOpenWrote(t *testing.T) {
 			seeded := openPersistedStore(t, seededConfig(t, dir, seed))
 			defer func() { _ = seeded.Close() }()
 			require.Equal(t, seededRange(road), status(t, seeded))
-			require.Equal(t, road, seeded.First())
-			require.Equal(t, road+1, seeded.FirstBlock())
+			require.Equal(t, road+1, seeded.First())
 		})
 	}
 }

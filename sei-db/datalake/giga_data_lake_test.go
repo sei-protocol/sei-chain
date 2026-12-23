@@ -400,17 +400,24 @@ func TestTheBlockDataLakeIsReportedOnlyWhenItIsOn(t *testing.T) {
 	require.Same(t, with.blockDataLake, with.BlockDataLake())
 }
 
-func TestSeededBlockStoreRepairsAndWritesNextRoad(t *testing.T) {
-	rng := utils.TestRng()
-	seedBlock := genRoadBlock(rng, 5)
-	seedProposal := types.GenAppProposalAt(rng, 5)
-	seedAppQC := types.GenAppQCFor(rng, seedProposal)
-	storeCfg, err := blockstore.DefaultConfig(t.TempDir())
+// openSeededBlockStore opens a block store that starts from a seed at road.
+func openSeededBlockStore(t *testing.T, rng utils.Rng, road types.RoadHeight) *blockstore.Store {
+	t.Helper()
+	config, err := blockstore.DefaultConfig(t.TempDir())
 	require.NoError(t, err)
-	storeCfg.Seed = utils.Some(blockstore.Seed{CommitQC: seedBlock.QC().QC(), AppQC: seedAppQC})
-	store, err := blockstore.New(storeCfg)
+	config.Seed = utils.Some(blockstore.Seed{
+		CommitQC: genRoadBlock(rng, road).QC().QC(),
+		AppQC:    types.GenAppQCFor(rng, types.GenAppProposalAt(rng, road)),
+	})
+	store, err := blockstore.New(config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	return store
+}
+
+func TestSeededBlockStoreRepairsAndWritesNextRoad(t *testing.T) {
+	rng := utils.TestRng()
+	store := openSeededBlockStore(t, rng, 5)
 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	lake, err := openTestGigaDataLake(t, blockConfigs(config), store, 1)
@@ -418,6 +425,44 @@ func TestSeededBlockStoreRepairsAndWritesNextRoad(t *testing.T) {
 	writeRoads(t, rng, store, 6, 8)
 	require.NoError(t, lake.Close())
 
-	requireStoreRecords(t, config, blocklake.BlocksStoreName, store.ReadBlockRecord, 6, 8)
-	requireStoreRecords(t, config, blocklake.AppQCsStoreName, store.ReadAppQCRecord, 5, 8)
+	requireRecords(t, config, store, 6, 8)
+}
+
+// TestSeededBlockStoreContinuesAnExistingDataLake opens a data lake that another block store wrote over a block
+// store seeded at road 5, which holds no block at road 5.
+func TestSeededBlockStoreContinuesAnExistingDataLake(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// next is the road after the last one in the data lake.
+		next    types.RoadHeight
+		wantErr string
+	}{
+		{name: "ends below the seed", next: 5, wantErr: "heights 5 to 5 would be missing from the data lake"},
+		{name: "ends at the seed", next: 6},
+		{name: "ends above the seed", next: 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rng := utils.TestRng()
+			earlierConfig, err := blockstore.DefaultConfig(t.TempDir())
+			require.NoError(t, err)
+			earlier, err := blockstore.New(earlierConfig)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, earlier.Close()) }()
+			writeRoads(t, rng, earlier, 1, tc.next)
+			config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+			lake, err := openTestGigaDataLake(t, blockConfigs(config), earlier, 1)
+			require.NoError(t, err)
+			require.NoError(t, lake.Close())
+
+			lake, err = openTestGigaDataLake(t, blockConfigs(config), openSeededBlockStore(t, rng, 5), 1)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, lake.Close())
+			// The roads above the seed are rolled back, and the seeded store writes them again.
+			requireRecords(t, config, earlier, 1, 6)
+		})
+	}
 }

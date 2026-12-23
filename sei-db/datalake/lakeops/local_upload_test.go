@@ -157,7 +157,7 @@ func TestPlanLocalStorageUploadOfASeededBlockDB(t *testing.T) {
 		BlockDBPath: dbutils.GetAutobahnBlockDBPath(stateDir),
 		Stores: []LocalStoreUpload{
 			{StoreName: blocklake.BlocksStoreName, NodeFirst: 6, NodeNext: 8, UploadFrom: 6},
-			{StoreName: blocklake.AppQCsStoreName, NodeFirst: 5, NodeNext: 8, UploadFrom: 5},
+			{StoreName: blocklake.AppQCsStoreName, NodeFirst: 6, NodeNext: 8, UploadFrom: 6},
 		},
 	}, plan)
 }
