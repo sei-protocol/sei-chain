@@ -1131,6 +1131,28 @@ func TestHandshakeUpdatesValidators(t *testing.T) {
 	assert.Equal(t, newValAddr, expectValAddr)
 }
 
+func TestHandshakeRejectsDisallowedValidatorKeyType(t *testing.T) {
+	ctx := t.Context()
+
+	pk := crypto.TestPrivKey(crypto.KeyTypeMLDSA44, []byte("handshake-key-type")).Public()
+	app := &initChainApp{vals: []abci.ValidatorUpdate{{PubKey: crypto.PubKeyToProto(pk), Power: 10}}}
+
+	eventBus := eventbus.NewDefault()
+	require.NoError(t, eventBus.Start(ctx))
+
+	cfg, err := ResetConfig(t.TempDir(), "handshake_test_")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(cfg.RootDir) })
+
+	stateDB, state, store := stateAndStore(t, cfg, 0x0)
+	genDoc := utils.OrPanic1(sm.MakeGenesisDocFromFile(cfg.GenesisFile()))
+	genDoc.Validators = nil
+	handshaker := NewHandshaker(sm.NewStore(stateDB), state, store, eventBus, genDoc, types.DefaultConsensusPolicy())
+	err = handshaker.Handshake(ctx, proxy.New(app))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unsupported for consensus")
+}
+
 // returns the vals on InitChain
 type initChainApp struct {
 	abci.BaseApplication
