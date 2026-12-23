@@ -199,6 +199,8 @@ type BenchRequest struct {
 	Memset *BenchMemset `json:"memset"`
 	// direct memory-expansion mode (bench_mexp.go): MemoryGasCost + Resize on fresh frames for a size list, paired A/B
 	Mexp *BenchMexp `json:"mexp"`
+	// TSTORE map-creation mode (bench_tmap.go): the production DBImpl.SetTransientState call on fresh fixtures, with or without an existing account map, paired A/B
+	Tmap *BenchTmap `json:"tmap"`
 }
 
 type BenchRound struct {
@@ -283,6 +285,7 @@ type BenchResponse struct {
 	Journal    *BenchJournalInfo   `json:"journal,omitempty"`
 	Memset     *BenchMemsetInfo    `json:"memset,omitempty"`
 	Mexp       *BenchMexpInfo      `json:"mexp,omitempty"`
+	Tmap       *BenchTmapInfo      `json:"tmap,omitempty"`
 }
 
 func benchGCCycles() uint64 {
@@ -607,6 +610,8 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	// through stagesOf (set by the runner, read after the batch).
 	var runA, runB func() (func(), *vm.EVM, []byte, error)
 	var stagesOf func() *BenchBn256Stages
+	// afterBatch, when set, runs right after a batch's timed loop, outside the clock (tmap mode: per-batch GC cycle count).
+	var afterBatch func()
 	// timed mode: one call = one stamped interval (see the header).
 	var timedA, timedB func() (benchExecResult, error)
 	// state mode preparation (bench_state.go); the defaults reproduce the
@@ -618,8 +623,11 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 	if req.Scope > 0 && !req.Timed {
 		return nil, errors.New("scope stamps need timed mode (one execution per round)")
 	}
-	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil && req.Memset == nil && req.Mexp == nil {
-		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap, a journal, a memset or a mexp request")
+	if req.Precompile == nil && req.A == nil && req.Bn256 == nil && req.Bitmap == nil && req.Journal == nil && req.Memset == nil && req.Mexp == nil && req.Tmap == nil {
+		return nil, errors.New("need an arm, a precompile, a bn256, a bitmap, a journal, a memset, a mexp or a tmap request")
+	}
+	if req.Tmap != nil && (req.ItersA != 1 || req.ItersB != 1 || req.SubBatches != 1 || req.Timed) {
+		return nil, errors.New("tmap mode writes each fixture once: itersA, itersB and subBatches must be 1, timed false")
 	}
 	if req.Journal != nil && req.SubBatches > 1 {
 		return nil, errors.New("journal mode traverses each fixture once: subBatches must be 1")
@@ -802,6 +810,20 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			return resp, nil
 		}
 		runA, runB = mkA, mkB
+	} else if req.Tmap != nil {
+		info, mkA, mkB, after, release, err := benchTmapPrepare(api, req.Tmap, opts)
+		defer release() // settles the last batch of each arm, also on errors
+		resp.Tmap = info
+		if err != nil {
+			resp.GateNote = "FAIL tmap: " + err.Error()
+			return resp, nil
+		}
+		if info.Rollback != "" {
+			resp.GateNote = "FAIL tmap rollback check: " + info.Rollback
+			return resp, nil
+		}
+		resp.Height, resp.CodeMemo = info.Height, info.CodeMemo
+		runA, runB, afterBatch = mkA, mkB, after
 	} else if req.Memset != nil {
 		info, mkA, mkB, err := benchMemsetPrepare(req.Memset)
 		if err != nil {
@@ -1031,6 +1053,9 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		subs := make([]float64, req.SubBatches)
 		for i := range subs {
 			subs[i] = benchBatch(fn, iters)
+		}
+		if afterBatch != nil {
+			afterBatch()
 		}
 		best := subs[0]
 		for _, s := range subs[1:] {

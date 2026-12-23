@@ -111,3 +111,33 @@ func (s *DBImpl) BenchCodeCacheEntry(addr common.Address) ([]byte, bool) {
 
 // BenchLogCount returns the number of logs in the temporary state.
 func (s *DBImpl) BenchLogCount() int { return len(s.tempState.logs) }
+
+// --- inspectors for the TSTORE map-creation study (evmrpc/bench_tmap.go); untimed validation only ---
+
+// BenchJournalCap returns the journal slice's capacity.
+func (s *DBImpl) BenchJournalCap() int { return cap(s.journal) }
+
+// BenchTransientAccounts returns the number of per-account transient maps (the outer map's size).
+func (s *DBImpl) BenchTransientAccounts() int { return len(s.tempState.transientStates) }
+
+// BenchTransientSlot returns the raw value and presence of key in addr's transient map.
+func (s *DBImpl) BenchTransientSlot(addr common.Address, key common.Hash) (common.Hash, bool) {
+	m, ok := s.tempState.transientStates[addr.Hex()]
+	if !ok {
+		return common.Hash{}, false
+	}
+	v, ok := m[key.Hex()]
+	return v, ok
+}
+
+// BenchLastTransientChange returns the fields of the last journal entry when it is a transient-storage change.
+func (s *DBImpl) BenchLastTransientChange() (account common.Address, key, prevalue common.Hash, ok bool) {
+	if len(s.journal) == 0 {
+		return
+	}
+	e, ok := s.journal[len(s.journal)-1].(*transientStorageChange)
+	if !ok {
+		return common.Address{}, common.Hash{}, common.Hash{}, false
+	}
+	return e.account, e.key, e.prevalue, true
+}
