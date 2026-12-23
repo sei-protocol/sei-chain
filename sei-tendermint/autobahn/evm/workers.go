@@ -1,7 +1,6 @@
 package evm
 
 import (
-	"fmt"
 	"sync/atomic"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -11,23 +10,22 @@ import (
 const claimSize = 16
 
 // forEach calls fn for every index below n, with workers goroutines claiming claimSize indexes
-// at a time. It reports the first failure, wrapped with the index of the transaction that caused it.
-func forEach(n int, workers int, fn func(i int) error) error {
+// at a time.
+func forEach(n int, workers int, fn func(i int)) {
 	if n == 0 {
-		return nil
+		return
 	}
 	if workers <= 1 || n == 1 {
 		for i := range n {
-			if err := fn(i); err != nil {
-				return fmt.Errorf("parse tx %d: %w", i, err)
-			}
+			fn(i)
 		}
-		return nil
+		return
 	}
 	workers = min(workers, n)
 
 	var claimed atomic.Int64
-	return scope.Parallel(func(s scope.ParallelScope) error {
+	// No task returns an error, so Parallel returns nil.
+	_ = scope.Parallel(func(s scope.ParallelScope) error {
 		for range workers {
 			s.Spawn(func() error {
 				for {
@@ -36,9 +34,7 @@ func forEach(n int, workers int, fn func(i int) error) error {
 						return nil
 					}
 					for i := start; i < min(start+claimSize, n); i++ {
-						if err := fn(i); err != nil {
-							return fmt.Errorf("parse tx %d: %w", i, err)
-						}
+						fn(i)
 					}
 				}
 			})

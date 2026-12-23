@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"log/slog"
 	"maps"
 	"math"
 	"math/big"
@@ -38,6 +39,7 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	executionmetrics "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -946,10 +948,13 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	parentHash, parentKnown := a.startBlock(height, blockHash)
 	executor.WarmAccounts(ctx, req.Txs)
-	prepared, err := executor.PrepareDecodedBlock(ctx,
+	prepared, dropped, err := executor.PrepareDecodedBlock(ctx,
 		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
+	}
+	if len(dropped) > 0 {
+		reportForkRuleDrops(ctx, height, req.Txs, dropped)
 	}
 	prepared.TxsOrdered = req.TxsOrdered
 	if parentKnown {
@@ -991,6 +996,29 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 		return abevm.FinalizeBlockResp{GasUsed: result.GasUsed}, nil
 	}
 	panic("unreachable")
+}
+
+// reportForkRuleDrops logs the transactions of txs, the block at height, that the fork rules of the
+// block do not admit, in one warning for the block and one debug line per transaction, and counts
+// them. Each index is a position in txs, the transactions that execution passed to the app.
+func reportForkRuleDrops(ctx context.Context, height int64, txs []abevm.EvmTx, dropped []abevm.DroppedTx) {
+	first := dropped[0]
+	logger.Warn("Dropped transactions that the fork rules of the block do not admit",
+		"height", height,
+		"count", len(dropped),
+		"first_parsed_index", first.Index,
+		"first_err", first.Err)
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		for _, d := range dropped {
+			logger.DebugContext(ctx, "Dropped a transaction that the fork rules of the block do not admit",
+				"height", height,
+				"parsed_index", d.Index,
+				"hash", txs[d.Index].Hash(),
+				"sender", txs[d.Index].Sender(),
+				"err", d.Err)
+		}
+	}
+	executionmetrics.DroppedTxsForkRule.Add(int64(len(dropped)))
 }
 
 // beginBlock checks height is the next block to finalize and returns the
