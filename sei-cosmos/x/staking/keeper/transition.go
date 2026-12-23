@@ -10,7 +10,9 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
+	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
 // SetConsensusParamsStore sets the store a key transition writes the allowed
@@ -94,6 +96,9 @@ func (k Keeper) checkKeyTransition(ctx sdk.Context, keyTypes []string, switchTim
 			return sdkerrors.Wrapf(types.ErrInvalidKeyTransition, "%s is a classical scheme, which may be kept but never added", t)
 		}
 	}
+	if err := k.checkCommitFits(ctx, cp, union(current, keyTypes)); err != nil {
+		return err
+	}
 	removed := difference(current, keyTypes)
 	if len(removed) == 0 || isPostponement(removed, switchTime, current, scheduled) {
 		return nil
@@ -101,6 +106,25 @@ func (k Keeper) checkKeyTransition(ctx sdk.Context, keyTypes []string, switchTim
 	if earliest := ctx.BlockTime().Add(k.keyTransitionNotice(ctx)); switchTime.Before(earliest) {
 		return sdkerrors.Wrapf(types.ErrInvalidKeyTransition, "removing %s needs a switch time at or after %s",
 			strings.Join(removed, ","), earliest.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// checkCommitFits returns an error unless a commit by MaxValidators
+// validators of any scheme in keyTypes leaves room for block data within the
+// block's max bytes.
+func (k Keeper) checkCommitFits(ctx sdk.Context, cp *tmproto.ConsensusParams, keyTypes []string) error {
+	if cp.Block == nil {
+		return sdkerrors.Wrap(types.ErrInvalidKeyTransition, "consensus parameters have no block parameters")
+	}
+	maxValidators := k.MaxValidators(ctx)
+	for _, t := range keyTypes {
+		commitBytes := tmtypes.MaxCommitBytesForKeyType(int(maxValidators), tmcrypto.KeyType(t))
+		if tmtypes.MaxDataBytesNoEvidenceForCommit(cp.Block.MaxBytes, commitBytes) == 0 {
+			return sdkerrors.Wrapf(types.ErrInvalidKeyTransition,
+				"a commit by %d %s validators takes up to %d bytes, leaving no room for block data within max bytes %d",
+				maxValidators, t, commitBytes, cp.Block.MaxBytes)
+		}
 	}
 	return nil
 }

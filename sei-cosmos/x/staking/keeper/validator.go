@@ -189,6 +189,9 @@ func (k Keeper) RemoveValidator(ctx sdk.Context, address sdk.ValAddress) {
 	k.deleteCommitments(ctx, address)
 	k.deleteRotationHistory(ctx, address)
 	k.deleteLastConsPubKeyRotation(ctx, address)
+	store.Delete(types.GetPendingConsPubKeyRotationKey(address))
+	// The key operation sequence is kept, so a key operation signed for this
+	// validator cannot be replayed for one created again at its address.
 
 	// call hooks
 	k.AfterValidatorRemoved(ctx, valConsAddr, validator.GetOperator())

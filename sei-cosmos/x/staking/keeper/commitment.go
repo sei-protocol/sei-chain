@@ -336,14 +336,20 @@ func (k Keeper) keptByKeyTransition(ctx sdk.Context, keyType string) bool {
 	return !found || slices.Contains(t.PubKeyTypes, keyType)
 }
 
-// checkKeyOpSignature returns an error unless sig is signer's signature over
-// the key operation message of kind naming pk, for the validator at valAddr at
-// its key operation sequence, with oldConsAddr its active key's address.
+// checkKeyOpSignature charges the gas of verifying sig and returns an error
+// unless sig is signer's signature over the key operation message of kind naming
+// pk, for the validator at valAddr at its key operation sequence, with
+// oldConsAddr its active key's address.
 func (k Keeper) checkKeyOpSignature(ctx sdk.Context, kind byte, valAddr sdk.ValAddress, oldConsAddr sdk.ConsAddress, pk, signer cryptotypes.PubKey, sig []byte) error {
 	msg, err := types.KeyOpMessage(kind, ctx.ChainID(), valAddr, oldConsAddr, k.ConsKeySequence(ctx, valAddr), pk)
 	if err != nil {
 		return sdkerrors.Wrap(types.ErrValidatorPubKeyTypeNotSupported, err.Error())
 	}
+	gas, ok := types.ConsKeyVerifyGas[signer.Type()]
+	if !ok {
+		return sdkerrors.Wrapf(types.ErrValidatorPubKeyTypeNotSupported, "%s", signer.Type())
+	}
+	ctx.GasMeter().ConsumeGas(gas, "consensus key signature verify: "+signer.Type())
 	if !types.VerifyKeyOpSignature(signer, msg, sig) {
 		return types.ErrInvalidConsPubKeyProof
 	}
@@ -397,6 +403,10 @@ func (k Keeper) IsActiveConsPubKeyEligible(ctx sdk.Context, valAddr sdk.ValAddre
 func allowedPubKeyTypes(ctx sdk.Context, pk cryptotypes.PubKey) []string {
 	cp := ctx.ConsensusParams()
 	if cp == nil || cp.Validator == nil {
+		// InitChain runs without consensus parameters on the context. Tendermint
+		// checks the genesis validator set against them, and later validator set
+		// updates switch or jail a validator they would bond with a key the
+		// parameters do not allow.
 		return []string{pk.Type()}
 	}
 	return cp.Validator.PubKeyTypes

@@ -422,6 +422,58 @@ func TestSchemeRemovalSwitchesOrJailsValidators(t *testing.T) {
 	f.sh.CheckValidator(stale, types.Bonded, false)
 }
 
+// TestIneligibleEntrantIsJailed jails a validator that enters the bonded set
+// with a removed scheme's key after the set was checked under the removal.
+func TestIneligibleEntrantIsJailed(t *testing.T) {
+	f := newFixture(t, 3)
+	k := f.app.StakingKeeper
+	outside := f.vals[0]
+	setMaxValidators := func(n uint32) {
+		params := k.GetParams(f.sh.Ctx)
+		params.MaxValidators = n
+		k.SetParams(f.sh.Ctx, params)
+	}
+	setMaxValidators(2)
+	k.BlockValidatorUpdates(f.sh.Ctx)
+	f.sh.CheckValidator(outside, types.Unbonding, false)
+
+	// ed25519 is removed while the validator is outside the set.
+	for _, v := range f.vals[1:] {
+		_, err := f.rotate(t, v, string(tmcrypto.KeyTypeMLDSA44), "entrant-"+v.String())
+		require.NoError(t, err)
+	}
+	k.BlockValidatorUpdates(f.sh.Ctx)
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeMLDSA44))
+	k.BlockValidatorUpdates(f.sh.Ctx)
+	f.sh.CheckValidator(outside, types.Unbonding, false)
+
+	setMaxValidators(3)
+	require.NotContains(t, updatesByKey(t, k.BlockValidatorUpdates(f.sh.Ctx)), tmPk(t, f.oldPks[0]))
+	f.sh.CheckValidator(outside, types.Unbonding, true)
+}
+
+// TestUnchangedKeyRulesSkipTheBondedSet leaves bonded validators unchecked
+// while the key eligibility rules match those the set was last checked under.
+func TestUnchangedKeyRulesSkipTheBondedSet(t *testing.T) {
+	f := newRotationFixture(t)
+	k := f.app.StakingKeeper
+	store := func(ctx sdk.Context) sdk.KVStore { return ctx.KVStore(f.app.GetKey(types.StoreKey)) }
+
+	// Record the rules that remove ed25519 without applying the removal.
+	removed := withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeMLDSA44))
+	cached, _ := removed.CacheContext()
+	k.BlockValidatorUpdates(cached)
+	rules := store(cached).Get(types.LastKeyEligibilityRulesKey)
+	require.NotEqual(t, store(f.sh.Ctx).Get(types.LastKeyEligibilityRulesKey), rules)
+	store(f.sh.Ctx).Set(types.LastKeyEligibilityRulesKey, rules)
+
+	f.sh.Ctx = removed
+	require.Empty(t, k.BlockValidatorUpdates(f.sh.Ctx))
+	for _, v := range f.vals {
+		f.sh.CheckValidator(v, types.Bonded, false)
+	}
+}
+
 func TestOldConsAddrAfterRotation(t *testing.T) {
 	f := newRotationFixture(t)
 	val, oldPk := f.vals[0], f.oldPks[0]
@@ -565,4 +617,34 @@ func TestRemovedValidatorLeavesNoRotationState(t *testing.T) {
 	require.False(t, f.resolves(oldAddr, val))
 	_, err = f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "recreated-rotated")
 	require.NoError(t, err, "the removed validator's last activation does not limit the new one")
+}
+
+// recordingGasMeter records the gas consumed under each descriptor.
+type recordingGasMeter struct {
+	sdk.GasMeter
+	consumed map[string]sdk.Gas
+}
+
+func (m *recordingGasMeter) ConsumeGas(amount sdk.Gas, descriptor string) {
+	m.consumed[descriptor] += amount
+	m.GasMeter.ConsumeGas(amount, descriptor)
+}
+
+// TestKeyOpSignaturesChargeVerifyGas commits an ed25519 validator to a key of
+// each committable scheme, which verifies the new key's signature and the
+// active key's.
+func TestKeyOpSignaturesChargeVerifyGas(t *testing.T) {
+	for _, keyType := range types.CommittableConsPubKeyTypes {
+		t.Run(keyType, func(t *testing.T) {
+			f := newRotationFixture(t)
+			f.sh.Ctx = withKeyTypes(f.sh.Ctx, append([]string{string(tmcrypto.KeyTypeEd25519)}, types.CommittableConsPubKeyTypes...)...)
+			meter := &recordingGasMeter{GasMeter: sdk.NewInfiniteGasMeter(1, 1), consumed: map[string]sdk.Gas{}}
+			f.sh.Ctx = f.sh.Ctx.WithGasMeter(meter)
+			_, err := f.commit(t, f.vals[0], keyType, "gas")
+			require.NoError(t, err)
+			require.Equal(t, types.ConsKeyVerifyGas[keyType], meter.consumed["consensus key signature verify: "+keyType])
+			require.Equal(t, types.ConsKeyVerifyGas[string(tmcrypto.KeyTypeEd25519)],
+				meter.consumed["consensus key signature verify: "+string(tmcrypto.KeyTypeEd25519)])
+		})
+	}
 }

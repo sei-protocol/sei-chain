@@ -65,6 +65,7 @@ var (
 	KeyTransitionNoticeFloorKey  = []byte{0x6a} // key for the KeyTransitionNoticeFloor
 	MinKeyTransitionNoticeKey    = []byte{0x6b} // key for the least key transition notice genesis set
 	RotationHistoryStartKey      = []byte{0x6c} // prefix for rotation history whose expiry has not started, to the old key's last signing height
+	LastKeyEligibilityRulesKey   = []byte{0x6d} // key for the allowed schemes and key commit cutoff height the bonded set was last checked under
 )
 
 // GetConsAddrRotationHistoryKey returns the key of the rotation history of a rotated-away consensus address.
