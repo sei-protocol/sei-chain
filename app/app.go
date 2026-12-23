@@ -1906,6 +1906,9 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 	if app.setCodeTxRequiresAuthorityAssociation(ctx, ethTx) {
 		return nil, gigaprecompiles.ErrBalanceMigrationRequired
 	}
+	if bench != nil {
+		bench.mark("authgate")
+	}
 
 	// Pre-charge gas fee (like V2's ante handler), then execute with feeAlreadyCharged=true.
 	// V2 charges fees in the ante handler, then runs the EVM with feeAlreadyCharged=true
@@ -1946,6 +1949,9 @@ func (app *App) executeEVMTxWithGigaExecutor(ctx sdk.Context, msg *evmtypes.MsgE
 	execResult, execErr := gigaExecutor.ExecuteTransactionFeeCharged(ethTx, sender, cache.baseFee, &gp)
 	if bench != nil {
 		bench.mark("execute_return")
+		if bench.count {
+			bench.journal = stateDB.BenchJournalTypes() // untimed check runs only
+		}
 	}
 
 	// Self-destruct requires iterating the store, unsupported by giga. Fallback to v2.

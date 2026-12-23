@@ -33,22 +33,59 @@ type BenchTxFixture struct {
 	Address common.Address `json:"address"`
 	Code    *hexutil.Bytes `json:"code,omitempty"`    // runtime code installed in the overlay (nil = untouched)
 	AddUsei *hexutil.Big   `json:"addUsei,omitempty"` // usei credited to the address in the overlay
+	// Nonce sets the address's EVM nonce in the overlay (nil = untouched).
+	Nonce *hexutil.Uint64 `json:"nonce,omitempty"`
+	// AssociatePubKey (33-byte compressed or 65-byte uncompressed secp256k1 key whose
+	// address is Address) associates the address with its pubkey-derived Sei address
+	// through the production helper (helpers.AssociateAddresses), before AddUsei is
+	// credited, so the balance sits where an associated account holds it.
+	AssociatePubKey *hexutil.Bytes `json:"associatePubKey,omitempty"`
+}
+
+// BenchTxWatch is the untimed before/after state of one watched address on the
+// per-execution branch (EIP-7702 authorities).
+type BenchTxWatch struct {
+	Address          common.Address `json:"address"`
+	AssociatedBefore bool           `json:"associatedBefore"`
+	AssociatedAfter  bool           `json:"associatedAfter"`
+	ExistBefore      bool           `json:"existBefore"` // code, nonce > 0 or balance > 0 (DBImpl.Exist)
+	NonceBefore      uint64         `json:"nonceBefore"`
+	NonceAfter       uint64         `json:"nonceAfter"`
+	UseiBefore       string         `json:"useiBefore"`
+	UseiAfter        string         `json:"useiAfter"`
+	CodeBefore       hexutil.Bytes  `json:"codeBefore"`
+	CodeAfter        hexutil.Bytes  `json:"codeAfter"`
 }
 
 type BenchTxRequest struct {
-	TxA          hexutil.Bytes    `json:"txA"` // signed, RLP/typed-encoded transactions (same sender)
-	TxB          hexutil.Bytes    `json:"txB"`
-	Fixtures     []BenchTxFixture `json:"fixtures,omitempty"`
-	FundSender   *hexutil.Big     `json:"fundSender,omitempty"` // usei credited to the recovered sender in the overlay
-	Associate    bool             `json:"associate"`            // associate the sender's sei<->evm address in the overlay if it is not
-	Pairs        int              `json:"pairs"`
-	Order        []string         `json:"order,omitempty"` // per pair "AB" | "BA"; empty = alternate from AB
-	Warmup       int              `json:"warmup"`          // untimed executions before the checks and pairs (alternating arms)
-	Instrumented bool             `json:"instrumented"`
-	Diag         bool             `json:"diag"`  // allocated bytes and minor faults per execution
-	Trace        bool             `json:"trace"` // the untimed check runs record the opcodes executed
-	PinCPU       int              `json:"pinCPU"`
-	TxIndex      int              `json:"txIndex"`
+	TxA      hexutil.Bytes    `json:"txA"` // signed, RLP/typed-encoded transactions (same sender)
+	TxB      hexutil.Bytes    `json:"txB"`
+	Fixtures []BenchTxFixture `json:"fixtures,omitempty"`
+	// FixturesA / FixturesB are applied after Fixtures on an arm-specific branch of
+	// the request overlay, so the two arms can start from different states at the
+	// same height (authority present / absent / nonce ahead).
+	FixturesA []BenchTxFixture `json:"fixturesA,omitempty"`
+	FixturesB []BenchTxFixture `json:"fixturesB,omitempty"`
+	// Watch lists addresses whose state is read before and after every execution.
+	Watch []common.Address `json:"watch,omitempty"`
+	// Detail adds start/end marks around every StateDB call made inside the
+	// EIP-7702 authorization loop (diagnostic passes only; implies instrumented marks).
+	Detail bool `json:"detail"`
+	// Fallback mirrors the synchronous giga path's per-transaction fallback: when
+	// the giga executor aborts (ShouldExecutionAbort), the same transaction is
+	// re-delivered through app.DeliverTxWithResult on the same branch, inside the
+	// outer clock. Without it the abort is reported as an error.
+	Fallback     bool         `json:"fallback"`
+	FundSender   *hexutil.Big `json:"fundSender,omitempty"` // usei credited to the recovered sender in the overlay
+	Associate    bool         `json:"associate"`            // associate the sender's sei<->evm address in the overlay if it is not
+	Pairs        int          `json:"pairs"`
+	Order        []string     `json:"order,omitempty"` // per pair "AB" | "BA"; empty = alternate from AB
+	Warmup       int          `json:"warmup"`          // untimed executions before the checks and pairs (alternating arms)
+	Instrumented bool         `json:"instrumented"`
+	Diag         bool         `json:"diag"`  // allocated bytes and minor faults per execution
+	Trace        bool         `json:"trace"` // the untimed check runs record the opcodes executed
+	PinCPU       int          `json:"pinCPU"`
+	TxIndex      int          `json:"txIndex"`
 }
 
 type BenchTxMark struct {
@@ -71,6 +108,18 @@ type BenchTxExec struct {
 	VmError   string `json:"vmError,omitempty"`
 	Log       string `json:"log,omitempty"`
 	Err       string `json:"err,omitempty"` // runner error (fallback sentinel etc.)
+	// delivery path actually taken: "giga", or "v2" after a giga abort (Fallback)
+	Path   string `json:"path,omitempty"`
+	Abort  string `json:"abort,omitempty"`  // giga fallback reason label
+	GigaNs int64  `json:"gigaNs,omitempty"` // outer clock at the giga abort (v2 path only)
+	// EIP-7702 observations through the StateDB wrapper (instrumented runs)
+	RefundCounter *uint64          `json:"refundCounter,omitempty"` // last GetRefund seen (before the cap)
+	AuthCalls     map[string]int   `json:"authCalls,omitempty"`     // StateDB calls inside the authorization loop (check runs)
+	AuthWarmed    []common.Address `json:"authWarmed,omitempty"`    // AddAddressToAccessList inside the loop (check runs)
+	Journal       map[string]int   `json:"journal,omitempty"`       // giga StateDB journal entries by type at the end of execution (check runs)
+	Watch         []BenchTxWatch   `json:"watch,omitempty"`
+	TxType        uint8            `json:"txType"`
+	AuthCount     int              `json:"authCount"`
 	// state checks on the per-execution branch (never written back)
 	NonceBefore           uint64        `json:"nonceBefore"`
 	NonceAfter            uint64        `json:"nonceAfter"`
