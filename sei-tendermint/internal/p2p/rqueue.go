@@ -93,13 +93,16 @@ func (a *pqEnvelope[M]) Less(b *pqEnvelope[M]) bool {
 
 type inner[M any] struct {
 	capacity int
+	maxBytes int // 0 means no byte limit
+	bytes    int
 	byMin    byMin[*pqEnvelope[M]]
 	byMax    byMax[*pqEnvelope[M]]
 }
 
-func newInner[M any](capacity int) *inner[M] {
+func newInner[M any](capacity, maxBytes int) *inner[M] {
 	return &inner[M]{
 		capacity: capacity,
+		maxBytes: maxBytes,
 		// We prune the maximal elements whenever capacity is exceeded.
 		// Therefore to avoid reallocation we need the heaps to have capacity+1.
 		byMin: newByMin[*pqEnvelope[M]](capacity + 1),
@@ -109,32 +112,49 @@ func newInner[M any](capacity int) *inner[M] {
 
 func (i *inner[M]) Len() int { return i.byMin.Len() }
 
-func (i *inner[M]) Push(e *pqEnvelope[M]) utils.Option[M] {
+// Push adds e and returns the messages pruned to keep the queue within its limits.
+func (i *inner[M]) Push(e *pqEnvelope[M]) []M {
 	w := newWithIdx(e)
 	heap.Push(&i.byMin, w)
 	heap.Push(&i.byMax, w)
-	if i.byMin.Len() > i.capacity {
+	i.bytes += e.size
+	var pruned []M
+	for i.overLimit() {
 		w := heap.Pop(&i.byMax).(*withIdx[*pqEnvelope[M]])
 		heap.Remove(&i.byMin, w.minIdx)
-		return utils.Some(w.v.msg)
+		i.bytes -= w.v.size
+		pruned = append(pruned, w.v.msg)
 	}
-	return utils.None[M]()
+	return pruned
+}
+
+// overLimit reports whether the queue exceeds its message or byte limit. A single
+// message is never over the byte limit, so an oversized message is still delivered.
+func (i *inner[M]) overLimit() bool {
+	n := i.byMin.Len()
+	return n > i.capacity || (i.maxBytes > 0 && i.bytes > i.maxBytes && n > 1)
 }
 
 func (i *inner[M]) Pop() *pqEnvelope[M] {
 	w := heap.Pop(&i.byMin).(*withIdx[*pqEnvelope[M]])
 	heap.Remove(&i.byMax, w.maxIdx)
+	i.bytes -= w.v.size
 	return w.v
 }
 
 type Queue[M any] struct{ inner utils.Watch[*inner[M]] }
 
-func NewQueue[M any](size int) *Queue[M] {
+// NewQueue returns a queue holding at most size messages.
+func NewQueue[M any](size int) *Queue[M] { return NewByteQueue[M](size, 0) }
+
+// NewByteQueue returns a queue holding at most size messages and, when maxBytes is
+// positive, at most maxBytes of message size in total.
+func NewByteQueue[M any](size, maxBytes int) *Queue[M] {
 	if size <= 0 {
 		// prevent caller from shooting self in the foot.
 		size = 1
 	}
-	return &Queue[M]{inner: utils.NewWatch(newInner[M](size))}
+	return &Queue[M]{inner: utils.NewWatch(newInner[M](size, maxBytes))}
 }
 
 func (q *Queue[M]) Len() int {
@@ -145,8 +165,8 @@ func (q *Queue[M]) Len() int {
 }
 
 // Non-blocking send.
-// Returns the pruned message if any.
-func (q *Queue[M]) Send(msg M, size int, priority int) utils.Option[M] {
+// Returns the pruned messages, if any.
+func (q *Queue[M]) Send(msg M, size int, priority int) []M {
 	// We construct the pqEnvelope without holding the lock to avoid contention.
 	pqe := &pqEnvelope[M]{
 		msg:       msg,
