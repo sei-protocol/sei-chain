@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"unique"
 
 	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -33,13 +34,13 @@ var params = mldsa.MLDSA44()
 // PublicKey is an ML-DSA-44 public key.
 type PublicKey struct {
 	utils.ReadOnly
-	key string
+	key unique.Handle[[PublicKeySize]byte]
 }
 
 // Signature is an ML-DSA-44 signature.
 type Signature struct {
 	utils.ReadOnly
-	sig string
+	sig [SignatureSize]byte
 }
 
 // SecretKey is an ML-DSA-44 secret key. It is not comparable; compare public keys instead.
@@ -51,13 +52,10 @@ type SecretKey struct {
 
 // PublicKeyFromBytes constructs a public key from its FIPS 204 encoding.
 func PublicKeyFromBytes(b []byte) (PublicKey, error) {
-	if got, want := len(b), PublicKeySize; got != want {
-		return PublicKey{}, fmt.Errorf("ml_dsa_44: bad public key length: got %d, want %d", got, want)
-	}
 	if _, err := mldsa.NewPublicKey(params, b); err != nil {
 		return PublicKey{}, fmt.Errorf("ml_dsa_44: %w", err)
 	}
-	return PublicKey{key: string(b)}, nil
+	return PublicKey{key: unique.Make([PublicKeySize]byte(b))}, nil
 }
 
 // SignatureFromBytes constructs a signature from bytes.
@@ -65,7 +63,7 @@ func SignatureFromBytes(b []byte) (Signature, error) {
 	if got, want := len(b), SignatureSize; got != want {
 		return Signature{}, fmt.Errorf("ml_dsa_44: bad signature length: got %d, want %d", got, want)
 	}
-	return Signature{sig: string(b)}, nil
+	return Signature{sig: [SignatureSize]byte(b)}, nil
 }
 
 // SecretKeyFromSecretBytes constructs a secret key from its seed.
@@ -104,33 +102,39 @@ func (k SecretKey) SecretBytes() []byte {
 
 // Public returns the public key of k.
 func (k SecretKey) Public() PublicKey {
-	return PublicKey{key: string(k.key().PublicKey().Bytes())}
+	return PublicKey{key: unique.Make([PublicKeySize]byte(k.key().PublicKey().Bytes()))}
 }
 
 // Sign signs msg with hedged randomness.
 func (k SecretKey) Sign(msg []byte) Signature {
 	// Sign only fails for a context longer than 255 bytes.
-	return Signature{sig: string(utils.OrPanic1(k.key().Sign(nil, msg, nil)))}
+	return Signature{sig: [SignatureSize]byte(utils.OrPanic1(k.key().Sign(nil, msg, nil)))}
 }
 
 // Verify reports whether sig is k's signature over msg.
 func (k PublicKey) Verify(msg []byte, sig Signature) error {
-	pk, err := mldsa.NewPublicKey(params, []byte(k.key))
+	pk, err := mldsa.NewPublicKey(params, k.Bytes())
 	if err != nil {
 		return fmt.Errorf("ml_dsa_44: %w", err)
 	}
-	return mldsa.Verify(pk, msg, []byte(sig.sig), nil)
+	return mldsa.Verify(pk, msg, sig.sig[:], nil)
 }
 
 // Bytes returns the FIPS 204 encoding of the public key.
-func (k PublicKey) Bytes() []byte { return []byte(k.key) }
+func (k PublicKey) Bytes() []byte {
+	if k.key == (unique.Handle[[PublicKeySize]byte]{}) {
+		return nil
+	}
+	b := k.key.Value()
+	return b[:]
+}
 
 // Bytes returns the signature bytes.
-func (s Signature) Bytes() []byte { return []byte(s.sig) }
+func (s Signature) Bytes() []byte { return s.sig[:] }
 
 // Address is the SHA256-20 of the raw public key bytes.
 func (k PublicKey) Address() tmbytes.HexBytes {
-	h := sha256.Sum256([]byte(k.key))
+	h := sha256.Sum256(k.Bytes())
 	return tmbytes.HexBytes(h[:20])
 }
 
@@ -139,9 +143,9 @@ func (k PublicKey) TypeTag() string { return PublicKeyName }
 func (k SecretKey) Type() string    { return KeyType }
 func (k SecretKey) TypeTag() string { return SecretKeyName }
 
-func (k PublicKey) String() string   { return "ml_dsa_44:public:" + hex.EncodeToString([]byte(k.key)) }
+func (k PublicKey) String() string   { return "ml_dsa_44:public:" + hex.EncodeToString(k.Bytes()) }
 func (k PublicKey) GoString() string { return k.String() }
-func (s Signature) String() string   { return "ml_dsa_44:sig:" + hex.EncodeToString([]byte(s.sig)) }
+func (s Signature) String() string   { return "ml_dsa_44:sig:" + hex.EncodeToString(s.sig[:]) }
 func (s Signature) GoString() string { return s.String() }
 
 // String returns a log-safe representation of the secret key.
