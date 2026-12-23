@@ -19,7 +19,7 @@ func TestReactorMixedSchemes(t *testing.T) {
 	ctx := t.Context()
 	cfg := configSetup(t)
 
-	keyTypes := []string{crypto.KeyTypeEd25519, crypto.KeyTypeEd25519, crypto.KeyTypeMLDSA65, crypto.KeyTypeSLHDSASHA2128s}
+	keyTypes := []crypto.KeyType{crypto.KeyTypeEd25519, crypto.KeyTypeEd25519, crypto.KeyTypeMLDSA65, crypto.KeyTypeSLHDSASHA2128s}
 	privVals := make([]types.PrivValidator, len(keyTypes))
 	vals := make([]*types.Validator, len(keyTypes))
 	for i, kt := range keyTypes {
@@ -30,7 +30,10 @@ func TestReactorMixedSchemes(t *testing.T) {
 	sort.Sort(types.PrivValidatorsByAddress(privVals))
 
 	params := factory.ConsensusParams()
-	params.Validator.PubKeyTypes = crypto.KeyTypes
+	params.Validator.PubKeyTypes = nil
+	for _, kt := range crypto.KeyTypes {
+		params.Validator.PubKeyTypes = append(params.Validator.PubKeyTypes, string(kt))
+	}
 	// SLH-DSA-SHA2-128s takes hundreds of milliseconds to sign a precommit.
 	params.Timeout.Vote = 2 * time.Second
 	params.Timeout.Propose = 2 * time.Second
