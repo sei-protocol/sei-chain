@@ -68,7 +68,7 @@ func InitializeNodeValidatorFilesFromMnemonic(config *cfg.Config, mnemonic strin
 // InitializeNodeValidatorFilesWithKeyType creates private validator and p2p
 // configuration files, generating a keyType consensus key. An empty keyType
 // means ed25519; an empty mnemonic means a random key.
-func InitializeNodeValidatorFilesWithKeyType(config *cfg.Config, mnemonic, keyType string) (nodeID string, valPubKey cryptotypes.PubKey, err error) {
+func InitializeNodeValidatorFilesWithKeyType(config *cfg.Config, mnemonic string, keyType tmcrypto.KeyType) (nodeID string, valPubKey cryptotypes.PubKey, err error) {
 	if keyType == "" {
 		keyType = tmcrypto.KeyTypeEd25519
 	}

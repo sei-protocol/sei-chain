@@ -15,13 +15,17 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// Consensus key type names, as listed in ConsensusParams.Validator.PubKeyTypes.
+// KeyType is the name of a consensus key scheme, as listed in
+// ConsensusParams.Validator.PubKeyTypes.
+type KeyType string
+
+// Consensus key types.
 const (
-	KeyTypeEd25519        = ed25519.KeyType
-	KeyTypeMLDSA44        = mldsa44.KeyType
-	KeyTypeMLDSA65        = mldsa65.KeyType
-	KeyTypeMLDSA87        = mldsa87.KeyType
-	KeyTypeSLHDSASHA2128s = slhdsasha2128s.KeyType
+	KeyTypeEd25519        KeyType = ed25519.KeyType
+	KeyTypeMLDSA44        KeyType = mldsa44.KeyType
+	KeyTypeMLDSA65        KeyType = mldsa65.KeyType
+	KeyTypeMLDSA87        KeyType = mldsa87.KeyType
+	KeyTypeSLHDSASHA2128s KeyType = slhdsasha2128s.KeyType
 )
 
 // Reserved consensus key type names. The SLH-DSA parameter sets may be added
@@ -34,7 +38,7 @@ const (
 // The curves are reserved, unlikely to be implemented: ed448, ecdsa_p384, ecdsa_p521.
 
 // KeyTypes lists every supported consensus key type.
-var KeyTypes = []string{KeyTypeEd25519, KeyTypeMLDSA44, KeyTypeMLDSA65, KeyTypeMLDSA87, KeyTypeSLHDSASHA2128s}
+var KeyTypes = []KeyType{KeyTypeEd25519, KeyTypeMLDSA44, KeyTypeMLDSA65, KeyTypeMLDSA87, KeyTypeSLHDSASHA2128s}
 
 // ErrBadSig is returned for a signature that does not verify. Idx is the
 // position of the first invalid signature in a batch, and 0 otherwise.
@@ -82,7 +86,7 @@ func PubKeyFromEd25519(k ed25519.PublicKey) PubKey { return edPubKey(k) }
 func PrivKeyFromEd25519(k ed25519.SecretKey) PrivKey { return PrivKey{k: k} }
 
 // PubKeyFromBytes constructs a public key of keyType from its encoding.
-func PubKeyFromBytes(keyType string, b []byte) (PubKey, error) {
+func PubKeyFromBytes(keyType KeyType, b []byte) (PubKey, error) {
 	switch keyType {
 	case KeyTypeEd25519:
 		k, err := ed25519.PublicKeyFromBytes(b)
@@ -105,7 +109,7 @@ func PubKeyFromBytes(keyType string, b []byte) (PubKey, error) {
 }
 
 // GeneratePrivKey generates a new secret key of keyType.
-func GeneratePrivKey(keyType string) (PrivKey, error) {
+func GeneratePrivKey(keyType KeyType) (PrivKey, error) {
 	switch keyType {
 	case KeyTypeEd25519:
 		return PrivKey{k: ed25519.GenerateSecretKey()}, nil
@@ -123,7 +127,7 @@ func GeneratePrivKey(keyType string) (PrivKey, error) {
 }
 
 // TestPrivKey generates a test-only secret key of keyType from seed.
-func TestPrivKey(keyType string, seed []byte) PrivKey {
+func TestPrivKey(keyType KeyType, seed []byte) PrivKey {
 	switch keyType {
 	case KeyTypeEd25519:
 		return PrivKey{k: ed25519.TestSecretKey(seed)}
@@ -172,7 +176,7 @@ func SigFromBytes(raw []byte) (Sig, error) {
 }
 
 // SignatureSize returns the signature size of keyType, or 0 if it is unknown.
-func SignatureSize(keyType string) int {
+func SignatureSize(keyType KeyType) int {
 	switch keyType {
 	case KeyTypeEd25519:
 		return len(ed25519.Signature{}.Bytes())
@@ -222,7 +226,7 @@ func (k PubKey) Ed25519() (ed25519.PublicKey, bool) {
 
 func (k PubKey) Bytes() []byte             { return k.inner().Bytes() }
 func (k PubKey) Address() tmbytes.HexBytes { return k.inner().Address() }
-func (k PubKey) Type() string              { return k.inner().Type() }
+func (k PubKey) Type() KeyType             { return KeyType(k.inner().Type()) }
 func (k PubKey) TypeTag() string           { return k.inner().TypeTag() }
 func (k PubKey) String() string            { return k.inner().String() }
 func (k PubKey) GoString() string          { return k.String() }
@@ -374,7 +378,7 @@ func (k PrivKey) Ed25519() (ed25519.SecretKey, bool) {
 	return e, ok
 }
 
-func (k PrivKey) Type() string     { return k.inner().Type() }
+func (k PrivKey) Type() KeyType    { return KeyType(k.inner().Type()) }
 func (k PrivKey) TypeTag() string  { return k.inner().TypeTag() }
 func (k PrivKey) String() string   { return k.inner().String() }
 func (k PrivKey) GoString() string { return k.String() }

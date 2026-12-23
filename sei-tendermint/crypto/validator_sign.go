@@ -1,10 +1,9 @@
 package crypto
 
 import (
-	"bytes"
-	"encoding/binary"
 	"fmt"
 
+	"github.com/ethereum/go-ethereum/rlp"
 	"golang.org/x/crypto/sha3"
 )
 
@@ -25,7 +24,7 @@ const (
 
 // consensusAlgIDs are the SIP-5 algorithm identifiers of the consensus key
 // schemes a validator key operation may name.
-var consensusAlgIDs = map[string]uint8{
+var consensusAlgIDs = map[KeyType]uint8{
 	KeyTypeMLDSA44:        0x01,
 	KeyTypeMLDSA65:        0x02,
 	KeyTypeMLDSA87:        0x03,
@@ -38,7 +37,7 @@ var consensusAlgIDs = map[string]uint8{
 
 // ConsensusAlgID returns the SIP-5 algorithm identifier of keyType, when a
 // validator key operation may name it.
-func ConsensusAlgID(keyType string) (uint8, bool) {
+func ConsensusAlgID(keyType KeyType) (uint8, bool) {
 	id, ok := consensusAlgIDs[keyType]
 	return id, ok
 }
@@ -51,18 +50,21 @@ func ValidatorKeyMessage(kind byte, chainID string, operator, oldConsAddr []byte
 	if !ok {
 		return nil, fmt.Errorf("no SIP-5 algorithm identifier for %s", pk.Type())
 	}
-	fields := bytes.Join([][]byte{
-		rlpString([]byte(chainID)),
-		rlpString(operator),
-		rlpString(oldConsAddr),
-		rlpUint(nonce),
-		rlpUint(uint64(algID)),
-		rlpString(pk.Bytes()),
-	}, nil)
+	fields, err := rlp.EncodeToBytes([]any{
+		[]byte(chainID),
+		operator,
+		oldConsAddr,
+		nonce,
+		uint64(algID),
+		pk.Bytes(),
+	})
+	if err != nil {
+		return nil, err
+	}
 	h := sha3.NewLegacyKeccak256()
 	h.Write(authPrefix)
 	h.Write([]byte{kind})
-	h.Write(rlpList(fields))
+	h.Write(fields)
 	return h.Sum(nil), nil
 }
 
@@ -72,51 +74,24 @@ func ValidatorSignMessage(signBytes []byte) []byte {
 	h := sha3.NewLegacyKeccak256()
 	h.Write(authPrefix)
 	h.Write([]byte{authKindValSign})
-	h.Write(rlpList(rlpString(signBytes)))
+	h.Write(encodeSignBytesList(signBytes))
 	return h.Sum(nil)
 }
 
 // signedMessage returns the message a key of keyType signs for msg: msg itself
 // for ed25519, and its validator sign message for every other scheme.
-func signedMessage(keyType string, msg []byte) []byte {
+func signedMessage(keyType KeyType, msg []byte) []byte {
 	if keyType == KeyTypeEd25519 {
 		return msg
 	}
 	return ValidatorSignMessage(msg)
 }
 
-// rlpString returns the RLP encoding of the byte string b.
-func rlpString(b []byte) []byte {
-	if len(b) == 1 && b[0] < 0x80 {
-		return []byte{b[0]}
+// encodeSignBytesList returns rlp([signBytes]).
+func encodeSignBytesList(signBytes []byte) []byte {
+	b, err := rlp.EncodeToBytes([][]byte{signBytes})
+	if err != nil {
+		panic(err) // a list of byte strings always encodes
 	}
-	return append(rlpHeader(0x80, len(b)), b...)
-}
-
-// rlpUint returns the RLP encoding of n, a big-endian byte string without
-// leading zeros.
-func rlpUint(n uint64) []byte {
-	b := binary.BigEndian.AppendUint64(nil, n)
-	for len(b) > 0 && b[0] == 0 {
-		b = b[1:]
-	}
-	return rlpString(b)
-}
-
-// rlpList returns the RLP encoding of the list whose encoded items are payload.
-func rlpList(payload []byte) []byte {
-	return append(rlpHeader(0xc0, len(payload)), payload...)
-}
-
-// rlpHeader returns the RLP header of a string (base 0x80) or list (base 0xc0)
-// of n payload bytes.
-func rlpHeader(base byte, n int) []byte {
-	if n <= 55 {
-		return []byte{base + byte(n)} //nolint:gosec // G115 n is at most 55
-	}
-	size := binary.BigEndian.AppendUint64(nil, uint64(n))
-	for size[0] == 0 {
-		size = size[1:]
-	}
-	return append([]byte{base + 55 + byte(len(size))}, size...) //nolint:gosec // G115 len(size) is at most 8
+	return b
 }
