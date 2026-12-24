@@ -85,6 +85,8 @@ type evmOnlyApplication struct {
 	// field so each application instance has its own last-phase clock.
 	// FinalizeBlock is serialized by executor, so one timer is enough per app.
 	finalizePhases *seidbmetrics.PhaseTimer
+	// executedHead is the committed height, served as the EVM head of a node without a receipt store.
+	executedHead utils.AtomicSend[uint64]
 }
 
 const (
@@ -174,6 +176,7 @@ func NewEVMOnlyApplication(
 		cursor:            utils.NewWatch(newEVMOnlyCursorState()),
 		settler:           utils.NewAtomicSend(utils.None[*evmonly.Executor]()),
 		finalizePhases:    seidbmetrics.NewPhaseTimer(otel.Meter(finalizeMeterName), finalizeTimerName),
+		executedHead:      utils.NewAtomicSend[uint64](0),
 	}
 	cursor, err := loadEVMOnlyCursor(storage.StateDB().LiveStateDB())
 	if err != nil {
@@ -191,6 +194,7 @@ func NewEVMOnlyApplication(
 		}
 		for state := range a.cursor.Lock() {
 			state.committed = cursor
+			a.executedHead.Store(utils.Clamp[uint64](cursor.height))
 		}
 	}
 	return a, nil
@@ -361,13 +365,13 @@ func (a *evmOnlyApplication) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-// EvmBlockNumber returns the receipt-indexed EVM block head and its updates.
+// EvmBlockNumber returns the receipt-indexed EVM block head and its updates, or the committed height
+// without a receipt store.
 func (a *evmOnlyApplication) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	if store := a.storage.ReceiptDB(); store != nil {
 		return store.Head()
 	}
-	head := utils.NewAtomicSend[uint64](0)
-	return head.Subscribe()
+	return a.executedHead.Subscribe()
 }
 
 // EvmGasLimit returns the gas limit of the most recently committed block.
@@ -1079,6 +1083,7 @@ func (a *evmOnlyApplication) finishBlock(height int64) error {
 			return fmt.Errorf("EVM-only block %d finalized without staging its cursor", height)
 		}
 		state.committed = pending
+		a.executedHead.Store(utils.Clamp[uint64](pending.height))
 		state.lastBlockUnixNano = state.pendingBlockUnixNano
 		state.lastPrevRandao = state.pendingPrevRandao
 		state.pending = utils.None[evmOnlyCursor]()

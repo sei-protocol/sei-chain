@@ -126,9 +126,10 @@ func TestFinalizeBlockWithoutReceipts(t *testing.T) {
 	app := newEVMOnlyTestAppWithStorage(t, nil, gigaconfig.DefaultConfig.Execution, config)
 	require.Nil(t, app.(*evmOnlyApplication).storage.ChainReader())
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
+	require.Zero(t, app.EvmBlockNumber().Load())
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
 	require.Equal(t, int64(1), app.LastBlockHeight())
-	require.Zero(t, app.EvmBlockNumber().Load())
+	require.Equal(t, uint64(1), app.EvmBlockNumber().Load())
 }
 
 func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
