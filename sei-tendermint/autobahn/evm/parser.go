@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
@@ -21,6 +22,18 @@ type Signer struct {
 	signer  ethtypes.Signer
 	workers int
 	cache   utils.Option[*utils.Mutex[*cache[common.Hash, common.Address]]]
+	// pqState opens the committed state PQ public keys are read from, and a function that releases it.
+	pqState func() (PQStateReader, func())
+}
+
+// SetPQState sets how the signer reads PQ public keys. Call it before parsing.
+func (s *Signer) SetPQState(open func() (PQStateReader, func())) { s.pqState = open }
+
+func (s *Signer) openPQState() (PQStateReader, func()) {
+	if s.pqState == nil {
+		return nil, func() {}
+	}
+	return s.pqState()
 }
 
 // NewSigner returns a transaction signer with the given cache capacity and worker count.
@@ -60,26 +73,33 @@ func (s *Signer) ForgetTxs(txs []EvmTx) {
 // marked with ErrTxRejected.
 func (s *Signer) ParseTx(raw RawTx) (EvmTxRaw, error) {
 	raw = append(RawTx(nil), raw...)
-	tx := new(ethtypes.Transaction)
-	if err := tx.UnmarshalBinary(raw); err != nil {
+	tx, err := decodeWire(raw)
+	if err != nil {
 		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
-	if err := s.Admits(tx); err != nil {
+	if err := s.Admits(tx.tx); err != nil {
 		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
 	hash := tx.Hash()
 	if cached, ok := s.cache.Get(); ok {
 		for senders := range cached.Lock() {
 			if sender, ok := senders.get(hash).Get(); ok {
-				return EvmTxRaw{tx: tx, sender: sender, raw: raw}, nil
+				tx.sender = sender
+				return EvmTxRaw{evmTx: tx, raw: raw}, nil
 			}
 		}
 	}
-	sender, err := ethtypes.Sender(s.signer, tx)
+	if tx.pq != nil {
+		state, release := s.openPQState()
+		defer release()
+		err = verifyPQ(tx, state, pqAdmission)
+	} else {
+		tx.sender, err = ethtypes.Sender(s.signer, tx.tx)
+	}
 	if err != nil {
 		return EvmTxRaw{}, fmt.Errorf("%w: %w", ErrTxRejected, err)
 	}
-	return EvmTxRaw{tx: tx, sender: sender, raw: raw}, nil
+	return EvmTxRaw{evmTx: tx, raw: raw}, nil
 }
 
 // DroppedTx is a transaction that a check rejected.
@@ -111,7 +131,8 @@ func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 	workers := s.workers
 	signer := s.signer
 	cached, useCache := s.cache.Get()
-	decoded := make([]*ethtypes.Transaction, len(raw))
+	start := time.Now()
+	decoded := make([]*EvmTx, len(raw))
 	resolved := make([]EvmTx, len(raw))
 	// Each index has its own slot, so the result does not depend on the worker count.
 	errs := make([]error, len(raw))
@@ -121,18 +142,19 @@ func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 	}
 	hashWorkers := min(workers, (len(raw)+minTxsPerHashWorker-1)/minTxsPerHashWorker)
 	forEach(len(raw), hashWorkers, func(i int) {
-		tx := new(ethtypes.Transaction)
-		if err := tx.UnmarshalBinary(raw[i]); err != nil {
+		tx, err := decodeWire(raw[i])
+		if err != nil {
 			errs[i] = err
 			return
 		}
-		if err := s.Admits(tx); err != nil {
+		if err := s.Admits(tx.tx); err != nil {
 			errs[i] = err
 			return
 		}
 		tx.Hash()
-		decoded[i] = tx
+		decoded[i] = &tx
 	})
+	parsePhase.WithLabelValues("decode").Observe(time.Since(start).Seconds())
 	missingCount := 0
 	for _, tx := range decoded {
 		if tx != nil {
@@ -147,7 +169,7 @@ func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 					continue
 				}
 				if sender, ok := senders.get(tx.Hash()).Get(); ok {
-					resolved[i] = EvmTx{tx: tx, sender: sender}
+					resolved[i] = EvmTx{tx: tx.tx, sender: sender, pq: tx.pq}
 					missingCount--
 				} else {
 					missing[i] = true
@@ -155,20 +177,34 @@ func (s *Signer) ParseValidTxs(raw []RawTx) ([]EvmTx, []DroppedTx) {
 			}
 		}
 	}
+	parsedTxs.WithLabelValues("verified").Add(float64(len(raw) - missingCount))
+	parsedTxs.WithLabelValues("unverified").Add(float64(missingCount))
+	start = time.Now()
+	defer func() { parsePhase.WithLabelValues("verify").Observe(time.Since(start).Seconds()) }()
 	if missingCount == 0 {
 		return keepParsed(resolved, errs)
 	}
+	state, release := s.openPQState()
+	defer release()
 	// Signature recovery remains parallel even for small batches of cache misses.
 	forEach(len(raw), min(workers, missingCount), func(i int) {
 		if decoded[i] == nil || (useCache && !missing[i]) {
 			return
 		}
-		sender, err := ethtypes.Sender(signer, decoded[i])
+		if decoded[i].pq != nil {
+			if err := verifyPQ(*decoded[i], state, pqBlock); err != nil {
+				errs[i] = err
+				return
+			}
+			resolved[i] = *decoded[i]
+			return
+		}
+		sender, err := ethtypes.Sender(signer, decoded[i].tx)
 		if err != nil {
 			errs[i] = err
 			return
 		}
-		resolved[i] = EvmTx{tx: decoded[i], sender: sender}
+		resolved[i] = EvmTx{tx: decoded[i].tx, sender: sender}
 	})
 	return keepParsed(resolved, errs)
 }

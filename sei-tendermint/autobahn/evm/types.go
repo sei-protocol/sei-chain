@@ -104,6 +104,8 @@ type tx = ethtypes.Transaction
 type EvmTx struct {
 	*tx
 	sender common.Address
+	// pq is set for a PQ transaction.
+	pq *pqAuth
 }
 
 func (tx EvmTx) Sender() common.Address { return tx.sender }

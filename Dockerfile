@@ -42,6 +42,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -o /go/bin/seidb ./sei-db/tools/cmd/seidb
 
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /go/bin/giga-pqload ./giga/evmonly/cmd/giga-pqload
+
 FROM docker.io/ubuntu:24.04@sha256:104ae83764a5119017b8e8d6218fa0832b09df65aae7d5a6de29a85d813da2fb
 
 RUN apt-get update && \
@@ -50,6 +54,7 @@ RUN apt-get update && \
 
 COPY --from=builder /go/bin/seid /usr/bin/
 COPY --from=builder /go/bin/seidb /usr/bin/
+COPY --from=builder /go/bin/giga-pqload /usr/bin/
 COPY --from=seictl /usr/bin/seictl /usr/bin/
 COPY --from=builder /go/lib/*.so /usr/lib/
 

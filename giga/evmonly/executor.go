@@ -500,7 +500,7 @@ func (e *Executor) executeBlockSequential(ctx context.Context, req OrderedBlock,
 		}
 		txResult, receipt, err := e.executeTx(evm, stateDB, gasPool, req.Context, p, txIndex, txIndexUint, baseFee)
 		if err != nil {
-			return nil, fmt.Errorf("execute tx %d %s: %w", txIndex, p.Transaction().Hash(), err)
+			return nil, fmt.Errorf("execute tx %d %s: %w", txIndex, p.Hash(), err)
 		}
 		txResult.CumulativeGasUsed = result.GasUsed + txResult.GasUsed
 		receipt.CumulativeGasUsed = txResult.CumulativeGasUsed
@@ -528,13 +528,13 @@ func (e *Executor) executeTx(
 ) (TxResult, *ethtypes.Receipt, error) {
 	tx := p.Transaction()
 	if err := validateSupportedTx(tx); err != nil {
-		return TxResult{Hash: tx.Hash(), Sender: p.Sender(), To: tx.To(), Err: err}, nil, err
+		return TxResult{Hash: p.Hash(), Sender: p.Sender(), To: tx.To(), Err: err}, nil, err
 	}
 	if !e.cfg.DisableGasPriceCheck && e.cfg.MinGasPrice != nil {
 		// MinGasPrice is block-validity policy; unlike EVM call failures, it
 		// does not produce a receipt for an otherwise invalid block.
 		if EffectiveGasPrice(tx, baseFee).Cmp(e.cfg.MinGasPrice) < 0 {
-			return TxResult{Hash: tx.Hash(), Sender: p.Sender(), To: tx.To(), Err: errInsufficientGasPrice},
+			return TxResult{Hash: p.Hash(), Sender: p.Sender(), To: tx.To(), Err: errInsufficientGasPrice},
 				nil,
 				errInsufficientGasPrice
 		}
@@ -548,8 +548,11 @@ func (e *Executor) executeTx(
 	if e.cfg.DisableNonceCheck {
 		msg.SkipNonceCheck()
 	}
+	// A PQ signature's gas is charged around the message, which runs on the rest of the limit.
+	surcharge := p.PQSurcharge()
+	msg.GasLimit -= surcharge
 
-	stateDB.setTxContext(tx.Hash(), txIndex, txIndexUint)
+	stateDB.setTxContext(p.Hash(), txIndex, txIndexUint)
 	logStart := len(stateDB.logs)
 	snapshot := stateDB.Snapshot()
 	// ApplyMessage debits the pool in buyGas before later pre-checks can fail.
@@ -558,7 +561,7 @@ func (e *Executor) executeTx(
 	execResult, err := core.ApplyMessage(evm, msg, gasPool)
 	// Read before any revert: RevertToSnapshot restores the recorded error too.
 	if stateErr := stateDB.Error(); stateErr != nil {
-		return TxResult{Hash: tx.Hash(), Sender: p.Sender(), To: tx.To(), Err: stateErr}, nil, stateErr
+		return TxResult{Hash: p.Hash(), Sender: p.Sender(), To: tx.To(), Err: stateErr}, nil, stateErr
 	}
 	if err != nil {
 		stateDB.RevertToSnapshot(snapshot)
@@ -568,13 +571,19 @@ func (e *Executor) executeTx(
 		return txResult, receipt, nil
 	}
 	stateDB.clearSnapshots()
+	if surcharge > 0 {
+		fee := new(uint256.Int).Mul(uint256.NewInt(surcharge), msg.GasPrice)
+		stateDB.SubBalance(p.Sender(), fee, tracing.BalanceDecreaseGasBuy)
+		stateDB.AddBalance(block.Coinbase, fee, tracing.BalanceIncreaseRewardTransactionFee)
+		execResult.UsedGas += surcharge
+	}
 	stateDB.Finalise(evm.GetRules())
 
 	txLogs := append([]*ethtypes.Log(nil), stateDB.logs[logStart:]...)
 	for _, log := range txLogs {
 		log.BlockNumber = block.Number
 		log.BlockHash = block.BlockHash
-		log.TxHash = tx.Hash()
+		log.TxHash = p.Hash()
 		log.TxIndex = txIndexUint
 	}
 
@@ -586,7 +595,7 @@ func (e *Executor) executeTx(
 		Type:              tx.Type(),
 		Status:            status,
 		Logs:              txLogs,
-		TxHash:            tx.Hash(),
+		TxHash:            p.Hash(),
 		GasUsed:           execResult.UsedGas,
 		EffectiveGasPrice: EffectiveGasPrice(tx, baseFee),
 		BlockHash:         block.BlockHash,
@@ -605,7 +614,7 @@ func (e *Executor) executeTx(
 	receipt.Bloom = ethtypes.CreateBloom(receipt)
 
 	txResult := TxResult{
-		Hash:              tx.Hash(),
+		Hash:              p.Hash(),
 		Sender:            p.Sender(),
 		To:                tx.To(),
 		ContractAddress:   receipt.ContractAddress,
@@ -631,7 +640,7 @@ func rejectedTx(
 	receipt := &ethtypes.Receipt{
 		Type:              tx.Type(),
 		Status:            ethtypes.ReceiptStatusFailed,
-		TxHash:            tx.Hash(),
+		TxHash:            p.Hash(),
 		EffectiveGasPrice: EffectiveGasPrice(tx, baseFee),
 		BlockHash:         block.BlockHash,
 		BlockNumber:       new(big.Int).SetUint64(block.Number),
@@ -639,7 +648,7 @@ func rejectedTx(
 	}
 	receipt.Bloom = ethtypes.CreateBloom(receipt)
 	return TxResult{
-		Hash:              tx.Hash(),
+		Hash:              p.Hash(),
 		Sender:            p.Sender(),
 		To:                tx.To(),
 		Status:            ethtypes.ReceiptStatusFailed,

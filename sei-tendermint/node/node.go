@@ -202,7 +202,13 @@ func makeNode(
 		// The cap bounds each generation of senders retained for admitted transactions.
 		const senderCacheCapacity = 1 << 22
 		signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evm.EvmChainID()))
-		evmSigner = utils.Some(abevm.NewSigner(signer, senderCacheCapacity, opts.giga.Execution.ParseWorkers))
+		pqSigner := abevm.NewSigner(signer, senderCacheCapacity, opts.giga.Execution.ParseWorkers)
+		if keys, ok := evm.(interface {
+			OpenPQState() (abevm.PQStateReader, func())
+		}); ok {
+			pqSigner.SetPQState(keys.OpenPQState)
+		}
+		evmSigner = utils.Some(pqSigner)
 		gigaStorageManager = utils.Some(storage)
 	} else {
 		proxyApp = utils.Some(proxy.New(app))

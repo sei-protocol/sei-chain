@@ -401,7 +401,7 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 	if err := a.checkStatelessRules(view, tx); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
-	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender()); err != nil {
+	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender(), tx.PQSurcharge()); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
 	balance := a.admissionBalance(view, tx.Sender())
@@ -444,7 +444,7 @@ func (a *evmOnlyApplication) checkStatelessRules(view gigatypes.StateView, tx ab
 
 // checkGasCoversIntrinsic refuses tx when its gas limit is below the intrinsic gas, or the EIP-7623
 // calldata floor, that the next block charges it before execution.
-func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, sender common.Address) error {
+func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, sender common.Address, surcharge uint64) error {
 	value, overflow := uint256.FromBig(tx.Value())
 	if overflow {
 		return errors.New("ethereum transaction value exceeds 256 bits")
@@ -454,7 +454,7 @@ func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, s
 	if err != nil {
 		return err
 	}
-	if tx.Gas() < intrinsic {
+	if tx.Gas()-surcharge < intrinsic {
 		return fmt.Errorf("%w: have %d, want %d", ethcore.ErrIntrinsicGas, tx.Gas(), intrinsic)
 	}
 	if !rules.IsPrague {
@@ -464,7 +464,7 @@ func (a *evmOnlyApplication) checkGasCoversIntrinsic(tx *ethtypes.Transaction, s
 	if err != nil {
 		return err
 	}
-	if tx.Gas() < floor {
+	if tx.Gas()-surcharge < floor {
 		return fmt.Errorf("%w: have %d, want %d", ethcore.ErrFloorDataGas, tx.Gas(), floor)
 	}
 	return nil
@@ -922,6 +922,18 @@ func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *eth
 	defer view.Close()
 	defer recoverPastExecution(view, "access list", &err)
 	return executor.CreateAccessListAt(ctx, view, blockCtx, msg)
+}
+
+// OpenPQState opens the committed EVM state PQ public keys are read from.
+func (a *evmOnlyApplication) OpenPQState() (abevm.PQStateReader, func()) {
+	view := a.storage.StateDB().OpenView()
+	return pqStateView{view}, view.Close
+}
+
+type pqStateView struct{ gigatypes.StateView }
+
+func (v pqStateView) GetState(address common.Address, slot common.Hash) common.Hash {
+	return common.Hash(v.GetStorage(evmOnlyStoreAddress(address), gigatypes.Hash(slot)))
 }
 
 func (a *evmOnlyApplication) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {
