@@ -772,17 +772,18 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 		if !ok {
 			return errors.New("autobahn rpc requires giga storage")
 		}
-		if chain := storage.ChainReader(); chain != nil {
-			evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
-			evmEnv.ChainReader = chain
-			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits)
-			if err != nil {
-				return err
-			}
-			n.SpawnCritical("evm-only-rpc", n.evmOnlyRPC.Serve)
-		} else {
-			logger.Info("Autobahn: receipt store disabled, not starting EVM-only RPC")
+		chain := storage.ChainReader()
+		if chain == nil {
+			logger.Info("Autobahn: receipt store disabled, EVM-only RPC serves only transaction submission and state")
+			chain = storage.SubmitOnlyChainReader()
 		}
+		evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
+		evmEnv.ChainReader = chain
+		n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits)
+		if err != nil {
+			return err
+		}
+		n.SpawnCritical("evm-only-rpc", n.evmOnlyRPC.Serve)
 	} else if n.config.RPC.ListenAddress != "" {
 		n.rpcListeners, err = n.rpcEnv.StartService(ctx, n.config)
 		if err != nil {
