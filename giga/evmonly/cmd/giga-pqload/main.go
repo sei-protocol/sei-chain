@@ -62,6 +62,8 @@ var (
 	batch      = flag.Int("batch", 20, "transactions per JSON-RPC request")
 	stepsFlag  = flag.String("steps", "1000:1m", "whole-run tps:duration, comma-separated")
 	dataBytes  = flag.Int("data-bytes", 0, "random calldata of a classical transfer")
+	recipients = flag.String("recipients", "funded", "funded: the shards' accounts at index per-shard and above; fresh: a new account every time")
+	funded     = flag.Int("funded-per-shard", 20000, "funded accounts in each of the 40 shards")
 	registry   = flag.String("registry", "", "")
 	chainID    = flag.Int64("chain-id", 713950, "")
 	startAt    = flag.Int64("start-at", 0, "unix time every shard starts at")
@@ -134,11 +136,22 @@ func (g *group) nonces() error {
 	return nil
 }
 
-func (a *account) sign() ([]byte, error) {
+// receivers are the accounts transfers go to, none of which sends. Empty sends each to a new account.
+var receivers []common.Address
+
+func (a *account) recipient() common.Address {
 	var h [16]byte
 	copy(h[:], a.address[:8])
 	binary.BigEndian.PutUint64(h[8:], a.nonce)
-	to := common.BytesToAddress(crypto.Keccak256(h[:])[12:])
+	sum := crypto.Keccak256(h[:])
+	if len(receivers) == 0 {
+		return common.BytesToAddress(sum[12:])
+	}
+	return receivers[binary.BigEndian.Uint64(sum)%uint64(len(receivers))]
+}
+
+func (a *account) sign() ([]byte, error) {
+	to := a.recipient()
 	if *mode == "pq" {
 		_, sk := mldsa44.NewKeyFromSeed(&a.pqSeed)
 		return abevm.SignPQTx(&abevm.PQAuthTx{ChainID: big.NewInt(*chainID), Nonce: a.nonce, GasTipCap: tip, GasFeeCap: feeCap,
@@ -296,6 +309,13 @@ func main() {
 	for f := *shard; f < 40; f += *shards {
 		for i := range *perShard {
 			mine = append(mine, derive(f, i))
+		}
+	}
+	if *recipients == "funded" && *mode != "register" {
+		for f := *shard; f < 40; f += *shards {
+			for i := *perShard; i < *funded; i++ {
+				receivers = append(receivers, derive(f, i).address)
+			}
 		}
 	}
 	groups := make([]*group, 0, len(mine) / *batch)
