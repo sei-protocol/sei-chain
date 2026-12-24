@@ -322,9 +322,18 @@ func (k Keeper) isEligible(ctx sdk.Context, key committedKey) bool {
 }
 
 // isActivatable reports whether key is activatable under the consensus
-// parameters' allowed schemes and the key commit cutoff height.
+// parameters' allowed schemes and the key commit cutoff height, and kept by
+// the scheduled key transition.
 func (k Keeper) isActivatable(ctx sdk.Context, key committedKey) bool {
-	return types.IsConsPubKeyActivatable(key.pk.Type(), key.height, allowedPubKeyTypes(ctx, key.pk), k.KeyCommitCutoffHeight(ctx))
+	return types.IsConsPubKeyActivatable(key.pk.Type(), key.height, allowedPubKeyTypes(ctx, key.pk), k.KeyCommitCutoffHeight(ctx)) &&
+		k.keptByKeyTransition(ctx, key.pk.Type())
+}
+
+// keptByKeyTransition reports whether the scheduled key transition, if any,
+// allows keyType.
+func (k Keeper) keptByKeyTransition(ctx sdk.Context, keyType string) bool {
+	t, found := k.GetKeyTransition(ctx)
+	return !found || slices.Contains(t.PubKeyTypes, keyType)
 }
 
 // checkKeyOpSignature returns an error unless sig is signer's signature over
@@ -342,14 +351,14 @@ func (k Keeper) checkKeyOpSignature(ctx sdk.Context, kind byte, valAddr sdk.ValA
 }
 
 // checkCreateConsPubKey returns an error unless pk, the key of a validator
-// created at valAddr, is eligible and, when of a committable scheme, comes with
-// proof, its signature over the creation message at key operation sequence
-// nonce.
+// created at valAddr, is eligible and kept by the scheduled key transition and,
+// when of a committable scheme, comes with proof, its signature over the
+// creation message at key operation sequence nonce.
 func (k Keeper) checkCreateConsPubKey(ctx sdk.Context, valAddr sdk.ValAddress, pk cryptotypes.PubKey, nonce uint64, proof []byte) error {
 	key := committedKey{pk: pk, height: ctx.BlockHeight()}
-	if !k.isEligible(ctx, key) {
+	if !k.isEligible(ctx, key) || !k.keptByKeyTransition(ctx, pk.Type()) {
 		return sdkerrors.Wrapf(types.ErrValidatorPubKeyTypeNotSupported,
-			"got: %s, expected one of %s committed before height %d",
+			"got: %s, expected one of %s committed before height %d and kept by any scheduled key transition",
 			pk.Type(), allowedPubKeyTypes(ctx, pk), k.KeyCommitCutoffHeight(ctx))
 	}
 	if !types.NeedsConsPubKeyProof(pk.Type()) {

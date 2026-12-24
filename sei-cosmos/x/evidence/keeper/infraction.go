@@ -28,6 +28,11 @@ var logger = seilog.NewLogger("cosmos", "x", "evidence", "keeper")
 func (k Keeper) HandleEquivocationEvidence(ctx sdk.Context, evidence *types.Equivocation) {
 
 	consAddr := evidence.GetConsensusAddress()
+	if !k.stakingKeeper.IsEvidenceSlashable(ctx, consAddr, evidence.GetHeight()) {
+		logger.Info("ignored equivocation; its key's scheme was removed after the infraction",
+			"validator", consAddr, "infraction_height", evidence.GetHeight())
+		return
+	}
 	// Evidence against a rotated-away key is handled under the validator's current address.
 	if validator := k.stakingKeeper.ValidatorByConsAddr(ctx, consAddr); validator != nil {
 		if current, err := validator.GetConsAddr(); err == nil {

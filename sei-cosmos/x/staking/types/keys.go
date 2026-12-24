@@ -60,6 +60,10 @@ var (
 	CommittedConsAddrKey         = []byte{0x65} // prefix for a committed consensus address, to its validator
 	KeyCommitCutoffHeightKey     = []byte{0x66} // key for the height at and after which committed keys are not eligible
 	ConsKeySequenceKey           = []byte{0x67} // prefix for a validator's key operation sequence
+	KeyTransitionKey             = []byte{0x68} // key for the passed key transition waiting for its switch time
+	ConsPubKeyTypeRemovalKey     = []byte{0x69} // prefix for a consensus key scheme a key transition removed, to its removal height
+	KeyTransitionNoticeFloorKey  = []byte{0x6a} // key for the KeyTransitionNoticeFloor
+	MinKeyTransitionNoticeKey    = []byte{0x6b} // key for the least key transition notice genesis set
 	RotationHistoryStartKey      = []byte{0x6c} // prefix for rotation history whose expiry has not started, to the old key's last signing height
 )
 
@@ -101,6 +105,11 @@ func GetConsPubKeyCommitmentKey(valAddr sdk.ValAddress, consAddr sdk.ConsAddress
 // GetCommittedConsAddrKey returns the key of the validator committed to consAddr.
 func GetCommittedConsAddrKey(consAddr sdk.ConsAddress) []byte {
 	return append(append([]byte{}, CommittedConsAddrKey...), address.MustLengthPrefix(consAddr)...)
+}
+
+// GetConsPubKeyTypeRemovalKey returns the key of keyType's removal height.
+func GetConsPubKeyTypeRemovalKey(keyType string) []byte {
+	return append(append([]byte{}, ConsPubKeyTypeRemovalKey...), keyType...)
 }
 
 // GetConsKeySequenceKey returns the key of valAddr's key operation sequence.

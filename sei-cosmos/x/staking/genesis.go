@@ -133,6 +133,7 @@ func InitGenesis(
 	if err := keeper.InitConsKeyGenesis(ctx, data); err != nil {
 		panic(err)
 	}
+	keeper.InitKeyTransitionGenesis(ctx, data)
 
 	// don't need to run Tendermint updates if we exported
 	if data.Exported {
@@ -185,13 +186,50 @@ func ValidateGenesis(data *types.GenesisState) error {
 	return data.Params.Validate()
 }
 
-// validateConsKeyGenesis checks data's key commit cutoff height and key
-// commitments.
+// validateConsKeyGenesis checks data's key commit cutoff height, key
+// transition state and key commitments.
 func validateConsKeyGenesis(data *types.GenesisState) error {
 	if data.KeyCommitCutoffHeight < 0 {
 		return fmt.Errorf("negative key commit cutoff height %d", data.KeyCommitCutoffHeight)
 	}
+	if err := validateKeyTransitionGenesis(data); err != nil {
+		return err
+	}
 	return validateGenesisCommitments(data.Validators, data.ConsPubKeyCommitments)
+}
+
+// validateKeyTransitionGenesis checks data's scheduled key transition, removal
+// heights and key transition notices.
+func validateKeyTransitionGenesis(data *types.GenesisState) error {
+	if t := data.KeyTransition; t != nil {
+		if err := types.ValidatePubKeyTypes(t.PubKeyTypes); err != nil {
+			return err
+		}
+		if !types.KeepsActivatableConsPubKeyType(t.PubKeyTypes) {
+			return fmt.Errorf("key transition keeps no committable consensus key type")
+		}
+		if t.SwitchTime.IsZero() {
+			return fmt.Errorf("key transition without a switch time")
+		}
+		if t.Widened {
+			return fmt.Errorf("key transition widened before genesis")
+		}
+	}
+	if data.MinKeyTransitionNotice < 0 {
+		return fmt.Errorf("negative minimum key transition notice %s", data.MinKeyTransitionNotice)
+	}
+	if f := data.KeyTransitionNoticeFloor; f.Last < 0 || f.Floor < 0 {
+		return fmt.Errorf("negative key transition notice floor %s or last notice %s", f.Floor, f.Last)
+	}
+	for _, r := range data.ConsPubKeyTypeRemovals {
+		if err := types.ValidatePubKeyTypes([]string{r.PubKeyType}); err != nil {
+			return err
+		}
+		if r.Height <= 0 {
+			return fmt.Errorf("removal height %d of %s is not positive", r.Height, r.PubKeyType)
+		}
+	}
+	return nil
 }
 
 // validateGenesisCommitments checks the invariants CommitConsPubKey keeps: each

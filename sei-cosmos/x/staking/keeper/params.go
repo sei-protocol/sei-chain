@@ -77,6 +77,7 @@ func (k Keeper) GetParams(ctx sdk.Context) types.Params {
 		k.MaxVotingPowerRatio(ctx),
 		k.MaxVotingPowerEnforcementThreshold(ctx),
 	)
+	k.paramstore.GetIfExists(ctx, types.KeyKeyTransitionNotice, &p.KeyTransitionNotice)
 	return p
 }
 
