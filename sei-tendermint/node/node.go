@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"net"
 	"net/http"
 	_ "net/http/pprof" // nolint: gosec // securely exposed on separate, optional port
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	_ "github.com/grafana/pyroscope-go/godeltaprof/http/pprof"
 	_ "github.com/lib/pq" // provide the psql db driver
 	"github.com/prometheus/client_golang/prometheus"
@@ -201,8 +199,7 @@ func makeNode(
 		evmApp = utils.Some(abevm.NewProxy(evm))
 		// The cap bounds each generation of senders retained for admitted transactions.
 		const senderCacheCapacity = 1 << 22
-		signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evm.EvmChainID()))
-		evmSigner = utils.Some(abevm.NewSigner(signer, senderCacheCapacity, opts.giga.Execution.ParseWorkers))
+		evmSigner = utils.Some(abevm.NewChainSigner(evm.EvmChainID(), senderCacheCapacity, opts.giga.Execution.ParseWorkers))
 		gigaStorageManager = utils.Some(storage)
 	} else {
 		proxyApp = utils.Some(proxy.New(app))

@@ -187,6 +187,28 @@ func signParserTestTx(t testing.TB, key *ecdsa.PrivateKey, chainID *big.Int, dat
 	return raw
 }
 
+func TestRememberTxsCachesTheSenderOfEachTransaction(t *testing.T) {
+	recoverer := &TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(big.NewInt(1))}
+	signer := NewSigner(recoverer, 1024, 4)
+	var raw []RawTx
+	var remembered []EvmTx
+	for nonce := range uint64(3) {
+		tx := signedProxyTestTx(nonce)
+		raw = append(raw, utils.OrPanic1(tx.MarshalBinary()))
+		remembered = append(remembered, TestSignedEvmTx(tx))
+	}
+
+	signer.RememberTxs(remembered)
+	parsed, err := signer.ParseTxs(raw)
+
+	require.NoError(t, err)
+	for i, tx := range parsed {
+		require.Equal(t, remembered[i].Sender(), tx.Sender())
+	}
+	// Every sender came from the cache, so the parse recovered none.
+	require.Equal(t, uint64(0), recoverer.Calls.Load())
+}
+
 func TestSignerOptionalCache(t *testing.T) {
 	tx := signedProxyTestTx(0)
 	raw := utils.OrPanic1(tx.MarshalBinary())

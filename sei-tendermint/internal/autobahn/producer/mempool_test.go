@@ -1461,7 +1461,7 @@ func (a *testApp) Info() *abevm.ResponseInfo {
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+	return abevm.NewChainSigner(chainID, 1024, workers)
 }
 
 func pendingTxCount(s *State) uint64 {

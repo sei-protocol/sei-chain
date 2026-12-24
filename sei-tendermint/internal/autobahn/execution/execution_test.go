@@ -542,7 +542,7 @@ func TestLaneOfTxNamesTheLaneOfEachTransaction(t *testing.T) {
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+	return abevm.NewChainSigner(chainID, 1024, workers)
 }
 
 func TestExecutionReusesAndEvictsInjectedSignerCache(t *testing.T) {

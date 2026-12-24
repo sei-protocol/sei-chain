@@ -294,6 +294,12 @@ func TestParseTxsReportsTheLowestRejectedIndex(t *testing.T) {
 	require.ErrorIs(t, err, ethtypes.ErrInvalidSig)
 }
 
+func TestParseTxsMarksTheErrorAsRejected(t *testing.T) {
+	_, err := newTestSigner(1, 1).ParseTxs([]RawTx{{1}})
+
+	require.ErrorIs(t, err, ErrTxRejected)
+}
+
 func BenchmarkParseTxs(b *testing.B) {
 	for _, count := range []int{64, 1024} {
 		for _, cached := range []bool{false, true} {
@@ -319,7 +325,7 @@ func BenchmarkParseTxs(b *testing.B) {
 }
 
 func newTestSigner(chainID uint64, workers int) *Signer {
-	return NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+	return NewChainSigner(chainID, 1024, workers)
 }
 
 func TestEpochRegistryRejectsARegistryOfAnotherChain(t *testing.T) {

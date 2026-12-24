@@ -3,6 +3,7 @@ package evm
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"runtime"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -36,11 +37,28 @@ func NewSigner(signer ethtypes.Signer, cacheCapacity, workers int) *Signer {
 	return s
 }
 
+// NewChainSigner returns a transaction signer for chainID under the latest fork rules, with the given
+// cache capacity and worker count.
+func NewChainSigner(chainID uint64, cacheCapacity, workers int) *Signer {
+	return NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), cacheCapacity, workers)
+}
+
 // Remember caches the verified sender of tx when caching is enabled.
 func (s *Signer) Remember(tx EvmTx) {
 	if cached, ok := s.cache.Get(); ok {
 		for senders := range cached.Lock() {
 			senders.push(tx.Hash(), tx.Sender())
+		}
+	}
+}
+
+// RememberTxs caches the verified senders of txs in one hold of the cache lock when caching is enabled.
+func (s *Signer) RememberTxs(txs []EvmTx) {
+	if cached, ok := s.cache.Get(); ok {
+		for senders := range cached.Lock() {
+			for _, tx := range txs {
+				senders.push(tx.Hash(), tx.Sender())
+			}
 		}
 	}
 }
@@ -91,11 +109,11 @@ type DroppedTx struct {
 }
 
 // ParseTxs is the strict form of ParseValidTxs. It fails when any transaction is rejected, and
-// reports the rejected transaction with the lowest index.
+// reports the rejected transaction with the lowest index, marked with ErrTxRejected.
 func (s *Signer) ParseTxs(raw []RawTx) ([]EvmTx, error) {
 	txs, dropped := s.ParseValidTxs(raw)
 	if len(dropped) > 0 {
-		return nil, fmt.Errorf("parse tx %d: %w", dropped[0].Index, dropped[0].Err)
+		return nil, fmt.Errorf("%w: parse tx %d: %w", ErrTxRejected, dropped[0].Index, dropped[0].Err)
 	}
 	return txs, nil
 }
