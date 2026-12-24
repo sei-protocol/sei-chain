@@ -1,6 +1,8 @@
 package evm
 
 import (
+	"time"
+
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -33,4 +35,23 @@ var (
 func newPQMetrics(path string) *pqMetrics {
 	return &pqMetrics{readSeconds: pqSeconds.WithLabelValues(path, "read_state"), parseSeconds: pqSeconds.WithLabelValues(path, "parse_key"), verifySeconds: pqSeconds.WithLabelValues(path, "verify"),
 		verified: pqVerified.WithLabelValues(path)}
+}
+
+// BlockStage records how long each stage of executing a finalized block takes: wait_slot, load, parse, warm,
+// prepare, wait_turn and execute.
+var BlockStage = promauto.NewHistogramVec(prometheus.HistogramOpts{
+	Name: "giga_block_stage_seconds", Help: "Wall time of each stage of executing a finalized block.",
+	Buckets: prometheus.ExponentialBuckets(0.001, 2, 15),
+}, []string{"stage"})
+
+// BlockTxs records how many transactions finalized blocks carry.
+var BlockTxs = promauto.NewHistogram(prometheus.HistogramOpts{
+	Name: "giga_block_txs", Help: "Transactions per finalized block.", Buckets: prometheus.ExponentialBuckets(250, 2, 12),
+})
+
+// ObserveStage records the time since start under stage and returns the current time.
+func ObserveStage(stage string, start time.Time) time.Time {
+	now := time.Now()
+	BlockStage.WithLabelValues(stage).Observe(now.Sub(start).Seconds())
+	return now
 }

@@ -8,13 +8,14 @@ import (
 	"sync"
 	"time"
 
+	"math/big"
+
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/holiman/uint256"
-	"math/big"
 )
 
 // This file is benchmark-only: it accepts SIP-5 PQAuthTx (0x70) signed with ML-DSA-44, whose public keys

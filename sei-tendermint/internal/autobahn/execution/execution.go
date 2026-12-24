@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -70,14 +71,17 @@ func (e *Executor) Run(ctx context.Context) error {
 		results := make(chan scope.JoinHandle[executedBlock], inFlightLimit)
 		s.Spawn(func() error {
 			for n := next; ; n++ {
+				mark := time.Now()
 				release, err := inFlight.Acquire(ctx)
 				if err != nil {
 					return err
 				}
+				mark = abevm.ObserveStage("wait_slot", mark)
 				block, err := e.cfg.BlockStore.WaitForBlock(ctx, n)
 				if err != nil {
 					return fmt.Errorf("WaitForBlock(%v): %w", n, err)
 				}
+				abevm.ObserveStage("load", mark)
 				header := block.Header()
 				// Reported here, in road order: the builder requires each height to follow the last.
 				if err := e.cfg.AppHashBuilder.ReportBlockHash(ctx, uint64(header.Height()), [32]byte(header.Hash())); err != nil {
@@ -167,7 +171,10 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	}
 	// The parser decides from the transaction bytes and the chain ID alone, so every node drops the
 	// same transactions and executes the rest of the block.
+	abevm.BlockTxs.Observe(float64(len(raw)))
+	mark := time.Now()
 	txs, dropped := e.cfg.Signer.ParseValidTxs(raw)
+	abevm.ObserveStage("parse", mark)
 	if len(dropped) > 0 {
 		reportParseDrops(ctx, b, dropped)
 	}

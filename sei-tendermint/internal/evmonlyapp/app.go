@@ -963,7 +963,9 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	}
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	parentHash, parentKnown := a.startBlock(height, blockHash)
+	mark := time.Now()
 	executor.WarmAccounts(ctx, req.Txs)
+	mark = abevm.ObserveStage("warm", mark)
 	prepared, dropped, err := executor.PrepareDecodedBlock(ctx,
 		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, parentHash, blockHash), req.Txs)
 	if err != nil {
@@ -976,9 +978,12 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	if parentKnown {
 		executor.SpeculateEarly(ctx, prepared)
 	}
+	mark = abevm.ObserveStage("prepare", mark)
 	if err := a.waitTurn(ctx, height); err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
+	mark = abevm.ObserveStage("wait_turn", mark)
+	defer func() { abevm.ObserveStage("execute", mark) }()
 	// A cancel must not abort a block after some stores have taken its writes.
 	ctx = context.WithoutCancel(ctx)
 	for executor := range a.executor.Lock() {
