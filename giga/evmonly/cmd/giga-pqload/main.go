@@ -62,7 +62,7 @@ var (
 	batch      = flag.Int("batch", 20, "transactions per JSON-RPC request")
 	stepsFlag  = flag.String("steps", "1000:1m", "whole-run tps:duration, comma-separated")
 	dataBytes  = flag.Int("data-bytes", 0, "random calldata of a classical transfer")
-	recipients = flag.String("recipients", "funded", "funded: the shards' accounts at index per-shard and above; fresh: a new account every time")
+	recipients = flag.String("recipients", "funded", "funded: the shards' accounts at index per-shard and above, in turn; random: the same at random; fresh: a new account every time")
 	funded     = flag.Int("funded-per-shard", 20000, "funded accounts in each of the 40 shards")
 	registry   = flag.String("registry", "", "")
 	chainID    = flag.Int64("chain-id", 713950, "")
@@ -137,9 +137,15 @@ func (g *group) nonces() error {
 }
 
 // receivers are the accounts transfers go to, none of which sends. Empty sends each to a new account.
-var receivers []common.Address
+var (
+	receivers    []common.Address
+	nextReceiver atomic.Uint64
+)
 
 func (a *account) recipient() common.Address {
+	if len(receivers) > 0 && *recipients == "funded" {
+		return receivers[nextReceiver.Add(1)%uint64(len(receivers))]
+	}
 	var h [16]byte
 	copy(h[:], a.address[:8])
 	binary.BigEndian.PutUint64(h[8:], a.nonce)
@@ -311,7 +317,7 @@ func main() {
 			mine = append(mine, derive(f, i))
 		}
 	}
-	if *recipients == "funded" && *mode != "register" {
+	if *recipients != "fresh" && *mode != "register" {
 		for f := *shard; f < 40; f += *shards {
 			for i := *perShard; i < *funded; i++ {
 				receivers = append(receivers, derive(f, i).address)
