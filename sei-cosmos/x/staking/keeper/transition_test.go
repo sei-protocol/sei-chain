@@ -1,11 +1,13 @@
 package keeper_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	seiapp "github.com/sei-protocol/sei-chain/app"
 	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/stretchr/testify/require"
 
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
@@ -361,6 +363,7 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	cancelled := eventsOfType(events, types.EventTypeKeyTransitionCancelled)
 	require.Len(t, cancelled, 1)
 	require.Equal(t, k.TotalBondedTokens(f.sh.Ctx).String(), cancelled[0][types.AttributeKeyBondedTokens])
+	require.Equal(t, strings.Join(f.storedKeyTypes(), ","), cancelled[0][types.AttributeKeyAllowedKeyTypes])
 }
 
 // TestKeyTransitionCancelledAfterWidening cancels a transition when validators
@@ -393,7 +396,44 @@ func TestKeyTransitionCancelledAfterWidening(t *testing.T) {
 	}
 	require.True(t, k.IsEvidenceSlashable(f.sh.Ctx.WithBlockHeight(40), sdk.GetConsAddress(f.oldPks[0]), 30),
 		"no scheme was removed")
-	require.Len(t, eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeKeyTransitionCancelled), 1)
+	cancelled := eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeKeyTransitionCancelled)
+	require.Len(t, cancelled, 1)
+	require.Equal(t, string(tmcrypto.KeyTypeEd25519)+","+pq, cancelled[0][types.AttributeKeyAllowedKeyTypes],
+		"the event names both schemes, which the cancellation leaves allowed")
+}
+
+// noValidatorParams is a consensus parameters store without validator parameters.
+type noValidatorParams struct{}
+
+func (noValidatorParams) GetConsensusParams(sdk.Context) *tmproto.ConsensusParams {
+	return &tmproto.ConsensusParams{}
+}
+
+func (noValidatorParams) StoreConsensusParams(sdk.Context, *tmproto.ConsensusParams) {
+	panic("stored consensus parameters")
+}
+
+// TestKeyTransitionWithoutValidatorParams rejects a proposal, and leaves a
+// scheduled transition in place, when the consensus parameters have no
+// validator parameters.
+func TestKeyTransitionWithoutValidatorParams(t *testing.T) {
+	f := newTransitionFixture(t)
+	k := &f.app.StakingKeeper
+	f.commitAll(t, 8)
+	f.atHeight(15)
+	switchTime := f.now().Add(f.notice())
+	require.NoError(t, f.pass([]string{pq}, switchTime))
+
+	k.SetConsensusParamsStore(noValidatorParams{})
+	err := f.pass([]string{pq}, switchTime.Add(time.Hour))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no validator parameters")
+
+	f.sh.Ctx = f.sh.Ctx.WithBlockTime(switchTime)
+	require.Empty(t, f.endBlock(t, 30))
+	scheduled, found := k.GetKeyTransition(f.sh.Ctx)
+	require.True(t, found)
+	require.False(t, scheduled.Widened)
 }
 
 // TestKeyCommitCutoff switches only to keys committed before a cutoff set in

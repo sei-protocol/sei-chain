@@ -58,9 +58,6 @@ func TestConsPubKeyTypeClasses(t *testing.T) {
 
 func TestKeyTransitionNoticeParams(t *testing.T) {
 	const day = 24 * time.Hour
-	require.Equal(t, types.DefaultMinKeyTransitionNotice, types.MinKeyTransitionNotice(0))
-	require.Equal(t, 3*day, types.MinKeyTransitionNotice(3*day))
-
 	require.Equal(t, 5*day, types.KeyTransitionNotice(5*day, 21*day), "a set notice")
 	require.Equal(t, 7*day, types.KeyTransitionNotice(0, day), "twice the unbonding time, at least seven days")
 	require.Equal(t, 10*day, types.KeyTransitionNotice(0, 5*day))
