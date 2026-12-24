@@ -317,7 +317,7 @@ func TestBlock_WaitForFutureLane(t *testing.T) {
 				rng := utils.TestRng()
 				state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string]()}, ds))
 				defer func() { require.NoError(t, state.Close()) }()
-				want := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))))
+				want := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenEthPayload(rng, types.TestChainID))))
 				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 					// PushBlock should succeed in both cases.
 					sc.Spawn(func() error { return state.PushBlock(ctx, want) })

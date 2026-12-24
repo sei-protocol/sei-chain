@@ -87,7 +87,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 					producer := states[road%3]
 					av := producer.Avail()
 					lane := av.LocalLane().OrPanic("producer lane")
-					if _, err := av.ProduceLocalBlock(lane, av.NextBlock(lane), types.GenPayload(rng)); err != nil {
+					if _, err := av.ProduceLocalBlock(lane, av.NextBlock(lane), types.GenEthPayload(rng, types.TestChainID)); err != nil {
 						return err
 					}
 					spec, err := byzantine.Avail().ConsensusSpec().Wait(ctx, func(spec types.ConsensusSpec) bool { return spec.Height() >= road })

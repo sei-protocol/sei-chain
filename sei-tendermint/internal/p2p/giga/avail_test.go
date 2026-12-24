@@ -65,7 +65,7 @@ func TestAvailClientServer(t *testing.T) {
 			// Corrupt is never Run, so keep its production within the initial window.
 			for range types.DefaultEpochParams().LaneBufferCap() {
 				n := corruptAvail.NextBlock(lane0)
-				b, err := corruptAvail.ProduceLocalBlock(lane0, n, types.GenPayload(corruptRng))
+				b, err := corruptAvail.ProduceLocalBlock(lane0, n, types.GenEthPayload(corruptRng, types.TestChainID))
 				if err != nil {
 					return utils.IgnoreCancel(fmt.Errorf("corrupt.ProduceLocalBlock(%d): %w", n, err))
 				}
@@ -87,7 +87,7 @@ func TestAvailClientServer(t *testing.T) {
 					if err := a.WaitForCapacity(ctx, lane, n); err != nil {
 						return fmt.Errorf("waitForLocalCapacity(): %w", err)
 					}
-					if _, err := a.ProduceLocalBlock(lane, n, types.GenPayload(rng)); err != nil {
+					if _, err := a.ProduceLocalBlock(lane, n, types.GenEthPayload(rng, types.TestChainID)); err != nil {
 						return fmt.Errorf("produceLocalBlock(): %w", err)
 					}
 				}

@@ -540,10 +540,10 @@ func TestPushBlockWaitsForPruningOnBadParentHash(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, state.Close()) })
 		// Push first block.
 		lane := state.LocalLane().OrPanic("local lane")
-		first, err := state.ProduceLocalBlock(lane, 0, types.GenPayload(rng))
+		first, err := state.ProduceLocalBlock(lane, 0, types.GenEthPayload(rng, types.TestChainID))
 		require.NoError(t, err)
 		// Generate mismatching 2nd block.
-		fakeBlock := types.NewLaneBlock(types.TestChainID, lane, 1, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+		fakeBlock := types.NewLaneBlock(types.TestChainID, lane, 1, types.GenLaneBlockHeaderHash(rng), types.GenEthPayload(rng, types.TestChainID))
 		fakeProp := keys[0].Sign(types.NewLaneProposal(fakeBlock))
 
 		require.NoError(t, scope.Run(ctx, func(ctx context.Context, sc scope.Scope) error {
@@ -633,7 +633,7 @@ func TestProductionAfterRestart(t *testing.T) {
 			lane := producer.LocalLane().OrPanic("LocalLane")
 			// Produce blocks and push them to peer.
 			for range 3 {
-				proposal := utils.OrPanic1(producer.ProduceLocalBlock(lane, producer.NextBlock(lane), types.GenPayload(rng)))
+				proposal := utils.OrPanic1(producer.ProduceLocalBlock(lane, producer.NextBlock(lane), types.GenEthPayload(rng, types.TestChainID)))
 				utils.OrPanic(peer.PushBlock(ctx, proposal))
 				for _, v := range makeLaneVotes(ep.EpochIndex(), keys, proposal.Msg().Block().Header()) {
 					for _, node := range utils.Slice(producer, peer) {
@@ -668,7 +668,7 @@ func TestProductionAfterRestart(t *testing.T) {
 		// Produce more blocks and push them to peer.
 		lane := producer.LocalLane().OrPanic("LocalLane")
 		for range 3 {
-			proposal := utils.OrPanic1(producer.ProduceLocalBlock(lane, producer.NextBlock(lane), types.GenPayload(rng)))
+			proposal := utils.OrPanic1(producer.ProduceLocalBlock(lane, producer.NextBlock(lane), types.GenEthPayload(rng, types.TestChainID)))
 			utils.OrPanic(peer.PushBlock(ctx, proposal))
 		}
 		// Assert that lane advanced on peer.
@@ -761,7 +761,7 @@ func TestPushBlockRejectsAPayloadThatDoesNotMatchTheHeader(t *testing.T) {
 	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds))
 
 	lane := registry.MustEpoch(0).Committee().Lane(keys[0].Public()).OrPanic("lane")
-	block := types.NewLaneBlock(types.TestChainID, lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+	block := types.NewLaneBlock(types.TestChainID, lane, 0, types.GenLaneBlockHeaderHash(rng), types.GenEthPayload(rng, types.TestChainID))
 	record := types.LaneBlockConv.Encode(block)
 	record.Payload = types.PayloadConv.Encode(types.GenPayload(rng))
 	replaced := utils.OrPanic1(types.LaneBlockConv.Decode(record))
@@ -1640,12 +1640,12 @@ func TestLaneCapacityWaitKeepsEpochParams(t *testing.T) {
 				lane := state.LocalLane().OrPanic("lane")
 				var last *types.LaneBlockHeader
 				for range 8 {
-					block, err := state.ProduceLocalBlock(lane, state.NextBlock(lane), types.GenPayload(rng))
+					block, err := state.ProduceLocalBlock(lane, state.NextBlock(lane), types.GenEthPayload(rng, types.TestChainID))
 					require.NoError(t, err)
 					last = block.Msg().Block().Header()
 				}
 				require.NoError(t, TestAdvanceToEpoch(t.Context(), state, keys, registry, 2))
-				block := keys[0].Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 8, last.Hash(), types.GenPayload(rng))))
+				block := keys[0].Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 8, last.Hash(), types.GenEthPayload(rng, types.TestChainID))))
 				done := false
 				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 					sc.Spawn(func() error {

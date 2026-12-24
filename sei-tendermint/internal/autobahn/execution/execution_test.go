@@ -158,7 +158,7 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, rng utils.Rng, count int) *testEnv {
 	t.Helper()
-	return newTestEnvWithPayloads(t, rng, count, func() *atypes.Payload { return atypes.GenEthPayload(rng) })
+	return newTestEnvWithPayloads(t, rng, count, func() *atypes.Payload { return atypes.GenEthPayload(rng, 1) })
 }
 
 // newTestEnvWithPayloads is newTestEnv with the lane block payloads taken from payload, in block order.
@@ -481,7 +481,7 @@ func TestRunDropsUnparseableTransactions(t *testing.T) {
 	injected := false
 	// The first lane block holds an unparseable transaction between two valid ones.
 	env := newTestEnvWithPayloads(t, rng, 2, func() *atypes.Payload {
-		payload := atypes.GenEthPayload(rng)
+		payload := atypes.GenEthPayload(rng, 1)
 		if injected {
 			return payload
 		}

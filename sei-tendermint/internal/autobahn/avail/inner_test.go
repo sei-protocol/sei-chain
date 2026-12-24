@@ -44,7 +44,7 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 }
 
 func testSignedBlock(key types.SecretKey, lane types.LaneID, n types.LaneHeight, parent types.LaneBlockHeaderHash, rng utils.Rng) *types.Signed[*types.LaneProposal] {
-	block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenPayload(rng))
+	block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenEthPayload(rng, types.TestChainID))
 	return key.Sign(types.NewLaneProposal(block))
 }
 
