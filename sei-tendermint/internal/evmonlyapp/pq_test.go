@@ -88,5 +88,11 @@ func TestPQTransferEndToEnd(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, uint64(5), got.Uint64())
 		t.Log("PQ tx bytes", len(good))
+
+		// Three transactions, room for two: the third is rejected, and the block still commits.
+		benchGasSteps = []benchGasStep{{from: 4, limit: 250_000}, {from: 5, limit: 100_000_000}}
+		defer func() { benchGasSteps = nil }()
+		require.Equal(t, uint64(2*102_236), block(4, pq(3, sk), pq(4, sk), pq(5, sk)))
+		require.Equal(t, uint64(102_236), block(5, pq(5, sk)))
 	}
 }

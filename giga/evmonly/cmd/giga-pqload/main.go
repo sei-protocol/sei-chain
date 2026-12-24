@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"flag"
@@ -60,6 +61,7 @@ var (
 	perShard   = flag.Int("per-shard", 4000, "accounts of one of the 40 funded shards; load shards split them")
 	batch      = flag.Int("batch", 20, "transactions per JSON-RPC request")
 	stepsFlag  = flag.String("steps", "1000:1m", "whole-run tps:duration, comma-separated")
+	dataBytes  = flag.Int("data-bytes", 0, "random calldata of a classical transfer")
 	registry   = flag.String("registry", "", "")
 	chainID    = flag.Int64("chain-id", 713950, "")
 	startAt    = flag.Int64("start-at", 0, "unix time every shard starts at")
@@ -143,6 +145,12 @@ func (a *account) sign() ([]byte, error) {
 			Gas: 21_000 + 81_236, To: &to, Value: big.NewInt(1), Sender: a.address}, sk)
 	}
 	inner := &ethtypes.DynamicFeeTx{ChainID: big.NewInt(*chainID), Nonce: a.nonce, GasTipCap: tip, GasFeeCap: feeCap, Gas: 21_000, To: &to, Value: big.NewInt(1)}
+	if *dataBytes > 0 {
+		inner.Data = make([]byte, *dataBytes)
+		_, _ = rand.Read(inner.Data)
+		// EIP-7623's floor for calldata without zero bytes, a bound for calldata with some.
+		inner.Gas = 21_000 + 40*uint64(len(inner.Data)) //nolint:gosec // non-negative
+	}
 	if *mode == "register" {
 		pk, _ := mldsa44.NewKeyFromSeed(&a.pqSeed)
 		data, err := pk.MarshalBinary()

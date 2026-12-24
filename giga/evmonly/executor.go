@@ -557,6 +557,10 @@ func (e *Executor) executeTx(
 	snapshot := stateDB.Snapshot()
 	// ApplyMessage debits the pool in buyGas before later pre-checks can fail.
 	poolSnapshot := gasPool.Snapshot()
+	if err := gasPool.CheckGasLegacy(surcharge); err != nil {
+		txResult, receipt := rejectedTx(p, block, txIndexUint, baseFee, err)
+		return txResult, receipt, nil
+	}
 	evm.SetTxContext(core.NewEVMTxContext(msg))
 	execResult, err := core.ApplyMessage(evm, msg, gasPool)
 	// Read before any revert: RevertToSnapshot restores the recorded error too.

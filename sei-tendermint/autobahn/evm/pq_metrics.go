@@ -8,7 +8,7 @@ import (
 // pqMetrics counts signature work on one path: "admission" for submitted transactions and "block" for the
 // transactions of a finalized block.
 type pqMetrics struct {
-	keySeconds, verifySeconds, verified prometheus.Counter
+	readSeconds, parseSeconds, verifySeconds, verified prometheus.Counter
 }
 
 var (
@@ -31,6 +31,6 @@ var (
 )
 
 func newPQMetrics(path string) *pqMetrics {
-	return &pqMetrics{keySeconds: pqSeconds.WithLabelValues(path, "read_key"), verifySeconds: pqSeconds.WithLabelValues(path, "verify"),
+	return &pqMetrics{readSeconds: pqSeconds.WithLabelValues(path, "read_state"), parseSeconds: pqSeconds.WithLabelValues(path, "parse_key"), verifySeconds: pqSeconds.WithLabelValues(path, "verify"),
 		verified: pqVerified.WithLabelValues(path)}
 }

@@ -181,7 +181,8 @@ func PQBindingSlot(account common.Address, i uint64) common.Hash {
 	return base.AddUint64(base, i).Bytes32()
 }
 
-func readPQKey(state PQStateReader, account common.Address) (*mldsa44.PublicKey, error) {
+func readPQKey(state PQStateReader, account common.Address, m *pqMetrics) (*mldsa44.PublicKey, error) {
+	start := time.Now()
 	if state.GetState(PQRegistry, PQBindingSlot(account, 0)) == (common.Hash{}) {
 		return nil, errors.New("account has no PQ key")
 	}
@@ -190,6 +191,9 @@ func readPQKey(state PQStateReader, account common.Address) (*mldsa44.PublicKey,
 		word := state.GetState(PQRegistry, PQBindingSlot(account, i+2))
 		copy(raw[i*32:], word[:])
 	}
+	read := time.Now()
+	m.readSeconds.Add(read.Sub(start).Seconds())
+	defer func() { m.parseSeconds.Add(time.Since(read).Seconds()) }()
 	key := new(mldsa44.PublicKey)
 	if err := key.UnmarshalBinary(raw[:mldsa44.PublicKeySize]); err != nil {
 		return nil, err
@@ -202,13 +206,12 @@ func verifyPQ(tx EvmTx, state PQStateReader, m *pqMetrics) error {
 	if state == nil {
 		return errors.New("PQ transactions need registry state")
 	}
-	start := time.Now()
 	var key *mldsa44.PublicKey
 	if cached, ok := pqKeys.Load(tx.sender); pqKeyCache && ok {
 		key = cached.(*mldsa44.PublicKey)
 	} else {
 		var err error
-		if key, err = readPQKey(state, tx.sender); err != nil {
+		if key, err = readPQKey(state, tx.sender, m); err != nil {
 			return err
 		}
 		if pqKeyCache {
@@ -217,7 +220,6 @@ func verifyPQ(tx EvmTx, state PQStateReader, m *pqMetrics) error {
 	}
 	read := time.Now()
 	ok := mldsa44.Verify(key, tx.pq.message[:], pqContext, tx.pq.sig)
-	m.keySeconds.Add(read.Sub(start).Seconds())
 	m.verifySeconds.Add(time.Since(read).Seconds())
 	m.verified.Inc()
 	if !ok {

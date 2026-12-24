@@ -729,7 +729,7 @@ func (a *evmOnlyApplication) blockContext(number, unixNano, gasLimit uint64, bas
 	return evmonly.BlockContext{
 		Number:      number,
 		UnixNano:    unixNano,
-		GasLimit:    gasLimit,
+		GasLimit:    benchGasLimit(number, gasLimit),
 		ChainID:     new(big.Int).Set(a.chainID),
 		Coinbase:    evmonly.FeeCollectorAddress,
 		BaseFee:     baseFee,
