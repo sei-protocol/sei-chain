@@ -276,6 +276,36 @@ func TestReactorBroadcastEvidence_Lagging(t *testing.T) {
 	require.Equal(t, int(height2), int(rts.pools[secondary.NodeID].Size()))
 }
 
+// TestReactorEvictsPeerThatSendsWrongABCIField checks that a node evicts a peer that
+// sends DuplicateVoteEvidence with a wrong ABCI field, and stores nothing.
+func TestReactorEvictsPeerThatSendsWrongABCIField(t *testing.T) {
+	const height int64 = 10
+	ctx := t.Context()
+	val := types.NewMockPV()
+	pubKey, err := val.GetPubKey(ctx)
+	require.NoError(t, err)
+
+	// The sender stores the validator at power 10 and the receiver at power 11, so the
+	// evidence that the sender accepts and gossips has a wrong validator power for the receiver.
+	senderStateDB := initializeValidatorState(ctx, t, val, height)
+	receiverValSet := types.NewValidatorSet([]*types.Validator{types.NewValidator(pubKey, 11)})
+	receiverStateDB := initializeStateFromValidatorSet(t, receiverValSet, height)
+	rts := setup(ctx, t, []sm.Store{senderStateDB, receiverStateDB})
+	sender := rts.nodes[0]
+	receiver := rts.nodes[1]
+	ev, err := types.NewMockDuplicateVoteEvidenceWithValidator(ctx, height, defaultEvidenceTime, val, evidenceChainID)
+	require.NoError(t, err)
+	require.NoError(t, rts.pools[sender.NodeID].AddEvidence(ctx, ev))
+
+	rts.start(t)
+	conn := receiver.WaitForConnAndGet(ctx, sender.NodeID)
+
+	// the receiver evicts the sender
+	receiver.WaitForDisconnect(ctx, conn)
+	// the receiver stores nothing
+	require.Zero(t, rts.pools[receiver.NodeID].Size())
+}
+
 func TestReactorBroadcastEvidence_Pending(t *testing.T) {
 	val := types.NewMockPV()
 	height := int64(10)
