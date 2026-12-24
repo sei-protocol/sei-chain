@@ -608,6 +608,33 @@ func requireOfflineUpgradeRetainedStoresExcept(
 	}
 }
 
+// requireOfflineUpgradeAddedKeysExcept checks that every key the upgrade added
+// to a retained store is one the upgrade is specified to touch, which touched
+// reports.
+func requireOfflineUpgradeAddedKeysExcept(
+	t *testing.T,
+	testApp *App,
+	want map[string]map[string]string,
+	touched func(storeName string, key []byte) bool,
+) {
+	t.Helper()
+	names := make([]string, 0, len(want))
+	for name := range want {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		for encodedKey, value := range snapshotCommittedOfflineUpgradeStore(t, testApp, name) {
+			if _, ok := want[name][encodedKey]; ok {
+				continue
+			}
+			key, err := base64.StdEncoding.DecodeString(encodedKey)
+			require.NoError(t, err)
+			require.True(t, touched(name, key), "upgrade added retained %s key %q: %s", name, key, value)
+		}
+	}
+}
+
 func writeOfflineUpgradeArtifact(t *testing.T, root string, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	content, err := json.MarshalIndent(artifact, "", "  ")
