@@ -17,7 +17,7 @@ import (
 // saveValidatorKey writes a validator key file of keyType at path and returns its public key.
 func saveValidatorKey(t *testing.T, path, keyType string) cryptotypes.PubKey {
 	t.Helper()
-	pv, err := privval.GenFilePV(path, filepath.Join(t.TempDir(), "state.json"), keyType)
+	pv, err := privval.GenFilePV(path, filepath.Join(t.TempDir(), "state.json"), tmcrypto.KeyType(keyType))
 	require.NoError(t, err)
 	require.NoError(t, pv.Key.Save())
 	pk, err := cryptocodec.FromTmPubKeyInterface(pv.Key.PubKey)
@@ -31,12 +31,12 @@ func TestLocalConsPubKeys(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(keyFile), 0o700))
 	require.Empty(t, localConsPubKeys(cfg), "no key files")
 
-	active := saveValidatorKey(t, keyFile, tmcrypto.KeyTypeEd25519)
+	active := saveValidatorKey(t, keyFile, string(tmcrypto.KeyTypeEd25519))
 	pks := localConsPubKeys(cfg)
 	require.Len(t, pks, 1)
 	require.True(t, active.Equals(pks[0]))
 
-	next := saveValidatorKey(t, privval.NextKeyFilePath(keyFile), tmcrypto.KeyTypeMLDSA44)
+	next := saveValidatorKey(t, privval.NextKeyFilePath(keyFile), string(tmcrypto.KeyTypeMLDSA44))
 	pks = localConsPubKeys(cfg)
 	require.Len(t, pks, 2)
 	require.True(t, active.Equals(pks[0]))

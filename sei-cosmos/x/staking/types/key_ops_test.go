@@ -18,7 +18,7 @@ import (
 
 func keyOpPubKey(t *testing.T, keyType, seed string) (tmcrypto.PrivKey, cryptotypes.PubKey) {
 	t.Helper()
-	priv := tmcrypto.TestPrivKey(keyType, []byte(seed))
+	priv := tmcrypto.TestPrivKey(tmcrypto.KeyType(keyType), []byte(seed))
 	pk, err := cryptocodec.FromTmPubKeyInterface(priv.Public())
 	require.NoError(t, err)
 	return priv, pk
@@ -36,7 +36,7 @@ type keyOpMsg interface {
 func TestKeyOpMsgs(t *testing.T) {
 	submitter := sdk.AccAddress(bytes.Repeat([]byte{1}, 20))
 	val := sdk.ValAddress(bytes.Repeat([]byte{2}, 20))
-	_, pk := keyOpPubKey(t, tmcrypto.KeyTypeMLDSA44, "msg")
+	_, pk := keyOpPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "msg")
 	sig := []byte("sig")
 	registry := codectypes.NewInterfaceRegistry()
 	cryptocodec.RegisterInterfaces(registry)
@@ -92,7 +92,7 @@ func TestKeyOpMsgs(t *testing.T) {
 func TestKeyOpSignatures(t *testing.T) {
 	val := sdk.ValAddress(bytes.Repeat([]byte{2}, 20))
 	active := sdk.ConsAddress(bytes.Repeat([]byte{3}, 20))
-	priv, pk := keyOpPubKey(t, tmcrypto.KeyTypeMLDSA65, "sig")
+	priv, pk := keyOpPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "sig")
 
 	msg, err := types.KeyOpMessage(tmcrypto.AuthKindValActivate, "chain", val, active, 7, pk)
 	require.NoError(t, err)
@@ -112,20 +112,20 @@ func TestConsPubKeySchemes(t *testing.T) {
 		require.True(t, types.IsConsPubKeyCommittable(keyType))
 		require.True(t, types.NeedsConsPubKeyProof(keyType))
 	}
-	require.False(t, types.IsConsPubKeyCommittable(tmcrypto.KeyTypeEd25519))
-	require.False(t, types.NeedsConsPubKeyProof(tmcrypto.KeyTypeEd25519))
+	require.False(t, types.IsConsPubKeyCommittable(string(tmcrypto.KeyTypeEd25519)))
+	require.False(t, types.NeedsConsPubKeyProof(string(tmcrypto.KeyTypeEd25519)))
 
-	allowed := []string{tmcrypto.KeyTypeMLDSA44}
-	require.True(t, types.IsConsPubKeyActivatable(tmcrypto.KeyTypeMLDSA44, 10, allowed, 0))
-	require.True(t, types.IsConsPubKeyActivatable(tmcrypto.KeyTypeMLDSA44, 10, allowed, 11))
-	require.False(t, types.IsConsPubKeyActivatable(tmcrypto.KeyTypeMLDSA44, 11, allowed, 11), "committed at the cutoff")
-	require.False(t, types.IsConsPubKeyActivatable(tmcrypto.KeyTypeMLDSA65, 10, allowed, 0), "not allowed")
-	require.False(t, types.IsConsPubKeyActivatable(tmcrypto.KeyTypeEd25519, 10, []string{tmcrypto.KeyTypeEd25519}, 0), "not committable")
-	require.True(t, types.IsConsPubKeyEligible(tmcrypto.KeyTypeEd25519, 10, []string{tmcrypto.KeyTypeEd25519}, 0))
+	allowed := []string{string(tmcrypto.KeyTypeMLDSA44)}
+	require.True(t, types.IsConsPubKeyActivatable(string(tmcrypto.KeyTypeMLDSA44), 10, allowed, 0))
+	require.True(t, types.IsConsPubKeyActivatable(string(tmcrypto.KeyTypeMLDSA44), 10, allowed, 11))
+	require.False(t, types.IsConsPubKeyActivatable(string(tmcrypto.KeyTypeMLDSA44), 11, allowed, 11), "committed at the cutoff")
+	require.False(t, types.IsConsPubKeyActivatable(string(tmcrypto.KeyTypeMLDSA65), 10, allowed, 0), "not allowed")
+	require.False(t, types.IsConsPubKeyActivatable(string(tmcrypto.KeyTypeEd25519), 10, []string{string(tmcrypto.KeyTypeEd25519)}, 0), "not committable")
+	require.True(t, types.IsConsPubKeyEligible(string(tmcrypto.KeyTypeEd25519), 10, []string{string(tmcrypto.KeyTypeEd25519)}, 0))
 }
 
 func TestConsPubKeyCommitment(t *testing.T) {
-	_, pk := keyOpPubKey(t, tmcrypto.KeyTypeMLDSA44, "commitment")
+	_, pk := keyOpPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "commitment")
 	pkAny, err := codectypes.NewAnyWithValue(pk)
 	require.NoError(t, err)
 	c := types.ConsPubKeyCommitment{Pubkey: pkAny}

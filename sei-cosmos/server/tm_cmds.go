@@ -94,14 +94,14 @@ Restart the node once after generating the key so it loads it.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := GetServerContextFromCmd(cmd).Config
 			keyType, _ := cmd.Flags().GetString(flagKeyType)
-			key, err := pvm.GenNextFilePVKey(cfg.PrivValidator.KeyFile(), keyType)
+			key, err := pvm.GenNextFilePVKey(cfg.PrivValidator.KeyFile(), tmcrypto.KeyType(keyType))
 			if err != nil {
 				return err
 			}
 			return printConsPubKey(cmd, key.PubKey)
 		},
 	}
-	cmd.Flags().String(flagKeyType, tmcrypto.KeyTypeMLDSA44, fmt.Sprintf("Key type, one of %v", tmcrypto.KeyTypes))
+	cmd.Flags().String(flagKeyType, string(tmcrypto.KeyTypeMLDSA44), fmt.Sprintf("Key type, one of %v", tmcrypto.KeyTypes))
 	return cmd
 }
 

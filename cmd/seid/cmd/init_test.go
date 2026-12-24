@@ -16,6 +16,7 @@ import (
 	srvconfig "github.com/sei-protocol/sei-chain/sei-cosmos/server/config"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -422,4 +423,11 @@ func TestLoadOrWriteGenesis_UnknownChainWritesDefault(t *testing.T) {
 	require.Contains(t, state, "bank")
 	require.Contains(t, state, "staking")
 	require.Contains(t, state, "genutil")
+}
+
+func TestRequestedConsensusKeyType(t *testing.T) {
+	cmd := InitCmd(app.ModuleBasics, t.TempDir())
+	require.Equal(t, tmcrypto.KeyType(""), requestedConsensusKeyType(cmd.Flags()))
+	require.NoError(t, cmd.Flags().Set(FlagConsensusKeyAlgo, "ml_dsa_44"))
+	require.Equal(t, tmcrypto.KeyTypeMLDSA44, requestedConsensusKeyType(cmd.Flags()))
 }

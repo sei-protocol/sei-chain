@@ -27,7 +27,7 @@ import (
 
 func pqKey(t *testing.T, keyType, seed string) (tmcrypto.PrivKey, cryptotypes.PubKey) {
 	t.Helper()
-	priv := tmcrypto.TestPrivKey(keyType, []byte(seed))
+	priv := tmcrypto.TestPrivKey(tmcrypto.KeyType(keyType), []byte(seed))
 	pk, err := cryptocodec.FromTmPubKeyInterface(priv.Public())
 	require.NoError(t, err)
 	return priv, pk
@@ -60,7 +60,7 @@ func newRotationFixture(t *testing.T) *rotationFixture {
 func newFixture(t *testing.T, n int) *rotationFixture {
 	app := seiapp.Setup(t, false, false, false)
 	ctx := app.BaseApp.NewContext(false, tmproto.Header{Height: 10, Time: time.Unix(1_700_000_000, 0)})
-	ctx = withKeyTypes(ctx, tmcrypto.KeyTypeEd25519, tmcrypto.KeyTypeMLDSA44)
+	ctx = withKeyTypes(ctx, string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44))
 
 	addrs := seiapp.AddTestAddrsIncremental(app, ctx, n, app.StakingKeeper.TokensFromConsensusPower(ctx, 1000))
 	vals := seiapp.ConvertAddrsToValAddrs(addrs)
@@ -68,7 +68,7 @@ func newFixture(t *testing.T, n int) *rotationFixture {
 	sh.Denom = app.StakingKeeper.BondDenom(ctx)
 	f := &rotationFixture{app: app, sh: sh, vals: vals, privs: map[string]tmcrypto.PrivKey{}}
 	for i, v := range vals {
-		_, pk := f.key(t, tmcrypto.KeyTypeEd25519, "validator-"+v.String())
+		_, pk := f.key(t, string(tmcrypto.KeyTypeEd25519), "validator-"+v.String())
 		f.oldPks = append(f.oldPks, pk)
 		res := sh.Handle(sh.CreateValidatorMsg(v, pk, app.StakingKeeper.TokensFromConsensusPower(ctx, int64(10*(i+1)))), true)
 		f.created = append(f.created, res.GetEvents()...)
@@ -212,7 +212,7 @@ func TestCommitAndActivateConsPubKey(t *testing.T) {
 	k := f.app.StakingKeeper
 	val := f.vals[0]
 	oldPk := f.oldPks[0]
-	newPk, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	newPk, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
 	require.NoError(t, err)
 
 	require.Empty(t, k.BlockValidatorUpdates(f.sh.Ctx), "committing does not change the validator set")
@@ -249,44 +249,44 @@ func TestConsPubKeyRejections(t *testing.T) {
 	val := f.vals[0]
 
 	// A committable scheme the consensus parameters do not allow may be committed, but not activated.
-	mldsa65, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA65, "mldsa65")
+	mldsa65, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA65), "mldsa65")
 	require.NoError(t, err)
 	require.ErrorIs(t, f.activate(t, val, mldsa65), types.ErrConsPubKeyNotEligible)
 	// Likewise SLH-DSA-SHA2-128s.
-	slh, err := f.commit(t, val, tmcrypto.KeyTypeSLHDSASHA2128s, "slh")
+	slh, err := f.commit(t, val, string(tmcrypto.KeyTypeSLHDSASHA2128s), "slh")
 	require.NoError(t, err)
 	require.ErrorIs(t, f.activate(t, val, slh), types.ErrConsPubKeyNotEligible)
 	require.NoError(t, f.decommit(t, val, slh))
 	// A scheme the consensus parameters stop allowing.
-	outside, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA44, "outside")
+	outside, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "outside")
 	require.NoError(t, err)
-	f.sh.Ctx = withKeyTypes(f.sh.Ctx, tmcrypto.KeyTypeEd25519)
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeEd25519))
 	require.ErrorIs(t, f.activate(t, val, outside), types.ErrConsPubKeyNotEligible)
-	f.sh.Ctx = withKeyTypes(f.sh.Ctx, tmcrypto.KeyTypeEd25519, tmcrypto.KeyTypeMLDSA44)
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44))
 	require.NoError(t, f.decommit(t, val, outside))
 	// A scheme that is not committable.
-	_, err = f.commit(t, val, tmcrypto.KeyTypeEd25519, "ed25519")
+	_, err = f.commit(t, val, string(tmcrypto.KeyTypeEd25519), "ed25519")
 	require.ErrorIs(t, err, types.ErrValidatorPubKeyTypeNotSupported)
 	// A key another validator has committed to.
-	_, err = f.commit(t, f.vals[1], tmcrypto.KeyTypeMLDSA65, "mldsa65")
+	_, err = f.commit(t, f.vals[1], string(tmcrypto.KeyTypeMLDSA65), "mldsa65")
 	require.ErrorIs(t, err, types.ErrValidatorPubKeyExists)
 	// A key that is not committed.
-	_, uncommitted := f.key(t, tmcrypto.KeyTypeMLDSA44, "uncommitted")
+	_, uncommitted := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "uncommitted")
 	require.ErrorIs(t, f.activate(t, val, uncommitted), types.ErrConsPubKeyNotCommitted)
 	// The active key.
 	require.ErrorIs(t, f.activate(t, val, f.oldPks[0]), types.ErrConsPubKeyActive)
 	require.ErrorIs(t, f.decommit(t, val, f.oldPks[0]), types.ErrConsPubKeyActive)
 	// A proof by another key.
-	other, _ := f.key(t, tmcrypto.KeyTypeMLDSA44, "other")
-	_, claimed := f.key(t, tmcrypto.KeyTypeMLDSA44, "claimed")
+	other, _ := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "other")
+	_, claimed := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "claimed")
 	msg := f.commitMsg(t, val, claimed)
 	msg.Proof = f.keyOpSig(t, tmcrypto.AuthKindValPop, val, claimed, other)
 	require.ErrorIs(t, f.sendCommit(msg), types.ErrInvalidConsPubKeyProof)
 
-	_, err = f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "first")
+	_, err = f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "first")
 	require.NoError(t, err)
 	// Within the unbonding period.
-	second, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA44, "second")
+	second, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "second")
 	require.NoError(t, err)
 	require.ErrorIs(t, f.activate(t, val, second), types.ErrConsPubKeyRotationLimit)
 
@@ -294,7 +294,7 @@ func TestConsPubKeyRejections(t *testing.T) {
 	f.sh.Ctx = f.sh.Ctx.WithBlockTime(f.sh.Ctx.BlockTime().Add(f.app.StakingKeeper.UnbondingTime(f.sh.Ctx)))
 	require.NoError(t, f.activate(t, val, second))
 	// The rotated-away key stays reserved, even for another validator.
-	_, err = f.commit(t, f.vals[1], tmcrypto.KeyTypeMLDSA44, "first")
+	_, err = f.commit(t, f.vals[1], string(tmcrypto.KeyTypeMLDSA44), "first")
 	require.ErrorIs(t, err, types.ErrValidatorPubKeyExists)
 }
 
@@ -304,9 +304,9 @@ func TestKeyOpsNeedConsensusKeySignatures(t *testing.T) {
 	f := newRotationFixture(t)
 	k := f.app.StakingKeeper
 	val := f.vals[0]
-	honest, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA44, "honest")
+	honest, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "honest")
 	require.NoError(t, err)
-	attackerPriv, attacker := f.key(t, tmcrypto.KeyTypeMLDSA44, "attacker")
+	attackerPriv, attacker := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "attacker")
 
 	// A commit the active key did not sign.
 	msg := f.commitMsg(t, val, attacker)
@@ -337,10 +337,10 @@ func TestKeyOpsNeedOperator(t *testing.T) {
 	f := newRotationFixture(t)
 	val := f.vals[0]
 	other := sdk.AccAddress(f.vals[1]).String()
-	committed, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA44, "committed")
+	committed, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "committed")
 	require.NoError(t, err)
 
-	_, stolen := f.key(t, tmcrypto.KeyTypeMLDSA44, "stolen")
+	_, stolen := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "stolen")
 	msg := f.commitMsg(t, val, stolen)
 	msg.Submitter = other
 	require.ErrorIs(t, f.sendCommit(msg), types.ErrNotValidatorOperator)
@@ -364,11 +364,11 @@ func TestConsPubKeyCommitmentLimitAndDecommit(t *testing.T) {
 	val := f.vals[0]
 	var committed []cryptotypes.PubKey
 	for i := 1; i < types.MaxConsPubKeyCommitments; i++ {
-		pk, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA65, fmt.Sprintf("key-%d", i))
+		pk, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA65), fmt.Sprintf("key-%d", i))
 		require.NoError(t, err)
 		committed = append(committed, pk)
 	}
-	_, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA65, "one-too-many")
+	_, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA65), "one-too-many")
 	require.ErrorIs(t, err, types.ErrMaxConsPubKeyCommitments)
 
 	got, err := f.app.StakingKeeper.GetConsPubKeyCommitments(f.sh.Ctx, val)
@@ -378,16 +378,16 @@ func TestConsPubKeyCommitmentLimitAndDecommit(t *testing.T) {
 	require.NoError(t, f.decommit(t, val, committed[0]))
 	require.ErrorIs(t, f.decommit(t, val, committed[0]), types.ErrConsPubKeyNotCommitted)
 	// The decommitted key is free again, for any validator.
-	_, err = f.commit(t, f.vals[1], tmcrypto.KeyTypeMLDSA65, "key-1")
+	_, err = f.commit(t, f.vals[1], string(tmcrypto.KeyTypeMLDSA65), "key-1")
 	require.NoError(t, err)
 }
 
 func TestConsPubKeyTombstoned(t *testing.T) {
 	f := newRotationFixture(t)
-	pk, err := f.commit(t, f.vals[0], tmcrypto.KeyTypeMLDSA44, "x")
+	pk, err := f.commit(t, f.vals[0], string(tmcrypto.KeyTypeMLDSA44), "x")
 	require.NoError(t, err)
 	f.app.SlashingKeeper.Tombstone(f.sh.Ctx, sdk.GetConsAddress(f.oldPks[0]))
-	_, err = f.commit(t, f.vals[0], tmcrypto.KeyTypeMLDSA44, "y")
+	_, err = f.commit(t, f.vals[0], string(tmcrypto.KeyTypeMLDSA44), "y")
 	require.ErrorIs(t, err, types.ErrValidatorTombstoned)
 	require.ErrorIs(t, f.activate(t, f.vals[0], pk), types.ErrValidatorTombstoned)
 }
@@ -396,11 +396,11 @@ func TestSchemeRemovalSwitchesOrJailsValidators(t *testing.T) {
 	f := newRotationFixture(t)
 	k := f.app.StakingKeeper
 	committed, stale := f.vals[0], f.vals[1]
-	newPk, err := f.commit(t, committed, tmcrypto.KeyTypeMLDSA44, "committed")
+	newPk, err := f.commit(t, committed, string(tmcrypto.KeyTypeMLDSA44), "committed")
 	require.NoError(t, err)
 
 	// ed25519 is no longer allowed.
-	f.sh.Ctx = withKeyTypes(f.sh.Ctx, tmcrypto.KeyTypeMLDSA44)
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeMLDSA44))
 	updates := updatesByKey(t, k.BlockValidatorUpdates(f.sh.Ctx))
 	require.Equal(t, map[string]int64{
 		tmPk(t, f.oldPks[0]): 0,
@@ -413,7 +413,7 @@ func TestSchemeRemovalSwitchesOrJailsValidators(t *testing.T) {
 	require.ErrorIs(t, f.app.SlashingKeeper.Unjail(f.sh.Ctx, stale), slashingtypes.ErrValidatorJailed)
 
 	// It may commit and activate while jailed, and then unjail.
-	staleNewPk, err := f.rotate(t, stale, tmcrypto.KeyTypeMLDSA44, "stale-rotated")
+	staleNewPk, err := f.rotate(t, stale, string(tmcrypto.KeyTypeMLDSA44), "stale-rotated")
 	require.NoError(t, err)
 	require.NoError(t, f.app.SlashingKeeper.Unjail(f.sh.Ctx, stale))
 	updates = updatesByKey(t, k.BlockValidatorUpdates(f.sh.Ctx))
@@ -425,7 +425,7 @@ func TestSchemeRemovalSwitchesOrJailsValidators(t *testing.T) {
 func TestOldConsAddrAfterRotation(t *testing.T) {
 	f := newRotationFixture(t)
 	val, oldPk := f.vals[0], f.oldPks[0]
-	newPk, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	newPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
 	require.NoError(t, err)
 	f.app.StakingKeeper.BlockValidatorUpdates(f.sh.Ctx)
 	oldAddr, newAddr := sdk.GetConsAddress(oldPk), sdk.GetConsAddress(newPk)
@@ -457,7 +457,7 @@ func TestOldConsAddrAfterRotation(t *testing.T) {
 func TestDecommitLostKey(t *testing.T) {
 	f := newRotationFixture(t)
 	val := f.vals[0]
-	lost, err := f.commit(t, val, tmcrypto.KeyTypeMLDSA44, "lost")
+	lost, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "lost")
 	require.NoError(t, err)
 	delete(f.privs, sdk.GetConsAddress(lost).String())
 
@@ -486,7 +486,7 @@ func (f *rotationFixture) resolves(addr sdk.ConsAddress, val sdk.ValAddress) boo
 func TestRotationHistoryOutlivesEvidenceAgainstTheLastSignedBlock(t *testing.T) {
 	f := newRotationFixture(t)
 	val, oldAddr := f.vals[0], sdk.GetConsAddress(f.oldPks[0])
-	_, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	_, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
 	require.NoError(t, err)
 	rotated, start := f.sh.Ctx.BlockHeight(), f.sh.Ctx.BlockTime()
 	f.endBlockAt(rotated, start)
@@ -516,12 +516,12 @@ func TestReplacedRotationHistoryKeepsItsOwnExpiry(t *testing.T) {
 		f.endBlockAt(height, now)
 	}
 
-	firstPk, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "first")
+	firstPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "first")
 	require.NoError(t, err)
 	firstAddr := sdk.GetConsAddress(firstPk)
 	next(0)
 	next(cooldown)
-	secondPk, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "second")
+	secondPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "second")
 	require.NoError(t, err)
 	next(0)
 	next(time.Minute) // The first key's first history starts its expiry.
@@ -547,7 +547,7 @@ func TestRemovedValidatorLeavesNoRotationState(t *testing.T) {
 	f := newRotationFixture(t)
 	k := f.app.StakingKeeper
 	val, oldAddr := f.vals[0], sdk.GetConsAddress(f.oldPks[0])
-	_, err := f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "rotated")
+	_, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
 	require.NoError(t, err)
 	f.endBlockAt(f.sh.Ctx.BlockHeight(), f.sh.Ctx.BlockTime())
 
@@ -560,9 +560,9 @@ func TestRemovedValidatorLeavesNoRotationState(t *testing.T) {
 	require.False(t, found, "the validator was removed")
 	require.False(t, f.resolves(oldAddr, val), "evidence against the removed validator's old key does not reach a new one")
 
-	_, pk := f.key(t, tmcrypto.KeyTypeEd25519, "recreated")
+	_, pk := f.key(t, string(tmcrypto.KeyTypeEd25519), "recreated")
 	f.sh.Handle(f.sh.CreateValidatorMsg(val, pk, k.TokensFromConsensusPower(f.sh.Ctx, 10)), true)
 	require.False(t, f.resolves(oldAddr, val))
-	_, err = f.rotate(t, val, tmcrypto.KeyTypeMLDSA44, "recreated-rotated")
+	_, err = f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "recreated-rotated")
 	require.NoError(t, err, "the removed validator's last activation does not limit the new one")
 }

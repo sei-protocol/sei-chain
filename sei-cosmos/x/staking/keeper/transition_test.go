@@ -1,11 +1,13 @@
 package keeper_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	seiapp "github.com/sei-protocol/sei-chain/app"
 	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/stretchr/testify/require"
 
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
@@ -16,13 +18,13 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
 )
 
-const pq = tmcrypto.KeyTypeMLDSA44
+const pq = string(tmcrypto.KeyTypeMLDSA44)
 
 // newTransitionFixture returns four bonded ed25519 validators of powers 10,
 // 20, 30 and 40, on a chain that allows ed25519 and ML-DSA-44.
 func newTransitionFixture(t *testing.T) *rotationFixture {
 	f := newFixture(t, 4)
-	f.setStoredKeyTypes(tmcrypto.KeyTypeEd25519, pq)
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeEd25519), pq)
 	return f
 }
 
@@ -167,7 +169,7 @@ func TestOrderlyKeyTransition(t *testing.T) {
 	require.NoError(t, f.delegate(f.vals[1]), "a scheduled transition does not freeze stake")
 
 	require.Empty(t, f.endBlock(t, 16), "nothing happens before the switch time")
-	require.Equal(t, []string{tmcrypto.KeyTypeEd25519, pq}, f.storedKeyTypes())
+	require.Equal(t, []string{string(tmcrypto.KeyTypeEd25519), pq}, f.storedKeyTypes())
 
 	f.sh.Ctx = f.sh.Ctx.WithBlockTime(switchTime)
 	require.Empty(t, f.endBlock(t, 30), "the first block changes no key")
@@ -189,12 +191,12 @@ func TestOrderlyKeyTransition(t *testing.T) {
 	require.Len(t, eventsOfType(events, types.EventTypeKeyTransitionScheduled), 1)
 	applied := eventsOfType(events, types.EventTypeKeyTransitionApplied)
 	require.Len(t, applied, 1)
-	require.Equal(t, tmcrypto.KeyTypeEd25519, applied[0][types.AttributeKeyRemovedKeyTypes])
+	require.Equal(t, string(tmcrypto.KeyTypeEd25519), applied[0][types.AttributeKeyRemovedKeyTypes])
 	require.Equal(t, "33", applied[0][types.AttributeKeyRemovalHeight])
 
 	// A removed classical scheme cannot come back.
 	f.atHeight(40)
-	require.ErrorIs(t, f.pass([]string{pq, tmcrypto.KeyTypeEd25519}, f.now()), types.ErrInvalidKeyTransition)
+	require.ErrorIs(t, f.pass([]string{pq, string(tmcrypto.KeyTypeEd25519)}, f.now()), types.ErrInvalidKeyTransition)
 
 	// Evidence against an ed25519 signature from before the removal height
 	// does not slash once that height is reached.
@@ -211,19 +213,23 @@ func TestOrderlyKeyTransition(t *testing.T) {
 // notice.
 func TestKeyTransitionRules(t *testing.T) {
 	f := newFixture(t, 4)
-	f.setStoredKeyTypes(tmcrypto.KeyTypeEd25519)
-	require.ErrorIs(t, f.pass([]string{tmcrypto.KeyTypeEd25519}, f.now()), types.ErrInvalidKeyTransition)
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeEd25519))
+	require.ErrorIs(t, f.pass([]string{string(tmcrypto.KeyTypeEd25519)}, f.now()), types.ErrInvalidKeyTransition)
 	require.ErrorIs(t, f.pass(nil, time.Time{}), types.ErrInvalidKeyTransition, "nothing to withdraw")
-	f.setStoredKeyTypes(tmcrypto.KeyTypeMLDSA44)
-	err := f.pass([]string{tmcrypto.KeyTypeMLDSA44, tmcrypto.KeyTypeEd25519}, f.now())
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeMLDSA44))
+	err := f.pass([]string{string(tmcrypto.KeyTypeMLDSA44), string(tmcrypto.KeyTypeEd25519)}, f.now())
 	require.ErrorIs(t, err, types.ErrInvalidKeyTransition)
 	require.ErrorContains(t, err, "classical", "a classical scheme is never added")
-	f.setStoredKeyTypes(tmcrypto.KeyTypeEd25519)
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeEd25519))
 
-	require.NoError(t, f.pass(tmcrypto.KeyTypes, f.now()))
+	allTypes := make([]string, 0, len(tmcrypto.KeyTypes))
+	for _, kt := range tmcrypto.KeyTypes {
+		allTypes = append(allTypes, string(kt))
+	}
+	require.NoError(t, f.pass(allTypes, f.now()))
 	require.Empty(t, f.endBlock(t, 11))
 	require.Empty(t, f.endBlock(t, 12))
-	require.Equal(t, tmcrypto.KeyTypes, f.storedKeyTypes())
+	require.Equal(t, allTypes, f.storedKeyTypes())
 }
 
 // TestKeyTransitionPostponeAndWithdraw postpones a scheduled removal without
@@ -236,7 +242,7 @@ func TestKeyTransitionPostponeAndWithdraw(t *testing.T) {
 
 	f.after(f.notice() / 2)
 	require.ErrorIs(t, f.pass([]string{pq}, first.Add(-time.Hour)), types.ErrInvalidKeyTransition, "advancing needs notice")
-	require.ErrorIs(t, f.pass([]string{tmcrypto.KeyTypeMLDSA65}, first.Add(time.Hour)), types.ErrInvalidKeyTransition,
+	require.ErrorIs(t, f.pass([]string{string(tmcrypto.KeyTypeMLDSA65)}, first.Add(time.Hour)), types.ErrInvalidKeyTransition,
 		"postponing while removing a scheme the scheduled transition keeps needs notice")
 	require.NoError(t, f.pass([]string{pq}, first.Add(time.Hour)), "postponing does not")
 	scheduled, found := k.GetKeyTransition(f.sh.Ctx)
@@ -249,7 +255,7 @@ func TestKeyTransitionPostponeAndWithdraw(t *testing.T) {
 	f.sh.Ctx = f.sh.Ctx.WithBlockTime(first.Add(2 * time.Hour))
 	require.Empty(t, f.endBlock(t, 20))
 	require.Empty(t, f.endBlock(t, 21))
-	require.Equal(t, []string{tmcrypto.KeyTypeEd25519, pq}, f.storedKeyTypes())
+	require.Equal(t, []string{string(tmcrypto.KeyTypeEd25519), pq}, f.storedKeyTypes())
 
 	events := f.sh.Ctx.EventManager().Events()
 	requireKeyEventLayouts(t, events)
@@ -313,7 +319,7 @@ func TestInitKeyTransitionGenesis(t *testing.T) {
 	scheduled := types.KeyTransition{PubKeyTypes: []string{pq}, SwitchTime: f.now().Add(f.notice()).UTC()}
 	k.InitKeyTransitionGenesis(f.sh.Ctx, &types.GenesisState{
 		KeyTransition:          &scheduled,
-		ConsPubKeyTypeRemovals: []types.ConsPubKeyTypeRemoval{{PubKeyType: tmcrypto.KeyTypeEd25519, Height: 20}},
+		ConsPubKeyTypeRemovals: []types.ConsPubKeyTypeRemoval{{PubKeyType: string(tmcrypto.KeyTypeEd25519), Height: 20}},
 	})
 	got, found := k.GetKeyTransition(f.sh.Ctx)
 	require.True(t, found)
@@ -347,7 +353,7 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	_, found := k.GetKeyTransition(f.sh.Ctx)
 	require.False(t, found)
 	require.Empty(t, f.endBlock(t, 31))
-	require.Equal(t, []string{tmcrypto.KeyTypeEd25519, pq}, f.storedKeyTypes())
+	require.Equal(t, []string{string(tmcrypto.KeyTypeEd25519), pq}, f.storedKeyTypes())
 	for _, v := range f.vals {
 		f.sh.CheckValidator(v, types.Bonded, false)
 	}
@@ -357,6 +363,7 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	cancelled := eventsOfType(events, types.EventTypeKeyTransitionCancelled)
 	require.Len(t, cancelled, 1)
 	require.Equal(t, k.TotalBondedTokens(f.sh.Ctx).String(), cancelled[0][types.AttributeKeyBondedTokens])
+	require.Equal(t, strings.Join(f.storedKeyTypes(), ","), cancelled[0][types.AttributeKeyAllowedKeyTypes])
 }
 
 // TestKeyTransitionCancelledAfterWidening cancels a transition when validators
@@ -383,13 +390,50 @@ func TestKeyTransitionCancelledAfterWidening(t *testing.T) {
 	require.Empty(t, f.endBlock(t, 31))
 	_, found = k.GetKeyTransition(f.sh.Ctx)
 	require.False(t, found)
-	require.Equal(t, []string{tmcrypto.KeyTypeEd25519, pq}, f.storedKeyTypes())
+	require.Equal(t, []string{string(tmcrypto.KeyTypeEd25519), pq}, f.storedKeyTypes())
 	for _, v := range f.vals {
 		f.sh.CheckValidator(v, types.Bonded, false)
 	}
 	require.True(t, k.IsEvidenceSlashable(f.sh.Ctx.WithBlockHeight(40), sdk.GetConsAddress(f.oldPks[0]), 30),
 		"no scheme was removed")
-	require.Len(t, eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeKeyTransitionCancelled), 1)
+	cancelled := eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeKeyTransitionCancelled)
+	require.Len(t, cancelled, 1)
+	require.Equal(t, string(tmcrypto.KeyTypeEd25519)+","+pq, cancelled[0][types.AttributeKeyAllowedKeyTypes],
+		"the event names both schemes, which the cancellation leaves allowed")
+}
+
+// noValidatorParams is a consensus parameters store without validator parameters.
+type noValidatorParams struct{}
+
+func (noValidatorParams) GetConsensusParams(sdk.Context) *tmproto.ConsensusParams {
+	return &tmproto.ConsensusParams{}
+}
+
+func (noValidatorParams) StoreConsensusParams(sdk.Context, *tmproto.ConsensusParams) {
+	panic("stored consensus parameters")
+}
+
+// TestKeyTransitionWithoutValidatorParams rejects a proposal, and leaves a
+// scheduled transition in place, when the consensus parameters have no
+// validator parameters.
+func TestKeyTransitionWithoutValidatorParams(t *testing.T) {
+	f := newTransitionFixture(t)
+	k := &f.app.StakingKeeper
+	f.commitAll(t, 8)
+	f.atHeight(15)
+	switchTime := f.now().Add(f.notice())
+	require.NoError(t, f.pass([]string{pq}, switchTime))
+
+	k.SetConsensusParamsStore(noValidatorParams{})
+	err := f.pass([]string{pq}, switchTime.Add(time.Hour))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no validator parameters")
+
+	f.sh.Ctx = f.sh.Ctx.WithBlockTime(switchTime)
+	require.Empty(t, f.endBlock(t, 30))
+	scheduled, found := k.GetKeyTransition(f.sh.Ctx)
+	require.True(t, found)
+	require.False(t, scheduled.Widened)
 }
 
 // TestKeyCommitCutoff switches only to keys committed before a cutoff set in
@@ -424,7 +468,7 @@ func TestKeyCommitCutoff(t *testing.T) {
 // key transition removes.
 func TestCreateValidatorKeyRules(t *testing.T) {
 	f := newFixture(t, 4)
-	f.setStoredKeyTypes(tmcrypto.KeyTypeEd25519, tmcrypto.KeyTypeMLDSA44, tmcrypto.KeyTypeMLDSA65)
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44), string(tmcrypto.KeyTypeMLDSA65))
 	addrs := seiapp.AddTestAddrsIncremental(f.app, f.sh.Ctx, 8, f.app.StakingKeeper.TokensFromConsensusPower(f.sh.Ctx, 1000))
 	vals := seiapp.ConvertAddrsToValAddrs(addrs[4:])
 	stake := f.app.StakingKeeper.TokensFromConsensusPower(f.sh.Ctx, 10)
@@ -440,10 +484,10 @@ func TestCreateValidatorKeyRules(t *testing.T) {
 		return priv.SignRaw(msg).Bytes()
 	}
 
-	priv, pk := pqKey(t, tmcrypto.KeyTypeMLDSA44, "new-mldsa")
+	priv, pk := pqKey(t, string(tmcrypto.KeyTypeMLDSA44), "new-mldsa")
 	require.ErrorIs(t, create(vals[0], pk, nil), types.ErrInvalidConsPubKeyProof)
 	require.ErrorIs(t, create(vals[0], pk, prove(vals[1], priv, pk)), types.ErrInvalidConsPubKeyProof, "proof for another validator")
-	mldsa65Priv, mldsa65 := pqKey(t, tmcrypto.KeyTypeMLDSA65, "new-mldsa65")
+	mldsa65Priv, mldsa65 := pqKey(t, string(tmcrypto.KeyTypeMLDSA65), "new-mldsa65")
 	require.NoError(t, create(vals[1], mldsa65, prove(vals[1], mldsa65Priv, mldsa65)))
 	wrongNonce := f.sh.CreateValidatorMsg(vals[0], pk, stake)
 	wrongNonce.PubkeyProof, wrongNonce.ValidatorKeyNonce = prove(vals[0], priv, pk), 1
@@ -452,8 +496,8 @@ func TestCreateValidatorKeyRules(t *testing.T) {
 	require.NoError(t, create(vals[0], pk, prove(vals[0], priv, pk)))
 	require.Equal(t, uint64(1), f.app.StakingKeeper.ConsKeySequence(f.sh.Ctx, vals[0]), "creation consumes the nonce")
 
-	require.NoError(t, f.pass([]string{tmcrypto.KeyTypeMLDSA44}, f.now().Add(f.notice())))
-	_, ed := pqKey(t, tmcrypto.KeyTypeEd25519, "new-ed25519")
+	require.NoError(t, f.pass([]string{string(tmcrypto.KeyTypeMLDSA44)}, f.now().Add(f.notice())))
+	_, ed := pqKey(t, string(tmcrypto.KeyTypeEd25519), "new-ed25519")
 	require.ErrorIs(t, create(vals[2], ed, nil), types.ErrValidatorPubKeyTypeNotSupported, "a scheduled transition removes ed25519")
 }
 
@@ -485,7 +529,7 @@ func TestKeyTransitionOutlook(t *testing.T) {
 	o, _ = outlook(t, removeEd25519, f.oldPks[0])
 	require.Equal(t, keeper.OutlookJailNoKey, o)
 
-	o, _ = outlook(t, types.KeyTransition{PubKeyTypes: []string{tmcrypto.KeyTypeEd25519, pq}, SwitchTime: removeEd25519.SwitchTime}, f.oldPks[1])
+	o, _ = outlook(t, types.KeyTransition{PubKeyTypes: []string{string(tmcrypto.KeyTypeEd25519), pq}, SwitchTime: removeEd25519.SwitchTime}, f.oldPks[1])
 	require.Equal(t, keeper.OutlookUnaffected, o, "the active key stays eligible")
 	o, _ = outlook(t, removeEd25519, pqPks[0])
 	require.Equal(t, keeper.OutlookUnknown, o, "the node holds no validator's active key")
@@ -511,7 +555,7 @@ func TestKeyTransitionReadinessLog(t *testing.T) {
 		k.SetLocalConsPubKeys(local)
 		return k.LogKeyTransitionReadiness(f.sh.Ctx, tr)
 	}
-	require.Empty(t, logged(types.KeyTransition{PubKeyTypes: []string{tmcrypto.KeyTypeEd25519, pq}, SwitchTime: removeEd25519.SwitchTime}, f.oldPks[1]))
+	require.Empty(t, logged(types.KeyTransition{PubKeyTypes: []string{string(tmcrypto.KeyTypeEd25519), pq}, SwitchTime: removeEd25519.SwitchTime}, f.oldPks[1]))
 
 	out := logged(removeEd25519, f.oldPks[1], pqPks[0])
 	require.Contains(t, out, "level=INFO")
