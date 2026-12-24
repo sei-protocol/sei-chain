@@ -8,6 +8,7 @@ import (
 	seiapp "github.com/sei-protocol/sei-chain/app"
 	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/stretchr/testify/require"
 
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
@@ -33,6 +34,14 @@ func newTransitionFixture(t *testing.T) *rotationFixture {
 func (f *rotationFixture) setStoredKeyTypes(keyTypes ...string) {
 	cp := f.app.GetConsensusParams(f.sh.Ctx)
 	cp.Validator.PubKeyTypes = keyTypes
+	f.app.StoreConsensusParams(f.sh.Ctx, cp)
+	f.sh.Ctx = f.sh.Ctx.WithConsensusParams(cp)
+}
+
+// setStoredMaxBytes stores maxBytes as the block's max bytes.
+func (f *rotationFixture) setStoredMaxBytes(maxBytes int64) {
+	cp := f.app.GetConsensusParams(f.sh.Ctx)
+	cp.Block.MaxBytes = maxBytes
 	f.app.StoreConsensusParams(f.sh.Ctx, cp)
 	f.sh.Ctx = f.sh.Ctx.WithConsensusParams(cp)
 }
@@ -226,10 +235,33 @@ func TestKeyTransitionRules(t *testing.T) {
 	for _, kt := range tmcrypto.KeyTypes {
 		allTypes = append(allTypes, string(kt))
 	}
+	f.setStoredMaxBytes(tmtypes.DefaultBlockParams().MaxBytes)
 	require.NoError(t, f.pass(allTypes, f.now()))
 	require.Empty(t, f.endBlock(t, 11))
 	require.Empty(t, f.endBlock(t, 12))
 	require.Equal(t, allTypes, f.storedKeyTypes())
+}
+
+// TestKeyTransitionCommitMustFit refuses a scheme whose commit by
+// MaxValidators validators leaves no room for block data.
+func TestKeyTransitionCommitMustFit(t *testing.T) {
+	f := newFixture(t, 4)
+	k := f.app.StakingKeeper
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeEd25519))
+	f.setStoredMaxBytes(200_000)
+	keyTypes := []string{string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeSLHDSASHA2128s)}
+
+	// 35 SLH-DSA signatures take about 277,000 bytes.
+	require.Equal(t, uint32(35), k.MaxValidators(f.sh.Ctx))
+	err := f.pass(keyTypes, f.now())
+	require.ErrorIs(t, err, types.ErrInvalidKeyTransition)
+	require.ErrorContains(t, err, "no room for block data")
+
+	// 20 take about 158,000.
+	params := k.GetParams(f.sh.Ctx)
+	params.MaxValidators = 20
+	k.SetParams(f.sh.Ctx, params)
+	require.NoError(t, f.pass(keyTypes, f.now()))
 }
 
 // TestKeyTransitionPostponeAndWithdraw postpones a scheduled removal without

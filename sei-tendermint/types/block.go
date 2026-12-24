@@ -657,7 +657,13 @@ type CommitSig struct {
 
 // MaxCommitBytes returns the maximum size of a commit by valCount ed25519 validators.
 func MaxCommitBytes(valCount int) int64 {
-	return MaxCommitOverheadBytes + maxEncodedCommitSigBytes(crypto.KeyTypeEd25519)*int64(valCount)
+	return MaxCommitBytesForKeyType(valCount, crypto.KeyTypeEd25519)
+}
+
+// MaxCommitBytesForKeyType returns the maximum size of a commit by valCount
+// keyType validators.
+func MaxCommitBytesForKeyType(valCount int, keyType crypto.KeyType) int64 {
+	return MaxCommitOverheadBytes + maxEncodedCommitSigBytes(keyType)*int64(valCount)
 }
 
 // MaxCommitBytesForValidators returns the maximum size of a commit by vals,

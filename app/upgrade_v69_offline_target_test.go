@@ -137,8 +137,11 @@ func v69OfflineTouchedKey(storeName string, key []byte) bool {
 		// phase commits without running a block, so here that is the upgrade block.
 		return bytes.Equal(key, v69OfflineMigrationRateKey)
 	case stakingtypes.StoreKey:
+		// The upgrade block's validator set update records the key eligibility
+		// rules it checked the bonded set under.
 		return bytes.HasPrefix(key, stakingtypes.HistoricalInfoKey) ||
-			bytes.Equal(key, stakingtypes.KeyTransitionNoticeFloorKey)
+			bytes.Equal(key, stakingtypes.KeyTransitionNoticeFloorKey) ||
+			bytes.Equal(key, stakingtypes.LastKeyEligibilityRulesKey)
 	case banktypes.StoreKey:
 		return v69OfflineBlockRewardKey(key)
 	case govtypes.StoreKey:

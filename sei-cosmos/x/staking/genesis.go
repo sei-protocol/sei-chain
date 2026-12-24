@@ -239,16 +239,16 @@ func validateKeyTransitionGenesis(data *types.GenesisState) error {
 // validator's active key.
 func validateGenesisCommitments(validators []types.Validator, commitments []types.ValidatorConsPubKeyCommitments) error {
 	active := make(map[string]string, len(validators))
+	owner := make(map[string]string, len(validators))
 	for _, val := range validators {
 		consAddr, err := val.GetConsAddr()
 		if err != nil {
 			return err
 		}
 		active[val.OperatorAddress] = consAddr.String()
-	}
-	owner := make(map[string]string, len(validators))
-	for operator, consAddr := range active {
-		owner[consAddr] = operator
+		if _, ok := owner[consAddr.String()]; !ok {
+			owner[consAddr.String()] = val.OperatorAddress
+		}
 	}
 	seen := make(map[string]bool, len(commitments))
 	for _, vc := range commitments {

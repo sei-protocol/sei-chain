@@ -474,6 +474,7 @@ func TestMaxCommitBytesForValidators(t *testing.T) {
 		single.Signatures = commit.Signatures[len(commit.Signatures)-1:]
 		pb := single.ToProto()
 		require.Equal(t, MaxCommitBytesForValidators(NewValidatorSet(vals[len(vals)-1:])), int64(pb.Size()), keyType)
+		require.Equal(t, MaxCommitBytesForKeyType(1, keyType), int64(pb.Size()), keyType)
 	}
 	pb := commit.ToProto()
 	require.Equal(t, MaxCommitBytesForValidators(NewValidatorSet(vals)), int64(pb.Size()))

@@ -17,6 +17,17 @@ import (
 // committed, its active key included.
 const MaxConsPubKeyCommitments = 4
 
+// ConsKeyVerifyGas is the gas a key operation signature's verification costs,
+// by key type.
+var ConsKeyVerifyGas = map[string]uint64{
+	// Scaled by verify time from the ed25519 transaction signature cost.
+	tmtypes.ABCIPubKeyTypeEd25519:        590,
+	tmtypes.ABCIPubKeyTypeMLDSA44:        1_700,
+	tmtypes.ABCIPubKeyTypeMLDSA65:        2_600,
+	tmtypes.ABCIPubKeyTypeMLDSA87:        4_300,
+	tmtypes.ABCIPubKeyTypeSLHDSASHA2128s: 3_700,
+}
+
 // KeyOpMessage returns the SIP-5 message of kind for a key operation of the
 // validator at valAddr on chainID at key operation sequence: oldConsAddr is
 // the validator's active key's address, empty on creation, and pk the key the
