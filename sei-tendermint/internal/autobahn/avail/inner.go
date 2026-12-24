@@ -56,6 +56,31 @@ type laneState struct {
 	nextBlockToPersist types.LaneHeight
 }
 
+// isNext reports whether the block with header h is the next block of the lane: it has the next height,
+// and its parent is the newest stored block or the lane holds no block.
+func (ls *laneState) isNext(h *types.LaneBlockHeader) bool {
+	n := h.Height()
+	if n != ls.blocks.next {
+		return false
+	}
+	return ls.blocks.Len() == 0 || ls.blocks.q[n-1].Msg().Block().Header().Hash() == h.ParentHash()
+}
+
+// storeIfNext stores p when its lane is open and p is the next block of the lane, and reports whether it
+// stored p.
+func (i *inner) storeIfNext(p *types.Signed[*types.LaneProposal]) bool {
+	h := p.Msg().Block().Header()
+	// While the lock was free, a commit may have pruned the lane, the lane may have closed, or another call
+	// may have stored this height.
+	ls, ok := i.lanes[h.Lane()]
+	if !ok || !ls.isNext(h) {
+		return false
+	}
+	ls.blocks.pushBack(p)
+	ls.lastHash = utils.Some(h.Hash())
+	return true
+}
+
 func newLaneState() *laneState {
 	return &laneState{
 		blocks: newQueue[types.LaneHeight, *types.Signed[*types.LaneProposal]](),

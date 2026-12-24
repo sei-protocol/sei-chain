@@ -319,17 +319,15 @@ func (s *State) Block(ctx context.Context, lane types.LaneID, n types.LaneHeight
 	panic("unreachable")
 }
 
-// PushBlock pushes a block to the lanes registered in the state.
-// If block is from future lane, PushBlock waits for epoch to progress.
-// Blocks for past lanes are silently dropped.
+// PushBlock stores a lane block of another validator once it is the next block of its lane and every
+// transaction in it parses. It waits for the epoch of a future lane, and drops a block that the lane no
+// longer needs. A transaction that does not parse gives an error that wraps abevm.ErrTxRejected.
 func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LaneProposal]) error {
 	h := p.Msg().Block().Header()
 	if p.Key() != h.Lane().Validator {
 		return fmt.Errorf("signer %v does not match lane %v", p.Key(), h.Lane())
 	}
-	lane := h.Lane()
-	n := h.Height()
-	epoch, err := s.waitForEpoch(ctx, lane.Joined)
+	epoch, err := s.waitForEpoch(ctx, h.Lane().Joined)
 	if err != nil {
 		return err
 	}
@@ -344,6 +342,27 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	if err := p.VerifySig(); err != nil {
 		return fmt.Errorf("VerifySig(): %w", err)
 	}
+	// A block that the lane no longer needs costs no parse.
+	if needed, err := s.waitUntilPushable(ctx, h); err != nil || !needed {
+		return err
+	}
+	txs, err := s.cfg.Signer.ParseTxs(rawTxs(p.Msg().Block().Payload()))
+	if err != nil {
+		return fmt.Errorf("ParseTxs(): %w", err)
+	}
+	if !s.storeIfNext(p) {
+		return nil
+	}
+	// The senders are stored after the block, so a block that storeIfNext drops adds none.
+	s.cfg.Signer.RememberTxs(txs)
+	meters.LaneBlockReceive.Observe(time.Since(p.Msg().Block().Payload().CreatedAt()).Seconds())
+	return nil
+}
+
+// waitUntilPushable waits until the block with header h is the next block of its lane and the lane has
+// room for it. It returns false when the lane no longer needs the block.
+func (s *State) waitUntilPushable(ctx context.Context, h *types.LaneBlockHeader) (bool, error) {
+	lane, n := h.Lane(), h.Height()
 	// From here we don't care if block belongs to the applied epoch.
 	// This is a valid simplification: we need to keep around lanes for both epochs anyway.
 	for inner, ctrl := range s.inner.Lock() {
@@ -362,21 +381,35 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 			}
 			// Extends the persisted chain. We tolerate equivocating lane producer,
 			// we just cannot accept their blocks until the mismatching parent is finalized.
-			return ls.blocks.Len() == 0 || ls.blocks.q[n-1].Msg().Block().Header().Hash() == h.ParentHash()
+			return ls.isNext(h)
 		}); err != nil {
-			return err
+			return false, err
 		}
 		ls, ok := inner.lanes[lane]
-		if !ok || n < ls.blocks.next {
-			// not needed any more
-			return nil
-		}
-		ls.blocks.pushBack(p)
-		ls.lastHash = utils.Some(h.Hash())
-		ctrl.Updated()
+		return ok && n >= ls.blocks.next, nil
 	}
-	meters.LaneBlockReceive.Observe(time.Since(p.Msg().Block().Payload().CreatedAt()).Seconds())
-	return nil
+	panic("unreachable")
+}
+
+// storeIfNext stores p when it is still the next block of its lane, and reports whether it stored p.
+func (s *State) storeIfNext(p *types.Signed[*types.LaneProposal]) bool {
+	for inner, ctrl := range s.inner.Lock() {
+		if !inner.storeIfNext(p) {
+			return false
+		}
+		ctrl.Updated()
+		return true
+	}
+	panic("unreachable")
+}
+
+// rawTxs returns the transactions of payload as raw EVM transactions.
+func rawTxs(payload *types.Payload) []abevm.RawTx {
+	raw := make([]abevm.RawTx, len(payload.Txs()))
+	for i, tx := range payload.Txs() {
+		raw[i] = tx
+	}
+	return raw
 }
 
 // Waits for state to advance to epoch idx or later.

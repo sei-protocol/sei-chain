@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
@@ -768,6 +773,130 @@ func TestPushBlockRejectsAPayloadThatDoesNotMatchTheHeader(t *testing.T) {
 
 	require.Error(t, state.PushBlock(ctx, keys[0].Sign(types.NewLaneProposal(replaced))))
 	require.NoError(t, state.PushBlock(ctx, keys[0].Sign(types.NewLaneProposal(block))))
+}
+
+// newTestPeerLaneState returns an avail state of one validator that parses with signer, and the key and
+// the lane of another validator.
+func newTestPeerLaneState(t *testing.T, rng utils.Rng, signer *abevm.Signer) (*State, types.SecretKey, types.LaneID) {
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string](), Signer: signer}, ds))
+	return state, keys[1], registry.MustEpoch(0).Committee().Lane(keys[1].Public()).OrPanic("lane")
+}
+
+// withTx returns a copy of payload with tx after its transactions.
+func withTx(payload *types.Payload, tx []byte) *types.Payload {
+	b := payload.ToBuilder()
+	b.Txs = append(slices.Clone(b.Txs), tx)
+	return utils.OrPanic1(b.Build())
+}
+
+// newCountingTestSigner returns a parser of transactions on types.TestChainID that counts its sender
+// recoveries.
+func newCountingTestSigner() (*abevm.Signer, *abevm.TestCountingSigner) {
+	recoverer := &abevm.TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(big.NewInt(int64(types.TestChainID)))}
+	return abevm.NewSigner(recoverer, 1024, 1), recoverer
+}
+
+func TestPushBlockRejectsABlockWithATransactionThatDoesNotParse(t *testing.T) {
+	rng := utils.TestRng()
+	txKey := utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))
+	otherChain := ethtypes.LatestSignerForChainID(big.NewInt(int64(types.TestChainID) + 1))
+	for _, tc := range []struct {
+		name string
+		tx   *ethtypes.Transaction
+		raw  []byte
+	}{
+		{name: "malformed", raw: []byte{1}},
+		{name: "no replay protection", tx: utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{}), ethtypes.HomesteadSigner{}, txKey))},
+		{name: "blob", tx: ethtypes.NewTx(&ethtypes.BlobTx{ChainID: uint256.NewInt(uint64(types.TestChainID))})},
+		{name: "another chain", tx: utils.OrPanic1(ethtypes.SignTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: otherChain.ChainID()}), otherChain, txKey))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			rng := utils.TestRng()
+			state, key, lane := newTestPeerLaneState(t, rng, newTestSigner(uint64(types.TestChainID), 1))
+			raw := tc.raw
+			if tc.tx != nil {
+				raw = utils.OrPanic1(tc.tx.MarshalBinary())
+			}
+			// The bad transaction follows valid ones, so one transaction rejects the whole block.
+			payload := withTx(types.GenEthPayload(rng, types.TestChainID), raw)
+			bad := key.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, payload)))
+
+			require.ErrorIs(t, state.PushBlock(ctx, bad), abevm.ErrTxRejected)
+			// The rejected block is not stored.
+			require.Equal(t, types.LaneHeight(0), state.NextBlock(lane))
+			// A valid block at the same height is still accepted.
+			valid := testSignedBlock(key, lane, 0, types.LaneBlockHeaderHash{}, rng)
+			require.NoError(t, state.PushBlock(ctx, valid))
+			got := utils.OrPanic1(state.Block(ctx, lane, 0))
+			require.Equal(t, valid.Msg().Block().Header().Hash(), got.Msg().Block().Header().Hash())
+		})
+	}
+}
+
+func TestPushBlockDropsABlockAtAStoredHeightWithoutParsingIt(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	state, key, lane := newTestPeerLaneState(t, rng, newTestSigner(uint64(types.TestChainID), 1))
+	require.NoError(t, state.PushBlock(ctx, testSignedBlock(key, lane, 0, types.LaneBlockHeaderHash{}, rng)))
+
+	// A parse of this block fails, so a nil error shows that no parse ran.
+	payload := withTx(types.GenEthPayload(rng, types.TestChainID), []byte{1})
+	malformed := key.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, payload)))
+	require.NoError(t, state.PushBlock(ctx, malformed))
+}
+
+func TestPushBlockStoresOneOfTwoValidBlocksPushedAtOnceAtOneHeight(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	state, key, lane := newTestPeerLaneState(t, rng, newTestSigner(uint64(types.TestChainID), 1))
+	blocks := []*types.Signed[*types.LaneProposal]{
+		testSignedBlock(key, lane, 0, types.LaneBlockHeaderHash{}, rng),
+		testSignedBlock(key, lane, 0, types.LaneBlockHeaderHash{}, rng),
+	}
+
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		for _, b := range blocks {
+			s.Spawn(func() error { return state.PushBlock(ctx, b) })
+		}
+		return nil
+	}))
+	require.Equal(t, types.LaneHeight(1), state.NextBlock(lane))
+	got := utils.OrPanic1(state.Block(ctx, lane, 0)).Msg().Block().Header().Hash()
+	require.True(t, got == blocks[0].Msg().Block().Header().Hash() || got == blocks[1].Msg().Block().Header().Hash())
+}
+
+func TestPushBlockRemembersTheSendersOfAStoredBlock(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	signer, recoverer := newCountingTestSigner()
+	state, key, lane := newTestPeerLaneState(t, rng, signer)
+	block := testSignedBlock(key, lane, 0, types.LaneBlockHeaderHash{}, rng)
+	require.NoError(t, state.PushBlock(ctx, block))
+	recovered := recoverer.Calls.Load()
+
+	// A later parse of the same transactions finds every sender in the cache.
+	_, err := signer.ParseTxs(rawTxs(block.Msg().Block().Payload()))
+	require.NoError(t, err)
+	require.Equal(t, recovered, recoverer.Calls.Load())
+}
+
+func TestPushBlockRemembersNoSenderOfARejectedBlock(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	signer, recoverer := newCountingTestSigner()
+	state, key, lane := newTestPeerLaneState(t, rng, signer)
+	valid := types.GenEthPayload(rng, types.TestChainID)
+	bad := key.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, withTx(valid, []byte{1}))))
+	require.ErrorIs(t, state.PushBlock(ctx, bad), abevm.ErrTxRejected)
+	recovered := recoverer.Calls.Load()
+
+	// A later parse recovers the sender of each valid transaction again.
+	_, err := signer.ParseTxs(rawTxs(valid))
+	require.NoError(t, err)
+	require.Equal(t, recovered+uint64(len(valid.Txs())), recoverer.Calls.Load())
 }
 
 func TestNewStateRestoresLaneBehindCommit(t *testing.T) {

@@ -384,3 +384,30 @@ func TestRestoreInnerInitializesAnchor(t *testing.T) {
 		})
 	}
 }
+
+func TestInnerStoreIfNextDropsABlockThatIsNotNext(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 4)
+	ep0 := registry.MustEpoch(0)
+	lane := ep0.Committee().Lane(keys[1].Public()).OrPanic("lane")
+	var parent types.LaneBlockHeaderHash
+
+	t.Run("pruned lane", func(t *testing.T) {
+		i := utils.OrPanic1(newInner(data.TestAnchor(ep0), testGenesisTimestamp, &loadedState{}))
+		i.lanes[lane].blocks.prune(1)
+		require.False(t, i.storeIfNext(testSignedBlock(keys[1], lane, 0, parent, rng)))
+		require.Equal(t, uint64(0), i.lanes[lane].blocks.Len())
+	})
+	t.Run("closed lane", func(t *testing.T) {
+		i := utils.OrPanic1(newInner(data.TestAnchor(ep0), testGenesisTimestamp, &loadedState{}))
+		// The state holds no lane for this ID, as for a closed lane.
+		closed := types.GenLaneID(rng)
+		require.False(t, i.storeIfNext(testSignedBlock(keys[1], closed, 0, parent, rng)))
+	})
+	t.Run("stored height", func(t *testing.T) {
+		i := utils.OrPanic1(newInner(data.TestAnchor(ep0), testGenesisTimestamp, &loadedState{}))
+		require.True(t, i.storeIfNext(testSignedBlock(keys[1], lane, 0, parent, rng)))
+		require.False(t, i.storeIfNext(testSignedBlock(keys[1], lane, 0, parent, rng)))
+		require.Equal(t, types.LaneHeight(1), i.lanes[lane].blocks.next)
+	})
+}

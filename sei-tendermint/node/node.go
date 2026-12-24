@@ -197,7 +197,8 @@ func makeNode(
 		}
 		gigaStart = start
 		evmApp = utils.Some(abevm.NewProxy(evm))
-		// The cap bounds each generation of senders retained for admitted transactions.
+		// The cap bounds each generation of senders retained for admitted transactions and for the
+		// transactions of stored lane blocks of other validators.
 		const senderCacheCapacity = 1 << 22
 		evmSigner = utils.Some(abevm.NewChainSigner(evm.EvmChainID(), senderCacheCapacity, opts.giga.Execution.ParseWorkers))
 		gigaStorageManager = utils.Some(storage)
