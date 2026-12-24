@@ -541,9 +541,9 @@ func TestAddEvidenceRejectsWrongABCIField(t *testing.T) {
 
 	err = pool.AddEvidence(ctx, copied)
 	require.Error(t, err)
-	// the error is not ErrInvalidEvidence, so the reactor keeps the sender connected.
+	// the error is ErrInvalidEvidence, so the reactor evicts the sender.
 	_, isInvalidEvidence := errors.AsType[*types.ErrInvalidEvidence](err)
-	require.False(t, isInvalidEvidence)
+	require.True(t, isInvalidEvidence)
 
 	// CheckEvidence rejects a second copy with the same wrong timestamp
 	checked := copyDuplicateVoteEvidence(ev)
@@ -559,6 +559,41 @@ func TestAddEvidenceRejectsWrongABCIField(t *testing.T) {
 	err = pool.CheckEvidence(ctx, types.EvidenceList{ev})
 	_, isInvalidEvidence = errors.AsType[*types.ErrInvalidEvidence](err)
 	require.True(t, isInvalidEvidence)
+}
+
+// TestAddEvidenceWrongABCIFieldIsInvalidEvidence checks that AddEvidence returns
+// ErrInvalidEvidence for a DuplicateVoteEvidence with one wrong ABCI field and stores nothing.
+func TestAddEvidenceWrongABCIFieldIsInvalidEvidence(t *testing.T) {
+	const height int64 = 10
+	// defaultTestPool stores the block at height with time defaultEvidenceTime + height minutes.
+	blockTime := defaultEvidenceTime.Add(time.Duration(height) * time.Minute)
+
+	testCases := []struct {
+		name string
+		// breakField changes one ABCI field of ev.
+		breakField func(ev *types.DuplicateVoteEvidence)
+	}{
+		{"wrong block time", func(ev *types.DuplicateVoteEvidence) { ev.Timestamp = ev.Timestamp.Add(time.Nanosecond) }},
+		{"wrong validator power", func(ev *types.DuplicateVoteEvidence) { ev.ValidatorPower++ }},
+		{"wrong total voting power", func(ev *types.DuplicateVoteEvidence) { ev.TotalVotingPower++ }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pool, val, _ := defaultTestPool(ctx, t, height)
+			ev, err := types.NewMockDuplicateVoteEvidenceWithValidator(ctx, height, blockTime, val, evidenceChainID)
+			require.NoError(t, err)
+			tc.breakField(ev)
+
+			err = pool.AddEvidence(ctx, ev)
+
+			// the error is ErrInvalidEvidence, so the reactor evicts the sender
+			_, isInvalidEvidence := errors.AsType[*types.ErrInvalidEvidence](err)
+			require.True(t, isInvalidEvidence)
+			// the pool stores nothing
+			require.Zero(t, pool.Size())
+		})
+	}
 }
 
 // TestCheckEvidenceWrongABCIFieldLeavesPoolUnchanged checks that CheckEvidence rejects
