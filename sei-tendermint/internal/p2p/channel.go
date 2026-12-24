@@ -63,7 +63,11 @@ func newChannel(desc conn.ChannelDescriptor) *channel {
 		desc: desc,
 		// TODO(gprusak): get rid of this random cap*cap value once we understand
 		// what the sizes per channel really should be.
-		recvQueue: NewQueue[RecvMsg[proto.Message]](desc.RecvBufferCapacity * desc.RecvBufferCapacity),
+		recvQueue: NewByteQueue[RecvMsg[proto.Message]](
+			desc.RecvBufferCapacity*desc.RecvBufferCapacity,
+			// RecvBufferCapacity messages of the largest size the channel accepts.
+			desc.RecvBufferCapacity*desc.RecvMessageCapacity,
+		),
 	}
 }
 
@@ -72,7 +76,7 @@ func (ch *Channel[T]) send(msg T, queues ...*Queue[sendMsg]) {
 	m := sendMsg{msg, ch.desc.ID}
 	size := proto.Size(msg)
 	for _, q := range queues {
-		if pruned, ok := q.Send(m, size, ch.desc.Priority).Get(); ok {
+		for _, pruned := range q.Send(m, size, ch.desc.Priority) {
 			Global.queueDroppedMsgsAt(fmt.Sprint(pruned.ChannelID), "out").Add(1)
 		}
 	}

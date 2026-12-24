@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
@@ -75,5 +76,57 @@ func TestQueueConcurrency(t *testing.T) {
 		return nil
 	})); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestQueueByteLimit(t *testing.T) {
+	ctx := t.Context()
+	q := NewByteQueue[int](100, 50)
+
+	// Equal priority: the oldest messages are pruned to stay within 50 bytes.
+	for v := range 5 {
+		q.Send(v, 10, 0)
+		time.Sleep(15 * time.Millisecond)
+	}
+	if pruned := q.Send(5, 20, 0); !slices.Equal(pruned, []int{0, 1}) {
+		t.Fatalf("Send() pruned %v, want [0 1]", pruned)
+	}
+	if got, want := q.Len(), 4; got != want {
+		t.Fatalf("Len() = %d, want %d", got, want)
+	}
+	for _, want := range []int{5, 4, 3, 2} {
+		got, err := q.Recv(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("Recv() = %d, want %d", got, want)
+		}
+	}
+
+	// A single message larger than the limit is still delivered.
+	if pruned := q.Send(6, 80, 0); len(pruned) != 0 {
+		t.Fatalf("Send() pruned %v, want none", pruned)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if pruned := q.Send(7, 1, 0); !slices.Equal(pruned, []int{6}) {
+		t.Fatalf("Send() pruned %v, want [6]", pruned)
+	}
+}
+
+func TestQueueByteLimitTracksRecv(t *testing.T) {
+	ctx := t.Context()
+	q := NewByteQueue[int](100, 30)
+	for round := range 10 {
+		for v := range 3 {
+			if pruned := q.Send(round*3+v, 10, 0); len(pruned) != 0 {
+				t.Fatalf("round %d: Send() pruned %v, want none", round, pruned)
+			}
+		}
+		for range 3 {
+			if _, err := q.Recv(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
