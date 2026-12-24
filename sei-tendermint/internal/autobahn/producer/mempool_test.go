@@ -352,6 +352,8 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 	registry, keys := epoch.GenRegistryWithParams(rng, n, params)
 	store := blockstore.NewTestStore(t)
 	dataState := utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
+	evm := abevm.NewProxy(app)
+	signer := newTestSigner(app.EvmChainID(), 0)
 	var consensusState *consensus.State
 	consensusState = utils.OrPanic1(consensus.NewState(&consensus.Config{
 		SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
@@ -361,9 +363,8 @@ func newTestEnvN(t testing.TB, rng utils.Rng, n int, cfg *Config, app accountApp
 		ViewTimeout: consensus.TestViewTimeout,
 
 		PersistentStateDir: utils.None[string](),
+		Signer:             signer,
 	}, dataState))
-	evm := abevm.NewProxy(app)
-	signer := newTestSigner(app.EvmChainID(), 0)
 	return &testEnv{
 		executionPaused: utils.NewWatch(new(bool)),
 		data:            dataState,

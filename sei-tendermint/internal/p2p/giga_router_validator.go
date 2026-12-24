@@ -44,6 +44,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, 
 		ViewTimeout: cfg.ViewTimeout,
 
 		PersistentStateDir: utils.Some(cfg.PersistentStateDir),
+		Signer:             signer,
 	}, dataState)
 	if err != nil {
 		return nil, fmt.Errorf("consensus.NewState(): %w", err)

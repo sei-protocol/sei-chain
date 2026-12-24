@@ -21,6 +21,11 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
+// newTestSigner returns a parser of transactions on chainID.
+func newTestSigner(chainID uint64, workers int) *abevm.Signer {
+	return abevm.NewChainSigner(chainID, 1024, workers)
+}
+
 func secretKeyForView(reg *epoch.TestRegistry, keys []types.SecretKey, view types.View) types.SecretKey {
 	want := reg.MustEpoch(0).Committee().Leader(view)
 	for _, k := range keys {
@@ -53,6 +58,7 @@ func newTestStateWith(
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter: TestSpecLimiter(),
 		Key:         key,
+		Signer:      newTestSigner(uint64(types.TestChainID), 1),
 		ViewTimeout: timeout.Or(TestViewTimeout),
 
 		PersistentStateDir: utils.None[string](),
@@ -1189,6 +1195,7 @@ func TestVoteTimeoutPrepareQC_PersistedRestart(t *testing.T) {
 		return &Config{
 			SpecLimiter: TestSpecLimiter(),
 			Key:         keys[0],
+			Signer:      newTestSigner(uint64(types.TestChainID), 1),
 			ViewTimeout: TestViewTimeout,
 
 			PersistentStateDir: utils.Some(dir),
@@ -1417,6 +1424,7 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 		state := utils.OrPanic1(NewState(&Config{
 			SpecLimiter: TestSpecLimiter(),
 			Key:         key, ViewTimeout: TestViewTimeout,
+			Signer: newTestSigner(uint64(types.TestChainID), 1),
 		}, newTestDataState(t, registry)))
 		defer func() { require.NoError(t, state.Close()) }()
 		states = append(states, state)
@@ -1483,6 +1491,7 @@ func TestPushRejectsVoteForHeaderWithLaneOutsideTheCommittee(t *testing.T) {
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],
+		Signer:             newTestSigner(uint64(types.TestChainID), 1),
 		ViewTimeout:        TestViewTimeout,
 		PersistentStateDir: utils.None[string](),
 	}, ds))
@@ -1510,6 +1519,7 @@ func TestPushRejectsVoteForHeaderWithInvalidLaneRange(t *testing.T) {
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],
+		Signer:             newTestSigner(uint64(types.TestChainID), 1),
 		ViewTimeout:        TestViewTimeout,
 		PersistentStateDir: utils.None[string](),
 	}, ds))
@@ -1545,6 +1555,7 @@ func TestPushRejectsMessagesOfAnotherChain(t *testing.T) {
 	s := utils.OrPanic1(NewState(&Config{
 		SpecLimiter:        TestSpecLimiter(),
 		Key:                keys[0],
+		Signer:             newTestSigner(uint64(types.TestChainID), 1),
 		ViewTimeout:        TestViewTimeout,
 		PersistentStateDir: utils.None[string](),
 	}, ds))

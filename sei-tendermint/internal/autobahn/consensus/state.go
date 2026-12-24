@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus/metrics"
@@ -54,6 +55,8 @@ type Config struct {
 	// PersistentStateDir is the directory where the consensus state is persisted.
 	// If None, persistence is disabled - DANGEROUS, may lead to SLASHING on restart.
 	PersistentStateDir utils.Option[string]
+	// Signer is passed to the availability state.
+	Signer *abevm.Signer
 }
 
 // State represents the high-level Consensus Control Plane.
@@ -128,7 +131,7 @@ func newState(
 	pers utils.Option[persist.Persister[*pb.PersistedInner]],
 	persistedData utils.Option[*pb.PersistedInner],
 ) (*State, error) {
-	availState, err := avail.NewState(&avail.Config{Key: cfg.Key, PersistentStateDir: cfg.PersistentStateDir}, data)
+	availState, err := avail.NewState(&avail.Config{Key: cfg.Key, PersistentStateDir: cfg.PersistentStateDir, Signer: cfg.Signer}, data)
 	if err != nil {
 		return nil, fmt.Errorf("avail.NewState: %w", err)
 	}

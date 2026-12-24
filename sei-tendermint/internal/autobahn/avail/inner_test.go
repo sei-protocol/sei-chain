@@ -43,6 +43,11 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 }
 
+// newTestSigner returns a parser of transactions on chainID.
+func newTestSigner(chainID uint64, workers int) *abevm.Signer {
+	return abevm.NewChainSigner(chainID, 1024, workers)
+}
+
 func testSignedBlock(key types.SecretKey, lane types.LaneID, n types.LaneHeight, parent types.LaneBlockHeaderHash, rng utils.Rng) *types.Signed[*types.LaneProposal] {
 	block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenEthPayload(rng, types.TestChainID))
 	return key.Sign(types.NewLaneProposal(block))

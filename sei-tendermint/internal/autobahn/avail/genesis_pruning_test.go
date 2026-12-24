@@ -53,7 +53,7 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 				require.NoError(t, cp.PruneAndPersist(wantTip.Height(), []*types.CommitQC{wantTip}))
 				require.NoError(t, cp.Close())
 			}
-			state, err := NewState(&Config{Key: keys[0], PersistentStateDir: stateDir}, ds)
+			state, err := NewState(&Config{Key: keys[0], PersistentStateDir: stateDir, Signer: newTestSigner(uint64(types.TestChainID), 1)}, ds)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = state.Close() })
 			spec := state.ConsensusSpec().Load()

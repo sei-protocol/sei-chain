@@ -50,6 +50,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 				return err
 			},
 			Key:         key,
+			Signer:      newTestSigner(uint64(types.TestChainID), 1),
 			ViewTimeout: viewTimeout,
 
 			PersistentStateDir: utils.None[string](),

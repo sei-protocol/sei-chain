@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/avail/metrics"
 	consmetrics "github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/consensus/metrics"
@@ -31,6 +32,8 @@ type Config struct {
 	Key types.SecretKey
 	// PersistentStateDir is None when persistence is disabled for tests.
 	PersistentStateDir utils.Option[string]
+	// Signer parses the transactions of lane blocks from other validators.
+	Signer *abevm.Signer
 }
 
 // State represents the Data Availability Plane and Ordered Event Log.

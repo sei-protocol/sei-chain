@@ -36,6 +36,7 @@ type testNode struct {
 
 func newTestNode(t testing.TB, registry *epoch.TestRegistry, cfg *consensus.Config) *testNode {
 	cfg.PersistentStateDir = utils.None[string]()
+	cfg.Signer = abevm.NewChainSigner(uint64(types.TestChainID), 1024, 1)
 	store := blockstore.NewTestStore(t)
 	dataState, err := data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store)
 	if err != nil {
