@@ -93,21 +93,25 @@ if [ "$AUTOBAHN" = "true" ]; then
   fi
   seid tendermint gen-evm-alloc --evm-alloc "$EVM_ALLOC_JSON" "$@" --evm-chain-id 713700 --output "$MERGED_ALLOC_JSON" ||
     { echo "ERROR: gen-evm-alloc failed" >&2; exit 1; }
-  VALIDATORS_JSON="[]"
+  set --
   for i in $(seq 0 $((CLUSTER_SIZE - 1))); do
-    PUBKEY_FILE="build/generated/node_${i}/validator_pubkey.txt"
-    [ -s "$PUBKEY_FILE" ] || { echo "ERROR: missing $PUBKEY_FILE" >&2; exit 1; }
-    VAL_KEY=$(tr -d ' \t\r\n' < "$PUBKEY_FILE")
-    [ -n "$VAL_KEY" ] || { echo "ERROR: empty $PUBKEY_FILE" >&2; exit 1; }
-    VALIDATORS_JSON=$(printf '%s' "$VALIDATORS_JSON" | jq --arg key "$VAL_KEY" '. + [{"validator_key": $key}]') ||
-      { echo "ERROR: building autobahn.validators JSON failed" >&2; exit 1; }
+    set -- "$@" "build/generated/node_${i}"
   done
-  jq --slurpfile alloc "$MERGED_ALLOC_JSON" --argjson validators "$VALIDATORS_JSON" \
-    '.autobahn.evm_alloc = $alloc[0] | .autobahn.validators = $validators' \
+  if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ]; then
+    set -- "$@" --evm-governance-voting-period "$EVM_GOVERNANCE_VOTING_PERIOD"
+  fi
+  if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
+    set -- "$@" --evm-staking-self-delegation-sei "$EVM_STAKING_SELF_DELEGATION_SEI"
+  fi
+  AUTOBAHN_GENESIS_JSON="$HOME/.sei/config/autobahn_genesis.json"
+  seid tendermint gen-autobahn-genesis "$@" --output "$AUTOBAHN_GENESIS_JSON" ||
+    { echo "ERROR: gen-autobahn-genesis failed" >&2; exit 1; }
+  jq --slurpfile alloc "$MERGED_ALLOC_JSON" --slurpfile ab "$AUTOBAHN_GENESIS_JSON" \
+    '.autobahn = ((.autobahn // {}) + $ab[0] + {evm_alloc: $alloc[0]})' \
     ~/.sei/config/genesis.json > ~/.sei/config/tmp_genesis.json &&
     mv ~/.sei/config/tmp_genesis.json ~/.sei/config/genesis.json ||
     { echo "ERROR: patching autobahn genesis fields into genesis.json failed" >&2; exit 1; }
-  rm -f "$MERGED_ALLOC_JSON"
+  rm -f "$MERGED_ALLOC_JSON" "$AUTOBAHN_GENESIS_JSON"
 fi
 
 cp ~/.sei/config/genesis.json build/generated/genesis.json

@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"time"
 
@@ -101,6 +102,10 @@ type RPCConfig struct {
 	MaxConcurrentSendCalls int `mapstructure:"max_concurrent_send_calls"`
 	// MaxConcurrentTraceCalls caps debug_trace* calls running at once; a call past it is refused.
 	MaxConcurrentTraceCalls int `mapstructure:"max_concurrent_trace_calls"`
+	// MaxConcurrentSimulationCalls caps the methods in simulationMethods running at once, across
+	// HTTP and WebSocket; a call past it is refused. eth_estimateGasAfterCalls may hold at most
+	// half of it. The default is four times GOMAXPROCS.
+	MaxConcurrentSimulationCalls int `mapstructure:"max_concurrent_simulation_calls"`
 	// TraceTimeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
 	// accepted only when MethodTimeouts gives every method in traceMethods a positive deadline.
 	TraceTimeout time.Duration `mapstructure:"trace_timeout"`
@@ -180,6 +185,9 @@ func (c RPCConfig) DeadlineConfig() (ratelimiter.DeadlineConfig, error) {
 	}, nil
 }
 
+// simulationCallsPerProc is how many simulations the default cap admits per GOMAXPROCS.
+const simulationCallsPerProc = 4
+
 // DefaultConfig is what a Giga node runs when the section is absent. Storage defaults are the
 // sei-db ones, so there is a single place they are defined.
 var DefaultConfig = Config{
@@ -210,6 +218,7 @@ var DefaultConfig = Config{
 		MaxFilters:                    1000,
 		MaxBlockFilterHashes:          1000,
 		MaxConcurrentTraceCalls:       10,
+		MaxConcurrentSimulationCalls:  simulationCallsPerProc * runtime.GOMAXPROCS(0),
 		MaxConcurrentSendCalls:        4096,
 		TraceTimeout:                  30 * time.Second,
 		MaxTraceStructLogBytes:        32 * 1024 * 1024,
@@ -250,6 +259,7 @@ const (
 	FlagRPCMaxBlockFilterHashes          = "giga.rpc.max_block_filter_hashes"
 	FlagRPCMaxConcurrentSendCalls        = "giga.rpc.max_concurrent_send_calls"
 	FlagRPCMaxConcurrentTraceCalls       = "giga.rpc.max_concurrent_trace_calls"
+	FlagRPCMaxConcurrentSimulationCalls  = "giga.rpc.max_concurrent_simulation_calls"
 	FlagRPCTraceTimeout                  = "giga.rpc.trace_timeout"
 	FlagRPCMaxTraceStructLogBytes        = "giga.rpc.max_trace_struct_log_bytes"
 	FlagRPCMaxStateOverrideAccounts      = "giga.rpc.max_state_override_accounts"
@@ -390,6 +400,11 @@ func ReadConfig(opts AppOptions) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxConcurrentTraceCalls, err)
 		}
 	}
+	if v := opts.Get(FlagRPCMaxConcurrentSimulationCalls); v != nil {
+		if cfg.RPC.MaxConcurrentSimulationCalls, err = cast.ToIntE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxConcurrentSimulationCalls, err)
+		}
+	}
 	if v := opts.Get(FlagRPCTraceTimeout); v != nil {
 		if cfg.RPC.TraceTimeout, err = cast.ToDurationE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagRPCTraceTimeout, err)
@@ -498,6 +513,9 @@ func (c Config) Validate() error {
 	}
 	if c.RPC.MaxConcurrentTraceCalls < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxConcurrentTraceCalls, c.RPC.MaxConcurrentTraceCalls)
+	}
+	if c.RPC.MaxConcurrentSimulationCalls < 0 {
+		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxConcurrentSimulationCalls, c.RPC.MaxConcurrentSimulationCalls)
 	}
 	if c.RPC.TraceTimeout < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %s", FlagRPCTraceTimeout, c.RPC.TraceTimeout)
@@ -631,6 +649,12 @@ max_concurrent_send_calls = {{ .Giga.RPC.MaxConcurrentSendCalls }}
 
 # max_concurrent_trace_calls caps debug_trace* calls running at once; a call past it is refused.
 max_concurrent_trace_calls = {{ .Giga.RPC.MaxConcurrentTraceCalls }}
+
+# max_concurrent_simulation_calls caps eth_call, eth_estimateGas, eth_estimateGasAfterCalls and
+# eth_createAccessList running at once, across HTTP and WebSocket; a call past it is refused.
+# eth_estimateGasAfterCalls may hold at most half of it.
+# When absent, it is four times GOMAXPROCS.
+#max_concurrent_simulation_calls = {{ .Giga.RPC.MaxConcurrentSimulationCalls }}
 
 # trace_timeout bounds how long one debug_trace* call may run. 0 leaves it unbounded, and is
 # accepted only when method_timeouts gives every debug_trace* method a positive deadline.

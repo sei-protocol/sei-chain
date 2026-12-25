@@ -189,10 +189,53 @@ func loadAutobahnFileConfig(path string) (*config.AutobahnFileConfig, error) {
 	if err := json.Unmarshal(data, &fc); err != nil {
 		return nil, err
 	}
+	if err := rejectMovedGenesisKeys(data); err != nil {
+		return nil, err
+	}
 	if err := fc.Validate(); err != nil {
 		return nil, err
 	}
 	return &fc, nil
+}
+
+// rejectMovedGenesisKeys refuses an autobahn.json that still carries EVM
+// precompile genesis fields moved to genesis.json under autobahn.*, so a node
+// with an unmigrated autobahn.json fails startup instead of silently running
+// without gov, staking, or distribution.
+func rejectMovedGenesisKeys(data []byte) error {
+	var moved struct {
+		EVMGovernance   json.RawMessage `json:"evm_governance"`
+		EVMStaking      json.RawMessage `json:"evm_staking"`
+		EVMDistribution json.RawMessage `json:"evm_distribution"`
+		Validators      []struct {
+			EVMVoter json.RawMessage `json:"evm_voter"`
+			EVMStake json.RawMessage `json:"evm_stake"`
+		} `json:"validators"`
+	}
+	if err := json.Unmarshal(data, &moved); err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{"evm_governance", moved.EVMGovernance},
+		{"evm_staking", moved.EVMStaking},
+		{"evm_distribution", moved.EVMDistribution},
+	} {
+		if len(field.raw) > 0 {
+			return fmt.Errorf("%s moved to genesis.json under autobahn.%s", field.name, field.name)
+		}
+	}
+	for i, v := range moved.Validators {
+		if len(v.EVMVoter) > 0 {
+			return fmt.Errorf("validators[%d].evm_voter moved to genesis.json under autobahn.validators", i)
+		}
+		if len(v.EVMStake) > 0 {
+			return fmt.Errorf("validators[%d].evm_stake moved to genesis.json under autobahn.validators", i)
+		}
+	}
+	return nil
 }
 
 // loadAutobahnCommittee reads the autobahn config file and builds the

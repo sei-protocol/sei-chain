@@ -413,7 +413,7 @@ EndBlock runs gov, then distribution, then staking:
 - **Distribution comes before staking,** so an epoch is settled before staking
   applies the changes of its end and moves the bonded set.
 
-Both are wired into the app from the autobahn config: staking from
+Both are wired into the app from `autobahn` in `genesis.json`: staking from
 `evm_staking`, and distribution from `evm_distribution`, which requires
 `evm_staking`. With both set:
 

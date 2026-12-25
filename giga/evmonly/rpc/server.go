@@ -447,10 +447,18 @@ func newHandler(backend Backend, limits gigaconfig.RPCConfig) (*ethrpc.Server, e
 	}
 	blocks := &blockAPI{backend: backend}
 	overrides := newOverrideLimits(limits)
-	if err := rpcServer.RegisterName("eth", &callAPI{backend: backend, limits: overrides}); err != nil {
+	simulations := newSimulationLimiter(limits.MaxConcurrentSimulationCalls)
+	if err := rpcServer.RegisterName("eth", &callAPI{backend: backend, limits: overrides, simulations: simulations}); err != nil {
 		return nil, fmt.Errorf("register EVM-only call RPC: %w", err)
 	}
-	if err := rpcServer.RegisterName("eth", &estimateAPI{backend: backend, limits: overrides, maxCalls: limits.MaxEstimateGasCalls}); err != nil {
+	estimates := &estimateAPI{
+		backend:     backend,
+		limits:      overrides,
+		simulations: simulations,
+		afterCalls:  newEstimateAfterCallsLimiter(limits.MaxConcurrentSimulationCalls),
+		maxCalls:    limits.MaxEstimateGasCalls,
+	}
+	if err := rpcServer.RegisterName("eth", estimates); err != nil {
 		return nil, fmt.Errorf("register EVM-only estimate RPC: %w", err)
 	}
 	if err := rpcServer.RegisterName("eth", blocks); err != nil {

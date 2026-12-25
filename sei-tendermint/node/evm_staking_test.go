@@ -86,17 +86,17 @@ type stakingTestChain struct {
 	delegator testAccount
 }
 
-// newStakingTestChain writes an autobahn config with evm_governance and
+// newStakingTestChain builds a genesis document with evm_governance and
 // evm_staking, whose staking params edits change, starts an application from it
 // as a node does, and initializes the chain at height 1.
 func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *stakingTestChain {
 	t.Helper()
-	return newStakingTestChainWith(t, func(*config.AutobahnFileConfig) {}, edits...)
+	return newStakingTestChainWith(t, func(*types.AutobahnParams) {}, edits...)
 }
 
-// newStakingTestChainWith is newStakingTestChain with editConfig applied to the
-// autobahn config before the application starts from it.
-func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileConfig), edits ...func(*chainparams.Staking)) *stakingTestChain {
+// newStakingTestChainWith is newStakingTestChain with editGenesis applied to
+// the Autobahn genesis parameters before the application starts from it.
+func newStakingTestChainWith(t *testing.T, editGenesis func(*types.AutobahnParams), edits ...func(*chainparams.Staking)) *stakingTestChain {
 	t.Helper()
 	c := &stakingTestChain{
 		t:         t,
@@ -107,23 +107,16 @@ func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileC
 		opB:       newTestAccount(t, "staking-operator-b"),
 		delegator: newTestAccount(t, "staking-delegator"),
 	}
-	c.a.EVMVoter = utils.Some(common.HexToAddress("0xc1"))
-	c.b.EVMVoter = utils.Some(common.HexToAddress("0xc2"))
-	c.a.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opA.address, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)})
-	c.b.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opB.address, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)})
 
 	fc := defaultFileConfig(t, []config.AutobahnValidator{c.a, c.b})
-	fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
 	params := staking.DefaultParams()
 	params.UnbondingTime = uint64(stakingTestUnbondingTime)
 	for _, edit := range edits {
 		edit(&params)
 	}
-	fc.EVMStaking = utils.Some(config.EVMStaking{Params: utils.Some(config.NewEVMStakingParams(params))})
-	editConfig(fc)
 
 	// Each operator holds its self-delegation and 1 SEI for gas.
-	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
+	autobahn := types.AutobahnParams{
 		EVMChainID:  utils.Some(jsonutil.Uint64(testEVMChainID)),
 		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
 		EVMAlloc: map[common.Address]types.EVMGenesisAccount{
@@ -132,10 +125,22 @@ func newStakingTestChainWith(t *testing.T, editConfig func(*config.AutobahnFileC
 			c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
 		},
 		Validators: []types.AutobahnGenesisValidator{
-			{ValidatorKey: c.a.ValidatorKey},
-			{ValidatorKey: c.b.ValidatorKey},
+			{
+				ValidatorKey: c.a.ValidatorKey,
+				EVMVoter:     utils.Some(common.HexToAddress("0xc1")),
+				EVMStake:     utils.Some(types.EVMGenesisStake{Operator: c.opA.address, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)}),
+			},
+			{
+				ValidatorKey: c.b.ValidatorKey,
+				EVMVoter:     utils.Some(common.HexToAddress("0xc2")),
+				EVMStake:     utils.Some(types.EVMGenesisStake{Operator: c.opB.address, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)}),
+			},
 		},
-	})}
+		EVMGovernance: utils.Some(types.EVMGovernance{Params: types.NewEVMGovernanceParams(gov.DefaultParams())}),
+		EVMStaking:    utils.Some(types.EVMStaking{Params: utils.Some(types.NewEVMStakingParams(params))}),
+	}
+	editGenesis(&autobahn)
+	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(autobahn)}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),
 	}, gigaconfig.DefaultConfig, genDoc)

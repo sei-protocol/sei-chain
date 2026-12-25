@@ -263,21 +263,42 @@ func (e *Executor) PrepareBlock(req BlockRequest) (PreparedBlock, error) {
 	return PreparedBlock{Context: req.Context, Txs: resolved, TxsOrdered: req.TxsOrdered}, nil
 }
 
-// PrepareDecodedBlock validates transactions with verified senders for block and prepares them for execution.
-func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, txs []abevm.EvmTx) (PreparedBlock, error) {
+// PrepareDecodedBlock prepares transactions with verified senders for execution in block. It drops
+// each transaction that the fork rules of block do not admit, and returns the dropped ones with their
+// index in txs. It fails only when block itself is invalid.
+func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, txs []abevm.EvmTx) (PreparedBlock, []abevm.DroppedTx, error) {
 	if err := validateBlockContext(e.chainConfig(block), block); err != nil {
-		return PreparedBlock{}, err
+		return PreparedBlock{}, nil, err
 	}
 	signer := abevm.NewSigner(ethtypes.MakeSigner(e.chainConfig(block), new(big.Int).SetUint64(block.Number), block.Unix()), 0, e.cfg.ParseWorkers)
+	admitted := txs
+	var dropped []abevm.DroppedTx
 	for i, tx := range txs {
-		if err := validateSupportedTx(tx.Transaction()); err != nil {
-			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
+		// The check depends only on the transaction and the block's fork rules, so every node drops the
+		// same transactions and executes the rest of the block.
+		if err := admitsAtFork(signer, tx.Transaction()); err != nil {
+			if dropped == nil {
+				// A block that drops nothing keeps txs as it is, so only the first drop copies.
+				admitted = append(make([]abevm.EvmTx, 0, len(txs)-1), txs[:i]...)
+			}
+			dropped = append(dropped, abevm.DroppedTx{Index: i, Err: err})
+			continue
 		}
-		if err := signer.Admits(tx.Transaction()); err != nil {
-			return PreparedBlock{}, fmt.Errorf("parse tx %d: %w", i, err)
+		if dropped != nil {
+			admitted = append(admitted, tx)
 		}
 	}
-	return PreparedBlock{Context: block, Txs: txs}, nil
+	return PreparedBlock{Context: block, Txs: admitted}, dropped, nil
+}
+
+// admitsAtFork checks tx against the transaction types the executor supports and against signer, the
+// signer of a block's fork rules. Its result is part of consensus, so a change to these checks needs
+// a coordinated upgrade.
+func admitsAtFork(signer *abevm.Signer, tx *ethtypes.Transaction) error {
+	if err := validateSupportedTx(tx); err != nil {
+		return err
+	}
+	return signer.Admits(tx)
 }
 
 // occParallelNoncePrefetchThreshold is the unique-sender count below which fanning nonce

@@ -923,11 +923,11 @@ func TestFilterLogsChargesOneBudgetAcrossBothSources(t *testing.T) {
 	reader, _, _ := newLogFixture(t, logFloor-1)
 
 	// The archive's three logs fit; the receipt store's three overrun the budget.
-	_, err := reader.FilterLogs(t.Context(), 1, 9, everyLog, logfilter.NewLogBudget(5, logfilter.DefaultMaxLogBytes))
+	_, err := reader.FilterLogs(t.Context(), 1, 9, everyLog, logfilter.NewLogBudget(5, logfilter.DefaultMaxLogBytes, 0))
 	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
 	require.ErrorContains(t, err, "filter logs: ")
 
-	got, err := reader.FilterLogs(t.Context(), 1, 9, everyLog, logfilter.NewLogBudget(6, logfilter.DefaultMaxLogBytes))
+	got, err := reader.FilterLogs(t.Context(), 1, 9, everyLog, logfilter.NewLogBudget(6, logfilter.DefaultMaxLogBytes, 0))
 	require.NoError(t, err)
 	require.Len(t, got, 6)
 }
@@ -935,7 +935,7 @@ func TestFilterLogsChargesOneBudgetAcrossBothSources(t *testing.T) {
 func TestFilterLogsReportsAnArchiveOverrunAsTheReceiptStoreDoes(t *testing.T) {
 	reader, _, _ := newLogFixture(t, 9)
 
-	_, err := reader.FilterLogs(t.Context(), 1, 5, everyLog, logfilter.NewLogBudget(1, logfilter.DefaultMaxLogBytes))
+	_, err := reader.FilterLogs(t.Context(), 1, 5, everyLog, logfilter.NewLogBudget(1, logfilter.DefaultMaxLogBytes, 0))
 	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
 	require.EqualError(t, err, "filter logs: "+logfilter.NewTooManyLogsError(1).Error())
 }

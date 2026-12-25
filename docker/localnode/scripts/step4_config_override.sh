@@ -182,15 +182,7 @@ if [ "$AUTOBAHN" = "true" ]; then
     NODE_DIRS="$NODE_DIRS build/generated/node_${i}"
   done
 
-  GOVERNANCE_FLAGS=""
-  if [ -n "$EVM_GOVERNANCE_VOTING_PERIOD" ]; then
-    GOVERNANCE_FLAGS="--evm-governance-voting-period $EVM_GOVERNANCE_VOTING_PERIOD"
-  fi
-  # EVM staking needs EVM governance, and reads each node's evm_stake_operator.txt.
-  if [ -n "$EVM_STAKING_SELF_DELEGATION_SEI" ]; then
-    GOVERNANCE_FLAGS="$GOVERNANCE_FLAGS --evm-staking-self-delegation-sei $EVM_STAKING_SELF_DELEGATION_SEI"
-  fi
-  seid tendermint gen-autobahn-config $NODE_DIRS $GOVERNANCE_FLAGS --evmrpc "$(cat "build/generated/node_${NODE_ID}/evmrpc_url.txt")" --output "$AUTOBAHN_CONFIG" ||
+  seid tendermint gen-autobahn-config $NODE_DIRS --evmrpc "$(cat "build/generated/node_${NODE_ID}/evmrpc_url.txt")" --output "$AUTOBAHN_CONFIG" ||
     { echo "ERROR: gen-autobahn-config failed" >&2; exit 1; }
   # Autobahn serves the EVM JSON-RPC only: clear the Tendermint RPC and Cosmos
   # query surfaces it does not serve.

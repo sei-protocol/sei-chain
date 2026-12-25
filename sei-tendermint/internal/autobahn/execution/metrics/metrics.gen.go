@@ -13,6 +13,7 @@ func init() {
 	prometheus.MustRegister(
 		Global.gasUsed,
 		Global.headBlockTimestampSeconds,
+		Global.droppedTxs,
 	)
 }
 
@@ -30,6 +31,12 @@ func newMetrics() *metrics {
 			Name:      "head_block_timestamp_seconds",
 			Help:      "unix time, in seconds, of the newest block committed to the app",
 		}, nil),
+		droppedTxs: tmprometheus.NewCounterIntVec(prometheus.CounterOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "dropped_txs",
+			Help:      "transactions dropped from committed blocks, by the stage that dropped them",
+		}, []string{"stage"}),
 	}
 }
 
@@ -39,4 +46,8 @@ func (m *metrics) gasUsedAt() *tmprometheus.CounterInt {
 
 func (m *metrics) headBlockTimestampSecondsAt() *tmprometheus.GaugeInt {
 	return m.headBlockTimestampSeconds.WithLabelValues()
+}
+
+func (m *metrics) droppedTxsAt(stage string) *tmprometheus.CounterInt {
+	return m.droppedTxs.WithLabelValues(stage)
 }
