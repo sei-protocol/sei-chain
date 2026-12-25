@@ -16,8 +16,7 @@
 // NewExporter returns the writer. Each call to Sweep writes the file of each
 // retained checkpoint whose AppQC is in BlockStore and whose app hash record is
 // available, and removes the files of checkpoints that are no longer retained.
-// It writes no file for the last road of an epoch. A file appears complete or
-// not at all.
+// A file appears complete or not at all.
 //
 // A change that readers must understand needs a new version, so that old
 // readers reject the file. Other extensions use new protobuf fields.
