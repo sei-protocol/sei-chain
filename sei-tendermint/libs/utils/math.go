@@ -1,7 +1,10 @@
 package utils
 
 import (
+	"math/big"
 	"unsafe"
+
+	"github.com/holiman/uint256"
 
 	"golang.org/x/exp/constraints"
 )
@@ -45,4 +48,14 @@ func Clamp[To, From constraints.Integer](v From) To {
 		return Max[To]()
 	}
 	return Min[To]()
+}
+
+// Uint256FromBig converts v to uint256.Int, returning false for negative values or
+// overflow. A nil v represents zero.
+func Uint256FromBig(v *big.Int) (uint256.Int, bool) {
+	var result uint256.Int
+	if v != nil && (v.Sign() < 0 || result.SetFromBig(v)) {
+		return uint256.Int{}, false
+	}
+	return result, true
 }
