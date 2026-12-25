@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux/metrics"
@@ -271,6 +272,7 @@ func (r *runner) runSend(ctx context.Context, conn conn.Conn) error {
 
 // runRecv receives and processes the incoming frames sequentially.
 func (r *runner) runRecv(ctx context.Context, conn conn.Conn) error {
+	var payload []byte // reused: RemotePayload copies it
 	for {
 		// frame size is hard capped here at 255B.
 		// Currently we have 7 varint fields (up to 77B)
@@ -312,8 +314,8 @@ func (r *runner) runRecv(ctx context.Context, conn conn.Conn) error {
 				return err
 			}
 			// Read the payload.
-			payload := make([]byte, ps)
-			if err := conn.Read(ctx, payload[:]); err != nil {
+			payload = slices.Grow(payload[:0], int(ps))[:ps] //nolint:gosec // ps is bounded by RemotePayloadSize
+			if err := conn.Read(ctx, payload); err != nil {
 				return err
 			}
 			s.RemotePayload(payload)

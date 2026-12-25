@@ -2,6 +2,7 @@ package mux
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/mux/metrics"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -115,7 +116,12 @@ func (s *streamState) RemotePayloadSize(payloadSize uint64) error {
 func (s *streamState) RemotePayload(payload []byte) {
 	for inner := range s.inner.Lock() {
 		i := int(inner.recv.used) % len(inner.recv.msgs) //nolint:gosec // recv.used is bounded by recv.end which is bounded by len(recv.msgs)
-		inner.recv.msgs[i] = append(inner.recv.msgs[i], payload...)
+		msg := inner.recv.msgs[i]
+		if len(msg)+len(payload) > cap(msg) {
+			// Doubling copies a large message fewer times than append's own growth.
+			msg = slices.Grow(msg, max(len(msg), len(payload)))
+		}
+		inner.recv.msgs[i] = append(msg, payload...)
 	}
 }
 

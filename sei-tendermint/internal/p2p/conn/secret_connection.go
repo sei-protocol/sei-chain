@@ -72,6 +72,7 @@ type sendState struct {
 	cipher cipher.AEAD
 	frame  []byte
 	data   []byte
+	sealed [frameSize + aeadOverhead]byte
 	nonce  uint64
 }
 
@@ -79,6 +80,7 @@ type recvState struct {
 	cipher cipher.AEAD
 	frame  []byte
 	data   []byte
+	sealed [frameSize + aeadOverhead]byte
 	nonce  uint64
 }
 
@@ -263,10 +265,7 @@ func (sc *SecretConnection) flush(ctx context.Context, sendState *sendState) err
 	var nonce [aeadNonceSize]byte
 	binary.LittleEndian.PutUint64(nonce[4:], sendState.nonce)
 	sendState.nonce += 1
-	// We use a predeclared stack-allocated buffer, to prevent Seal from doing heap allocation.
-	// I'm not sure whether this optimization is needed though.
-	var sealedFrame [frameSize + aeadOverhead]byte
-	err := sc.conn.Write(ctx, sendState.cipher.Seal(sealedFrame[:0], nonce[:], sendState.frame[:], nil))
+	err := sc.conn.Write(ctx, sendState.cipher.Seal(sendState.sealed[:0], nonce[:], sendState.frame[:], nil))
 	// Zeroize the frame to avoid resending data from the previous frame.
 	// Security-wise it doesn't make any difference, it is here just to avoid people raising concerns.
 	clear(sendState.frame)
@@ -278,8 +277,7 @@ func (sc *SecretConnection) Read(ctx context.Context, data []byte) error {
 	return sc.recvState.Lock(ctx, func(recvState *recvState) error {
 		for len(data) > 0 {
 			if len(recvState.data) == 0 {
-				var sealedFrame [frameSize + aeadOverhead]byte
-				if err := sc.conn.Read(ctx, sealedFrame[:]); err != nil {
+				if err := sc.conn.Read(ctx, recvState.sealed[:]); err != nil {
 					return err
 				}
 				if recvState.nonce == math.MaxUint64 {
@@ -288,7 +286,7 @@ func (sc *SecretConnection) Read(ctx context.Context, data []byte) error {
 				var nonce [aeadNonceSize]byte
 				binary.LittleEndian.PutUint64(nonce[4:], recvState.nonce)
 				recvState.nonce += 1
-				if _, err := recvState.cipher.Open(recvState.frame[:0], nonce[:], sealedFrame[:], nil); err != nil {
+				if _, err := recvState.cipher.Open(recvState.frame[:0], nonce[:], recvState.sealed[:], nil); err != nil {
 					return fmt.Errorf("%w: %v", errAEAD, err)
 				}
 				dataSize := binary.LittleEndian.Uint32(recvState.frame)

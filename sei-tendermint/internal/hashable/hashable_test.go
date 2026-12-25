@@ -1,10 +1,12 @@
 package hashable
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -47,7 +49,20 @@ func TestMarshalCanonicalRoundTrip(t *testing.T) {
 
 			gotHash := sha256.Sum256(canonical)
 			require.Equal(t, tc.wantHash, hex.EncodeToString(gotHash[:]))
+			gotHash = ToHash(msg)
+			require.Equal(t, tc.wantHash, hex.EncodeToString(gotHash[:]))
 		})
+	}
+}
+
+// Nested sizes are written after the nested message, so cover each length their varint takes.
+func TestMarshalCanonicalNestedSizes(t *testing.T) {
+	for _, size := range []int{0, 1, 120, 127, 128, 16_383, 16_384, 1 << 21} {
+		msg := &pb.TestonlyMsg{MessageValue: &pb.TestonlyNested{T: &pb.TestonlyNested_Note{Note: strings.Repeat("a", size)}}}
+		want, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(want, MarshalCanonical(msg)))
+		require.Equal(t, Hash[*pb.TestonlyMsg](sha256.Sum256(want)), ToHash(msg))
 	}
 }
 

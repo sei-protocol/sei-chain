@@ -3,6 +3,7 @@ package hashable
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"sync"
@@ -28,9 +29,15 @@ func ParseHash[T Hashable](raw []byte) (Hash[T], error) {
 	return Hash[T](raw), nil
 }
 
+// scratch holds the buffers ToHash encodes into.
+var scratch = sync.Pool{New: func() any { return new(builder) }}
+
 // ToHash hashes a Hashable proto object.
 func ToHash[T Hashable](a T) Hash[T] {
-	return sha256.Sum256(MarshalCanonical(a))
+	buf := scratch.Get().(*builder)
+	defer scratch.Put(buf)
+	*buf = (*buf)[:0].Message(a.ProtoReflect())
+	return sha256.Sum256(*buf)
 }
 
 // MarshalCanonical returns the canonical protobuf encoding of msg according to
@@ -61,6 +68,14 @@ func (b builder) Message(msg protoreflect.Message) builder {
 		}
 	}
 	return b
+}
+
+// Nested appends msg preceded by its size.
+func (b builder) Nested(msg protoreflect.Message) builder {
+	start := len(b)
+	b = b.Message(msg)
+	var size [binary.MaxVarintLen64]byte
+	return slices.Insert(b, start, protowire.AppendVarint(size[:0], uint64(len(b)-start))...)
 }
 
 func (b builder) List(num protoreflect.FieldNumber, kind protoreflect.Kind, list protoreflect.List) builder {
@@ -140,7 +155,7 @@ func (b builder) Value(kind protoreflect.Kind, value protoreflect.Value) builder
 	case protoreflect.StringKind:
 		return b.String(value.String())
 	case protoreflect.MessageKind:
-		return b.Bytes(builder{}.Message(value.Message()))
+		return b.Nested(value.Message())
 	default:
 		panic(fmt.Errorf("unsupported kind %s", kind))
 	}
