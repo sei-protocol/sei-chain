@@ -56,6 +56,8 @@ type PreparedBlock struct {
 	Txs     []abevm.EvmTx
 	// TxsOrdered preserves the supplied transaction order when true.
 	TxsOrdered bool
+	// plan is the block's execution order worked out ahead of its turn, or nil.
+	plan *orderPlan
 }
 
 // OrderedBlock contains execution candidates with verified senders in execution order.

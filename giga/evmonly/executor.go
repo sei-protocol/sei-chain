@@ -263,7 +263,8 @@ func (e *Executor) PrepareBlock(req BlockRequest) (PreparedBlock, error) {
 	return PreparedBlock{Context: req.Context, Txs: resolved, TxsOrdered: req.TxsOrdered}, nil
 }
 
-// PrepareDecodedBlock prepares transactions with verified senders for execution in block. It drops
+// PrepareDecodedBlock prepares transactions with verified senders for execution in block, and works out their
+// execution order on the assumption that all of them are executable. It drops
 // each transaction that the fork rules of block do not admit, and returns the dropped ones with their
 // index in txs. It fails only when block itself is invalid.
 func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, txs []abevm.EvmTx) (PreparedBlock, []abevm.DroppedTx, error) {
@@ -288,7 +289,7 @@ func (e *Executor) PrepareDecodedBlock(ctx context.Context, block BlockContext, 
 			admitted = append(admitted, tx)
 		}
 	}
-	return PreparedBlock{Context: block, Txs: admitted}, dropped, nil
+	return PreparedBlock{Context: block, Txs: admitted, plan: planOrder(block.BaseFee, admitted)}, dropped, nil
 }
 
 // admitsAtFork checks tx against the transaction types the executor supports and against signer, the
@@ -324,21 +325,27 @@ func (e *Executor) orderTxs(ctx context.Context, req PreparedBlock, source State
 	if len(req.Txs) == 0 {
 		return OrderedBlock{Context: req.Context}, nil
 	}
-	senders := groupBySender(req.Txs)
-	heads, err := e.readSenders(ctx, req.Txs, senders, source)
+	plan := req.plan
+	if plan == nil {
+		plan = &orderPlan{senders: groupBySender(req.Txs)}
+	}
+	heads, err := e.readSenders(ctx, req.Txs, plan.senders, source)
 	if err != nil {
 		return OrderedBlock{}, err
 	}
+	if !req.TxsOrdered && plan.holds(req.Context.BaseFee, heads) {
+		return OrderedBlock{Context: req.Context, Txs: plan.ordered}, nil
+	}
 	txs := req.Txs
 	if slices.ContainsFunc(heads, func(h senderHead) bool { return h.unauthorized != nil }) {
-		txs = authorizedTxs(ctx, req, senders, heads)
+		txs = authorizedTxs(ctx, req, plan.senders, heads)
 	}
 	if req.TxsOrdered {
 		return OrderedBlock{Context: req.Context, Txs: txs}, nil
 	}
 	ordered := abevm.CanonicalOrder{
 		BaseFee:  req.Context.BaseFee,
-		GetNonce: func(addr common.Address) uint64 { return heads[senders.index[addr]].nonce },
+		GetNonce: func(addr common.Address) uint64 { return heads[plan.senders.index[addr]].nonce },
 		Txs:      txs,
 	}.Run()
 	return OrderedBlock{Context: req.Context, Txs: ordered}, nil

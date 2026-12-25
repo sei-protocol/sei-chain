@@ -421,7 +421,7 @@ func newEVMOnlyTestAppWithStorage(
 // outlives the test body: the last block's commit may still be landing when it
 // ends, and it is settled from a cleanup, which runs after t.Context() is
 // cancelled.
-func openEVMOnlyTestStorage(t *testing.T, storageConfig *seidbconfig.GigaStorageConfig) *bootstrap.GigaStorageManager {
+func openEVMOnlyTestStorage(t testing.TB, storageConfig *seidbconfig.GigaStorageConfig) *bootstrap.GigaStorageManager {
 	t.Helper()
 	storageConfig.AppHashBuilderConfig.ChainID = evmOnlyTestChainID
 	ctx, cancel := context.WithCancel(context.Background())
@@ -471,7 +471,7 @@ func reportMissingBlockHashes(manager *bootstrap.GigaStorageManager) error {
 // recovery, and the app hash builder resumes at the state's height only when it
 // holds the app hashes up to it. A node lowers its recovery target to the app
 // hashes it holds instead.
-func closeEVMOnlyTestApp(t *testing.T, app abevm.Application, storage *bootstrap.GigaStorageManager) {
+func closeEVMOnlyTestApp(t testing.TB, app abevm.Application, storage *bootstrap.GigaStorageManager) {
 	t.Helper()
 	settler, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
@@ -516,7 +516,7 @@ func evmOnlyTestGenesisValidators(validators abevm.CommitteeWeights) abevm.Commi
 // openEVMOnlyTestEpochs opens the epoch registry storage holds for a chain whose first block is
 // initialHeight, with epochs of the default length.
 func openEVMOnlyTestEpochs(
-	t *testing.T,
+	t testing.TB,
 	storage *bootstrap.GigaStorageManager,
 	validators abevm.CommitteeWeights,
 	initialHeight int64,
@@ -527,7 +527,7 @@ func openEVMOnlyTestEpochs(
 
 // openEVMOnlyTestEpochsWithLength is openEVMOnlyTestEpochs with epochs of length roads.
 func openEVMOnlyTestEpochsWithLength(
-	t *testing.T,
+	t testing.TB,
 	storage *bootstrap.GigaStorageManager,
 	validators abevm.CommitteeWeights,
 	initialHeight int64,

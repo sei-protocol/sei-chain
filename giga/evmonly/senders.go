@@ -3,6 +3,7 @@ package evmonly
 import (
 	"context"
 	"errors"
+	"math/big"
 	"sync/atomic"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -42,6 +43,48 @@ func groupBySender(txs []abevm.EvmTx) senderGroups {
 		g.txs[n] = append(g.txs[n], i)
 	}
 	return g
+}
+
+// orderPlan is a block's canonical order under a base fee and the assumption that every transaction is
+// authorized and each sender's next nonce is the lowest it has in the block. The canonical order depends on
+// nothing else, so the plan is exact when they hold.
+type orderPlan struct {
+	senders senderGroups
+	baseFee *big.Int
+	// nonces is the assumed next nonce of each sender.
+	nonces  []uint64
+	ordered []abevm.EvmTx
+}
+
+// planOrder orders txs ahead of the block's turn.
+func planOrder(baseFee *big.Int, txs []abevm.EvmTx) *orderPlan {
+	p := &orderPlan{senders: groupBySender(txs), baseFee: baseFee}
+	p.nonces = make([]uint64, len(p.senders.txs))
+	for n, group := range p.senders.txs {
+		p.nonces[n] = txs[group[0]].Nonce()
+		for _, i := range group[1:] {
+			p.nonces[n] = min(p.nonces[n], txs[i].Nonce())
+		}
+	}
+	p.ordered = abevm.CanonicalOrder{
+		BaseFee:  baseFee,
+		GetNonce: func(addr common.Address) uint64 { return p.nonces[p.senders.index[addr]] },
+		Txs:      txs,
+	}.Run()
+	return p
+}
+
+// holds reports whether what the plan assumed is what the block runs at.
+func (p *orderPlan) holds(baseFee *big.Int, heads []senderHead) bool {
+	if p.ordered == nil || (p.baseFee == nil) != (baseFee == nil) || (baseFee != nil && p.baseFee.Cmp(baseFee) != 0) {
+		return false
+	}
+	for n := range heads {
+		if heads[n].nonce != p.nonces[n] || heads[n].unauthorized != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // senderHead is what a block needs of a sender's state before it orders the sender's transactions.
