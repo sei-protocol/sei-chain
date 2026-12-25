@@ -399,6 +399,58 @@ func TestLittIdxFilterLogs(t *testing.T) {
 	require.Empty(t, logs)
 }
 
+// A query matching few logs across large receipts stays far below the result ceilings, so the
+// scan ceiling is the only thing that bounds the receipt bytes it decodes to find them.
+func TestLittIdxFilterLogsScanLimit(t *testing.T) {
+	store, ctx := setupLittIdx(t, t.TempDir())
+	defer func() { _ = store.Close() }()
+
+	matched := common.HexToAddress("0x4444444444444444444444444444444444444444")
+	unmatched := common.HexToAddress("0x5555555555555555555555555555555555555555")
+	topic := common.HexToHash("0x1111aa")
+	// One receipt per block, holding a single matching log among many that do not match.
+	for block := uint64(1); block <= 4; block++ {
+		logs := []receipthash.HashableLog{litLog(t, matched, topic)}
+		for range 200 {
+			logs = append(logs, litLog(t, unmatched, topic))
+		}
+		writeLitBlock(t, store, ctx, block, litReceiptWithLogs(t, litTxHash(block, 0), logs...))
+	}
+	crit := filters.FilterCriteria{Addresses: []common.Address{matched}}
+
+	// The result ceilings do not bind: four matched logs is far below them.
+	logs, err := store.FilterLogs(ctx, 1, 4, crit, logfilter.NewLogBudget(10_000, logfilter.DefaultMaxLogBytes, 0))
+	require.NoError(t, err)
+	require.Len(t, logs, 4)
+
+	// A scan ceiling below the receipts the same query reads refuses it.
+	_, err = store.FilterLogs(ctx, 1, 4, crit, logfilter.NewLogBudget(10_000, logfilter.DefaultMaxLogBytes, 1024))
+	require.ErrorIs(t, err, logfilter.ErrTooManyScannedBytes)
+}
+
+// TestLittIdxFilterLogsScanLimitSkipsReceiptsWithoutLogs: an unfiltered query does not charge
+// receipts whose logs bloom is empty.
+func TestLittIdxFilterLogsScanLimitSkipsReceiptsWithoutLogs(t *testing.T) {
+	store, ctx := setupLittIdx(t, t.TempDir())
+	defer func() { _ = store.Close() }()
+
+	addr := common.HexToAddress("0x4444444444444444444444444444444444444444")
+	topic := common.HexToHash("0x1111aa")
+	for block := uint64(1); block <= 4; block++ {
+		receipts := make([]receipthash.HashableReceipt, 0, 51)
+		for txIndex := uint32(0); txIndex < 50; txIndex++ {
+			receipts = append(receipts, litReceiptWithLogs(t, litTxHash(block, txIndex)))
+		}
+		receipts = append(receipts, litReceipt(t, block, 50, addr, topic))
+		writeLitBlock(t, store, ctx, block, receipts...)
+	}
+
+	// Four log-bearing receipts fit in 4 KiB; the logless ones would not.
+	logs, err := store.FilterLogs(ctx, 1, 4, filters.FilterCriteria{}, logfilter.NewLogBudget(10_000, logfilter.DefaultMaxLogBytes, 4*1024))
+	require.NoError(t, err)
+	require.Len(t, logs, 4)
+}
+
 // TestLittIdxFilterLogsLimit: FilterLogs aborts with ErrTooManyLogs once the
 // matched logs exceed a positive limit, and returns the full result when the
 // match count is at or below it.
@@ -418,12 +470,12 @@ func TestLittIdxFilterLogsLimit(t *testing.T) {
 	crit := filters.FilterCriteria{Addresses: []common.Address{addr}}
 
 	// Exactly at the limit: no error, all logs returned.
-	logs, err := store.FilterLogs(ctx, 1, 3, crit, logfilter.NewLogBudget(6, 0))
+	logs, err := store.FilterLogs(ctx, 1, 3, crit, logfilter.NewLogBudget(6, 0, 0))
 	require.NoError(t, err)
 	require.Len(t, logs, 6)
 
 	// Over the limit: ErrTooManyLogs.
-	_, err = store.FilterLogs(ctx, 1, 3, crit, logfilter.NewLogBudget(5, 0))
+	_, err = store.FilterLogs(ctx, 1, 3, crit, logfilter.NewLogBudget(5, 0, 0))
 	require.ErrorIs(t, err, logfilter.ErrTooManyLogs)
 
 	// nil budget disables the cap.
