@@ -2,7 +2,8 @@
 // and measures how long they take to be readable from a full node. It is benchmark-only.
 //
 // Run it from --shards pods. "genesis" prints the accounts that exist at genesis, "setup" creates and funds each
-// shard's accounts from them, and "pq" sends the load.
+// shard's accounts from them, "deploy" creates a contract, and "pq" sends the load. sei-load can send from the
+// same accounts, with auth.keyAddresses and the same seed.
 package main
 
 import (
@@ -36,7 +37,7 @@ import (
 )
 
 var (
-	mode       = flag.String("mode", "pq", "genesis, validator-key, setup or pq")
+	mode       = flag.String("mode", "pq", "genesis, validator-key, setup, deploy or pq")
 	endpoints  = flag.String("endpoints", "", "comma-separated EVM RPC URLs to send to; {i} expands to one per validator")
 	readers    = flag.String("readers", "", "comma-separated full node EVM RPC URLs latency is measured at")
 	validators = flag.Int("validators", 40, "")
@@ -93,8 +94,18 @@ func seedOf(kind string, shard, index int) [32]byte {
 
 func derive(kind string, shard, index int) *account {
 	keySeed := seedOf(kind, shard, index)
-	pk, sk := mldsa44.NewKeyFromSeed(&keySeed)
+	return accountOf(&keySeed)
+}
+
+func accountOf(keySeed *[32]byte) *account {
+	pk, sk := mldsa44.NewKeyFromSeed(keySeed)
 	return &account{address: abevm.PQAddress(must(pk.MarshalBinary())), pqKey: sk}
+}
+
+// deriveSender returns the account that sei-load derives for the same seed, shard and index.
+func deriveSender(index int) *account {
+	keySeed := seedOf("seiload/accounts/", *shard, index)
+	return accountOf(&keySeed)
 }
 
 func deriveSenders() []*account {
@@ -104,7 +115,7 @@ func deriveSenders() []*account {
 	for w := range workers {
 		wg.Go(func() {
 			for i := w; i < len(out); i += workers {
-				out[i] = derive("sender", *shard, i)
+				out[i] = deriveSender(i)
 			}
 		})
 	}
@@ -492,6 +503,33 @@ func setup() {
 	log.Printf("ready: %d senders created, %d receivers paid", len(accounts), len(paid))
 }
 
+// deploy has the root of shard 0 create the contract whose creation code is hex on stdin, and prints its address.
+func deploy() {
+	url, root := urls()[0], derive("root", 0, 0)
+	code := must(hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(string(must(io.ReadAll(os.Stdin)))), "0x")))
+	if err := syncNonces(url, []*account{root}); err != nil {
+		log.Fatal(err)
+	}
+	tx := root.tx(0, common.Address{}, new(big.Int), code, 15_000_000)
+	tx.To = nil
+	raw, _, _ := root.sign([]*abevm.PQTx{tx})
+	replies := must(post(url, []call{{"eth_sendRawTransaction", []any{raw}}}))
+	if replies[0].Error != nil {
+		log.Fatal(replies[0].Error.Message)
+	}
+	address := crypto.CreateAddress(root.address, root.nonce)
+	for range 60 {
+		var deployed hexutil.Bytes
+		got, err := post(url, []call{{"eth_getCode", []any{address, "latest"}}})
+		if err == nil && got[0].Error == nil && json.Unmarshal(got[0].Result, &deployed) == nil && len(deployed) > 0 {
+			fmt.Println(address)
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	log.Fatalf("no contract at %s", address)
+}
+
 func committedNonce(url string, address common.Address) uint64 {
 	replies, err := post(url, []call{{"eth_getTransactionCount", []any{address, "latest"}}})
 	var nonce hexutil.Uint64
@@ -568,6 +606,8 @@ func main() {
 		printValidatorKey()
 	case "setup":
 		setup()
+	case "deploy":
+		deploy()
 	case "pq":
 		run()
 	default:

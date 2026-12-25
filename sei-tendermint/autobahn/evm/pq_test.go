@@ -3,11 +3,13 @@ package evm
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
@@ -180,4 +182,28 @@ func TestPQRegistryJumpsLandOnLabels(t *testing.T) {
 		}
 	}
 	require.Equal(t, 8, jumps)
+}
+
+// sei-load signed the batch, for chain 713799 with account 1 of shard 0 of its seed "parity-test".
+func TestPQBatchFromSeiLoad(t *testing.T) {
+	seed := [32]byte(crypto.Keccak256([]byte("seiload/accounts/parity-test"), binary.BigEndian.AppendUint64(make([]byte, 8), 1)))
+	key, _ := mldsa44.NewKeyFromSeed(&seed)
+	encoded, err := os.ReadFile("testdata/sei_load_batch.hex")
+	require.NoError(t, err)
+	raw, err := hex.DecodeString(strings.TrimSpace(string(encoded)))
+	require.NoError(t, err)
+	parts, err := splitPQBatch(raw)
+	require.NoError(t, err)
+	require.Len(t, parts, 3)
+	txs := make([]*EvmTx, len(parts))
+	for i, part := range parts {
+		tx, err := decodeWire(part)
+		require.NoError(t, err)
+		txs[i] = &tx
+	}
+	errs := make([]error, len(txs))
+	linkPQBatches(txs, errs)
+	require.NoError(t, errors.Join(errs...))
+	proof := txs[0].pq.proofs[0]
+	require.True(t, mldsa44.Verify(key, proof.message[:], pqContext, proof.sig))
 }
