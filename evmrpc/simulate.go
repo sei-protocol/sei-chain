@@ -547,7 +547,7 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 				IdxInEthBlock:              -1,
 				TraceRunnable: func(sd vm.StateDB) {
 					typedStateDB := state.GetDBImpl(sd)
-					_ = b.app.DeliverTx(typedStateDB.Ctx().WithTxIndex(txIdx), abci.RequestDeliverTxV2{Tx: txBytes}, decoded, txHash)
+					_ = b.app.DeliverTx(typedStateDB.Ctx().WithTxIndex(txIdx).WithIsEVM(false).WithEVMEntryViaWasmdPrecompile(false), abci.RequestDeliverTxV2{Tx: txBytes}, decoded, txHash)
 				},
 			})
 		}
@@ -735,7 +735,7 @@ func (b *Backend) replayTransactionTillIndex(ctx context.Context, block *ethtype
 		if utils.IsTxPrioritized(sdkTx) {
 			continue
 		}
-		_ = b.app.DeliverTx(sdkCtx.WithTxIndex(idx), abci.RequestDeliverTxV2{Tx: tx}, sdkTx, sha256.Sum256(tx))
+		_ = b.app.DeliverTx(sdkCtx.WithTxIndex(idx).WithIsEVM(false).WithEVMEntryViaWasmdPrecompile(false), abci.RequestDeliverTxV2{Tx: tx}, sdkTx, sha256.Sum256(tx))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, emptyRelease, err
