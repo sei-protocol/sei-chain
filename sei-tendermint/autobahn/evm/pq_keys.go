@@ -22,7 +22,7 @@ var PQRegistry = common.HexToAddress("0x0000000000000000000000000000000000001070
 type PQKeyID = common.Address
 
 // maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB.
-const maxParsedPQKeys = 1 << 15
+const maxParsedPQKeys = 1 << 19
 
 var (
 	errPQNoKey     = errors.New("the sender has no PQ key")
