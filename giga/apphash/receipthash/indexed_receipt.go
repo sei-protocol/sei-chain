@@ -2,6 +2,8 @@ package receipthash
 
 import (
 	"fmt"
+	"runtime"
+	"sync"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
@@ -38,6 +40,7 @@ func NewIndexedReceipts(
 	receipts []HashableReceipt,
 ) ([]IndexedReceipt, error) {
 	indexed := make([]IndexedReceipt, len(receipts))
+	// Each receipt's bloom hashes its logs, so only the positions are counted in order.
 	var cumulativeGasUsed uint64
 	var logCount uint64
 	for i := range receipts {
@@ -51,10 +54,34 @@ func NewIndexedReceipts(
 		}
 		cumulativeGasUsed += receipts[i].GasUsed()
 		logCount += uint64(len(receipts[i].Logs()))
-		indexed[i] = NewIndexedReceipt(
-			receipts[i], blockNumber, transactionIndex, cumulativeGasUsed, firstLogIndex)
+		indexed[i] = IndexedReceipt{Receipt: receipts[i], BlockNumber: blockNumber, TransactionIndex: transactionIndex,
+			CumulativeGasUsed: cumulativeGasUsed, FirstLogIndex: firstLogIndex}
 	}
+	ForEachReceipt(len(indexed), func(i int) { indexed[i].LogsBloom = computeLogsBloom(&indexed[i].Receipt) })
 	return indexed, nil
+}
+
+// receiptsPerWorker is how many receipts are worth starting a goroutine for.
+const receiptsPerWorker = 512
+
+// ForEachReceipt calls work once for each of a block's n receipts, on several goroutines when there are many.
+func ForEachReceipt(n int, work func(i int)) {
+	workers := min((n+receiptsPerWorker-1)/receiptsPerWorker, runtime.GOMAXPROCS(0), 16)
+	if workers <= 1 {
+		for i := range n {
+			work(i)
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			for i := n * w / workers; i < n*(w+1)/workers; i++ {
+				work(i)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // NewIndexedReceipt returns receipt with the given place in its block, carrying the bloom of its logs.

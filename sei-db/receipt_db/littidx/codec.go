@@ -62,15 +62,14 @@ const (
 
 // encodeReceiptRecord returns the version 2 record of receipt.
 func encodeReceiptRecord(receipt *receipthash.IndexedReceipt) []byte {
-	serialized := receipthash.SerializeReceipt(receipt.Receipt)
-	record := make([]byte, 0, receiptRecordV2HeaderLen+len(serialized))
+	record := make([]byte, 0, receiptRecordV2HeaderLen+receipthash.MaxSerializedReceiptSize(&receipt.Receipt))
 	record = append(record, receiptRecordV2)
 	record = binary.BigEndian.AppendUint64(record, receipt.BlockNumber)
 	record = binary.BigEndian.AppendUint32(record, receipt.TransactionIndex)
 	record = binary.BigEndian.AppendUint64(record, receipt.CumulativeGasUsed)
 	record = binary.BigEndian.AppendUint32(record, receipt.FirstLogIndex)
 	record = append(record, receipt.LogsBloom[:]...)
-	return append(record, serialized...)
+	return receipthash.AppendReceipt(record, &receipt.Receipt)
 }
 
 // decodeReceiptRecord decodes a record of any version. The result does not alias raw.

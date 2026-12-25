@@ -165,6 +165,8 @@ const (
 	// control loop; without that, a per-block flush regresses write throughput
 	// badly (≈-48% observed before the async keymap landed).
 	littFlushInterval = 5 * time.Millisecond
+	// littIndexMemTableSize is the memtable size of the log index.
+	littIndexMemTableSize = 128 << 20
 )
 
 // littBlockKey is the primary LittDB key of a block's value: its block number. Its 8-byte length is disjoint
@@ -281,6 +283,8 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceipt
 
 	indexCfg := pebbledb.DefaultConfig()
 	indexCfg.DataDir = filepath.Join(cfg.DBDirectory, littIndexDirName)
+	// A block's tag keys are one batch, which must stay under half a memtable to avoid pebble's slow path.
+	indexCfg.MemTableSize = littIndexMemTableSize
 	index, err := pebbledb.Open(context.Background(), &indexCfg)
 	if err != nil {
 		_ = values.Close()
@@ -658,26 +662,30 @@ func (s *littReceiptStore) writeBlock(
 		return fmt.Errorf("index the receipts of block %d: %w", blockNumber, err)
 	}
 	entries := make([]blockReceipt, len(indexed))
-	for i := range indexed {
+	receipthash.ForEachReceipt(len(indexed), func(i int) {
 		entries[i] = blockReceipt{txHash: indexed[i].Receipt.TxHash(), record: encodeReceiptRecord(&indexed[i])}
-	}
+	})
 	value, recordOffsets := serializeBlockValue(entries)
 
 	// One secondary key aliases the block's hash list, and each tx hash aliases its own receipt record.
 	secondaryKeys := make([]*litttypes.SecondaryKey, 0, 1+len(entries))
+	// One backing array each, so a block does not allocate per receipt.
+	keys := make([]litttypes.SecondaryKey, len(entries))
+	txHashes := make([]byte, len(entries)*common.HashLength)
 	secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
 		Key:    blockTxHashesKey(blockNumber),
 		Offset: 0,
 		Length: blockTxHashesLen(len(entries)),
 	})
 	for i, entry := range entries {
-		txHash := make([]byte, common.HashLength)
+		txHash := txHashes[i*common.HashLength:][:common.HashLength:common.HashLength]
 		copy(txHash, entry.txHash[:])
-		secondaryKeys = append(secondaryKeys, &litttypes.SecondaryKey{
+		keys[i] = litttypes.SecondaryKey{
 			Key:    txHash,
 			Offset: recordOffsets[i],
 			Length: uint32(len(entry.record)), //nolint:gosec // receipt sizes fit within uint32
-		})
+		}
+		secondaryKeys = append(secondaryKeys, &keys[i])
 	}
 
 	s.writePhases.SetPhase("litt_put")

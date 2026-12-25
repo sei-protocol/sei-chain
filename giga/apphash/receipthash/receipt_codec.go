@@ -47,8 +47,22 @@ const minSerializedReceiptSize = 1 + 1 + common.HashLength + 1 + 1 + 1 + common.
 
 // SerializeReceipt encodes a receipt.
 func SerializeReceipt(receipt HashableReceipt) []byte {
-	data := []byte{receiptSerializationVersion}
-	data = appendReceiptFields(data, &receipt, uint64(len(receipt.logs)))
+	return AppendReceipt(make([]byte, 0, MaxSerializedReceiptSize(&receipt)), &receipt)
+}
+
+// MaxSerializedReceiptSize returns a bound on the size of what SerializeReceipt() returns for receipt.
+func MaxSerializedReceiptSize(receipt *HashableReceipt) int {
+	size := minSerializedReceiptSize + 2*common.AddressLength + 2*binary.MaxVarintLen64
+	for _, log := range receipt.logs {
+		size += common.AddressLength + 1 + len(log.topics)*common.HashLength + binary.MaxVarintLen64 + len(log.data)
+	}
+	return size
+}
+
+// AppendReceipt appends what SerializeReceipt() returns for receipt to data and returns the extended slice.
+func AppendReceipt(data []byte, receipt *HashableReceipt) []byte {
+	data = append(data, receiptSerializationVersion)
+	data = appendReceiptFields(data, receipt, uint64(len(receipt.logs)))
 	for _, log := range receipt.logs {
 		data = append(data, log.address[:]...)
 		data = append(data, uint8(len(log.topics))) //nolint:gosec // G115 - NewHashableLog() bounds the count

@@ -3,10 +3,13 @@ package receipthash
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"math/big"
 	"math/rand"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -174,4 +177,12 @@ func TestSerializeReceiptsOfNoReceipts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, decoded)
 	}
+}
+
+func TestMaxSerializedReceiptSizeIsABound(t *testing.T) {
+	log := HashableLog{address: common.Address{1}, topics: []common.Hash{{1}, {2}, {3}, {4}}, data: make([]byte, 300)}
+	receipt := HashableReceipt{gasUsed: math.MaxUint64, to: utils.Some(common.Address{2}), contractAddress: utils.Some(common.Address{3}),
+		effectiveGasPrice: big.NewInt(1), logs: []HashableLog{log, {}, log}}
+	require.LessOrEqual(t, len(SerializeReceipt(receipt)), MaxSerializedReceiptSize(&receipt))
+	require.Equal(t, append([]byte{9}, SerializeReceipt(receipt)...), AppendReceipt([]byte{9}, &receipt))
 }
