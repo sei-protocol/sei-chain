@@ -9,15 +9,15 @@ import (
 )
 
 func (*HandshakeV2) MaxSize() int {
-	return 35021
+	return 37443
 }
 
 func (*GigaHandshakeV2) MaxSize() int {
-	return 2293
+	return 4715
 }
 
 func (*ValidatorHandshake) MaxSize() int {
-	return 2207
+	return 4629
 }
 
 func init() {
@@ -43,6 +43,12 @@ func init() {
 
 	// Register the wireguard.Schema generated for p2p.Preface.
 	runtime.MustRegister[*Preface](runtime.Schema{
+		1: {MaxCount: 1},
+		2: {MaxCount: 1},
+	})
+
+	// Register the wireguard.Schema generated for p2p.PrefaceReply.
+	runtime.MustRegister[*PrefaceReply](runtime.Schema{
 		1: {MaxCount: 1},
 	})
 

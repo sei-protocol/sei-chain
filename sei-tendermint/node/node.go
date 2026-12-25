@@ -193,6 +193,13 @@ func makeNode(
 	)
 	gigaEnabled := cfg.AutobahnConfigFile != ""
 	if gigaEnabled {
+		validatorPQKeys, err := genDoc.GetAutobahn().ValidatorPQKeys()
+		if err != nil {
+			return nil, err
+		}
+		if err := atypes.SetValidatorPQKeys(validatorPQKeys); err != nil {
+			return nil, err
+		}
 		evm, storage, start, err := makeEVMApplication(ctx, cfg, opts.giga, genDoc)
 		if err != nil {
 			return nil, err

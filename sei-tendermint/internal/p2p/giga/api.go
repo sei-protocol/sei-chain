@@ -34,7 +34,7 @@ var StreamLaneVotes = rpc.Register[API](2, "stream_lane_votes",
 var StreamCommitQCs = rpc.Register[API](3, "stream_commit_qcs",
 	rpc.Limit{Rate: 1, Concurrent: 1},
 	rpc.Msg[*pb.StreamCommitQCsReq]{MsgSize: kB, Window: 1},
-	rpc.Msg[*apb.CommitQC]{MsgSize: 25 * kB, Window: 20},
+	rpc.Msg[*apb.CommitQC]{MsgSize: 600 * kB, Window: 20},
 )
 var StreamAppVotes = rpc.Register[API](4, "stream_app_votes",
 	rpc.Limit{Rate: 1, Concurrent: 1},
@@ -45,18 +45,18 @@ var Consensus = rpc.Register[API](6, "consensus",
 	// Each Consensus stream carries one message type, client to server, one
 	// message per view.
 	rpc.Limit{Rate: 10, Concurrent: 10},
-	rpc.Msg[*apb.ConsensusMsg]{MsgSize: 1200 * kB, Window: 1},
+	rpc.Msg[*apb.ConsensusMsg]{MsgSize: 30 * MB, Window: 1},
 	rpc.Msg[*pb.ConsensusResp]{MsgSize: kB, Window: 1},
 )
 var StreamFullCommitQCs = rpc.Register[API](7, "stream_full_commit_qcs",
 	rpc.Limit{Rate: 1, Concurrent: 1},
 	rpc.Msg[*pb.StreamFullCommitQCsReq]{MsgSize: kB, Window: 1},
-	rpc.Msg[*apb.FullCommitQC]{MsgSize: 300 * kB, Window: 20},
+	rpc.Msg[*apb.FullCommitQC]{MsgSize: 600 * kB, Window: 20},
 )
 var StreamAppQCs = rpc.Register[API](5, "stream_app_qcs",
 	rpc.Limit{Rate: 1, Concurrent: 1},
 	rpc.Msg[*pb.StreamAppQCsReq]{MsgSize: kB, Window: 1},
-	rpc.Msg[*apb.AppQC]{MsgSize: 30 * kB, Window: 20},
+	rpc.Msg[*apb.AppQC]{MsgSize: 300 * kB, Window: 20},
 )
 
 // One stream carries the announcements of the members of one Anchor epoch, so a connection runs at most

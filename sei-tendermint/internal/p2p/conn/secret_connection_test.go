@@ -128,7 +128,7 @@ func TestDeriveSecretsAndChallengeGolden(t *testing.T) {
 		expectedSendSecret, err := hex.DecodeString(params[3])
 		require.NoError(t, err)
 
-		aead := dhSecret(dh).AeadSecrets(locIsLeast)
+		aead := deriveAeadSecrets(dh, locIsLeast)
 		require.Equal(t, aeadSecret(expectedRecvSecret), aead.recv, "Recv Secrets aren't equal")
 		require.Equal(t, aeadSecret(expectedSendSecret), aead.send, "Send Secrets aren't equal")
 	}
@@ -170,7 +170,7 @@ func createGoldenTestVectors() string {
 		data += hex.EncodeToString(dh[:]) + ","
 		locIsLeast := mrand.Int63()%2 == 0
 		data += strconv.FormatBool(locIsLeast) + ","
-		aead := dh.AeadSecrets(locIsLeast)
+		aead := deriveAeadSecrets(dh[:], locIsLeast)
 		data += hex.EncodeToString(aead.recv[:]) + ","
 		data += hex.EncodeToString(aead.send[:]) + ","
 	}

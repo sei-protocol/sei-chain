@@ -4,7 +4,10 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
@@ -79,11 +82,14 @@ func NewHashed[T Msg](msg T) *Hashed[T] {
 }
 
 // SecretKey is the secret key of the validator.
-type SecretKey struct{ key ed25519.SecretKey }
+type SecretKey struct {
+	key ed25519.SecretKey
+	pq  *mldsa44.PrivateKey
+}
 
 // SecretKeyFromED25519 constructs a SecretKey from an ed25519.SecretKey.
 func SecretKeyFromED25519(key ed25519.SecretKey) SecretKey {
-	return SecretKey{key: key}
+	return SecretKey{key: key, pq: derivePQKey(key)}
 }
 
 // Public returns the public key corresponding to the secret key.
@@ -169,6 +175,7 @@ func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
 		sig: &Signature{
 			key: k.Public(),
 			sig: k.key.SignWithTag(autobahnTag, hMsg.hash[:]),
+			pq:  k.signPQ(hMsg.hash[:]),
 		},
 	}
 }
@@ -178,6 +185,8 @@ type Signature struct {
 	utils.ReadOnly
 	key PublicKey
 	sig ed25519.Signature
+	// pq is the ML-DSA-44 signature, empty on a chain without validator PQ keys.
+	pq []byte
 }
 
 // Signed is a hashed message with its signature.
@@ -199,7 +208,10 @@ func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 // VerifySig verifies the cryptographic signature only. It checks no field of the message, the chain
 // ID included.
 func (m *Signed[T]) VerifySig() error {
-	return m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig)
+	if err := m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig); err != nil {
+		return err
+	}
+	return m.sig.key.verifyPQ(m.hashed.hash[:], m.sig.pq)
 }
 
 // verifyQC verifies a slice of signatures and checks if they form a quorum.
@@ -247,7 +259,7 @@ var SignatureConv = protoutils.Conv[*Signature, *pb.Signature]{
 	Encode: func(s *Signature) *pb.Signature {
 		return &pb.Signature{
 			Key: PublicKeyConv.Encode(s.key),
-			Sig: s.sig.Bytes(),
+			Sig: slices.Concat(s.sig.Bytes(), s.pq),
 		}
 	},
 	Decode: func(p *pb.Signature) (*Signature, error) {
@@ -255,11 +267,18 @@ var SignatureConv = protoutils.Conv[*Signature, *pb.Signature]{
 		if err != nil {
 			return nil, fmt.Errorf("key: %w", err)
 		}
-		sig, err := ed25519.SignatureFromBytes(p.Sig)
+		if len(p.Sig) != edSignatureSize && len(p.Sig) != hybridSignatureSize {
+			return nil, fmt.Errorf("sig: %d bytes", len(p.Sig))
+		}
+		sig, err := ed25519.SignatureFromBytes(p.Sig[:edSignatureSize])
 		if err != nil {
 			return nil, fmt.Errorf("sig: %w", err)
 		}
-		return &Signature{key: key, sig: sig}, nil
+		s := &Signature{key: key, sig: sig}
+		if len(p.Sig) == hybridSignatureSize {
+			s.pq = p.Sig[edSignatureSize:]
+		}
+		return s, nil
 	},
 }
 

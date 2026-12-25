@@ -28,6 +28,13 @@ message Packet {
 message Preface {
   // ephemeral curve25519 key for Diffie-Hellman secret sharing.
   bytes sts_public_key = 1;
+  // ephemeral ML-KEM-768 encapsulation key.
+  bytes ml_kem_key = 2;
+}
+
+// PrefaceReply answers a Preface with a secret encapsulated to its ML-KEM key.
+message PrefaceReply {
+  bytes ml_kem_ciphertext = 1;
 }
 
 message HandshakeV2 {

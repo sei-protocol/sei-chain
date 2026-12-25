@@ -256,7 +256,9 @@ func (*Packet_PacketMsg) isPacket_Sum() {}
 type Preface struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ephemeral curve25519 key for Diffie-Hellman secret sharing.
-	StsPublicKey  []byte `protobuf:"bytes,1,opt,name=sts_public_key,json=stsPublicKey,proto3" json:"sts_public_key,omitempty"`
+	StsPublicKey []byte `protobuf:"bytes,1,opt,name=sts_public_key,json=stsPublicKey,proto3" json:"sts_public_key,omitempty"`
+	// ephemeral ML-KEM-768 encapsulation key.
+	MlKemKey      []byte `protobuf:"bytes,2,opt,name=ml_kem_key,json=mlKemKey,proto3" json:"ml_kem_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -298,6 +300,58 @@ func (x *Preface) GetStsPublicKey() []byte {
 	return nil
 }
 
+func (x *Preface) GetMlKemKey() []byte {
+	if x != nil {
+		return x.MlKemKey
+	}
+	return nil
+}
+
+// PrefaceReply answers a Preface with a secret encapsulated to its ML-KEM key.
+type PrefaceReply struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	MlKemCiphertext []byte                 `protobuf:"bytes,1,opt,name=ml_kem_ciphertext,json=mlKemCiphertext,proto3" json:"ml_kem_ciphertext,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PrefaceReply) Reset() {
+	*x = PrefaceReply{}
+	mi := &file_p2p_p2p_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrefaceReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrefaceReply) ProtoMessage() {}
+
+func (x *PrefaceReply) ProtoReflect() protoreflect.Message {
+	mi := &file_p2p_p2p_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrefaceReply.ProtoReflect.Descriptor instead.
+func (*PrefaceReply) Descriptor() ([]byte, []int) {
+	return file_p2p_p2p_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *PrefaceReply) GetMlKemCiphertext() []byte {
+	if x != nil {
+		return x.MlKemCiphertext
+	}
+	return nil
+}
+
 type HandshakeV2 struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Node signature on the encrypted session challenge
@@ -319,7 +373,7 @@ type HandshakeV2 struct {
 
 func (x *HandshakeV2) Reset() {
 	*x = HandshakeV2{}
-	mi := &file_p2p_p2p_proto_msgTypes[5]
+	mi := &file_p2p_p2p_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -331,7 +385,7 @@ func (x *HandshakeV2) String() string {
 func (*HandshakeV2) ProtoMessage() {}
 
 func (x *HandshakeV2) ProtoReflect() protoreflect.Message {
-	mi := &file_p2p_p2p_proto_msgTypes[5]
+	mi := &file_p2p_p2p_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -344,7 +398,7 @@ func (x *HandshakeV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandshakeV2.ProtoReflect.Descriptor instead.
 func (*HandshakeV2) Descriptor() ([]byte, []int) {
-	return file_p2p_p2p_proto_rawDescGZIP(), []int{5}
+	return file_p2p_p2p_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HandshakeV2) GetNodeAuthKey() *pb.NodePublicKey {
@@ -398,7 +452,7 @@ type GigaHandshakeV2 struct {
 
 func (x *GigaHandshakeV2) Reset() {
 	*x = GigaHandshakeV2{}
-	mi := &file_p2p_p2p_proto_msgTypes[6]
+	mi := &file_p2p_p2p_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -410,7 +464,7 @@ func (x *GigaHandshakeV2) String() string {
 func (*GigaHandshakeV2) ProtoMessage() {}
 
 func (x *GigaHandshakeV2) ProtoReflect() protoreflect.Message {
-	mi := &file_p2p_p2p_proto_msgTypes[6]
+	mi := &file_p2p_p2p_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -423,7 +477,7 @@ func (x *GigaHandshakeV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GigaHandshakeV2.ProtoReflect.Descriptor instead.
 func (*GigaHandshakeV2) Descriptor() ([]byte, []int) {
-	return file_p2p_p2p_proto_rawDescGZIP(), []int{6}
+	return file_p2p_p2p_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GigaHandshakeV2) GetChainId() uint64 {
@@ -464,7 +518,7 @@ type ValidatorHandshake struct {
 
 func (x *ValidatorHandshake) Reset() {
 	*x = ValidatorHandshake{}
-	mi := &file_p2p_p2p_proto_msgTypes[7]
+	mi := &file_p2p_p2p_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -476,7 +530,7 @@ func (x *ValidatorHandshake) String() string {
 func (*ValidatorHandshake) ProtoMessage() {}
 
 func (x *ValidatorHandshake) ProtoReflect() protoreflect.Message {
-	mi := &file_p2p_p2p_proto_msgTypes[7]
+	mi := &file_p2p_p2p_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -489,7 +543,7 @@ func (x *ValidatorHandshake) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidatorHandshake.ProtoReflect.Descriptor instead.
 func (*ValidatorHandshake) Descriptor() ([]byte, []int) {
-	return file_p2p_p2p_proto_rawDescGZIP(), []int{7}
+	return file_p2p_p2p_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ValidatorHandshake) GetAuth() *pb.SignedChallenge {
@@ -527,9 +581,13 @@ const file_p2p_p2p_proto_rawDesc = "" +
 	"packetPong\x12/\n" +
 	"\n" +
 	"packet_msg\x18\x03 \x01(\v2\x0e.p2p.PacketMsgH\x00R\tpacketMsgB\x05\n" +
-	"\x03sum\"/\n" +
+	"\x03sum\"M\n" +
 	"\aPreface\x12$\n" +
-	"\x0ests_public_key\x18\x01 \x01(\fR\fstsPublicKey\"\xb3\x03\n" +
+	"\x0ests_public_key\x18\x01 \x01(\fR\fstsPublicKey\x12\x1c\n" +
+	"\n" +
+	"ml_kem_key\x18\x02 \x01(\fR\bmlKemKey\":\n" +
+	"\fPrefaceReply\x12*\n" +
+	"\x11ml_kem_ciphertext\x18\x01 \x01(\fR\x0fmlKemCiphertext\"\xb3\x03\n" +
 	"\vHandshakeV2\x12;\n" +
 	"\rnode_auth_key\x18\x01 \x01(\v2\x17.autobahn.NodePublicKeyR\vnodeAuthKey\x12*\n" +
 	"\rnode_auth_sig\x18\x02 \x01(\fB\x06؈\xe2\xab\f@R\vnodeAuthSig\x12)\n" +
@@ -569,30 +627,31 @@ func file_p2p_p2p_proto_rawDescGZIP() []byte {
 	return file_p2p_p2p_proto_rawDescData
 }
 
-var file_p2p_p2p_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_p2p_p2p_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_p2p_p2p_proto_goTypes = []any{
 	(*PacketPing)(nil),         // 0: p2p.PacketPing
 	(*PacketPong)(nil),         // 1: p2p.PacketPong
 	(*PacketMsg)(nil),          // 2: p2p.PacketMsg
 	(*Packet)(nil),             // 3: p2p.Packet
 	(*Preface)(nil),            // 4: p2p.Preface
-	(*HandshakeV2)(nil),        // 5: p2p.HandshakeV2
-	(*GigaHandshakeV2)(nil),    // 6: p2p.GigaHandshakeV2
-	(*ValidatorHandshake)(nil), // 7: p2p.ValidatorHandshake
-	(*pb.NodePublicKey)(nil),   // 8: autobahn.NodePublicKey
-	(*pb.PublicKey)(nil),       // 9: autobahn.PublicKey
-	(*pb.SignedChallenge)(nil), // 10: autobahn.SignedChallenge
+	(*PrefaceReply)(nil),       // 5: p2p.PrefaceReply
+	(*HandshakeV2)(nil),        // 6: p2p.HandshakeV2
+	(*GigaHandshakeV2)(nil),    // 7: p2p.GigaHandshakeV2
+	(*ValidatorHandshake)(nil), // 8: p2p.ValidatorHandshake
+	(*pb.NodePublicKey)(nil),   // 9: autobahn.NodePublicKey
+	(*pb.PublicKey)(nil),       // 10: autobahn.PublicKey
+	(*pb.SignedChallenge)(nil), // 11: autobahn.SignedChallenge
 }
 var file_p2p_p2p_proto_depIdxs = []int32{
 	0,  // 0: p2p.Packet.packet_ping:type_name -> p2p.PacketPing
 	1,  // 1: p2p.Packet.packet_pong:type_name -> p2p.PacketPong
 	2,  // 2: p2p.Packet.packet_msg:type_name -> p2p.PacketMsg
-	8,  // 3: p2p.HandshakeV2.node_auth_key:type_name -> autobahn.NodePublicKey
-	6,  // 4: p2p.HandshakeV2.giga:type_name -> p2p.GigaHandshakeV2
-	7,  // 5: p2p.GigaHandshakeV2.validator:type_name -> p2p.ValidatorHandshake
-	8,  // 6: p2p.GigaHandshakeV2.expected_node_key:type_name -> autobahn.NodePublicKey
-	9,  // 7: p2p.GigaHandshakeV2.expected_validator:type_name -> autobahn.PublicKey
-	10, // 8: p2p.ValidatorHandshake.auth:type_name -> autobahn.SignedChallenge
+	9,  // 3: p2p.HandshakeV2.node_auth_key:type_name -> autobahn.NodePublicKey
+	7,  // 4: p2p.HandshakeV2.giga:type_name -> p2p.GigaHandshakeV2
+	8,  // 5: p2p.GigaHandshakeV2.validator:type_name -> p2p.ValidatorHandshake
+	9,  // 6: p2p.GigaHandshakeV2.expected_node_key:type_name -> autobahn.NodePublicKey
+	10, // 7: p2p.GigaHandshakeV2.expected_validator:type_name -> autobahn.PublicKey
+	11, // 8: p2p.ValidatorHandshake.auth:type_name -> autobahn.SignedChallenge
 	9,  // [9:9] is the sub-list for method output_type
 	9,  // [9:9] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
@@ -610,16 +669,16 @@ func file_p2p_p2p_proto_init() {
 		(*Packet_PacketPong)(nil),
 		(*Packet_PacketMsg)(nil),
 	}
-	file_p2p_p2p_proto_msgTypes[5].OneofWrappers = []any{}
 	file_p2p_p2p_proto_msgTypes[6].OneofWrappers = []any{}
 	file_p2p_p2p_proto_msgTypes[7].OneofWrappers = []any{}
+	file_p2p_p2p_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_p2p_p2p_proto_rawDesc), len(file_p2p_p2p_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

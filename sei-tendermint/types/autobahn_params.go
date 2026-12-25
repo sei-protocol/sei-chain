@@ -110,6 +110,20 @@ func (p AutobahnParams) GetEVMChainID() (uint64, error) {
 	return uint64(id), nil
 }
 
+// ValidatorPQKeys returns the validators' PQ keys, empty when none has one. It fails when only some do.
+func (p AutobahnParams) ValidatorPQKeys() (map[atypes.PublicKey][]byte, error) {
+	keys := make(map[atypes.PublicKey][]byte, len(p.Validators))
+	for _, v := range p.Validators {
+		if len(v.PQKey) > 0 {
+			keys[v.ValidatorKey] = v.PQKey
+		}
+	}
+	if len(keys) != 0 && len(keys) != len(p.Validators) {
+		return nil, fmt.Errorf("%d of %d validators have a pq_key; set it for all or none", len(keys), len(p.Validators))
+	}
+	return keys, nil
+}
+
 // Validate checks the effective Autobahn parameters and their timing constraints.
 func (p AutobahnParams) Validate() error {
 	if id, ok := p.EVMChainID.Get(); ok && id == 0 {
@@ -124,6 +138,9 @@ func (p AutobahnParams) Validate() error {
 			return fmt.Errorf("duplicate validator_key %s", v.ValidatorKey)
 		}
 		seen[v.ValidatorKey] = struct{}{}
+	}
+	if _, err := p.ValidatorPQKeys(); err != nil {
+		return err
 	}
 	if err := p.validateEVMGovernance(); err != nil {
 		return fmt.Errorf("evm_governance: %w", err)
@@ -239,6 +256,9 @@ func (p AutobahnParams) validateEVMDistribution() error {
 // AutobahnGenesisValidator is an epoch-0 Autobahn consensus validator in genesis.json.
 type AutobahnGenesisValidator struct {
 	ValidatorKey atypes.PublicKey `json:"validator_key"`
+	// PQKey is the validator's ML-DSA-44 public key. Set for every validator, it makes consensus
+	// require a PQ signature beside each Ed25519 one.
+	PQKey hexutil.Bytes `json:"pq_key,omitempty"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
 	// governance. With evm_staking, it votes only until staking bonds its first
 	// set. Required for every validator when evm_governance is set, and

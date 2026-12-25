@@ -134,7 +134,7 @@ func RequireBadSig(t *testing.T, err error) {
 
 // GenSecretKey generates a random SecretKey.
 func GenSecretKey(rng utils.Rng) SecretKey {
-	return SecretKey{key: ed25519.TestSecretKey(utils.GenBytes(rng, 32))}
+	return SecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 }
 
 // GenCommittee generates a random Committee of the given size.
@@ -174,7 +174,7 @@ func TestKeysWithWeight(c *Committee, keys []SecretKey, minWeight uint64) []Secr
 // TestSecretKey creates a SecretKey for testing purposes.
 // It uses NodeID as the seed of the secret key.
 func TestSecretKey(nodeID NodeID) SecretKey {
-	return SecretKey{key: ed25519.TestSecretKey([]byte(nodeID))}
+	return SecretKeyFromED25519(ed25519.TestSecretKey([]byte(nodeID)))
 }
 
 // GenLaneID generates a random LaneID (random validator, random joined).

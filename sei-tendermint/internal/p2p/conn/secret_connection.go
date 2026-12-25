@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/cipher"
+	"crypto/mlkem"
 	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -31,15 +32,20 @@ var errDH = errors.New("DH secret failure")
 
 // 4 + 1024 == 1028 total frame size
 const (
-	dataSizeLen   = 4
-	dataSizeMax   = 1024
-	frameSize     = dataSizeLen + dataSizeMax
-	aeadOverhead  = chacha20poly1305.Overhead
-	aeadNonceSize = chacha20poly1305.NonceSize
+	dataSizeLen  = 4
+	dataSizeMax  = 1024
+	frameSize    = dataSizeLen + dataSizeMax
+	aeadOverhead = chacha20poly1305.Overhead
+	// maxPrefaceSize holds an X25519 key and an ML-KEM-768 key or ciphertext.
+	maxPrefaceSize = 2048
+	aeadNonceSize  = chacha20poly1305.NonceSize
 
 	labelEphemeralLowerPublicKey = "EPHEMERAL_LOWER_PUBLIC_KEY"
 	labelEphemeralUpperPublicKey = "EPHEMERAL_UPPER_PUBLIC_KEY"
 	labelDHSecret                = "DH_SECRET"
+	labelKEMKey                  = "ML_KEM_KEY"
+	labelKEMCiphertext           = "ML_KEM_CIPHERTEXT"
+	labelKEMSecret               = "ML_KEM_SECRET"
 	labelSecretConnectionMac     = "SECRET_CONNECTION_MAC"
 )
 
@@ -115,10 +121,22 @@ type SecretConnection struct {
 
 func (sc *SecretConnection) Challenge() Challenge { return sc.challenge }
 
-func newSecretConnection(conn Conn, loc ephSecret, rem ephPublic) (*SecretConnection, error) {
+// kemHalf is one side's part of the ML-KEM exchange: the key it sent, and the ciphertext and secret that the
+// other side encapsulated to it.
+type kemHalf struct {
+	key, ciphertext, secret []byte
+}
+
+// newSecretConnection derives the session from the X25519 exchange of loc and rem, and the ML-KEM exchange
+// to each side. An eavesdropper has to break both.
+func newSecretConnection(conn Conn, loc ephSecret, rem ephPublic, toLoc, toRem kemHalf) (*SecretConnection, error) {
 	pubs := utils.Slice(loc.public, rem)
 	if bytes.Compare(pubs[0][:], pubs[1][:]) > 0 {
 		pubs[0], pubs[1] = pubs[1], pubs[0]
+	}
+	kems := utils.Slice(toLoc, toRem)
+	if loc.public != pubs[0] {
+		kems[0], kems[1] = kems[1], kems[0]
 	}
 	transcript := merlin.NewTranscript("TENDERMINT_SECRET_CONNECTION_TRANSCRIPT_HASH")
 	transcript.AppendMessage(labelEphemeralLowerPublicKey, pubs[0][:])
@@ -128,13 +146,20 @@ func newSecretConnection(conn Conn, loc ephSecret, rem ephPublic) (*SecretConnec
 		return nil, err
 	}
 	transcript.AppendMessage(labelDHSecret, dh[:])
+	secrets := bytes.Clone(dh[:])
+	for _, kem := range kems {
+		transcript.AppendMessage(labelKEMKey, kem.key)
+		transcript.AppendMessage(labelKEMCiphertext, kem.ciphertext)
+		transcript.AppendMessage(labelKEMSecret, kem.secret)
+		secrets = append(secrets, kem.secret...)
+	}
 	var challenge Challenge
 	transcript.ExtractBytes(challenge[:], labelSecretConnectionMac)
 
 	// Generate the secret used for receiving, sending, challenge via HKDF-SHA2
 	// on the transcript state (which itself also uses HKDF-SHA2 to derive a key
 	// from the dhSecret).
-	aead := dh.AeadSecrets(loc.public == pubs[0])
+	aead := deriveAeadSecrets(secrets, loc.public == pubs[0])
 	return &SecretConnection{
 		conn:      conn,
 		challenge: challenge,
@@ -150,33 +175,62 @@ func MakeSecretConnection(ctx context.Context, conn Conn) (*SecretConnection, er
 	// Write local ephemeral pubkey and receive one too.
 	// NOTE: every 32-byte string is accepted as a Curve25519 public key (see
 	// DJB's Curve25519 paper: http://cr.yp.to/ecdh/curve25519-20060209.pdf)
-	sc, err := scope.Run1(ctx, func(ctx context.Context, s scope.Scope) (*SecretConnection, error) {
-		// Generate ephemeral key for perfect forward secrecy.
+	sc, err := func() (*SecretConnection, error) {
+		// Generate ephemeral keys for perfect forward secrecy.
 		loc := genEphKey()
-		s.Spawn(func() error {
-			prefaceMsg := &pb.Preface{StsPublicKey: loc.public[:]}
-			if err := WriteSizedMsg(ctx, conn, protoutils.Marshal(prefaceMsg)); err != nil {
-				return err
-			}
-			return conn.Flush(ctx)
-		})
-		prefaceBytes, err := ReadSizedMsg(ctx, conn, 1024)
+		locKEM, err := mlkem.GenerateKey768()
 		if err != nil {
-			return nil, fmt.Errorf("ReadSizedMsg(): %w", err)
+			return nil, fmt.Errorf("mlkem.GenerateKey768(): %w", err)
 		}
-		prefaceMsg, err := protoutils.Unmarshal[*pb.Preface](prefaceBytes)
+		locKEMKey := locKEM.EncapsulationKey().Bytes()
+		prefaceMsg, err := exchangePlain(ctx, conn, &pb.Preface{StsPublicKey: loc.public[:], MlKemKey: locKEMKey})
 		if err != nil {
-			return nil, fmt.Errorf("Unmarshal(): %w", err)
+			return nil, err
 		}
 		if len(prefaceMsg.StsPublicKey) != len(ephPublic{}) {
 			return nil, errors.New("bad ephemeral key size")
 		}
-		return newSecretConnection(conn, loc, ephPublic(prefaceMsg.StsPublicKey))
-	})
+		remKEM, err := mlkem.NewEncapsulationKey768(prefaceMsg.MlKemKey)
+		if err != nil {
+			return nil, fmt.Errorf("peer's ML-KEM key: %w", err)
+		}
+		toRem := kemHalf{key: prefaceMsg.MlKemKey}
+		toRem.secret, toRem.ciphertext = remKEM.Encapsulate()
+		reply, err := exchangePlain(ctx, conn, &pb.PrefaceReply{MlKemCiphertext: toRem.ciphertext})
+		if err != nil {
+			return nil, err
+		}
+		toLoc := kemHalf{key: locKEMKey, ciphertext: reply.MlKemCiphertext}
+		if toLoc.secret, err = locKEM.Decapsulate(toLoc.ciphertext); err != nil {
+			return nil, fmt.Errorf("peer's ML-KEM ciphertext: %w", err)
+		}
+		return newSecretConnection(conn, loc, ephPublic(prefaceMsg.StsPublicKey), toLoc, toRem)
+	}()
 	if err != nil {
 		return nil, err
 	}
 	return sc, nil
+}
+
+// exchangePlain sends msg in the clear and returns the message of the same type that the peer sends.
+func exchangePlain[M protoutils.Message](ctx context.Context, conn Conn, msg M) (M, error) {
+	return scope.Run1(ctx, func(ctx context.Context, s scope.Scope) (M, error) {
+		s.Spawn(func() error {
+			if err := WriteSizedMsg(ctx, conn, protoutils.Marshal(msg)); err != nil {
+				return err
+			}
+			return conn.Flush(ctx)
+		})
+		raw, err := ReadSizedMsg(ctx, conn, maxPrefaceSize)
+		if err != nil {
+			return utils.Zero[M](), fmt.Errorf("ReadSizedMsg(): %w", err)
+		}
+		got, err := protoutils.Unmarshal[M](raw)
+		if err != nil {
+			return utils.Zero[M](), fmt.Errorf("Unmarshal(): %w", err)
+		}
+		return got, nil
+	})
 }
 
 // Writes encrypted frames of `totalFrameSize + aeadSizeOverhead`.
@@ -296,8 +350,8 @@ func (s aeadSecret) Cipher() cipher.AEAD {
 	return utils.OrPanic1(chacha20poly1305.New(s[:]))
 }
 
-func (s dhSecret) AeadSecrets(locIsLeast bool) aeadSecrets {
-	hkdf := hkdf.New(sha256.New, s[:], nil, secretConnKeyAndChallengeGen)
+func deriveAeadSecrets(secret []byte, locIsLeast bool) aeadSecrets {
+	hkdf := hkdf.New(sha256.New, secret, nil, secretConnKeyAndChallengeGen)
 	aead := aeadSecrets{}
 	// hkdf reader never returns an error.
 	utils.OrPanic1(io.ReadFull(hkdf, aead.send[:]))
