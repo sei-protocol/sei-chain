@@ -57,6 +57,8 @@ type StorageConfig struct {
 	BlockDBRetention time.Duration `mapstructure:"block_db_retention"`
 	// BlockDBGCPeriod is how often BlockDB garbage collection runs once data is eligible.
 	BlockDBGCPeriod time.Duration `mapstructure:"block_db_gc_period"`
+	// ReceiptDBRetention is the failsafe minimum age before pruned receipts may be reclaimed.
+	ReceiptDBRetention time.Duration `mapstructure:"receipt_db_retention"`
 }
 
 // The [giga.storage] keys.
@@ -70,6 +72,7 @@ const (
 	FlagStorageCheckpointBlockInterval = "giga.storage.checkpoint_block_interval"
 	FlagStorageBlockDBRetention        = "giga.storage.block_db_retention"
 	FlagStorageBlockDBGCPeriod         = "giga.storage.block_db_gc_period"
+	FlagStorageReceiptDBRetention      = "giga.storage.receipt_db_retention"
 
 	FlagStorageBlockDBLookbackWindow         = "giga.storage.block_db_lookback_window"
 	FlagStorageReceiptDBLookbackWindow       = "giga.storage.receipt_db_lookback_window"
@@ -92,6 +95,7 @@ func defaultStorageConfig() StorageConfig {
 		CheckpointBlockInterval: cp.BlockInterval,
 		BlockDBRetention:        blockstore.DefaultRetentionTime,
 		BlockDBGCPeriod:         litt.DefaultConfigNoPaths().GCPeriod,
+		ReceiptDBRetention:      seidbconfig.DefaultReceiptLittRetention,
 	}
 }
 
@@ -168,6 +172,11 @@ func (c *StorageConfig) read(opts AppOptions) error {
 			return fmt.Errorf("%s: %w", FlagStorageBlockDBGCPeriod, err)
 		}
 	}
+	if v := opts.Get(FlagStorageReceiptDBRetention); v != nil {
+		if c.ReceiptDBRetention, err = cast.ToDurationE(v); err != nil {
+			return fmt.Errorf("%s: %w", FlagStorageReceiptDBRetention, err)
+		}
+	}
 	return nil
 }
 
@@ -218,6 +227,10 @@ func (c StorageConfig) validate() error {
 	if c.BlockDBGCPeriod <= 0 {
 		return fmt.Errorf("%s: must be positive, got %s", FlagStorageBlockDBGCPeriod,
 			c.BlockDBGCPeriod)
+	}
+	if c.ReceiptDBRetention <= 0 {
+		return fmt.Errorf("%s: must be positive, got %s", FlagStorageReceiptDBRetention,
+			c.ReceiptDBRetention)
 	}
 	return nil
 }
@@ -276,6 +289,9 @@ block_db_retention = "{{ .Giga.Storage.BlockDBRetention }}"
 
 # block_db_gc_period is how often BlockDB garbage collection runs once data is eligible.
 block_db_gc_period = "{{ .Giga.Storage.BlockDBGCPeriod }}"
+
+# receipt_db_retention is the failsafe minimum age before pruned receipts may be reclaimed.
+receipt_db_retention = "{{ .Giga.Storage.ReceiptDBRetention }}"
 `
 
 // ResolveMode returns the storage mode a node runs: Mode when it is pinned, otherwise full for a full node and
@@ -319,6 +335,9 @@ func (c StorageConfig) GigaStorageConfig(
 		storageConfig.WithFullNodeMode()
 	}
 	storageConfig.ReceiptDBConfig.Enable = c.Receipts
+	if c.ReceiptDBRetention > 0 {
+		storageConfig.ReceiptDBConfig.LittRetention = c.ReceiptDBRetention
+	}
 	if seidVersion := seiversion.Version; seidVersion != "" {
 		storageConfig.AppHashBuilderConfig.HashLogConfig.Version = seidVersion
 	}

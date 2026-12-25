@@ -40,6 +40,7 @@ func TestDefaultsMatchTheStorageDefaults(t *testing.T) {
 	require.Equal(t, cp.TimeInterval, s.CheckpointTimeInterval)
 	require.Equal(t, cp.BlockInterval, s.CheckpointBlockInterval)
 	require.Equal(t, blockstore.DefaultRetentionTime, s.BlockDBRetention)
+	require.Equal(t, time.Hour, s.ReceiptDBRetention)
 	require.Equal(t, litt.DefaultConfigNoPaths().GCPeriod, s.BlockDBGCPeriod)
 }
 
@@ -219,6 +220,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.storage.checkpoint_time_interval":        "1h",
 		"giga.storage.checkpoint_block_interval":       "5000",
 		"giga.storage.block_db_retention":              "30s",
+		"giga.storage.receipt_db_retention":            "45s",
 		"giga.storage.block_db_gc_period":              "5s",
 		"giga.execution.min_gas_price":                 "7",
 		"giga.execution.occ_workers":                   "3",
@@ -287,6 +289,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			CheckpointBlockInterval: 5000,
 			BlockDBRetention:        30 * time.Second,
 			BlockDBGCPeriod:         5 * time.Second,
+			ReceiptDBRetention:      45 * time.Second,
 
 			BlockDBLookbackWindow:         ptr(int64(200)),
 			ReceiptDBLookbackWindow:       ptr(int64(100)),
@@ -384,6 +387,8 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"non-numeric gas price":           {"giga.execution.min_gas_price": "cheap"},
 		"negative block interval":         {"giga.storage.checkpoint_block_interval": "-1"},
 		"zero block db retention":         {"giga.storage.block_db_retention": "0s"},
+		"zero receipt db retention":       {"giga.storage.receipt_db_retention": "0s"},
+		"negative receipt db retention":   {"giga.storage.receipt_db_retention": "-1s"},
 		"negative block db retention":     {"giga.storage.block_db_retention": "-1s"},
 		"zero block db gc period":         {"giga.storage.block_db_gc_period": "0s"},
 		"negative block db gc period":     {"giga.storage.block_db_gc_period": "-1s"},

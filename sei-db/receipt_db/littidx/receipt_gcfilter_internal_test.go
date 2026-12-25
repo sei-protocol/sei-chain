@@ -1,9 +1,13 @@
 package littidx
 
 import (
+	"math/big"
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/littbuilder"
 	"github.com/stretchr/testify/require"
@@ -174,5 +178,53 @@ func TestGCFilterRejectsAnUnknownPrimaryKey(t *testing.T) {
 	for _, keyLen := range []int{12, 32} {
 		_, err := s.gcFilter(make([]byte, keyLen), true)
 		require.ErrorContains(t, err, "unexpected primary receipt key length", "key length %d", keyLen)
+	}
+}
+
+func TestLittRetentionFreesPrunedBodies(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		retention time.Duration
+		wantFreed bool
+	}{
+		{name: "default keeps recent bodies", wantFreed: false},
+		{name: "short retention frees them", retention: time.Millisecond, wantFreed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := dbconfig.DefaultReceiptStoreConfig()
+			cfg.DBDirectory = t.TempDir()
+			cfg.ExternalPruning = true
+			cfg.LittRetention = tc.retention
+			open := func() *littReceiptStore {
+				store, err := newLittReceiptStore(cfg)
+				require.NoError(t, err)
+				return store.(*littReceiptStore)
+			}
+			write := func(s *littReceiptStore, block uint64) {
+				require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block, big.NewInt(1), []receipthash.HashableReceipt{
+					newTestReceipt(t, common.BigToHash(new(big.Int).SetUint64(block)), 10, 107),
+				}))
+			}
+
+			s := open()
+			write(s, 1)
+			require.NoError(t, s.Close())
+
+			// Reopening seals block 1's segment, which makes it collectable.
+			s = open()
+			defer func() { require.NoError(t, s.Close()) }()
+			write(s, 2)
+			require.NoError(t, s.Flush())
+			require.NoError(t, s.SetPruningHeight(2))
+			time.Sleep(10 * time.Millisecond)
+			require.NoError(t, s.receipts.(litt.ManagedTable).RunGC())
+
+			if tc.wantFreed {
+				requireBlockReclaimed(t, s.receipts, 1)
+			} else {
+				requireBlockRetained(t, s.receipts, 1)
+			}
+			requireBlockRetained(t, s.receipts, 2)
+		})
 	}
 }

@@ -3,6 +3,7 @@
 package littidx
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -164,11 +165,6 @@ const (
 	// control loop; without that, a per-block flush regresses write throughput
 	// badly (≈-48% observed before the async keymap landed).
 	littFlushInterval = 5 * time.Millisecond
-	// littRetentionTime is litt's per-table TTL: the failsafe minimum age before a
-	// receipt body may be reclaimed. It is a flat duration rather than a function of
-	// any block count, since how much history this store keeps is decided by the
-	// retention floor that gcFilter enforces.
-	littRetentionTime = time.Hour
 )
 
 // littBlockKey is the primary LittDB key of a block's value: its block number. Its 8-byte length is disjoint
@@ -278,7 +274,7 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceipt
 	}
 	s.receipts = receipts
 	// A TTL is necessary for litt to collect at all, and gcFilter makes it insufficient on its own.
-	if err := receipts.SetTTL(littRetentionTime); err != nil {
+	if err := receipts.SetTTL(cmp.Or(cfg.LittRetention, dbconfig.DefaultReceiptLittRetention)); err != nil {
 		_ = values.Close()
 		return nil, fmt.Errorf("failed to set littdb ttl: %w", err)
 	}

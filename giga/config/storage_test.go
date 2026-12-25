@@ -97,6 +97,17 @@ func TestStorageConfigAppliesLookbackWindowOverrides(t *testing.T) {
 	require.Equal(t, int64(7), got.PruningConfig.LookbackWindow, "the block store falls back to LookbackWindow")
 }
 
+func TestStorageConfigReceiptDBRetention(t *testing.T) {
+	storage := gigaconfig.DefaultConfig.Storage
+	got, err := storage.GigaStorageConfig(t.TempDir(), true, 1, 1)
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, got.ReceiptDBConfig.LittRetention)
+	storage.ReceiptDBRetention = 2 * time.Minute
+	got, err = storage.GigaStorageConfig(t.TempDir(), true, 1, 1)
+	require.NoError(t, err)
+	require.Equal(t, 2*time.Minute, got.ReceiptDBConfig.LittRetention)
+}
+
 func TestStorageConfigBlockDBConfigOverrides(t *testing.T) {
 	storage := gigaconfig.StorageConfig{
 		BlockDBRetention: 30 * time.Second,

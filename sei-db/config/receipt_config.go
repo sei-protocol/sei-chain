@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cast"
 )
@@ -33,6 +34,9 @@ const DefaultReceiptLogFilterParallelism = 16
 // DefaultReceiptAsyncWriteBuffer is the default queue depth for receipt writes. It is small because
 // the depth is also how far an unclean exit sets recovery back.
 const DefaultReceiptAsyncWriteBuffer = 10
+
+// DefaultReceiptLittRetention is the default ReceiptStoreConfig.LittRetention.
+const DefaultReceiptLittRetention = time.Hour
 
 // ReceiptStoreConfig defines configuration for the receipt store database.
 type ReceiptStoreConfig struct {
@@ -103,6 +107,10 @@ type ReceiptStoreConfig struct {
 	// read values. 0 disables it. Like LittMetricsEnabled it is not read from the receipt-store config.
 	LittReadCacheSize uint64 `mapstructure:"-"`
 
+	// LittRetention is the failsafe minimum age before the littidx backend may reclaim a pruned receipt body.
+	// Like LittMetricsEnabled it is not read from the receipt-store config.
+	LittRetention time.Duration `mapstructure:"-"`
+
 	// LogFilterParallelism bounds how many blocks a single eth_getLogs query
 	// scans concurrently in the littidx backend; per-block tag scans and litt
 	// body reads are independent, so a range fans across this many workers.
@@ -127,6 +135,7 @@ func DefaultReceiptStoreConfig() ReceiptStoreConfig {
 		KeepRecent:           0,
 		PruneIntervalSeconds: DefaultSSPruneInterval,
 		LogFilterParallelism: DefaultReceiptLogFilterParallelism,
+		LittRetention:        DefaultReceiptLittRetention,
 	}
 }
 
