@@ -86,6 +86,13 @@ func encodeAppProposal(proposal *types.AppProposal) record {
 	return r
 }
 
+// encodeCommitQC encodes a seeded CommitQC at its road height.
+func encodeCommitQC(qc *types.CommitQC) record {
+	r := record{Key: (commitQCKey{Height: qc.Height()}).encode()}
+	r.appendRawBytes(types.CommitQCConv.Marshal(qc))
+	return r
+}
+
 // consumeValue returns the next length-prefixed payload and the remaining input.
 // It returns an error if the length prefix or payload is truncated.
 func consumeValue(value []byte) ([]byte, []byte, error) {

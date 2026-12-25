@@ -45,6 +45,22 @@ func (k ledgerKey) decodeQC() (qcKey, error) {
 	return qcKey{Height: types.RoadHeight(binary.BigEndian.Uint64(payload))}, nil
 }
 
+// commitQCKey identifies a seeded CommitQC record by its road height.
+type commitQCKey struct{ Height types.RoadHeight }
+
+func (k commitQCKey) encode() ledgerKey {
+	// Big-endian encoding preserves numeric road order in lexicographic comparisons.
+	return ledgerKey{kind: kindCommitQC, payload: binary.BigEndian.AppendUint64(nil, uint64(k.Height))}
+}
+
+func (k ledgerKey) decodeCommitQC() (commitQCKey, error) {
+	payload, err := k.checkedPayload(kindCommitQC, 8)
+	if err != nil {
+		return commitQCKey{}, err
+	}
+	return commitQCKey{Height: types.RoadHeight(binary.BigEndian.Uint64(payload))}, nil
+}
+
 // appQCKey identifies an AppQC record by its road height.
 type appQCKey struct{ Height types.RoadHeight }
 

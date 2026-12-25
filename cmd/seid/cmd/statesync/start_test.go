@@ -99,8 +99,9 @@ func seeded(height int64) utils.Option[blockstore.SuffixRange] {
 }
 
 // TestARestoredFullnodeStartsAtTheCheckpoint imports an archive into a fullnode home and runs
-// the node start of that home up to its giga router twice. The first start seeds road block H
-// and removes the restore files; the second finds the seeded BlockDB and seeds nothing.
+// the node start of that home up to its giga router twice. The first start seeds the
+// BlockDB with the CommitQC and AppQC of road H and removes the restore files; the second finds the
+// seeded BlockDB and seeds nothing.
 func TestARestoredFullnodeStartsAtTheCheckpoint(t *testing.T) {
 	p := newProducer(t)
 	p.commit(t, 1)
@@ -131,7 +132,7 @@ func TestARestoredHomeDoesNotStartWithTheSwitchOff(t *testing.T) {
 
 // TestAnInterruptedImportDoesNotStart stops an import after it stores the app hash record and
 // before it installs FlatKV. The start refuses the home and keeps the restore marker. A second
-// import finishes the restore, and the start then seeds road block H.
+// import finishes the restore, and the start then seeds the BlockDB with road H.
 func TestAnInterruptedImportDoesNotStart(t *testing.T) {
 	p := newProducer(t)
 	h := p.commit(t, 1)
@@ -159,7 +160,7 @@ func TestAnInterruptedImportDoesNotStart(t *testing.T) {
 // TestAStartWithoutASeedImportsAgain runs a start on a restored home that lost its state sync
 // proof file, so the start opens the storage and has nothing to seed the BlockDB from. The start
 // keeps the restore marker, a second import replaces the data of both, and the start then seeds
-// road block H.
+// the BlockDB with road H.
 func TestAStartWithoutASeedImportsAgain(t *testing.T) {
 	p := newProducer(t)
 	h := p.commit(t, 1)

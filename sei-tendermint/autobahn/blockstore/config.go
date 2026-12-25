@@ -68,8 +68,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config.RetentionTime must be positive (got %s)", c.RetentionTime)
 	}
 	if seed, ok := c.Seed.Get(); ok {
-		if block, appQC := seed.Block.QC().Height(), seed.AppQC.Proposal().Height(); block != appQC {
-			return fmt.Errorf("config.Seed holds the block of road %d and the AppQC of road %d: %w", block, appQC, types.ErrUnexpectedHeight)
+		if qc, appQC := seed.CommitQC.Height(), seed.AppQC.Proposal().Height(); qc != appQC {
+			return fmt.Errorf("config.Seed holds the CommitQC of road %d and the AppQC of road %d: %w", qc, appQC, types.ErrUnexpectedHeight)
 		}
 	}
 	return nil

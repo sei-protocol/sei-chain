@@ -29,6 +29,12 @@ func (k ledgerKey) reclaimable(watermark types.RoadHeight) (bool, error) {
 			return false, err
 		}
 		height = key.Height
+	case kindCommitQC:
+		key, err := k.decodeCommitQC()
+		if err != nil {
+			return false, err
+		}
+		height = key.Height
 	case kindAppQC:
 		key, err := k.decodeAppQC()
 		if err != nil {
@@ -62,7 +68,7 @@ func (s *Store) gcFilter(key []byte, _ bool) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("decodeLedgerKey(): %w", err)
 	}
-	return parsed.reclaimable(s.First())
+	return parsed.reclaimable(s.recordFloor())
 }
 
 func (s *Store) PruneBefore(blockHeight types.RoadHeight) error {
@@ -85,19 +91,31 @@ func (s *Store) PruneBefore(blockHeight types.RoadHeight) error {
 // leaves it unchanged when it already sits at or above n.
 func (s *Store) setPruneWatermark(n types.RoadHeight) {
 	for {
-		current := s.first.Load()
+		current := s.pruneFloor.Load()
 		if uint64(n) <= current {
 			return
 		}
-		if s.first.CompareAndSwap(current, uint64(n)) {
+		if s.pruneFloor.CompareAndSwap(current, uint64(n)) {
 			Global.pruneWatermarkAt().Set(utils.Clamp[int64](n))
 			return
 		}
 	}
 }
 
+// First returns the lowest road height whose road block the store serves. The road of a seed has
+// no road block, so a seeded store starts at the road after it.
 func (s *Store) First() types.RoadHeight {
-	return types.RoadHeight(s.first.Load())
+	floor := s.recordFloor()
+	if road, ok := s.seedRoad.Get(); ok {
+		return max(floor, road+1)
+	}
+	return floor
+}
+
+// recordFloor returns the lowest road height whose records have not been pruned. It is below First
+// only while the store keeps the records of its seed.
+func (s *Store) recordFloor() types.RoadHeight {
+	return types.RoadHeight(s.pruneFloor.Load())
 }
 
 // SetPruningHeight advances the retention watermark to height, capping it at the newest retained
@@ -124,7 +142,7 @@ func (s *Store) GetRollbackFloor(rollbackWindow uint64) uint64 {
 // indistinguishable from an empty one.
 func (s *Store) GetLatestBlock() (uint64, error) {
 	for status := range s.status.Lock() {
-		if current, ok := status.suffix.Get(); ok && s.First() < current.NextBlock {
+		if current, ok := status.suffix.Get(); ok && s.recordFloor() < current.NextBlock {
 			return uint64(current.NextBlock - 1), nil
 		}
 	}

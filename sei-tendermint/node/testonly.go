@@ -30,13 +30,12 @@ type StateSyncProofFixture struct {
 	Module string
 	Key    []byte
 	Value  []byte
-	// block is the road block of the road of the fixture.
-	block *atypes.RoadBlock
+	// commitQC is the CommitQC of the road of the fixture.
+	commitQC *atypes.CommitQC
 	// keys are the secret keys of the committee of the road of the fixture.
 	keys []atypes.SecretKey
-	// blockHash, budHash, receiptHash and previousAppHash are the inputs, other than the state hash, of the app
-	// hash records of the fixture.
-	blockHash       [32]byte
+	// budHash, receiptHash and previousAppHash are the inputs, other than the block and state
+	// hashes, of the app hash records of the fixture.
 	budHash         apphash.BUDHash
 	receiptHash     apphash.ReceiptHash
 	previousAppHash [32]byte
@@ -58,16 +57,15 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}
-	qc, blocks := data.TestCommitQC(rng, registry.Epochs()[0], keys, utils.None[*atypes.CommitQC]())
+	qc, _ := data.TestCommitQC(rng, registry.Epochs()[0], keys, utils.None[*atypes.CommitQC]())
 	hash := func() [32]byte { return [32]byte(utils.GenBytes(rng, 32)) }
 	module, key, value := evmonlyapp.EpochRegistryRowForTesting(registry)
 	return StateSyncProofFixture{
 		Module:          module,
 		Key:             key,
 		Value:           value,
-		block:           atypes.NewRoadBlock(qc, blocks),
+		commitQC:        qc.QC(),
 		keys:            keys,
-		blockHash:       hash(),
 		budHash:         hash(),
 		receiptHash:     hash(),
 		previousAppHash: hash(),
@@ -78,15 +76,15 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 // stateHash. Intended for use in tests only.
 func (f StateSyncProofFixture) AppHashData(evmChainID uint64, stateHash [32]byte) *apphash.AppHashData {
 	return apphash.NewAppHashData(
-		evmChainID, uint64(f.block.QC().Height()), f.blockHash, stateHash, f.budHash, f.receiptHash, f.previousAppHash)
+		evmChainID, uint64(f.commitQC.Height()), [32]byte(f.commitQC.Header().Hash()), stateHash, f.budHash, f.receiptHash, f.previousAppHash)
 }
 
 // Proof returns the state sync proof file of the road of f that carries record, whose app hash the committee
 // of f signs. Intended for use in tests only.
 func (f StateSyncProofFixture) Proof(record *apphash.AppHashData) ([]byte, error) {
 	appHash := record.AppHash()
-	appQC := data.TestAppQC(f.keys, atypes.NewAppProposal(atypes.TestChainID, f.block.QC().QC().View(), appHash[:]))
-	return statesyncproof.Encode(f.block, appQC, record)
+	appQC := data.TestAppQC(f.keys, atypes.NewAppProposal(atypes.TestChainID, f.commitQC.View(), appHash[:]))
+	return statesyncproof.Encode(f.commitQC, appQC, record)
 }
 
 // BuildFullnodeRouterForTesting builds the giga router of the fullnode that conf, giga and genDoc
