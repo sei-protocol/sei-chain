@@ -121,6 +121,8 @@ func (s *DBImpl) CleanupForTracer() {
 	s.tempState = NewTemporaryState()
 	s.journal = []journalEntry{}
 	s.snapshottedCtxs = []sdk.Context{}
+	s.err = nil
+	s.precompileErr = nil
 	clear(s.codeCache)
 	s.Snapshot()
 }
@@ -130,11 +132,18 @@ func (s *DBImpl) CleanupForTracer() {
 // this statedb are being read from other goroutines, since it never calls
 // CacheMultiStore.Write() on any shared store layer.
 func (s *DBImpl) ResetForTracer() {
+	// Freeze the superseded layer before clearing snapshottedCtxs, because
+	// Snapshot() skips freezing when snapshottedCtxs is empty.
+	if f, ok := s.ctx.MultiStore().(interface{ Freeze() }); ok {
+		f.Freeze()
+	}
 	feeCollector, _ := s.k.GetFeeCollectorAddress(s.Ctx())
 	s.coinbaseEvmAddress = feeCollector
 	s.tempState = NewTemporaryState()
 	s.journal = []journalEntry{}
 	s.snapshottedCtxs = []sdk.Context{}
+	s.err = nil
+	s.precompileErr = nil
 	clear(s.codeCache)
 	s.Snapshot()
 }
@@ -229,6 +238,7 @@ func (s *DBImpl) Finalise(params.Rules) *bal.ConstructionBlockAccessList {
 	}
 	s.handleResidualFundsInDestructedAccounts(s.tempState)
 	s.clearAccountStateIfDestructed(s.tempState)
+	clear(s.tempState.transientAccounts)
 	return nil
 }
 
