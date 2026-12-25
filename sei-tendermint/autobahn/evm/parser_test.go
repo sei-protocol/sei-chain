@@ -209,6 +209,22 @@ func TestRememberTxsCachesTheSenderOfEachTransaction(t *testing.T) {
 	require.Equal(t, uint64(0), recoverer.Calls.Load())
 }
 
+func TestParseTxsRecoversNoSenderWhenATransactionDoesNotDecode(t *testing.T) {
+	recoverer := &TestCountingSigner{Signer: ethtypes.LatestSignerForChainID(big.NewInt(1))}
+	signer := NewSigner(recoverer, 1024, 4)
+	raw := []RawTx{
+		utils.OrPanic1(signedProxyTestTx(0).MarshalBinary()),
+		utils.OrPanic1(signedProxyTestTx(1).MarshalBinary()),
+		{1},
+	}
+
+	_, err := signer.ParseTxs(raw)
+
+	require.ErrorIs(t, err, ErrTxRejected)
+	// The malformed transaction ends the parse before the senders of the valid ones are recovered.
+	require.Equal(t, uint64(0), recoverer.Calls.Load())
+}
+
 func TestSignerOptionalCache(t *testing.T) {
 	tx := signedProxyTestTx(0)
 	raw := utils.OrPanic1(tx.MarshalBinary())

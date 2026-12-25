@@ -286,12 +286,12 @@ func TestParseTxsReportsTheLowestRejectedIndex(t *testing.T) {
 		raw[i] = utils.OrPanic1(signedProxyTestTx(uint64(i)).MarshalBinary())
 	}
 	// The two rejected transactions sit in different claims of the workers.
-	raw[claimSize+1] = utils.OrPanic1(ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: big.NewInt(1)}).MarshalBinary())
+	raw[claimSize+1] = utils.OrPanic1(ethtypes.NewTx(&ethtypes.BlobTx{ChainID: uint256.NewInt(1)}).MarshalBinary())
 	raw[4*claimSize+1] = utils.OrPanic1(wrongChain.MarshalBinary())
 
 	_, err := newTestSigner(1, 4).ParseTxs(raw)
 
-	require.ErrorIs(t, err, ethtypes.ErrInvalidSig)
+	require.ErrorIs(t, err, ethtypes.ErrTxTypeNotSupported)
 }
 
 func TestParseTxsMarksTheErrorAsRejected(t *testing.T) {
