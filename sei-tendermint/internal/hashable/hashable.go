@@ -81,7 +81,7 @@ func (b builder) Nested(msg protoreflect.Message) builder {
 	start := len(b)
 	b = b.Message(msg)
 	var size [binary.MaxVarintLen64]byte
-	return slices.Insert(b, start, protowire.AppendVarint(size[:0], uint64(len(b)-start))...)
+	return slices.Insert(b, start, protowire.AppendVarint(size[:0], uint64(len(b)-start))...) //nolint:gosec // b only grew.
 }
 
 func (b builder) List(num protoreflect.FieldNumber, kind protoreflect.Kind, list protoreflect.List) builder {

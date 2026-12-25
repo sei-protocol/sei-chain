@@ -172,7 +172,7 @@ func SignPQBatch(txs []*PQTx, key *mldsa44.PrivateKey) (RawTx, error) {
 		if t.Sender != lead.Sender || t.Nonce != lead.Nonce+uint64(i) || t.ChainID.Cmp(lead.ChainID) != 0 {
 			return nil, errors.New("a PQ batch is one sender's transactions with consecutive nonces")
 		}
-		t.FirstNonce, t.Count, t.Signature, t.Leaves = lead.Nonce, uint16(len(txs)), nil, nil
+		t.FirstNonce, t.Count, t.Signature, t.Leaves = lead.Nonce, uint16(len(txs)), nil, nil //nolint:gosec // at most MaxPQBatch.
 		leaves = append(leaves, t.message().Bytes()...)
 	}
 	lead.Leaves = leaves
@@ -210,7 +210,7 @@ func splitPQBatch(raw RawTx) ([]RawTx, error) {
 // decodePQTx decodes a transaction of either PQ wire type, refusing every encoding but its canonical one.
 func decodePQTx(raw RawTx) (*PQTx, error) {
 	t := new(PQTx)
-	s := rlp.NewStream(bytes.NewReader(raw[1:]), uint64(len(raw)-1))
+	s := rlp.NewStream(bytes.NewReader(raw[1:]), uint64(len(raw)-1)) //nolint:gosec // a length.
 	if err := t.decode(s, raw[0] == PQBatchTxType); err != nil {
 		return nil, fmt.Errorf("decode PQ transaction: %w", err)
 	}

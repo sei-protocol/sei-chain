@@ -362,6 +362,9 @@ func buildGigaRouter(
 		if cfg.PrivValidator.ListenAddr != "" {
 			return nil, fmt.Errorf("autobahn does not support remote validator signers (priv-validator.laddr is set)")
 		}
+		if err := valKey.CheckPQCommittee(); err != nil {
+			return nil, err
+		}
 		valCfg, err := buildValidatorGigaConfig(cfg.AutobahnConfigFile, nodeKey, valKey, app, genDoc)
 		if err != nil {
 			return nil, fmt.Errorf("buildValidatorGigaConfig: %w", err)

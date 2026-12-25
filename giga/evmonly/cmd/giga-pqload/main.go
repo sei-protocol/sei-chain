@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -361,7 +362,7 @@ func waitForStart() {
 
 func run() {
 	accounts := deriveAll("sender", *senders, *mode == "pq")
-	var paid []common.Address
+	paid := make([]common.Address, 0, *receivers)
 	for _, a := range deriveAll("receiver", *receivers, false) {
 		paid = append(paid, a.address)
 	}
@@ -448,8 +449,9 @@ func setup() {
 		}
 		// The root's nonce is how many accounts it has paid.
 		done = int(root.nonce) //nolint:gosec // bounded by the account count.
-		var calls []call
-		for _, a := range all[min(done, len(all)):min(done+100, len(all))] {
+		unpaid := all[min(done, len(all)):min(done+100, len(all))]
+		calls := make([]call, 0, len(unpaid))
+		for _, a := range unpaid {
 			raw, _ := root.classical(a.address, amount, nil, 21_000)
 			calls = append(calls, call{"eth_sendRawTransaction", []any{raw}})
 			root.nonce++
@@ -529,7 +531,8 @@ func printGenesis() {
 	must(0, json.NewEncoder(os.Stdout).Encode(alloc))
 }
 
-// printValidatorKey reads a priv_validator_key.json from stdin and prints the validator's keys for genesis.
+// printValidatorKey reads a priv_validator_key.json from stdin and prints what genesis and the certificate
+// directory hold for the validator. Its root key is not kept, so this is for test networks only.
 func printValidatorKey() {
 	var file struct {
 		PrivKey struct {
@@ -538,7 +541,13 @@ func printValidatorKey() {
 	}
 	must(0, json.NewDecoder(os.Stdin).Decode(&file))
 	key := atypes.SecretKeyFromED25519(must(ed25519.SecretKeyFromSecretBytes(must(base64.StdEncoding.DecodeString(file.PrivKey.Value)))))
-	must(0, json.NewEncoder(os.Stdout).Encode(map[string]any{"validator_key": key.Public(), "pq_key": hexutil.Bytes(key.PQPublicKey())}))
+	root, rootPublic, err := atypes.GeneratePQRoot()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cert := must(atypes.NewPQCert(root, key.Public(), 0, key.PQPublicKey()))
+	must(0, json.NewEncoder(os.Stdout).Encode(map[string]any{"validator_key": key.Public(), "pq_root_key": hexutil.Bytes(rootPublic),
+		"pq_cert_file": hex.EncodeToString(key.Public().Bytes()) + ".hex", "pq_cert": hex.EncodeToString(cert.Encode())}))
 }
 
 func main() {

@@ -78,6 +78,18 @@ func (k SecretKey) PQPublicKey() []byte {
 	return raw
 }
 
+// CheckPQCommittee fails when the committee knows the validator by another PQ key than k signs with.
+func (k SecretKey) CheckPQCommittee() error {
+	c := committee.Load()
+	if c == nil {
+		return nil
+	}
+	if key, ok := c.keys[k.Public()]; ok && !key.Equal(k.pq.Public()) {
+		return fmt.Errorf("the PQ certificate of %s is not for the key this node signs with", k.Public())
+	}
+	return nil
+}
+
 // signMessage returns SIP-5's validator_sign_message of the canonical encoding of msg.
 func (c *pqCommittee) signMessage(msg *pb.Msg) (digest [32]byte) {
 	hashable.WithCanonical(msg, func(encoded []byte) {

@@ -57,6 +57,10 @@ type AutobahnFileConfig struct {
 	// cannot starve the consensus and data loops of CPU.
 	// Absent ⇒ half of GOMAXPROCS (at least 1).
 	MaxConcurrentCheckTx utils.Option[uint64] `json:"max_concurrent_check_tx,omitzero"`
+	// PQCertsDir holds the validators' PQ certificates on a chain whose genesis sets pq_root_key. File
+	// <validator key in hex>.hex has one hex certificate a line. A relative path is resolved against the
+	// directory of this file.
+	PQCertsDir string `json:"pq_certs_dir,omitempty"`
 }
 
 // DefaultMaxInboundFullnodePeers is the built-in cap used when

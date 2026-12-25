@@ -110,18 +110,22 @@ func (p AutobahnParams) GetEVMChainID() (uint64, error) {
 	return uint64(id), nil
 }
 
-// ValidatorPQKeys returns the validators' PQ keys, empty when none has one. It fails when only some do.
-func (p AutobahnParams) ValidatorPQKeys() (map[atypes.PublicKey][]byte, error) {
-	keys := make(map[atypes.PublicKey][]byte, len(p.Validators))
+// ValidatorPQRoots returns the validators' PQ root keys, empty when none has one. It fails when only some do.
+func (p AutobahnParams) ValidatorPQRoots() (map[atypes.PublicKey][]byte, error) {
+	roots := make(map[atypes.PublicKey][]byte, len(p.Validators))
 	for _, v := range p.Validators {
-		if len(v.PQKey) > 0 {
-			keys[v.ValidatorKey] = v.PQKey
+		switch len(v.PQRootKey) {
+		case 0:
+		case atypes.PQRootKeySize:
+			roots[v.ValidatorKey] = v.PQRootKey
+		default:
+			return nil, fmt.Errorf("pq_root_key of %s: %d bytes, want %d", v.ValidatorKey, len(v.PQRootKey), atypes.PQRootKeySize)
 		}
 	}
-	if len(keys) != 0 && len(keys) != len(p.Validators) {
-		return nil, fmt.Errorf("%d of %d validators have a pq_key; set it for all or none", len(keys), len(p.Validators))
+	if len(roots) != 0 && len(roots) != len(p.Validators) {
+		return nil, fmt.Errorf("%d of %d validators have a pq_root_key; set it for all or none", len(roots), len(p.Validators))
 	}
-	return keys, nil
+	return roots, nil
 }
 
 // Validate checks the effective Autobahn parameters and their timing constraints.
@@ -139,7 +143,7 @@ func (p AutobahnParams) Validate() error {
 		}
 		seen[v.ValidatorKey] = struct{}{}
 	}
-	if _, err := p.ValidatorPQKeys(); err != nil {
+	if _, err := p.ValidatorPQRoots(); err != nil {
 		return err
 	}
 	if err := p.validateEVMGovernance(); err != nil {
@@ -256,9 +260,9 @@ func (p AutobahnParams) validateEVMDistribution() error {
 // AutobahnGenesisValidator is an epoch-0 Autobahn consensus validator in genesis.json.
 type AutobahnGenesisValidator struct {
 	ValidatorKey atypes.PublicKey `json:"validator_key"`
-	// PQKey is the validator's ML-DSA-44 public key. Set for every validator, it replaces Ed25519 in
-	// consensus.
-	PQKey hexutil.Bytes `json:"pq_key,omitempty"`
+	// PQRootKey is the validator's offline SLH-DSA-SHAKE-192f public key. Set for every validator, it
+	// makes consensus use the ML-DSA-44 keys these certify in place of Ed25519.
+	PQRootKey hexutil.Bytes `json:"pq_root_key,omitempty"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
 	// governance. With evm_staking, it votes only until staking bonds its first
 	// set. Required for every validator when evm_governance is set, and
