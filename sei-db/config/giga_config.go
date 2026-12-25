@@ -6,6 +6,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/sei-db/common/unit"
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/datalake"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/clickhouse"
@@ -38,6 +39,13 @@ const gigaReceiptBackend = "littidx"
 // gigaFlatKVViewShards is the view shard count of the giga FlatKV account and storage databases.
 const gigaFlatKVViewShards = 64
 
+const (
+	// gigaCodeCacheSize holds the code database's hot entries, which include accounts' PQ public keys.
+	gigaCodeCacheSize = 3 * unit.GB
+	// gigaStorageBlockCacheSize is the storage database's Pebble block cache, which serves lookups of new slots.
+	gigaStorageBlockCacheSize = 8 * unit.GB
+)
+
 // DefaultGigaStorageConfig returns a config rooted at homePath:
 //
 //	data/state_commit/flatkv
@@ -58,6 +66,8 @@ func DefaultGigaStorageConfig(homePath string) (*GigaStorageConfig, error) {
 	flatKV.ExternalPruning = true
 	flatKV.AccountStoreConfig.ShardCount = gigaFlatKVViewShards
 	flatKV.StorageStoreConfig.ShardCount = gigaFlatKVViewShards
+	flatKV.CodeStoreConfig.MaxSize = gigaCodeCacheSize
+	flatKV.StorageDBConfig.BlockCacheSize = int64(gigaStorageBlockCacheSize)
 
 	ssConfig := DefaultStateStoreConfig()
 	ssConfig.Backend = PebbleDBUndoBackend
