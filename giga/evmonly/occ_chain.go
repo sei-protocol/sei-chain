@@ -10,8 +10,8 @@ import (
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
-// senderChain numbers a sender with several transactions in a block, from 1. They execute in order on one
-// worker, each over the writes of those before it, so only another sender's writes can invalidate them.
+// senderChain numbers a group of a block's transactions, from 1. They execute in order on one worker, each
+// over the writes of those before it, so only writes from outside the group can invalidate them.
 type senderChain int32
 
 // noChain marks a transaction that executed on the block's starting state or on its accepted prefix.
@@ -20,8 +20,8 @@ const noChain senderChain = 0
 // senderChains returns the indexes of each sender's transactions, in block order.
 func senderChains(txs []abevm.EvmTx) [][]int { return groupBySender(txs).txs }
 
-// runChains executes every chain, each on one worker.
-func (r occSpeculativeRunner) runChains(ctx context.Context, pool *occWorkerPool, chains [][]int, source StateReader, results []occTxExecution) error {
+// runChains executes every chain, each on one worker, and numbers them from firstID.
+func (r occSpeculativeRunner) runChains(ctx context.Context, pool *occWorkerPool, chains [][]int, firstID senderChain, source StateReader, results []occTxExecution) error {
 	var claimed atomic.Int64
 	return pool.Run(ctx, len(chains), func(workerCtx context.Context, _ int, _ int) error {
 		stateDB := r.executor.acquireStateDB(nil)
@@ -34,7 +34,7 @@ func (r occSpeculativeRunner) runChains(ctx context.Context, pool *occWorkerPool
 			if c >= len(chains) {
 				return nil
 			}
-			if err := r.runChain(workerCtx, evm, stateDB, senderChain(c+1), chains[c], written, results); err != nil { //nolint:gosec // a block holds far fewer than 2^31 transactions.
+			if err := r.runChain(workerCtx, evm, stateDB, firstID+senderChain(c), chains[c], written, results); err != nil { //nolint:gosec // a block holds far fewer than 2^31 transactions.
 				return err
 			}
 		}

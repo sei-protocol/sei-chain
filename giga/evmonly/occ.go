@@ -43,7 +43,7 @@ type occTxExecution struct {
 	shards                   occShardSet
 	incarnation              int
 	sourcePrefix             int
-	// chain is the sender chain the result executed in, or noChain.
+	// chain is the chain the result executed in, or noChain.
 	chain senderChain
 	err   error
 }
@@ -181,7 +181,7 @@ func (r occSpeculativeRunner) speculate(
 	filled []bool,
 ) error {
 	if chains := senderChains(r.txs); filled == nil && len(chains) < len(r.txs) {
-		return r.runChains(ctx, pool, chains, source, results)
+		return r.runChains(ctx, pool, chains, 1, source, results)
 	}
 	if filled == nil {
 		return r.runRanges(ctx, pool, occRanges(len(results), occChunkSize(len(results), workers)), source, results)
@@ -358,6 +358,14 @@ func acquireBlockSTMValidationState(source StateReader, txCount int) *blockSTMVa
 	}
 }
 
+// indexResults records which state every result touched and wrote.
+func (s *blockSTMValidationState) indexResults(ctx context.Context, pool *occWorkerPool, results []occTxExecution) error {
+	for i := range results {
+		s.txShards[i] = results[i].shards
+	}
+	return s.writes.indexResults(ctx, pool, results, s.txShards)
+}
+
 func (e *Executor) validateBlockSTM(
 	ctx context.Context,
 	runner occSpeculativeRunner,
@@ -374,11 +382,18 @@ func (e *Executor) validateBlockSTM(
 		}
 	}()
 	validation := occValidationResult{}
-	for i := range results {
-		state.txShards[i] = results[i].shards
-	}
-	if err := state.writes.indexResults(ctx, pool, results, state.txShards); err != nil {
+	if err := state.indexResults(ctx, pool, results); err != nil {
 		return nil, nil, validation, err
+	}
+	regrouped, err := runner.regroupConflicts(ctx, pool, source, results, state.writes, &validation)
+	if err != nil {
+		return nil, nil, validation, err
+	}
+	if regrouped {
+		state.writes.reset()
+		if err := state.indexResults(ctx, pool, results); err != nil {
+			return nil, nil, validation, err
+		}
 	}
 	var backoff serialBackoff
 	for state.nextToValidate < len(results) {
@@ -1151,7 +1166,7 @@ type stateAccessShard struct {
 type txIndexSpan struct {
 	first int32
 	last  int32
-	// chain is the sender chain every recorded writer executed in, or noChain when they differ.
+	// chain is the chain every recorded writer executed in, or noChain when they differ.
 	chain senderChain
 }
 
@@ -1207,8 +1222,14 @@ func releaseStateAccessIndex(idx *stateAccessIndex) {
 	if idx == nil {
 		return
 	}
-	for i := range idx.shards {
-		shard := &idx.shards[i]
+	idx.reset()
+	stateAccessIndexPool.Put(idx)
+}
+
+// reset forgets every recorded write.
+func (i *stateAccessIndex) reset() {
+	for s := range i.shards {
+		shard := &i.shards[s]
 		shard.hasAccountWrites = false
 		if len(shard.addrs) > occMaxPooledShardEntries {
 			shard.addrs = nil
@@ -1221,7 +1242,6 @@ func releaseStateAccessIndex(idx *stateAccessIndex) {
 			clear(shard.storage)
 		}
 	}
-	stateAccessIndexPool.Put(idx)
 }
 
 func (i *stateAccessIndex) shard(addr common.Address) *stateAccessShard {
