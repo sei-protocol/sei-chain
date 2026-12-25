@@ -43,7 +43,9 @@ type occTxExecution struct {
 	shards                   occShardSet
 	incarnation              int
 	sourcePrefix             int
-	err                      error
+	// chain is the sender chain the result executed in, or noChain.
+	chain senderChain
+	err   error
 }
 
 type occTxRange struct {
@@ -178,6 +180,9 @@ func (r occSpeculativeRunner) speculate(
 	results []occTxExecution,
 	filled []bool,
 ) error {
+	if chains := senderChains(r.txs); filled == nil && len(chains) < len(r.txs) {
+		return r.runChains(ctx, pool, chains, source, results)
+	}
 	if filled == nil {
 		return r.runRanges(ctx, pool, occRanges(len(results), occChunkSize(len(results), workers)), source, results)
 	}
@@ -242,6 +247,7 @@ func (r occSpeculativeRunner) executeTaskInto(ctx context.Context, evm *vm.EVM, 
 	}
 	result.incarnation = task.incarnation
 	result.sourcePrefix = task.sourcePrefix
+	result.chain = task.chain
 	result.shards = result.touchedShards()
 	results[task.txIndex] = result
 	return nil
@@ -393,6 +399,10 @@ func (e *Executor) validateBlockSTM(
 		}
 		if rerun == nil {
 			continue
+		}
+		if replaced := &results[rerun.txIndex]; replaced.chain != noChain {
+			// The rest of the chain executed over the writes being replaced, so they now conflict with it.
+			state.writes.addAllAt(rerun.txIndex, replaced.writeSet)
 		}
 		if err := runner.runTasks(ctx, pool, []occExecutionTask{*rerun}, results); err != nil {
 			return nil, nil, validation, err
@@ -562,6 +572,7 @@ type occExecutionTask struct {
 	sourcePrefix int
 	source       StateReader
 	gasLimit     uint64
+	chain        senderChain
 }
 
 type occValidationResult struct {
@@ -596,8 +607,8 @@ func validateSTMResultAgainstPrefix(
 		return false
 	}
 	conflictsBefore := validation.conflictCount
-	validation.addConflicts("read", writes, result.readSet, sourcePrefix, txIndex)
-	validation.addConflicts("write", writes, result.writeSet, sourcePrefix, txIndex)
+	validation.addConflicts("read", writes, result.readSet, sourcePrefix, txIndex, result.chain)
+	validation.addConflicts("write", writes, result.writeSet, sourcePrefix, txIndex, result.chain)
 	if validation.conflictCount == conflictsBefore {
 		return true
 	}
@@ -625,7 +636,7 @@ func stmGasFailure(result *occTxExecution, cumulativeGasUsed uint64, gasLimit ui
 	return "", nil
 }
 
-func (r *occValidationResult) addConflicts(access string, writes *stateAccessIndex, set occAccessSet, sourcePrefix int, txIndex int) {
+func (r *occValidationResult) addConflicts(access string, writes *stateAccessIndex, set occAccessSet, sourcePrefix int, txIndex int, chain senderChain) {
 	for i := range set.addrs {
 		entry := set.addrs[i]
 		for kind := stateAccessAccount; kind <= stateAccessCode; kind++ {
@@ -633,7 +644,7 @@ func (r *occValidationResult) addConflicts(access string, writes *stateAccessInd
 				continue
 			}
 			key := stateAccessKey{kind: kind, address: entry.address}
-			if !writes.conflictsWithin(key, sourcePrefix, txIndex) {
+			if !writes.conflictsWithin(key, sourcePrefix, txIndex, chain) {
 				continue
 			}
 			r.recordConflict(access, key)
@@ -642,7 +653,7 @@ func (r *occValidationResult) addConflicts(access string, writes *stateAccessInd
 	for i := range set.storage {
 		slot := set.storage[i]
 		key := stateAccessKey{kind: stateAccessStorage, address: slot.address, slot: slot.key}
-		if !writes.conflictsWithin(key, sourcePrefix, txIndex) {
+		if !writes.conflictsWithin(key, sourcePrefix, txIndex, chain) {
 			continue
 		}
 		r.recordConflict(access, key)
@@ -1140,10 +1151,23 @@ type stateAccessShard struct {
 type txIndexSpan struct {
 	first int32
 	last  int32
+	// chain is the sender chain every recorded writer executed in, or noChain when they differ.
+	chain senderChain
 }
 
-func (s txIndexSpan) overlaps(lo int32, hi int32) bool {
-	return s.last >= lo && s.first < hi
+// overlaps reports whether a write in the span would invalidate an access by a transaction of chain that
+// executed against the prefix [0, lo) and sits at index hi. A transaction executes over the earlier writes
+// of its own chain, so they do not.
+func (s txIndexSpan) overlaps(lo int32, hi int32, chain senderChain) bool {
+	return s.last >= lo && s.first < hi && (chain == noChain || s.chain != chain)
+}
+
+// widen returns the span that covers both s and other.
+func (s txIndexSpan) widen(other txIndexSpan) txIndexSpan {
+	if s.chain != other.chain {
+		s.chain = noChain
+	}
+	return txIndexSpan{first: min(s.first, other.first), last: max(s.last, other.last), chain: s.chain}
 }
 
 func clampSpanBound(index int) int32 {
@@ -1158,8 +1182,7 @@ func clampSpanBound(index int) int32 {
 
 func widenSpan(present *uint8, bit uint8, dst *txIndexSpan, span txIndexSpan) {
 	if *present&bit != 0 {
-		dst.first = min(dst.first, span.first)
-		dst.last = max(dst.last, span.last)
+		*dst = dst.widen(span)
 		return
 	}
 	*present |= bit
@@ -1207,20 +1230,20 @@ func (i *stateAccessIndex) shard(addr common.Address) *stateAccessShard {
 
 // conflictsWithin reports whether a write recorded for key would invalidate a read or write of it
 // by a transaction that executed against the prefix [0, lo) and sits at index hi, i.e. whether the
-// key was written at an index in [lo, hi). Only the first and last write of a key are recorded, so
+// key was written at an index in [lo, hi) outside the transaction's own chain. Only the first and last write of a key are recorded, so
 // the answer can be a false positive when both fall outside the range with a gap across it; it is
 // never a false negative, and a false positive costs one rerun, not correctness.
-func (i *stateAccessIndex) conflictsWithin(key stateAccessKey, lo int, hi int) bool {
+func (i *stateAccessIndex) conflictsWithin(key stateAccessKey, lo int, hi int, chain senderChain) bool {
 	if lo >= hi {
 		return false
 	}
 	if key.kind == stateAccessStorage {
-		return i.conflictsWithinStorage(key.address, key.slot, lo, hi)
+		return i.conflictsWithinStorage(key.address, key.slot, lo, hi, chain)
 	}
-	return i.conflictsWithinAddrKinds(key.address, stateAccessBit(key.kind), lo, hi)
+	return i.conflictsWithinAddrKinds(key.address, stateAccessBit(key.kind), lo, hi, chain)
 }
 
-func (i *stateAccessIndex) conflictsWithinAddrKinds(addr common.Address, kinds uint8, lo int, hi int) bool {
+func (i *stateAccessIndex) conflictsWithinAddrKinds(addr common.Address, kinds uint8, lo int, hi int, chain senderChain) bool {
 	if lo >= hi || kinds == 0 {
 		return false
 	}
@@ -1229,43 +1252,43 @@ func (i *stateAccessIndex) conflictsWithinAddrKinds(addr common.Address, kinds u
 		return false
 	}
 	lo32, hi32 := clampSpanBound(lo), clampSpanBound(hi)
-	if entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32) {
+	if entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32, chain) {
 		return true
 	}
 	if kinds&accessBitAccount != 0 {
-		if (entry.present&spanTouched != 0 && entry.touched.overlaps(lo32, hi32)) ||
-			(entry.present&spanCommutativeBalance != 0 && entry.commutativeBalance.overlaps(lo32, hi32)) {
+		if (entry.present&spanTouched != 0 && entry.touched.overlaps(lo32, hi32, chain)) ||
+			(entry.present&spanCommutativeBalance != 0 && entry.commutativeBalance.overlaps(lo32, hi32, chain)) {
 			return true
 		}
 	}
 	if kinds&accessBitBalance != 0 {
-		if (entry.present&spanBalance != 0 && entry.balance.overlaps(lo32, hi32)) ||
-			(entry.present&spanCommutativeBalance != 0 && entry.commutativeBalance.overlaps(lo32, hi32)) {
+		if (entry.present&spanBalance != 0 && entry.balance.overlaps(lo32, hi32, chain)) ||
+			(entry.present&spanCommutativeBalance != 0 && entry.commutativeBalance.overlaps(lo32, hi32, chain)) {
 			return true
 		}
 	}
-	if kinds&accessBitNonce != 0 && entry.present&spanNonce != 0 && entry.nonce.overlaps(lo32, hi32) {
+	if kinds&accessBitNonce != 0 && entry.present&spanNonce != 0 && entry.nonce.overlaps(lo32, hi32, chain) {
 		return true
 	}
-	if kinds&accessBitCode != 0 && entry.present&spanCode != 0 && entry.code.overlaps(lo32, hi32) {
+	if kinds&accessBitCode != 0 && entry.present&spanCode != 0 && entry.code.overlaps(lo32, hi32, chain) {
 		return true
 	}
 	return false
 }
 
-func (i *stateAccessIndex) conflictsWithinStorage(addr common.Address, slot common.Hash, lo int, hi int) bool {
+func (i *stateAccessIndex) conflictsWithinStorage(addr common.Address, slot common.Hash, lo int, hi int, chain senderChain) bool {
 	if lo >= hi {
 		return false
 	}
 	shard := i.shard(addr)
 	lo32, hi32 := clampSpanBound(lo), clampSpanBound(hi)
 	if len(shard.storage) > 0 {
-		if span, ok := shard.storage[storageChangeKey{address: addr, key: slot}]; ok && span.overlaps(lo32, hi32) {
+		if span, ok := shard.storage[storageChangeKey{address: addr, key: slot}]; ok && span.overlaps(lo32, hi32, chain) {
 			return true
 		}
 	}
 	if shard.hasAccountWrites {
-		if entry, ok := shard.addrs[addr]; ok && entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32) {
+		if entry, ok := shard.addrs[addr]; ok && entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32, chain) {
 			return true
 		}
 	}
@@ -1277,7 +1300,7 @@ func (i *stateAccessIndex) addAll(set occAccessSet) {
 	i.addSpan(txIndexSpan{first: 0, last: math.MaxInt32}, set, occAllShards, 0)
 }
 
-// addAllAt records the set as written by the transaction at txIndex.
+// addAllAt records the set as written by the transaction at txIndex, outside any chain.
 func (i *stateAccessIndex) addAllAt(txIndex int, set occAccessSet) {
 	idx := clampSpanBound(txIndex)
 	i.addSpan(txIndexSpan{first: idx, last: idx}, set, occAllShards, 0)
@@ -1323,10 +1346,7 @@ func (i *stateAccessIndex) addSpan(span txIndexSpan, set occAccessSet, owns occS
 			shard.storage = make(map[storageChangeKey]txIndexSpan, 8)
 		}
 		if existing, ok := shard.storage[slot]; ok {
-			shard.storage[slot] = txIndexSpan{
-				first: min(span.first, existing.first),
-				last:  max(span.last, existing.last),
-			}
+			shard.storage[slot] = existing.widen(span)
 		} else {
 			shard.storage[slot] = span
 		}

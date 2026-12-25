@@ -55,15 +55,15 @@ func (r *GigaRouterCommon) evmProxy(sender common.Address) utils.Option[laneClie
 	panic("unreachable")
 }
 
-// InsertTx admits input into this validator's mempool, or on a full node forwards
-// it to the lane that the node picks for its sender, and returns the transaction hash.
+// InsertTx admits input, a transaction or a whole PQ batch, into this validator's mempool, or on a full
+// node forwards it to the lane that the node picks for its sender. It returns the first transaction's hash.
 func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error) {
-	tx, err := r.signer.ParseTx(input)
+	txs, err := r.signer.ParseSubmission(input)
 	if err != nil {
 		return common.Hash{}, err
 	}
-	hash := tx.Hash()
-	if lane, ok := r.evmProxy(tx.Sender()).Get(); ok {
+	hash := txs[0].Hash()
+	if lane, ok := r.evmProxy(txs[0].Sender()).Get(); ok {
 		err := callLane(ctx, lane, &hash, "eth_sendRawTransaction", hexutil.Bytes(input))
 		return hash, err
 	}
@@ -71,10 +71,13 @@ func (r *GigaRouterCommon) InsertTx(ctx context.Context, input abevm.RawTx) (com
 	if !ok {
 		return hash, abevm.ErrLaneUnavailable
 	}
-	if err := mempool.InsertTx(ctx, tx); err != nil {
+	if len(txs) > 1 {
+		return hash, mempool.InsertBatch(ctx, txs)
+	}
+	if err := mempool.InsertTx(ctx, txs[0]); err != nil {
 		return hash, err
 	}
-	r.signer.Remember(tx.EvmTx())
+	r.signer.Remember(txs[0].EvmTx())
 	return hash, nil
 }
 

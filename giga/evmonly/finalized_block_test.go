@@ -48,7 +48,7 @@ func TestFinalizedBlockOmitsRejectedAttempts(t *testing.T) {
 		logger, reverter, recipient := testAddress(0xd1), testAddress(0xd2), testAddress(0xd3)
 		newState := func() *MemoryState {
 			state := NewMemoryState()
-			state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
+			state.SetBalance(sender, big.NewInt(10*testFundedBalanceWei))
 			state.SetCode(logger, []byte{0x60, 0x00, 0x60, 0x00, 0xa0, 0x00})
 			state.SetCode(reverter, []byte{0x60, 0x00, 0x60, 0x00, 0xfd})
 			return state

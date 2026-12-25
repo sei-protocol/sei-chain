@@ -98,7 +98,8 @@ func (i *stateAccessIndex) indexResults(ctx context.Context, pool *occWorkerPool
 	if len(results) < occMinParallelValidation {
 		for txIndex := range results {
 			result := &results[txIndex]
-			i.addAllAt(txIndex, result.writeSet)
+			idx := clampSpanBound(txIndex)
+			i.addSpan(txIndexSpan{first: idx, last: idx, chain: result.chain}, result.writeSet, occAllShards, 0)
 			i.addCommutativeBalanceDeltasAt(txIndex, result.commutativeBalanceDeltas)
 		}
 		return ctx.Err()
@@ -120,7 +121,7 @@ func (i *stateAccessIndex) indexResults(ctx context.Context, pool *occWorkerPool
 			}
 			result := &results[txIndex]
 			idx := clampSpanBound(txIndex)
-			i.addSpan(txIndexSpan{first: idx, last: idx}, result.writeSet, owns, shardHint)
+			i.addSpan(txIndexSpan{first: idx, last: idx, chain: result.chain}, result.writeSet, owns, shardHint)
 			for j := range result.commutativeBalanceDeltas {
 				d := result.commutativeBalanceDeltas[j]
 				if d.delta == nil || d.delta.Sign() == 0 {
@@ -257,25 +258,25 @@ func stmFrontierAccepts(result *occTxExecution, writes *stateAccessIndex, cumula
 	lo := result.sourcePrefix
 	for i := range result.readSet.addrs {
 		entry := result.readSet.addrs[i]
-		if writes.conflictsWithinAddrKinds(entry.address, entry.kinds, lo, txIndex) {
+		if writes.conflictsWithinAddrKinds(entry.address, entry.kinds, lo, txIndex, result.chain) {
 			return false
 		}
 	}
 	for i := range result.readSet.storage {
 		slot := result.readSet.storage[i]
-		if writes.conflictsWithinStorage(slot.address, slot.key, lo, txIndex) {
+		if writes.conflictsWithinStorage(slot.address, slot.key, lo, txIndex, result.chain) {
 			return false
 		}
 	}
 	for i := range result.writeSet.addrs {
 		entry := result.writeSet.addrs[i]
-		if writes.conflictsWithinAddrKinds(entry.address, entry.kinds, lo, txIndex) {
+		if writes.conflictsWithinAddrKinds(entry.address, entry.kinds, lo, txIndex, result.chain) {
 			return false
 		}
 	}
 	for i := range result.writeSet.storage {
 		slot := result.writeSet.storage[i]
-		if writes.conflictsWithinStorage(slot.address, slot.key, lo, txIndex) {
+		if writes.conflictsWithinStorage(slot.address, slot.key, lo, txIndex, result.chain) {
 			return false
 		}
 	}

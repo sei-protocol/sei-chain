@@ -8,9 +8,9 @@ import (
 )
 
 // pqMetrics counts signature work on one path: "admission" for submitted transactions and "block" for the
-// transactions of a finalized block.
+// transactions of a finalized block, and "recheck" for those whose key changed since.
 type pqMetrics struct {
-	readSeconds, parseSeconds, verifySeconds, verified prometheus.Counter
+	keySeconds, verifySeconds, verified prometheus.Counter
 }
 
 var (
@@ -22,6 +22,7 @@ var (
 	}, []string{"path"})
 	pqAdmission = newPQMetrics("admission")
 	pqBlock     = newPQMetrics("block")
+	pqRecheck   = newPQMetrics("recheck")
 
 	parsePhase = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name: "giga_parse_seconds", Help: "Wall time to parse a block's transactions, by step.",
@@ -33,7 +34,7 @@ var (
 )
 
 func newPQMetrics(path string) *pqMetrics {
-	return &pqMetrics{readSeconds: pqSeconds.WithLabelValues(path, "read_state"), parseSeconds: pqSeconds.WithLabelValues(path, "parse_key"), verifySeconds: pqSeconds.WithLabelValues(path, "verify"),
+	return &pqMetrics{keySeconds: pqSeconds.WithLabelValues(path, "load_key"), verifySeconds: pqSeconds.WithLabelValues(path, "verify"),
 		verified: pqVerified.WithLabelValues(path)}
 }
 

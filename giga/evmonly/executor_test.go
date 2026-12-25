@@ -1150,7 +1150,7 @@ func TestExecutorOCCSelfDestructedCoinbaseFeeDoesNotResurrectBalance(t *testing.
 	require.Equal(t, initialCoinbaseBalance, occState.GetBalance(beneficiary))
 }
 
-func TestExecutorOCCRerunsSameSenderNonceChain(t *testing.T) {
+func TestExecutorOCCRunsSameSenderNonceChainInOrder(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
@@ -1172,7 +1172,7 @@ func TestExecutorOCCRerunsSameSenderNonceChain(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.OCCStats.Attempted)
 	require.False(t, result.OCCStats.Fallback)
-	require.Equal(t, uint64(1), result.OCCStats.RerunCount)
+	require.Zero(t, result.OCCStats.RerunCount)
 
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, uint64(2), state.GetNonce(sender))
@@ -1245,6 +1245,8 @@ func TestExecutorOCCCreateThenCallRerunsDependentTx(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
+	callerKey, err := crypto.GenerateKey()
+	require.NoError(t, err)
 	sender := crypto.PubkeyToAddress(key.PublicKey)
 	storageKey := testHash(0x31)
 	storageValue := testHash(0x32)
@@ -1255,11 +1257,12 @@ func TestExecutorOCCCreateThenCallRerunsDependentTx(t *testing.T) {
 	occState := NewMemoryState()
 	for _, state := range []*MemoryState{seqState, occState} {
 		state.SetBalance(sender, big.NewInt(2_000_000_000_000_000))
+		state.SetBalance(crypto.PubkeyToAddress(callerKey.PublicKey), big.NewInt(2_000_000_000_000_000))
 	}
 
 	createContract := signLegacyTxWithGas(t, key, chainID, 0, nil, big.NewInt(0), initCode(runtime), 300_000)
-	callContract := signLegacyTx(t, key, chainID, 1, &contractAddr, big.NewInt(0), nil)
-	req := BlockRequest{Context: blockContext(chainID), Txs: []abevm.RawTx{createContract, callContract}}
+	callContract := signLegacyTx(t, callerKey, chainID, 0, &contractAddr, big.NewInt(0), nil)
+	req := BlockRequest{TxsOrdered: true, Context: blockContext(chainID), Txs: []abevm.RawTx{createContract, callContract}}
 
 	seqResult, err := NewExecutor(Config{}, withTestState(seqState)).ExecuteBlock(t.Context(), req)
 	require.NoError(t, err)
@@ -1765,8 +1768,7 @@ func TestExecuteBlockChangeSetCarriesPriorValues(t *testing.T) {
 	require.Equal(t, canonicalChangeSet(want), canonicalChangeSet(result.ChangeSet))
 }
 
-// Under OCC, where every transaction after the first reruns on what the earlier ones wrote, executing
-// a block still reports each change beside the value its key held before the block.
+// Under OCC, where every transaction executes over what the earlier ones wrote, executing a block still reports each change beside the value its key held before the block.
 func TestExecuteBlockOCCChangeSetCarriesPriorValues(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	key, err := crypto.HexToECDSA("45a915e4d060149eb4365960e6a7a45f334393093061116b197e3240065ff2d8")
@@ -1798,7 +1800,7 @@ func TestExecuteBlockOCCChangeSetCarriesPriorValues(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.OCCStats.Attempted)
 	require.False(t, result.OCCStats.Fallback, result.OCCStats.FallbackReason)
-	require.Positive(t, result.OCCStats.RerunCount)
+	require.Zero(t, result.OCCStats.RerunCount)
 	for _, tx := range result.Txs {
 		require.Equal(t, uint64(1), tx.Status)
 	}
@@ -2584,8 +2586,8 @@ func TestExecutorOCCSameSenderChainDoesNotExhaustIncarnations(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.OCCStats.Attempted)
 	require.False(t, result.OCCStats.Fallback)
-	require.Equal(t, uint64(txCount-1), result.OCCStats.RerunCount)
-	require.Equal(t, uint64(2*txCount-1), result.OCCStats.ValidationCount)
+	require.Zero(t, result.OCCStats.RerunCount)
+	require.Equal(t, uint64(txCount), result.OCCStats.ValidationCount)
 	state.ApplyChangeSet(result.ChangeSet)
 	require.Equal(t, uint64(txCount), state.GetNonce(sender))
 }

@@ -204,7 +204,7 @@ func makeNode(
 		signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(evm.EvmChainID()))
 		pqSigner := abevm.NewSigner(signer, senderCacheCapacity, opts.giga.Execution.ParseWorkers)
 		if keys, ok := evm.(interface {
-			OpenPQState() (abevm.PQStateReader, func())
+			OpenPQState() (abevm.PQState, func())
 		}); ok {
 			pqSigner.SetPQState(keys.OpenPQState)
 		}

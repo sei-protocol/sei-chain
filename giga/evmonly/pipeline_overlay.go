@@ -53,6 +53,12 @@ func newPendingOverlay(base StateReader, changes *StateChangeSet) StateReader {
 func indexChanges(changes *StateChangeSet) (map[common.Address]overlayAccount, map[storageChangeKey]common.Hash) {
 	accounts := make(map[common.Address]overlayAccount, len(changes.Accounts))
 	storage := make(map[storageChangeKey]common.Hash, len(changes.Storage))
+	indexChangesInto(accounts, storage, changes)
+	return accounts, storage
+}
+
+// indexChangesInto adds changes to accounts and storage, over any earlier change to the same key.
+func indexChangesInto(accounts map[common.Address]overlayAccount, storage map[storageChangeKey]common.Hash, changes *StateChangeSet) {
 	for _, change := range changes.Accounts {
 		accounts[change.Address] = overlayAccount{state: change.Account, balanceChanged: change.BalanceChanged()}
 	}
@@ -63,7 +69,6 @@ func indexChanges(changes *StateChangeSet) (map[common.Address]overlayAccount, m
 		}
 		storage[storageChangeKey{address: change.Address, key: change.Key}] = change.Value
 	}
-	return accounts, storage
 }
 
 // pendingIndex is a committing block's changes, indexed on a goroutine of its own for the overlay the

@@ -401,6 +401,10 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 	if err := a.checkStatelessRules(view, tx); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
+	keys := pqStateView{view}
+	if err := abevm.CheckAuthorized(tx, abevm.PQKeyOf(keys, tx.Sender()), keys); err != nil {
+		return abevm.CheckTxResp{}, err
+	}
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender(), tx.PQSurcharge()); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
@@ -924,8 +928,8 @@ func (a *evmOnlyApplication) EvmCreateAccessListAt(ctx context.Context, msg *eth
 	return executor.CreateAccessListAt(ctx, view, blockCtx, msg)
 }
 
-// OpenPQState opens the committed EVM state PQ public keys are read from.
-func (a *evmOnlyApplication) OpenPQState() (abevm.PQStateReader, func()) {
+// OpenPQState opens the committed EVM state PQ keys are read from, and returns the function that releases it.
+func (a *evmOnlyApplication) OpenPQState() (abevm.PQState, func()) {
 	view := a.storage.StateDB().OpenView()
 	return pqStateView{view}, view.Close
 }
@@ -934,6 +938,10 @@ type pqStateView struct{ gigatypes.StateView }
 
 func (v pqStateView) GetState(address common.Address, slot common.Hash) common.Hash {
 	return common.Hash(v.GetStorage(evmOnlyStoreAddress(address), gigatypes.Hash(slot)))
+}
+
+func (v pqStateView) GetCode(address common.Address) []byte {
+	return v.StateView.GetCode(evmOnlyStoreAddress(address))
 }
 
 func (a *evmOnlyApplication) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq) (abevm.FinalizeBlockResp, error) {

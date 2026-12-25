@@ -47,13 +47,13 @@ func TestConflictsWithinHonoursBothBounds(t *testing.T) {
 	writes := newStateAccessIndex()
 	writes.addAllAt(5, occAccessSetFromKeys(key))
 
-	require.False(t, writes.conflictsWithin(key, 0, 5), "a write at the reader's own index is not a conflict")
-	require.False(t, writes.conflictsWithin(key, 0, 3), "a write above the reader is not a conflict")
-	require.False(t, writes.conflictsWithin(key, 6, 10), "a write below the source prefix is not a conflict")
-	require.True(t, writes.conflictsWithin(key, 0, 6))
-	require.True(t, writes.conflictsWithin(key, 5, 6))
-	require.False(t, writes.conflictsWithin(key, 6, 6), "an empty range holds no writes")
-	require.False(t, writes.conflictsWithin(stateAccessKey{kind: stateAccessBalance, address: testAddress(0xa2)}, 0, 10))
+	require.False(t, writes.conflictsWithin(key, 0, 5, noChain), "a write at the reader's own index is not a conflict")
+	require.False(t, writes.conflictsWithin(key, 0, 3, noChain), "a write above the reader is not a conflict")
+	require.False(t, writes.conflictsWithin(key, 6, 10, noChain), "a write below the source prefix is not a conflict")
+	require.True(t, writes.conflictsWithin(key, 0, 6, noChain))
+	require.True(t, writes.conflictsWithin(key, 5, 6, noChain))
+	require.False(t, writes.conflictsWithin(key, 6, 6, noChain), "an empty range holds no writes")
+	require.False(t, writes.conflictsWithin(stateAccessKey{kind: stateAccessBalance, address: testAddress(0xa2)}, 0, 10, noChain))
 }
 
 func TestConflictsWithinSpanOnlyOverApproximates(t *testing.T) {
@@ -63,9 +63,9 @@ func TestConflictsWithinSpanOnlyOverApproximates(t *testing.T) {
 	writes.addAllAt(2, occAccessSetFromKeys(key))
 	writes.addAllAt(9, occAccessSetFromKeys(key))
 
-	require.True(t, writes.conflictsWithin(key, 4, 7), "a gap inside the span is reported as a conflict")
-	require.False(t, writes.conflictsWithin(key, 0, 2))
-	require.False(t, writes.conflictsWithin(key, 10, 20))
+	require.True(t, writes.conflictsWithin(key, 4, 7, noChain), "a gap inside the span is reported as a conflict")
+	require.False(t, writes.conflictsWithin(key, 0, 2, noChain))
+	require.False(t, writes.conflictsWithin(key, 10, 20, noChain))
 }
 
 func TestCumulativeGasFromStopsBeforeOverflow(t *testing.T) {

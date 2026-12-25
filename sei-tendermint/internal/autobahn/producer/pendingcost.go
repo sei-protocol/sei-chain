@@ -74,6 +74,16 @@ func (m *mempoolInner) pruneCommittedOrDiverged(c *candidateTx) uint256.Int {
 // sender's pending cost on top of the pending cost that balance does not reflect yet. prunedCost is
 // the cost pruneCommittedOrDiverged removed for c.
 func (c *candidateTx) checkCoveredByBalance(prunedCost uint256.Int, replaced utils.Option[*pendingTx]) error {
+	added := "tx cost"
+	if replaced.IsPresent() {
+		added = "tx bumped"
+	}
+	return c.checkCostCovered(prunedCost, c.pendingCostIncrease(replaced), added)
+}
+
+// checkCostCovered refuses increase, described by added, on top of c's sender's pending cost, for
+// checkCoveredByBalance.
+func (c *candidateTx) checkCostCovered(prunedCost, increase uint256.Int, added string) error {
 	balance := c.resp.SenderBalance
 	// The pending cost is the snapshot's: inserts from a sender are serialized, so nothing was added to
 	// its range since. A transaction pruned before the snapshot is in the balance already, while one
@@ -88,14 +98,9 @@ func (c *candidateTx) checkCoveredByBalance(prunedCost uint256.Int, replaced uti
 	if r, ok := c.pending.Get(); ok {
 		pending.Sub(&r.totalMaxCost, &prunedCost)
 	}
-	increase := c.pendingCostIncrease(replaced)
 	var need uint256.Int
 	_, overflow := need.AddOverflow(&pending, &increase)
 	if overflow || balance.Lt(&need) {
-		added := "tx cost"
-		if replaced.IsPresent() {
-			added = "tx bumped"
-		}
 		return fmt.Errorf("%w: balance %s, queued cost %s, %s %s", core.ErrInsufficientFunds, balance.Dec(), pending.Dec(), added, increase.Dec())
 	}
 	return nil

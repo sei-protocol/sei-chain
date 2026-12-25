@@ -20,8 +20,9 @@ var (
 	occMeter = otel.Meter("giga_evmonly")
 
 	executionMetrics = struct {
-		txsExecuted metric.Int64Counter
-		txsRejected metric.Int64Counter
+		txsExecuted     metric.Int64Counter
+		txsRejected     metric.Int64Counter
+		txsUnauthorized metric.Int64Counter
 	}{
 		txsExecuted: must(occMeter.Int64Counter(
 			"giga_evmonly_txs_executed_total",
@@ -31,6 +32,11 @@ var (
 		txsRejected: must(occMeter.Int64Counter(
 			"giga_evmonly_txs_rejected_total",
 			metric.WithDescription("EVM-only transactions their block rejected without running them, by reason (gas_limit_reached, nonce_too_high, nonce_too_low, insufficient_funds, other)"),
+			metric.WithUnit("{transaction}"),
+		)),
+		txsUnauthorized: must(occMeter.Int64Counter(
+			"giga_evmonly_txs_unauthorized_total",
+			metric.WithDescription("Transactions dropped from committed blocks because their sender's key does not authorize them"),
 			metric.WithUnit("{transaction}"),
 		)),
 	}

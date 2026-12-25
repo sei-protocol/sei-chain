@@ -1,13 +1,10 @@
 package evm
 
 import (
-	"encoding/binary"
+	"bytes"
 	"errors"
 	"fmt"
-	"os"
-	"sync"
-	"time"
-
+	"io"
 	"math/big"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
@@ -15,105 +12,404 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
-	"github.com/holiman/uint256"
 )
 
-// This file is benchmark-only: it accepts SIP-5 PQAuthTx (0x70) signed with ML-DSA-44, whose public keys
-// a registry contract holds. A binding must not change once its account has sent a PQ transaction.
-
 const (
-	// PQTxType is SIP-5's PQ_AUTH_TX_TYPE.
+	// PQTxType is SIP-5's PQ_AUTH_TX_TYPE: a transaction that carries its own ML-DSA signature.
 	PQTxType = 0x70
-	// PQAlgMLDSA44 is SIP-5's ML_DSA_44_ID.
-	PQAlgMLDSA44 = 0x01
-	pqHashKeccak = 1
+	// PQBatchTxType is SIP-8's PQ_BATCH_TX_TYPE: one of a sender's consecutive transactions that a single
+	// signature, carried by the first, authorizes together.
+	PQBatchTxType = 0x74
+	// PQBatchType is the domain of a batch's signed message, and the prefix of a batch submitted whole.
+	PQBatchType = 0x75
+	// MaxPQBatch is the most transactions one signature may cover.
+	MaxPQBatch = 256
+
+	pqAlgMLDSA44 = 0x01
+	pqHashKeccak = 0x01
 
 	pqVerifyGas   = 40_000
 	pqBindingGas  = 2_100
 	pqAuthByteGas = 16
-
-	pqKeyWords = (mldsa44.PublicKeySize + 31) / 32
+	pqBatchLeaf   = 100
 )
 
 var (
 	pqContext = []byte("SEI_SIP_5_V1")
-	// PQRegistry is the registry contract, from SEID_PQ_REGISTRY. PQ transactions are refused when unset.
-	PQRegistry = common.HexToAddress(os.Getenv("SEID_PQ_REGISTRY"))
-	// pqKeyCache keeps parsed public keys in memory, from SEID_PQ_KEY_CACHE. Off, every verification
-	// reads and parses the key from state.
-	pqKeyCache = os.Getenv("SEID_PQ_KEY_CACHE") != ""
-	pqKeys     sync.Map
+
+	errPQNoLeader = errors.New("PQ batch transaction without its batch's signature")
+	errPQAlone    = errors.New("a PQ batch must be submitted whole")
 )
 
-// PQAuthTx is the wire form of a SIP-5 0x70 transaction.
-type PQAuthTx struct {
+// PQTx is a SIP-5 transaction. Count is 0 outside a batch; otherwise the batch covers the nonces
+// [FirstNonce, FirstNonce+Count), and only its first transaction holds Signature and Leaves.
+type PQTx struct {
 	ChainID    *big.Int
 	Nonce      uint64
 	GasTipCap  *big.Int
 	GasFeeCap  *big.Int
 	Gas        uint64
-	To         *common.Address `rlp:"nil"`
+	To         *common.Address
 	Value      *big.Int
 	Data       []byte
 	AccessList ethtypes.AccessList
-	AuthList   []rlp.RawValue
 	Sender     common.Address
-	AlgID      uint8
-	HashID     uint8
+	FirstNonce uint64
+	Count      uint16
 	Signature  []byte
+	Leaves     []byte
 }
 
-type pqUnsigned struct {
-	ChainID    *big.Int
-	Nonce      uint64
-	GasTipCap  *big.Int
-	GasFeeCap  *big.Int
-	Gas        uint64
-	To         *common.Address `rlp:"nil"`
-	Value      *big.Int
-	Data       []byte
-	AccessList ethtypes.AccessList
-	AuthList   []rlp.RawValue
-	Sender     common.Address
-	AlgID      uint8
-	HashID     uint8
-}
-
-// SigningHash is SIP-5's tx_message.
-func (t *PQAuthTx) SigningHash() common.Hash {
-	enc, err := rlp.EncodeToBytes(&pqUnsigned{t.ChainID, t.Nonce, t.GasTipCap, t.GasFeeCap, t.Gas, t.To, t.Value,
-		t.Data, t.AccessList, t.AuthList, t.Sender, t.AlgID, t.HashID})
-	if err != nil {
-		panic(err)
+func (t *PQTx) wireType() byte {
+	if t.Count > 0 {
+		return PQBatchTxType
 	}
-	return crypto.Keccak256Hash([]byte{PQTxType}, enc)
+	return PQTxType
 }
 
-// SignPQTx fills t's algorithm and signature and returns its encoding.
-func SignPQTx(t *PQAuthTx, key *mldsa44.PrivateKey) (RawTx, error) {
-	t.AlgID, t.HashID = PQAlgMLDSA44, pqHashKeccak
+// leads reports whether t carries its batch's signature.
+func (t *PQTx) leads() bool { return t.Count > 0 && t.Nonce == t.FirstNonce }
+
+// follows reports whether t relies on the signature of an earlier transaction.
+func (t *PQTx) follows() bool { return t.Count > 0 && t.Nonce != t.FirstNonce }
+
+// encode returns the typed RLP list of the transaction, without its signature and leaves unless signed.
+func (t *PQTx) encode(signed bool) []byte {
+	buf := rlp.NewEncoderBuffer(nil)
+	list := buf.List()
+	for _, field := range []any{t.ChainID, t.Nonce, t.GasTipCap, t.GasFeeCap, t.Gas} {
+		mustEncode(buf, field)
+	}
+	if t.To == nil {
+		buf.WriteBytes(nil)
+	} else {
+		buf.WriteBytes(t.To[:])
+	}
+	mustEncode(buf, t.Value)
+	buf.WriteBytes(t.Data)
+	mustEncode(buf, t.AccessList)
+	buf.ListEnd(buf.List()) // no authorizations
+	buf.WriteBytes(t.Sender[:])
+	buf.WriteUint64(pqAlgMLDSA44)
+	if t.Count > 0 {
+		buf.WriteUint64(t.FirstNonce)
+		buf.WriteUint64(uint64(t.Count))
+	}
+	buf.WriteUint64(pqHashKeccak)
+	if signed {
+		buf.WriteBytes(t.Signature)
+		if t.leads() {
+			buf.WriteBytes(t.Leaves)
+		}
+	}
+	buf.ListEnd(list)
+	return append([]byte{t.wireType()}, buf.ToBytes()...)
+}
+
+func mustEncode(buf rlp.EncoderBuffer, value any) {
+	if err := rlp.Encode(buf, value); err != nil {
+		panic(fmt.Sprintf("encode PQ transaction field: %v", err))
+	}
+}
+
+// Encode returns the transaction as a block holds it.
+func (t *PQTx) Encode() RawTx { return t.encode(true) }
+
+// message is SIP-5's tx_message: what a signature outside a batch covers, and a batch's leaf.
+func (t *PQTx) message() common.Hash { return crypto.Keccak256Hash(t.encode(false)) }
+
+// batchMessage is the message of the signature that covers a batch: its chain, sender, nonces and the
+// Merkle root of its leaves.
+func (t *PQTx) batchMessage() common.Hash {
+	enc, err := rlp.EncodeToBytes([]any{t.ChainID, t.Sender, uint8(pqAlgMLDSA44), t.FirstNonce, t.Count, uint8(pqHashKeccak), pqBatchRoot(t.Leaves)})
+	if err != nil {
+		panic(fmt.Sprintf("encode PQ batch message: %v", err))
+	}
+	return crypto.Keccak256Hash([]byte{PQBatchType}, enc)
+}
+
+// pqBatchRoot returns the root of the binary Merkle tree over concatenated leaves. A node without a sibling
+// rises unchanged, and inner nodes are hashed apart from leaves.
+func pqBatchRoot(leaves []byte) common.Hash {
+	level := make([]common.Hash, len(leaves)/common.HashLength)
+	for i := range level {
+		level[i] = common.Hash(leaves[i*common.HashLength:][:common.HashLength])
+	}
+	for len(level) > 1 {
+		next := level[:0]
+		for i := 0; i < len(level); i += 2 {
+			if i+1 == len(level) {
+				next = append(next, level[i])
+				continue
+			}
+			next = append(next, crypto.Keccak256Hash([]byte{PQBatchType}, level[i][:], level[i+1][:]))
+		}
+		level = next
+	}
+	return level[0]
+}
+
+// SignPQTx signs t on its own and returns its encoding.
+func SignPQTx(t *PQTx, key *mldsa44.PrivateKey) (RawTx, error) {
+	t.Count, t.FirstNonce, t.Leaves = 0, 0, nil
+	if err := t.sign(key, t.message()); err != nil {
+		return nil, err
+	}
+	return t.Encode(), nil
+}
+
+// SignPQBatch signs txs, one sender's transactions with consecutive nonces, with one signature and returns
+// the batch as it is submitted.
+func SignPQBatch(txs []*PQTx, key *mldsa44.PrivateKey) (RawTx, error) {
+	if len(txs) < 2 || len(txs) > MaxPQBatch {
+		return nil, fmt.Errorf("a PQ batch holds 2 to %d transactions, got %d", MaxPQBatch, len(txs))
+	}
+	lead := txs[0]
+	leaves := make([]byte, 0, len(txs)*common.HashLength)
+	for i, t := range txs {
+		if t.Sender != lead.Sender || t.Nonce != lead.Nonce+uint64(i) || t.ChainID.Cmp(lead.ChainID) != 0 {
+			return nil, errors.New("a PQ batch is one sender's transactions with consecutive nonces")
+		}
+		t.FirstNonce, t.Count, t.Signature, t.Leaves = lead.Nonce, uint16(len(txs)), nil, nil
+		leaves = append(leaves, t.message().Bytes()...)
+	}
+	lead.Leaves = leaves
+	if err := lead.sign(key, lead.batchMessage()); err != nil {
+		return nil, err
+	}
+	raw := make([][]byte, len(txs))
+	for i, t := range txs {
+		raw[i] = t.Encode()
+	}
+	enc, err := rlp.EncodeToBytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	return append(RawTx{PQBatchType}, enc...), nil
+}
+
+func (t *PQTx) sign(key *mldsa44.PrivateKey, message common.Hash) error {
 	t.Signature = make([]byte, mldsa44.SignatureSize)
-	if err := mldsa44.SignTo(key, t.SigningHash().Bytes(), pqContext, false, t.Signature); err != nil {
-		return nil, err
+	return mldsa44.SignTo(key, message[:], pqContext, false, t.Signature)
+}
+
+// splitPQBatch returns the transactions of a batch submitted whole.
+func splitPQBatch(raw RawTx) ([]RawTx, error) {
+	var txs []RawTx
+	if err := rlp.DecodeBytes(raw[1:], &txs); err != nil {
+		return nil, fmt.Errorf("decode PQ batch: %w", err)
 	}
-	enc, err := rlp.EncodeToBytes(t)
-	if err != nil {
-		return nil, err
+	if len(txs) < 2 || len(txs) > MaxPQBatch {
+		return nil, fmt.Errorf("a PQ batch holds 2 to %d transactions, got %d", MaxPQBatch, len(txs))
 	}
-	return append(RawTx{PQTxType}, enc...), nil
+	return txs, nil
+}
+
+// decodePQTx decodes a transaction of either PQ wire type, refusing every encoding but its canonical one.
+func decodePQTx(raw RawTx) (*PQTx, error) {
+	t := new(PQTx)
+	s := rlp.NewStream(bytes.NewReader(raw[1:]), uint64(len(raw)-1))
+	if err := t.decode(s, raw[0] == PQBatchTxType); err != nil {
+		return nil, fmt.Errorf("decode PQ transaction: %w", err)
+	}
+	if _, _, err := s.Kind(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("decode PQ transaction: trailing bytes")
+	}
+	return t, nil
+}
+
+func (t *PQTx) decode(s *rlp.Stream, batched bool) error {
+	if _, err := s.List(); err != nil {
+		return err
+	}
+	if err := decodeFields(s, &t.ChainID, &t.Nonce, &t.GasTipCap, &t.GasFeeCap, &t.Gas); err != nil {
+		return err
+	}
+	to, err := s.Bytes()
+	switch {
+	case err != nil:
+		return err
+	case len(to) == common.AddressLength:
+		t.To = new(common.BytesToAddress(to))
+	case len(to) != 0:
+		return errors.New("recipient length")
+	}
+	if err := decodeFields(s, &t.Value, &t.Data, &t.AccessList); err != nil {
+		return err
+	}
+	if _, err := s.List(); err != nil {
+		return err
+	}
+	if s.ListEnd() != nil {
+		return errors.New("PQ authorization lists are not supported")
+	}
+	var algID, hashID uint8
+	if err := decodeFields(s, &t.Sender, &algID); err != nil {
+		return err
+	}
+	if batched {
+		if err := decodeFields(s, &t.FirstNonce, &t.Count); err != nil {
+			return err
+		}
+		end := t.FirstNonce + uint64(t.Count)
+		if t.Count < 2 || t.Count > MaxPQBatch || end < t.FirstNonce {
+			return errors.New("batch size")
+		}
+		if t.Nonce < t.FirstNonce || t.Nonce >= end {
+			return errors.New("nonce outside the batch")
+		}
+	}
+	if err := decodeFields(s, &hashID, &t.Signature); err != nil {
+		return err
+	}
+	if algID != pqAlgMLDSA44 || hashID != pqHashKeccak {
+		return errors.New("unsupported algorithm")
+	}
+	signatureSize := mldsa44.SignatureSize
+	if t.follows() {
+		signatureSize = 0
+	}
+	if len(t.Signature) != signatureSize {
+		return errors.New("signature length")
+	}
+	if t.leads() {
+		if err := s.Decode(&t.Leaves); err != nil {
+			return err
+		}
+		if len(t.Leaves) != int(t.Count)*common.HashLength {
+			return errors.New("batch leaves length")
+		}
+	}
+	return s.ListEnd()
+}
+
+func decodeFields(s *rlp.Stream, fields ...any) error {
+	for _, field := range fields {
+		if err := s.Decode(field); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// surcharge is the intrinsic gas SIP-5 and SIP-8 add for t's authentication bytes and, on the transaction
+// that carries the signature, its verification.
+func (t *PQTx) surcharge() uint64 {
+	const fixed = 1 + common.AddressLength + 1 + 1 // sender, algorithm and hash function
+	size := uint64(fixed) + rlp.BytesSize(t.Signature)
+	gas := uint64(0)
+	if t.Count > 0 {
+		size += uint64(rlp.IntSize(t.FirstNonce)) + uint64(rlp.IntSize(uint64(t.Count))) //nolint:gosec // sizes are positive.
+		gas += pqBatchLeaf
+	}
+	if t.leads() {
+		size += rlp.BytesSize(t.Leaves)
+	}
+	if !t.follows() {
+		gas += pqVerifyGas + pqBindingGas
+	}
+	return gas + pqAuthByteGas*size
+}
+
+// pqSpan is the transactions one signature covers: sender's, with the count nonces from first.
+type pqSpan struct {
+	sender common.Address
+	first  uint64
+	count  uint16
+}
+
+// pqProof is one signature. Every transaction it covers shares it.
+type pqProof struct {
+	span    pqSpan
+	message common.Hash
+	sig     []byte
+	// checkedBy is the key the signature was last checked against, zero if never, and valid the outcome.
+	checkedBy PQKeyID
+	valid     bool
 }
 
 // pqAuth is what a PQ transaction carries beyond the fee-market transaction it executes as.
 type pqAuth struct {
-	hash    common.Hash
-	size    uint64
-	message common.Hash
-	sig     []byte
-	// surcharge is the intrinsic gas SIP-5 adds for the signature.
+	hash      common.Hash
+	size      uint64
 	surcharge uint64
+	span      pqSpan
+	// leaf is the transaction's own message.
+	leaf common.Hash
+	// leaves is what the signature this transaction carries covers in nonce order, nil when it carries none.
+	leaves []byte
+	// proofs are the signatures that cover the transaction. More than one only when a block repeats a batch's
+	// first transaction under different signatures.
+	proofs []*pqProof
 }
 
-// PQSurcharge returns the gas a PQ signature adds to the transaction, 0 for a classical one.
+// decodeWire decodes raw. A PQ transaction comes back as the unsigned fee-market transaction it executes as
+// with the sender it claims, which its proofs and the sender's key must still confirm.
+func decodeWire(raw RawTx) (EvmTx, error) {
+	if len(raw) == 0 || (raw[0] != PQTxType && raw[0] != PQBatchTxType) {
+		tx := new(ethtypes.Transaction)
+		if err := tx.UnmarshalBinary(raw); err != nil {
+			return EvmTx{}, err
+		}
+		return EvmTx{tx: tx}, nil
+	}
+	t, err := decodePQTx(raw)
+	if err != nil {
+		return EvmTx{}, err
+	}
+	auth := &pqAuth{hash: raw.Hash(), size: uint64(len(raw)), surcharge: t.surcharge(), leaf: t.message(),
+		span: pqSpan{sender: t.Sender, first: t.FirstNonce, count: t.Count}}
+	if t.Gas < auth.surcharge {
+		return EvmTx{}, fmt.Errorf("gas limit %d is below the PQ surcharge %d", t.Gas, auth.surcharge)
+	}
+	switch {
+	case t.Count == 0:
+		auth.leaves = auth.leaf[:]
+		auth.proofs = []*pqProof{{span: auth.span, message: auth.leaf, sig: t.Signature}}
+	case t.leads():
+		if common.Hash(t.Leaves[:common.HashLength]) != auth.leaf {
+			return EvmTx{}, errors.New("the first PQ batch leaf is not its own transaction")
+		}
+		auth.leaves = t.Leaves
+		auth.proofs = []*pqProof{{span: auth.span, message: t.batchMessage(), sig: t.Signature}}
+	}
+	inner := ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: t.ChainID, Nonce: t.Nonce, GasTipCap: t.GasTipCap,
+		GasFeeCap: t.GasFeeCap, Gas: t.Gas, To: t.To, Value: t.Value, Data: t.Data, AccessList: t.AccessList})
+	return EvmTx{tx: inner, sender: t.Sender, pq: auth}, nil
+}
+
+// pqLeaf names a place in a batch and the transaction a signature puts there.
+type pqLeaf struct {
+	span  pqSpan
+	nonce uint64
+	leaf  common.Hash
+}
+
+// linkPQBatches gives each batch transaction in txs the signatures among txs that cover it, and sets an error
+// for one that none covers. A signature covers only its own sender's transactions, each at its own nonce. A
+// nil entry of txs is skipped. The outcome depends only on the bytes of txs.
+func linkPQBatches(txs []*EvmTx, errs []error) {
+	covered := map[pqLeaf][]*pqProof{}
+	for _, tx := range txs {
+		if tx == nil || tx.pq == nil || tx.pq.span.count == 0 || tx.pq.leaves == nil {
+			continue
+		}
+		for i := 1; i < int(tx.pq.span.count); i++ {
+			key := pqLeaf{tx.pq.span, tx.pq.span.first + uint64(i), common.Hash(tx.pq.leaves[i*common.HashLength:][:common.HashLength])} //nolint:gosec // i is positive.
+			covered[key] = append(covered[key], tx.pq.proofs...)
+		}
+	}
+	for i, tx := range txs {
+		if tx == nil || tx.pq == nil || tx.pq.leaves != nil {
+			continue
+		}
+		if tx.pq.proofs = covered[pqLeaf{tx.pq.span, tx.Nonce(), tx.pq.leaf}]; len(tx.pq.proofs) == 0 {
+			txs[i], errs[i] = nil, errPQNoLeader
+		}
+	}
+}
+
+// PQSurcharge returns the gas the PQ authentication adds to the transaction, 0 for a classical one.
 func (tx EvmTx) PQSurcharge() uint64 {
 	if tx.pq == nil {
 		return 0
@@ -135,115 +431,4 @@ func (tx EvmTx) Size() uint64 {
 		return tx.pq.size
 	}
 	return tx.tx.Size()
-}
-
-// decodeWire decodes raw. For a PQ transaction it returns the unsigned fee-market transaction it executes as
-// and its claimed sender, which verifyPQ must check.
-func decodeWire(raw RawTx) (EvmTx, error) {
-	if len(raw) == 0 || raw[0] != PQTxType {
-		tx := new(ethtypes.Transaction)
-		if err := tx.UnmarshalBinary(raw); err != nil {
-			return EvmTx{}, err
-		}
-		return EvmTx{tx: tx}, nil
-	}
-	var t PQAuthTx
-	if err := rlp.DecodeBytes(raw[1:], &t); err != nil {
-		return EvmTx{}, fmt.Errorf("decode PQ transaction: %w", err)
-	}
-	switch {
-	case PQRegistry == (common.Address{}):
-		return EvmTx{}, ethtypes.ErrTxTypeNotSupported
-	case t.AlgID != PQAlgMLDSA44 || t.HashID != pqHashKeccak || len(t.Signature) != mldsa44.SignatureSize:
-		return EvmTx{}, errors.New("unsupported PQ algorithm or signature length")
-	case len(t.AuthList) != 0:
-		return EvmTx{}, errors.New("PQ authorization lists are not supported")
-	}
-	inner := ethtypes.NewTx(&ethtypes.DynamicFeeTx{ChainID: t.ChainID, Nonce: t.Nonce, GasTipCap: t.GasTipCap,
-		GasFeeCap: t.GasFeeCap, Gas: t.Gas, To: t.To, Value: t.Value, Data: t.Data, AccessList: t.AccessList})
-	const authBytes = 21 + 1 + 1 + 3 + mldsa44.SignatureSize
-	auth := &pqAuth{hash: raw.Hash(), size: uint64(len(raw)), message: t.SigningHash(), sig: t.Signature,
-		surcharge: pqVerifyGas + pqBindingGas + pqAuthByteGas*authBytes}
-	if t.Gas < auth.surcharge {
-		return EvmTx{}, errors.New("gas limit is below the PQ signature surcharge")
-	}
-	return EvmTx{tx: inner, sender: t.Sender, pq: auth}, nil
-}
-
-// PQStateReader reads committed registry storage.
-type PQStateReader interface {
-	GetState(address common.Address, slot common.Hash) common.Hash
-}
-
-// PQBindingSlot returns the i-th storage slot of account's binding: 0 is set once it is bound, 1 holds the
-// key's hash and the rest hold the key.
-func PQBindingSlot(account common.Address, i uint64) common.Hash {
-	base := new(uint256.Int).SetBytes(crypto.Keccak256(account.Bytes(), []byte("SEI_PQ_BINDING")))
-	return base.AddUint64(base, i).Bytes32()
-}
-
-func readPQKey(state PQStateReader, account common.Address, m *pqMetrics) (*mldsa44.PublicKey, error) {
-	start := time.Now()
-	if state.GetState(PQRegistry, PQBindingSlot(account, 0)) == (common.Hash{}) {
-		return nil, errors.New("account has no PQ key")
-	}
-	var raw [pqKeyWords * 32]byte
-	for i := range uint64(pqKeyWords) {
-		word := state.GetState(PQRegistry, PQBindingSlot(account, i+2))
-		copy(raw[i*32:], word[:])
-	}
-	read := time.Now()
-	m.readSeconds.Add(read.Sub(start).Seconds())
-	defer func() { m.parseSeconds.Add(time.Since(read).Seconds()) }()
-	key := new(mldsa44.PublicKey)
-	if err := key.UnmarshalBinary(raw[:mldsa44.PublicKeySize]); err != nil {
-		return nil, err
-	}
-	return key, nil
-}
-
-// verifyPQ checks tx's signature against its sender's registered key.
-func verifyPQ(tx EvmTx, state PQStateReader, m *pqMetrics) error {
-	if state == nil {
-		return errors.New("PQ transactions need registry state")
-	}
-	var key *mldsa44.PublicKey
-	if cached, ok := pqKeys.Load(tx.sender); pqKeyCache && ok {
-		key = cached.(*mldsa44.PublicKey)
-	} else {
-		var err error
-		if key, err = readPQKey(state, tx.sender, m); err != nil {
-			return err
-		}
-		if pqKeyCache {
-			pqKeys.Store(tx.sender, key)
-		}
-	}
-	read := time.Now()
-	ok := mldsa44.Verify(key, tx.pq.message[:], pqContext, tx.pq.sig)
-	m.verifySeconds.Add(time.Since(read).Seconds())
-	m.verified.Inc()
-	if !ok {
-		return errors.New("invalid PQ signature")
-	}
-	return nil
-}
-
-// PQRegistryCode returns runtime bytecode that binds its caller to the ML-DSA-44 key in calldata.
-func PQRegistryCode() []byte {
-	c := []byte{
-		0x33, 0x60, 96, 0x1b, 0x60, 0, 0x52, // mem[0:20] = caller
-	}
-	c = append(c, 0x6d) // PUSH14
-	c = append(c, "SEI_PQ_BINDING"...)
-	c = append(c, 0x60, 144, 0x1b, 0x60, 20, 0x52) // mem[20:34] = tag
-	c = append(c, 0x60, 34, 0x60, 0, 0x20)         // base
-	c = append(c, 0x60, 1, 0x81, 0x55)             // sstore(base, 1)
-	c = append(c, 0x36, 0x60, 0, 0x60, 64, 0x37, 0x36, 0x60, 64, 0x20, 0x81, 0x60, 1, 0x01, 0x55)
-	for i := range pqKeyWords {
-		var off [2]byte
-		binary.BigEndian.PutUint16(off[:], uint16(i*32)) //nolint:gosec // at most 42 words
-		c = append(c, 0x61, off[0], off[1], 0x35, 0x81, 0x60, byte(i+2), 0x01, 0x55)
-	}
-	return append(c, 0x00)
 }
