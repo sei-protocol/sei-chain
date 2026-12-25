@@ -102,15 +102,18 @@ func (s *DBImpl) Cleanup() {
 }
 
 func (s *DBImpl) CleanupForTracer() {
+	txIdx := s.ctx.TxIndex()
 	s.flushCtxs()
 	if len(s.snapshottedCtxs) > 0 {
-		s.ctx = s.snapshottedCtxs[0]
+		s.ctx = s.snapshottedCtxs[0].WithTxIndex(txIdx)
 	}
 	feeCollector, _ := s.k.GetFeeCollectorAddress(s.Ctx())
 	s.coinbaseEvmAddress = feeCollector
 	s.tempState = NewTemporaryState()
 	s.journal = []journalEntry{}
 	s.snapshottedCtxs = []sdk.Context{}
+	s.err = nil
+	s.precompileErr = nil
 	clear(s.codeCache)
 	s.Snapshot()
 }
@@ -120,10 +123,18 @@ func (s *DBImpl) CleanupForTracer() {
 // this statedb are being read from other goroutines, since it never calls
 // CacheMultiStore.Write() on any shared store layer.
 func (s *DBImpl) ResetForTracer() {
+	// Freeze the superseded layer before clearing snapshottedCtxs, because
+	// Snapshot() skips freezing when snapshottedCtxs is empty.
+	if f, ok := s.ctx.MultiStore().(interface{ Freeze() }); ok {
+		f.Freeze()
+	}
 	feeCollector, _ := s.k.GetFeeCollectorAddress(s.Ctx())
 	s.coinbaseEvmAddress = feeCollector
 	s.tempState = NewTemporaryState()
 	s.journal = []journalEntry{}
+	s.snapshottedCtxs = []sdk.Context{}
+	s.err = nil
+	s.precompileErr = nil
 	clear(s.codeCache)
 	s.Snapshot()
 }
@@ -211,16 +222,25 @@ func (s *DBImpl) Copy() vm.StateDB {
 	return copied
 }
 
+// Finalise clears state and pre-SeiAmsterdam residual funds for accounts
+// self-destructed in the current transaction.
 func (s *DBImpl) Finalise(bool) {
-	logger.Info("Finalise should only be called during simulation and will no-op")
+	if s.err != nil {
+		return
+	}
+	s.handleResidualFundsInDestructedAccounts(s.tempState)
+	s.clearAccountStateIfDestructed(s.tempState)
+	clear(s.tempState.transientAccounts)
 }
 
 func (s *DBImpl) Commit(uint64, bool, bool) (common.Hash, error) {
 	panic("Commit is not implemented and called unexpectedly")
 }
 
-func (s *DBImpl) SetTxContext(common.Hash, int) {
-	//noop
+// SetTxContext updates the context tx index and per-transaction coinbase address.
+func (s *DBImpl) SetTxContext(_ common.Hash, txIndex int) {
+	s.ctx = s.ctx.WithTxIndex(txIndex)
+	s.coinbaseAddress = GetCoinbaseAddress(txIndex)
 }
 
 func (s *DBImpl) AccessEvents() *vm.AccessEvents { return nil }
