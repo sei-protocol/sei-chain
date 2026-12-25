@@ -539,6 +539,7 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 			}
 		}
 		if !shouldTrace {
+			txIdx := i
 			txBytes := tmBlock.Block.Txs[i]
 			txHash := sha256.Sum256(txBytes)
 			metadata = append(metadata, tracersutils.TraceBlockMetadata{
@@ -546,7 +547,7 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 				IdxInEthBlock:              -1,
 				TraceRunnable: func(sd vm.StateDB) {
 					typedStateDB := state.GetDBImpl(sd)
-					_ = b.app.DeliverTx(typedStateDB.Ctx(), abci.RequestDeliverTxV2{Tx: txBytes}, decoded, txHash)
+					_ = b.app.DeliverTx(typedStateDB.Ctx().WithTxIndex(txIdx), abci.RequestDeliverTxV2{Tx: txBytes}, decoded, txHash)
 				},
 			})
 		}
@@ -1032,9 +1033,16 @@ func (b *Backend) GetCustomPrecompiles(int64) map[common.Address]vm.CustomPrecom
 	return b.keeper.CustomPrecompiles()
 }
 
+func (b *Backend) syncTxContextFromReceipt(typedStateDB *state.DBImpl, tx *ethtypes.Transaction) {
+	if receipt, err := b.keeper.GetReceipt(typedStateDB.Ctx(), tx.Hash()); err == nil {
+		typedStateDB.SetTxContext(tx.Hash(), int(receipt.TransactionIndex), 0)
+	}
+}
+
 func (b *Backend) PrepareTx(statedb vm.StateDB, tx *ethtypes.Transaction) error {
 	typedStateDB := state.GetDBImpl(statedb)
 	typedStateDB.CleanupForTracer()
+	b.syncTxContextFromReceipt(typedStateDB, tx)
 	ctx, _ := b.keeper.PrepareCtxForEVMTransaction(typedStateDB.Ctx(), tx)
 	ctx = ctx.WithIsEVM(true)
 	if noSignatureSet(tx) {
@@ -1067,6 +1075,7 @@ func (b *Backend) PrepareTx(statedb vm.StateDB, tx *ethtypes.Transaction) error 
 func (b *Backend) PrepareTxNoFlush(statedb vm.StateDB, tx *ethtypes.Transaction) error {
 	typedStateDB := state.GetDBImpl(statedb)
 	typedStateDB.ResetForTracer()
+	b.syncTxContextFromReceipt(typedStateDB, tx)
 	ctx, _ := b.keeper.PrepareCtxForEVMTransaction(typedStateDB.Ctx(), tx)
 	ctx = ctx.WithIsEVM(true)
 	if noSignatureSet(tx) {

@@ -22,6 +22,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
 	evmkeeper "github.com/sei-protocol/sei-chain/x/evm/keeper"
+	evmstate "github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/stretchr/testify/require"
 )
 
@@ -561,6 +562,68 @@ func TestBehaviorTraceBlockCoinbaseBalanceParity(t *testing.T) {
 			require.Len(t, blockTraces, 2)
 			require.Equal(t, tx1.Hash().Hex(), blockTraces[1].TxHash)
 			require.JSONEq(t, string(singleRaw), string(blockTraces[1].Result), "%s tx1 trace must match debug_traceTransaction", method)
+		}
+	})
+}
+
+// TestBehaviorTraceBlockMixedCosmosCoinbaseParity ensures debug_traceBlockBy*
+// keys temporary coinbase buckets by the canonical Tendermint transaction index
+// rather than the compact EVM-only index when a Cosmos transaction precedes EVM
+// transactions in the same block.
+func TestBehaviorTraceBlockMixedCosmosCoinbaseParity(t *testing.T) {
+	coinbaseBrancherAddr := common.HexToAddress("0x00000000000000000000000000000000000d0004")
+	coinbaseCond := []byte{0x41, 0x31} // COINBASE BALANCE
+
+	// Block layout:
+	//   idx 0: Cosmos bank send (shifts EVM tx indices to 1 and 2)
+	//   idx 1: EVM send funding temporary coinbase bucket 1 (GetCoinbaseAddress(1))
+	//   idx 2: EVM call branching on COINBASE.balance (on-chain bucket 2 is 0;
+	//          compact EVM index 1 would collide with bucket 1).
+	cosmosTx := signAndEncodeCosmosTx(&banktypes.MsgSend{
+		FromAddress: getSeiAddrWithMnemonic(mnemonic1).String(),
+		ToAddress:   getSeiAddrWithMnemonic(behaviorMnemonic).String(),
+		Amount:      sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000))),
+	}, mnemonic1, mnemonic1AcctNum, 0)
+	coinbaseBucket1EvmAddr := common.BytesToAddress(evmstate.GetCoinbaseAddress(1))
+	d1 := behaviorSendTx(0, coinbaseBucket1EvmAddr)
+	tx1 := signTxWithMnemonic(d1, behaviorMnemonic)
+	d2 := behaviorCallTx(0, coinbaseBrancherAddr, nil)
+	tx2 := signTxWithMnemonic(d2, mnemonic1)
+	block := [][]byte{cosmosTx, encodeEvmTx(d1, tx1), encodeEvmTx(d2, tx2)}
+
+	initContracts := func(ctx sdk.Context, a *app.App) {
+		a.EvmKeeper.SetCode(ctx, coinbaseBrancherAddr, branchSendIfNonZeroCode(coinbaseCond, behaviorRecipient))
+		brancherSei := a.EvmKeeper.GetSeiAddressOrDefault(ctx, coinbaseBrancherAddr)
+		require.NoError(t, a.BankKeeper.MintCoins(ctx, "evm", sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000)))))
+		require.NoError(t, a.BankKeeper.SendCoinsFromModuleToAccount(ctx, "evm", brancherSei, sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000)))))
+	}
+
+	ts := SetupTestServer(t, [][][]byte{block}, mnemonicInitializer(mnemonic1), initContracts)
+	ts.Run(func(port int) {
+		ts.RequireTxSucceeded(t, 2, 0)
+		ts.RequireTxSucceeded(t, 2, 1)
+		ts.RequireTxSucceeded(t, 2, 2)
+
+		var singleFrame struct {
+			Calls []json.RawMessage `json:"calls"`
+		}
+		singleRaw := requireRPCResult(t, port, "debug_traceTransaction", tx2.Hash().Hex(), map[string]any{"tracer": "callTracer"})
+		require.NoError(t, json.Unmarshal(singleRaw, &singleFrame))
+		require.Empty(t, singleFrame.Calls, "canonical tx2 must see zero coinbase balance")
+
+		for _, method := range []string{"debug_traceBlockByNumber", "debug_traceBlockByHash"} {
+			param := any("0x2")
+			if method == "debug_traceBlockByHash" {
+				param = mockedBlockHash
+			}
+			var blockTraces []struct {
+				TxHash string          `json:"txHash"`
+				Result json.RawMessage `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal(requireRPCResult(t, port, method, param, map[string]any{"tracer": "callTracer"}), &blockTraces))
+			require.Len(t, blockTraces, 2)
+			require.Equal(t, tx2.Hash().Hex(), blockTraces[1].TxHash)
+			require.JSONEq(t, string(singleRaw), string(blockTraces[1].Result), "%s tx2 trace must match debug_traceTransaction", method)
 		}
 	})
 }
