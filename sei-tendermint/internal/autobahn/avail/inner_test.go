@@ -43,8 +43,13 @@ func newTestDataStateAtRoad(t *testing.T, rng utils.Rng, registry *epoch.TestReg
 	return utils.OrPanic1(data.NewState(&data.Config{App: abevm.TestEpochApp(registry)}, store))
 }
 
+// newTestSigner returns a parser of transactions on types.TestChainID.
+func newTestSigner() *abevm.Signer {
+	return abevm.NewChainSigner(uint64(types.TestChainID), 1024, 1)
+}
+
 func testSignedBlock(key types.SecretKey, lane types.LaneID, n types.LaneHeight, parent types.LaneBlockHeaderHash, rng utils.Rng) *types.Signed[*types.LaneProposal] {
-	block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenPayload(rng))
+	block := types.NewLaneBlock(types.TestChainID, lane, n, parent, types.GenEthPayload(rng, types.TestChainID))
 	return key.Sign(types.NewLaneProposal(block))
 }
 
@@ -378,4 +383,38 @@ func TestRestoreInnerInitializesAnchor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newTestInnerWithLane returns an inner state at genesis, and the key and the lane of one validator.
+func newTestInnerWithLane(rng utils.Rng) (*inner, types.SecretKey, types.LaneID) {
+	registry, keys := epoch.GenRegistry(rng, 4)
+	ep0 := registry.MustEpoch(0)
+	i := utils.OrPanic1(newInner(data.TestAnchor(ep0), testGenesisTimestamp, &loadedState{}))
+	return i, keys[1], ep0.Committee().Lane(keys[1].Public()).OrPanic("lane")
+}
+
+func TestInnerStoreIfNextDropsABlockThatIsNotNext(t *testing.T) {
+	var parent types.LaneBlockHeaderHash
+
+	t.Run("pruned lane", func(t *testing.T) {
+		rng := utils.TestRng()
+		i, key, lane := newTestInnerWithLane(rng)
+		i.lanes[lane].blocks.prune(1)
+		require.False(t, i.storeIfNext(testSignedBlock(key, lane, 0, parent, rng)))
+		require.Equal(t, uint64(0), i.lanes[lane].blocks.Len())
+	})
+	t.Run("closed lane", func(t *testing.T) {
+		rng := utils.TestRng()
+		i, key, _ := newTestInnerWithLane(rng)
+		// The state holds no lane for this ID, as for a closed lane.
+		closed := types.GenLaneID(rng)
+		require.False(t, i.storeIfNext(testSignedBlock(key, closed, 0, parent, rng)))
+	})
+	t.Run("stored height", func(t *testing.T) {
+		rng := utils.TestRng()
+		i, key, lane := newTestInnerWithLane(rng)
+		require.True(t, i.storeIfNext(testSignedBlock(key, lane, 0, parent, rng)))
+		require.False(t, i.storeIfNext(testSignedBlock(key, lane, 0, parent, rng)))
+		require.Equal(t, types.LaneHeight(1), i.lanes[lane].blocks.next)
+	})
 }

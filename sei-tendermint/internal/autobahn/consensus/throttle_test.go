@@ -61,6 +61,7 @@ func TestConsensusSpecLimiter(t *testing.T) {
 				return err
 			},
 			Key:         keys[0],
+			Signer:      newTestSigner(),
 			ViewTimeout: TestViewTimeout,
 		}, newTestDataState(t, registry)))
 		defer func() { require.NoError(t, state.Close()) }()

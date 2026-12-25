@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
@@ -105,7 +103,7 @@ func BuildFullnodeRouterForTesting(
 		return none, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, manager.Close()) }()
-	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1024, giga.Execution.ParseWorkers)
+	signer := abevm.NewChainSigner(app.EvmChainID(), 1024, giga.Execution.ParseWorkers)
 	_, err = buildGigaRouter(
 		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abevm.NewProxy(app), signer, genDoc,
 		manager.BlockStore(), manager.AppHashBuilder(), nil, start,

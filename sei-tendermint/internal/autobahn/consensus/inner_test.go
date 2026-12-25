@@ -40,7 +40,7 @@ func newTestDataState(t testing.TB, registry *epoch.TestRegistry) *data.State {
 func newTestAvail(t *testing.T, registry *epoch.TestRegistry, key types.SecretKey) (*data.State, *avail.State) {
 	t.Helper()
 	ds := newTestDataState(t, registry)
-	av, err := avail.NewState(&avail.Config{Key: key, PersistentStateDir: utils.None[string]()}, ds)
+	av, err := avail.NewState(&avail.Config{Key: key, PersistentStateDir: utils.None[string](), Signer: newTestSigner()}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = av.Close() })
 	return ds, av
@@ -285,7 +285,7 @@ func TestRestore_BoundaryCatchUpSpecCoversWAL(t *testing.T) {
 	registry, keys := epoch.GenRegistry(rng, 4)
 
 	ds := newTestDataState(t, registry)
-	av, err := avail.NewState(&avail.Config{Key: keys[0], PersistentStateDir: utils.None[string]()}, ds)
+	av, err := avail.NewState(&avail.Config{Key: keys[0], PersistentStateDir: utils.None[string](), Signer: newTestSigner()}, ds)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = av.Close() })
 
@@ -1134,6 +1134,7 @@ func TestRunOutputsPersistErrorPropagates(t *testing.T) {
 	cs, err := newState(&Config{
 		SpecLimiter: TestSpecLimiter(),
 		Key:         keys[0],
+		Signer:      newTestSigner(),
 		ViewTimeout: TestViewTimeout,
 
 		PersistentStateDir: utils.Some(dir),
@@ -1153,6 +1154,7 @@ func newConsensusState(t *testing.T, registry *epoch.TestRegistry, key types.Sec
 	s, err := NewState(&Config{
 		SpecLimiter: TestSpecLimiter(),
 		Key:         key,
+		Signer:      newTestSigner(),
 		ViewTimeout: TestViewTimeout,
 	}, newTestDataState(t, registry))
 	require.NoError(t, err)

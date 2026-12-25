@@ -30,7 +30,8 @@ func TestConsensusSkipsOfflineLeaderViews(t *testing.T) {
 		var states []*State
 		for i, key := range keys {
 			state := utils.OrPanic1(NewState(&Config{
-				Key: key,
+				Key:    key,
+				Signer: newTestSigner(),
 				SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
 					utils.SyncTestWait(t)
 					if i == 0 && stop0.Load() {
