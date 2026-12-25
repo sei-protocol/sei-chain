@@ -103,9 +103,10 @@ func (s *DBImpl) Cleanup() {
 }
 
 func (s *DBImpl) CleanupForTracer() {
+	txIdx := s.ctx.TxIndex()
 	s.flushCtxs()
 	if len(s.snapshottedCtxs) > 0 {
-		s.ctx = s.snapshottedCtxs[0]
+		s.ctx = s.snapshottedCtxs[0].WithTxIndex(txIdx)
 	}
 	feeCollector, _ := s.k.GetFeeCollectorAddress(s.Ctx())
 	s.coinbaseEvmAddress = feeCollector
@@ -228,8 +229,9 @@ func (s *DBImpl) Commit(uint64, bool, bool) (common.Hash, error) {
 	panic("Commit is not implemented and called unexpectedly")
 }
 
-// SetTxContext updates the per-transaction coinbase address for txIndex.
+// SetTxContext updates the context tx index and per-transaction coinbase address.
 func (s *DBImpl) SetTxContext(_ common.Hash, txIndex int, _ uint32) {
+	s.ctx = s.ctx.WithTxIndex(txIndex)
 	s.coinbaseAddress = GetCoinbaseAddress(txIndex)
 }
 

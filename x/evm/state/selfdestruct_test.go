@@ -124,9 +124,11 @@ func TestSetTxContextIsolatesCoinbaseBalance(t *testing.T) {
 	statedb.AddBalance(feeCollector, uint256.NewInt(1_000), tracing.BalanceChangeTransfer)
 	require.Equal(t, uint64(1_000), statedb.GetBalance(feeCollector).Uint64())
 
-	// Next tx in the same block must see a fresh temporary coinbase starting at 0.
+	// Next tx in the same block must see a fresh temporary coinbase starting at 0
+	// and carry the updated tx index on its SDK context for nested CallEVM DBs.
 	statedb.SetTxContext(common.HexToHash("0x02"), 1, 2)
 	statedb.CleanupForTracer()
+	require.Equal(t, 1, statedb.Ctx().TxIndex())
 	require.Zero(t, statedb.GetBalance(feeCollector).Uint64())
 }
 
