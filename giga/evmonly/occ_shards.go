@@ -56,6 +56,17 @@ func occShardOf(addr common.Address) int {
 	return int(addr[0]) * occStateShards / 256
 }
 
+// occSlotRange returns which of a contract's occStateShards contiguous slot ranges holds slot.
+func occSlotRange(slot common.Hash) int {
+	return int(slot[0]) * occStateShards / 256
+}
+
+// occStorageShardOf returns the shard that holds a storage slot of addr. A contract's slot ranges are spread
+// over every shard, starting from the contract's own.
+func occStorageShardOf(addr common.Address, slot common.Hash) int {
+	return (occShardOf(addr) + occSlotRange(slot)) % occStateShards
+}
+
 func (s occShardSet) has(shard int) bool { return s&(1<<shard) != 0 }
 
 func (s occShardSet) with(shard int) occShardSet { return s | 1<<shard }
@@ -79,7 +90,7 @@ func (r *occTxExecution) touchedShards() occShardSet {
 		touched = touched.with(occShardOf(r.writeSet.addrs[i].address))
 	}
 	for i := range r.writeSet.storage {
-		touched = touched.with(occShardOf(r.writeSet.storage[i].address))
+		touched = touched.with(occStorageShardOf(r.writeSet.storage[i].address, r.writeSet.storage[i].key))
 	}
 	for i := range r.commutativeBalanceDeltas {
 		touched = touched.with(occShardOf(r.commutativeBalanceDeltas[i].address))
@@ -88,7 +99,7 @@ func (r *occTxExecution) touchedShards() occShardSet {
 		touched = touched.with(occShardOf(r.changeSet.Accounts[i].Address))
 	}
 	for i := range r.changeSet.Storage {
-		touched = touched.with(occShardOf(r.changeSet.Storage[i].Address))
+		touched = touched.with(occStorageShardOf(r.changeSet.Storage[i].Address, r.changeSet.Storage[i].Key))
 	}
 	return touched
 }
@@ -494,14 +505,13 @@ func (s *blockSTMState) changeSetIntoParallel(ctx context.Context, pool *occWork
 	if err != nil {
 		return err
 	}
-	var accountOffsets, storageOffsets [occStateShards]int
-	accountCount, storageCount := 0, 0
+	var accountOffsets [occStateShards]int
+	accountCount := 0
 	for i := range occStateShards {
 		accountOffsets[i] = accountCount
-		storageOffsets[i] = storageCount
 		accountCount += len(bufs.accounts[i])
-		storageCount += len(bufs.storage[i])
 	}
+	storageRuns, storageCount := orderStorageRuns(&bufs.storage)
 	if cap(changes.Accounts) < accountCount {
 		changes.Accounts = make([]AccountChange, accountCount)
 	} else {
@@ -525,17 +535,55 @@ func (s *blockSTMState) changeSetIntoParallel(ctx context.Context, pool *occWork
 					dst[k] = src[entry.index].change
 				}
 			}
-			stEntries := bufs.storage[shardID]
-			if len(stEntries) > 0 {
-				dst := changes.Storage[storageOffsets[shardID]:]
-				src := s.shards[shardID].storage
-				for k, entry := range stEntries {
+			src := s.shards[shardID].storage
+			for _, run := range storageRuns[shardID] {
+				dst := changes.Storage[run.offset:]
+				for k, entry := range run.entries {
 					dst[k] = src[entry.index]
 				}
 			}
 		}
 		return nil
 	})
+}
+
+// storageRun is one contract's changed slots within one shard, in slot order, and where they go in the block's
+// changeset.
+type storageRun struct {
+	entries []storageSortEntry
+	offset  int
+}
+
+// orderStorageRuns splits each shard's sorted entries by contract, places the pieces so that together they
+// are in canonical order, and returns them by shard with the total entry count.
+func orderStorageRuns(shards *[occStateShards][]storageSortEntry) ([occStateShards][]storageRun, int) {
+	var runs [occStateShards][]storageRun
+	var ordered []*storageRun
+	for shardID, entries := range shards {
+		for start := 0; start < len(entries); {
+			end := start + 1
+			for end < len(entries) && entries[end].address == entries[start].address {
+				end++
+			}
+			runs[shardID] = append(runs[shardID], storageRun{entries: entries[start:end]})
+			start = end
+		}
+	}
+	for shardID := range runs {
+		for i := range runs[shardID] {
+			ordered = append(ordered, &runs[shardID][i])
+		}
+	}
+	// A contract's slot ranges are contiguous, so its runs order by their first slot.
+	slices.SortFunc(ordered, func(a, b *storageRun) int {
+		return compareStorageSortEntry(a.entries[0], b.entries[0])
+	})
+	count := 0
+	for _, run := range ordered {
+		run.offset = count
+		count += len(run.entries)
+	}
+	return runs, count
 }
 
 // keyCount returns how many keys the accepted prefix holds across all shards.

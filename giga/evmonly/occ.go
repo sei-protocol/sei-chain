@@ -850,7 +850,7 @@ type blockSTMAccount struct {
 	balanceOwned bool
 }
 
-// blockSTMShard holds the accepted writes for the addresses of one shard.
+// blockSTMShard holds the accepted writes to the accounts and storage slots of one shard.
 type blockSTMShard struct {
 	// An account's Prior, and a slot's PriorValue, is its value before the block: the prior the first
 	// accepted write to it carried. No transaction ahead of that writer wrote it, so what it read was
@@ -947,7 +947,7 @@ func (s *blockSTMState) GetCode(addr common.Address) []byte {
 }
 
 func (s *blockSTMState) GetState(addr common.Address, key common.Hash) common.Hash {
-	shard := s.shard(addr)
+	shard := &s.shards[occStorageShardOf(addr, key)]
 	if idx, ok := shard.storageIndex[storageChangeKey{address: addr, key: key}]; ok {
 		return shard.storage[idx].Value
 	}
@@ -1056,23 +1056,24 @@ func (s *blockSTMState) applyOwned(result *occTxExecution, owns occShardSet, sha
 	}
 	storage := result.changeSet.Storage
 	for i := range storage {
-		change := storage[i]
-		shardID := occShardOf(change.Address)
+		change := &storage[i]
+		shardID := occStorageShardOf(change.Address, change.Key)
 		if !owns.has(shardID) {
 			continue
 		}
 		shard := &s.shards[shardID]
 		key := storageChangeKey{address: change.Address, key: change.Key}
 		if idx, ok := shard.storageIndex[key]; ok {
-			change.PriorValue = shard.storage[idx].PriorValue
-			shard.storage[idx] = change
+			prior := shard.storage[idx].PriorValue
+			shard.storage[idx] = *change
+			shard.storage[idx].PriorValue = prior
 			continue
 		}
 		if shard.storageIndex == nil {
 			shard.storageIndex = make(map[storageChangeKey]int, 8)
 		}
 		shard.storageIndex[key] = len(shard.storage)
-		shard.storage = append(shard.storage, change)
+		shard.storage = append(shard.storage, *change)
 	}
 }
 
@@ -1096,15 +1097,15 @@ func (s *blockSTMState) ChangeSetInto(changes *StateChangeSet) {
 	for i := range s.shards {
 		s.shards[i].changeSetInto(changes)
 	}
+	slices.SortFunc(changes.Storage, compareStorageChange)
 }
 
 func compareAccountChange(a, b AccountChange) int {
 	return bytes.Compare(a.Address[:], b.Address[:])
 }
 
-// changeSetInto appends the shard's net changes, in canonical order, to changes. Shards partition
-// the address space in canonical order, so appending shard by shard yields a canonically ordered
-// changeset.
+// changeSetInto appends the shard's net changes to changes. Shards partition the address space in canonical
+// order, so appending shard by shard orders the accounts; the caller orders the storage.
 func (h *blockSTMShard) changeSetInto(changes *StateChangeSet) {
 	if len(h.accounts) > 0 {
 		start := len(changes.Accounts)
@@ -1117,15 +1118,10 @@ func (h *blockSTMShard) changeSetInto(changes *StateChangeSet) {
 		}
 		slices.SortFunc(changes.Accounts[start:], compareAccountChange)
 	}
-	if len(h.storage) > 0 {
-		start := len(changes.Storage)
-		changes.Storage = slices.Grow(changes.Storage, len(h.storage))
-		for i := range h.storage {
-			if change := h.storage[i]; change.Value != change.PriorValue {
-				changes.Storage = append(changes.Storage, change)
-			}
+	for i := range h.storage {
+		if change := &h.storage[i]; change.Value != change.PriorValue {
+			changes.Storage = append(changes.Storage, *change)
 		}
-		slices.SortFunc(changes.Storage[start:], compareStorageChange)
 	}
 }
 
@@ -1155,7 +1151,7 @@ type stateAccessIndex struct {
 	shards [occStateShards]stateAccessShard
 }
 
-// stateAccessShard indexes the writes to the addresses of one shard.
+// stateAccessShard indexes the writes to the accounts and storage slots of one shard.
 type stateAccessShard struct {
 	addrs            map[common.Address]addrWriteSpans
 	storage          map[storageChangeKey]txIndexSpan
@@ -1300,14 +1296,11 @@ func (i *stateAccessIndex) conflictsWithinStorage(addr common.Address, slot comm
 	if lo >= hi {
 		return false
 	}
-	shard := i.shard(addr)
 	lo32, hi32 := clampSpanBound(lo), clampSpanBound(hi)
-	if len(shard.storage) > 0 {
-		if span, ok := shard.storage[storageChangeKey{address: addr, key: slot}]; ok && span.overlaps(lo32, hi32, chain) {
-			return true
-		}
+	if span, ok := i.shards[occStorageShardOf(addr, slot)].storage[storageChangeKey{address: addr, key: slot}]; ok && span.overlaps(lo32, hi32, chain) {
+		return true
 	}
-	if shard.hasAccountWrites {
+	if shard := i.shard(addr); shard.hasAccountWrites {
 		if entry, ok := shard.addrs[addr]; ok && entry.present&spanAccount != 0 && entry.account.overlaps(lo32, hi32, chain) {
 			return true
 		}
@@ -1357,7 +1350,7 @@ func (i *stateAccessIndex) addSpan(span txIndexSpan, set occAccessSet, owns occS
 	}
 	for idx := range set.storage {
 		slot := set.storage[idx]
-		shardID := occShardOf(slot.address)
+		shardID := occStorageShardOf(slot.address, slot.key)
 		if !owns.has(shardID) {
 			continue
 		}

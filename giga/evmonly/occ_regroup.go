@@ -149,10 +149,10 @@ func (i *stateAccessIndex) visitSpans(set occAccessSet, visit func(txIndexSpan))
 		}
 	}
 	for _, slot := range set.storage {
-		shard := i.shard(slot.address)
-		if span, ok := shard.storage[slot]; ok {
+		if span, ok := i.shards[occStorageShardOf(slot.address, slot.key)].storage[slot]; ok {
 			visit(span)
 		}
+		shard := i.shard(slot.address)
 		if !shard.hasAccountWrites {
 			continue
 		}
