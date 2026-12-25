@@ -236,9 +236,11 @@ stored index, `validatorsByPower`, holding the validators V2 indexes (jailed
 validators are left out), up to the cap described below, in V2's order:
 descending by consensus power, ties to the lower address. Because it is
 committed state, the index is the same on every node, survives restarts and
-state sync without a rebuild, and can be copied from V2's `0x23` range in order
-at cutover. A validator's `unranked` flag is stored negated, so a copied record,
-like any whose flag was never written, reads as ranked.
+state sync without a rebuild, and can be built from V2's validators at cutover.
+V2 breaks ties by Sei address and giga by EVM address, so validators of equal
+power have to be sorted again rather than copied in V2's order. A validator's
+`unranked` flag is stored negated, so a copied record, like any whose flag was
+never written, reads as ranked.
 
 Slots cannot keep keys sorted for free, so the index is an `address[]` that the
 precompile keeps in order. When a validator's power changes, its old position is
@@ -658,15 +660,37 @@ was backfilled with a cursor key and a ready marker.
 budget. V2 holds about three or four keys per delegation, and each takes at
 most three or four slot writes; the index keys giga does not carry over
 (`0x33`, `0x35`) take none. At a million delegations and 10,000 keys per
-block, that is about 1,500 blocks, or ten minutes at 400 ms blocks; at 100,000
-delegations, about a minute. The real delegation count is not known yet.
+block, that is about 1,500 blocks, or ten minutes at 400 ms blocks. Pacific-1
+has far fewer: 79,756 delegations and about 320,000 V2 keys, or about 32 blocks.
+
+**Measured size.** Pacific-1 around height 250,516,000 (2026-12-24) has 79,756
+delegations from 62,731 delegators. Copying its staking and distribution records
+writes about 784,000 slots, 2.45 for each V2 key:
+
+| Giga record | Slots | Total |
+|---|---|---|
+| `delegations` | 1 per delegation | 79,756 |
+| `delegationsByDelegator` | 2 per delegation, 1 per delegator | 222,243 |
+| `delegationsByValidator` | 2 per delegation, 1 per validator | 159,601 |
+| `delegatorStartingInfo` | 2 per delegation | 159,512 |
+| `validatorHistoricalRewards` | 2 per record, about one record per delegation | at most 159,822 |
+| everything else: 89 validators, 115 unbonding entries, 13 redelegation entries, 66 slash events, 106 withdraw addresses, params | varies | about 3,200 |
+| **Total** | | **about 784,000** |
+
+As a rule, slots ≈ 9 × delegations + delegators + 3,500. The delegations were
+listed over public RPC, and their shares add up to every validator's
+`delegatorShares` but one's, which took a delegation during the listing. The historical rewards total is a bound from F1's reference
+counts, and the V2 key count assumes the `0x37` index is fully populated.
+Slashing state is not included: about 8,500 more slots, or 33,000 if every
+missed-block word is non-zero.
 
 **Where V2 state is read from.** The sweep would read V2 through an interface
-implemented in `evmonlyapp`, which may import sei-cosmos, so `giga/evmonly`
-only sees typed records. Every node needs the frozen V2 state as of the cutover
-for the whole sweep, including nodes that state-sync during it. If the existing
-memiavl-to-flatkv migration has moved staking and distribution into flatkv by
-then, that store may serve as the source.
+implemented in `evmonlyapp`, so `giga/evmonly` only sees decoded records. The
+`Migrate*` functions in the staking and distribution packages turn each one into
+the slots it becomes; nothing calls them yet. Every node needs the frozen V2
+state as of the cutover for the whole sweep, including nodes that state-sync
+during it. If the existing memiavl-to-flatkv migration has moved staking and
+distribution into flatkv by then, that store may serve as the source.
 
 **What still runs during the migration.** Turning the precompiles off stops
 user writes, but some work is driven by the chain itself:
@@ -770,18 +794,20 @@ Proposed steps on pacific-1 before a cutover height is chosen.
    walk can flag multisig and module accounts, and any account that has never
    signed a transaction (no public key in x/auth, so no derivable EVM address).
    Each one found needs a decision: undelegate it before cutover, or map it some
-   other way.
+   other way. On 2026-12-24, 8 delegators in `0x31` had 32-byte addresses, with
+   58 delegations between them, and `0x32` held 7 unbonding delegations from
+   32-byte addresses.
 2. **Confirm every reward balance is usei.** Multi-denom rewards are going away,
    and the proposal stores a single amount. Check the community pool and every
    validator's outstanding rewards and accumulated commission. If another denom
    is present, one fix is to force a distribution before cutover: withdraw all
    delegator rewards and validator commission so non-usei amounts are paid out
    in V2, leaving only usei to migrate.
-3. **Get a real delegation count, then shadow-migrate.** The count sets how long
-   the sweep runs and how much the set overhead matters. Count `0x31` keys on a
-   pacific-1 snapshot, then run the migration against snapshots, more than once,
-   before doing it for real. Each shadow run could report how many blocks the
-   sweep took, any entries in `migrationFailures`, and these invariants:
+3. **Shadow-migrate.** The delegation count sets how long the sweep runs and how
+   much the set overhead matters; see *Measured size* for pacific-1's. Run the
+   migration against snapshots, more than once, before doing it for real. Each
+   shadow run could report how many blocks the sweep took, any entries in
+   `migrationFailures`, and these invariants:
    - each validator's `delegatorShares` equals the sum of its delegations'
      shares;
    - the bonded escrow equals the total tokens of bonded validators, and the
