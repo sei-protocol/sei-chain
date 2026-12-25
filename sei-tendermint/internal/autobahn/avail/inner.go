@@ -70,8 +70,6 @@ func (ls *laneState) isNext(h *types.LaneBlockHeader) bool {
 // stored p.
 func (i *inner) storeIfNext(p *types.Signed[*types.LaneProposal]) bool {
 	h := p.Msg().Block().Header()
-	// While the lock was free, a commit may have pruned the lane, the lane may have closed, or another call
-	// may have stored this height.
 	ls, ok := i.lanes[h.Lane()]
 	if !ok || !ls.isNext(h) {
 		return false

@@ -364,7 +364,7 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 // room for it. It returns false when the lane no longer needs the block.
 func (s *State) waitUntilPushable(ctx context.Context, h *types.LaneBlockHeader) (bool, error) {
 	lane, n := h.Lane(), h.Height()
-	// From here we don't care if block belongs to the applied epoch.
+	// The block need not belong to the applied epoch.
 	// This is a valid simplification: we need to keep around lanes for both epochs anyway.
 	for inner, ctrl := range s.inner.Lock() {
 		// Perfect synchronization with epoch changes is unnecessary: the queue may
@@ -395,6 +395,8 @@ func (s *State) waitUntilPushable(ctx context.Context, h *types.LaneBlockHeader)
 // storeIfNext stores p when it is still the next block of its lane, and reports whether it stored p.
 func (s *State) storeIfNext(p *types.Signed[*types.LaneProposal]) bool {
 	for inner, ctrl := range s.inner.Lock() {
+		// PushBlock parses without the lock, so a commit may have pruned the lane, the lane may have closed,
+		// or another call may have stored this height since the wait.
 		if !inner.storeIfNext(p) {
 			return false
 		}
