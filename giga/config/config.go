@@ -112,6 +112,10 @@ type RPCConfig struct {
 	// MaxTraceStructLogBytes caps the default struct logger's output, in bytes, for each traced
 	// transaction. A trace whose output passes it fails, unless the request sets a limit at or below it.
 	MaxTraceStructLogBytes int `mapstructure:"max_trace_struct_log_bytes"`
+	// MaxTraceOutputBytes caps the bytes the tracers of one debug_trace* call may record, across
+	// the transactions of a block trace and the children of a muxTracer. A trace that passes it
+	// fails, whichever tracer it names.
+	MaxTraceOutputBytes int `mapstructure:"max_trace_output_bytes"`
 	// MaxStateOverrideAccounts caps the accounts one call's state override may name.
 	MaxStateOverrideAccounts int `mapstructure:"max_state_override_accounts"`
 	// MaxStateOverrideSlots caps the storage slots one call's state override may set for an account.
@@ -222,6 +226,7 @@ var DefaultConfig = Config{
 		MaxConcurrentSendCalls:        4096,
 		TraceTimeout:                  30 * time.Second,
 		MaxTraceStructLogBytes:        32 * 1024 * 1024,
+		MaxTraceOutputBytes:           256 * 1024 * 1024,
 		MaxStateOverrideAccounts:      100,
 		MaxStateOverrideSlots:         1000,
 		DefaultTimeout:                30 * time.Second,
@@ -262,6 +267,7 @@ const (
 	FlagRPCMaxConcurrentSimulationCalls  = "giga.rpc.max_concurrent_simulation_calls"
 	FlagRPCTraceTimeout                  = "giga.rpc.trace_timeout"
 	FlagRPCMaxTraceStructLogBytes        = "giga.rpc.max_trace_struct_log_bytes"
+	FlagRPCMaxTraceOutputBytes           = "giga.rpc.max_trace_output_bytes"
 	FlagRPCMaxStateOverrideAccounts      = "giga.rpc.max_state_override_accounts"
 	FlagRPCMaxStateOverrideSlots         = "giga.rpc.max_state_override_slots"
 	FlagRPCDefaultTimeout                = "giga.rpc.default_timeout"
@@ -415,6 +421,11 @@ func ReadConfig(opts AppOptions) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxTraceStructLogBytes, err)
 		}
 	}
+	if v := opts.Get(FlagRPCMaxTraceOutputBytes); v != nil {
+		if cfg.RPC.MaxTraceOutputBytes, err = cast.ToIntE(v); err != nil {
+			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxTraceOutputBytes, err)
+		}
+	}
 	if v := opts.Get(FlagRPCMaxStateOverrideAccounts); v != nil {
 		if cfg.RPC.MaxStateOverrideAccounts, err = cast.ToIntE(v); err != nil {
 			return cfg, fmt.Errorf("%s: %w", FlagRPCMaxStateOverrideAccounts, err)
@@ -522,6 +533,9 @@ func (c Config) Validate() error {
 	}
 	if c.RPC.MaxTraceStructLogBytes < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxTraceStructLogBytes, c.RPC.MaxTraceStructLogBytes)
+	}
+	if c.RPC.MaxTraceOutputBytes < 0 {
+		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxTraceOutputBytes, c.RPC.MaxTraceOutputBytes)
 	}
 	if c.RPC.MaxStateOverrideAccounts < 0 {
 		return fmt.Errorf("%s: must be >= 0, got %d", FlagRPCMaxStateOverrideAccounts, c.RPC.MaxStateOverrideAccounts)
@@ -663,6 +677,11 @@ trace_timeout = "{{ .Giga.RPC.TraceTimeout }}"
 # max_trace_struct_log_bytes caps the default struct logger's output, in bytes, for each traced
 # transaction. A trace whose output passes it fails, unless the request sets a limit at or below it.
 max_trace_struct_log_bytes = {{ .Giga.RPC.MaxTraceStructLogBytes }}
+
+# max_trace_output_bytes caps the bytes the tracers of one debug_trace* call may record, across
+# the transactions of a block trace and the children of a muxTracer. A trace that passes it fails,
+# whichever tracer it names. Set to 0 to disable.
+max_trace_output_bytes = {{ .Giga.RPC.MaxTraceOutputBytes }}
 
 # max_state_override_accounts caps the accounts one call's state override may name.
 max_state_override_accounts = {{ .Giga.RPC.MaxStateOverrideAccounts }}
