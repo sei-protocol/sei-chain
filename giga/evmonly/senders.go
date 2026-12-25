@@ -97,17 +97,17 @@ type senderHead struct {
 // readSenders reads every sender's nonce from source, and checks its transactions against its PQ key there.
 func (e *Executor) readSenders(ctx context.Context, txs []abevm.EvmTx, senders senderGroups, source StateReader) ([]senderHead, error) {
 	heads := make([]senderHead, len(senders.txs))
-	pqActive := len(source.GetCode(abevm.PQRegistry)) > 0
+	pqChain := abevm.PQChain(source)
 	read := func(n int) {
 		group := senders.txs[n]
 		sender := txs[group[0]].Sender()
 		heads[n].nonce = source.GetNonce(sender)
 		var key abevm.PQKeyID
-		if pqActive {
+		if pqChain {
 			key = abevm.PQKeyOf(source, sender)
 		}
 		for _, i := range group {
-			if err := abevm.CheckAuthorized(txs[i], key, source); err != nil {
+			if err := abevm.CheckAuthorized(txs[i], pqChain, key, source); err != nil {
 				heads[n].unauthorized = append(heads[n].unauthorized, abevm.DroppedTx{Index: i, Err: err})
 			}
 		}

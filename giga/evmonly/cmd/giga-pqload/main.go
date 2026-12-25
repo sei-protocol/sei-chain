@@ -1,13 +1,12 @@
-// Command giga-pqload drives native transfers at a Giga network, signed with ML-DSA-44 in batches or with
-// secp256k1, and measures how long they take to be readable from a full node. It is benchmark-only.
+// Command giga-pqload drives native transfers at a Giga PQ network, signed with ML-DSA-44 alone or in batches,
+// and measures how long they take to be readable from a full node. It is benchmark-only.
 //
-// Run it from --shards pods. "genesis" prints the accounts to fund at genesis, "setup" funds each shard's
-// accounts from them and binds the senders' PQ keys, and "pq" or "classical" sends the load.
+// Run it from --shards pods. "genesis" prints the accounts that exist at genesis, "setup" creates and funds each
+// shard's accounts from them, and "pq" sends the load.
 package main
 
 import (
 	"bytes"
-	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -29,7 +28,6 @@ import (
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -38,7 +36,7 @@ import (
 )
 
 var (
-	mode       = flag.String("mode", "pq", "genesis, validator-key, setup, pq or classical")
+	mode       = flag.String("mode", "pq", "genesis, validator-key, setup or pq")
 	endpoints  = flag.String("endpoints", "", "comma-separated EVM RPC URLs to send to; {i} expands to one per validator")
 	readers    = flag.String("readers", "", "comma-separated full node EVM RPC URLs latency is measured at")
 	validators = flag.Int("validators", 40, "")
@@ -78,36 +76,49 @@ func must[T any](v T, err error) T {
 }
 
 type account struct {
-	key     *ecdsa.PrivateKey
 	address common.Address
 	pqKey   *mldsa44.PrivateKey
 	nonce   uint64
 	known   bool
 }
 
-func derive(kind string, shard, index int) *account {
+func (a *account) public() []byte { return must(a.pqKey.Public().(*mldsa44.PublicKey).MarshalBinary()) }
+
+func seedOf(kind string, shard, index int) [32]byte {
 	var at [16]byte
 	binary.BigEndian.PutUint64(at[:8], uint64(shard)) //nolint:gosec // non-negative
 	binary.BigEndian.PutUint64(at[8:], uint64(index)) //nolint:gosec // non-negative
-	key := must(crypto.ToECDSA(crypto.Keccak256([]byte(kind), []byte(*seed), at[:])))
-	return &account{key: key, address: crypto.PubkeyToAddress(key.PublicKey)}
+	return crypto.Keccak256Hash([]byte(kind), []byte(*seed), at[:])
 }
 
-func deriveAll(kind string, n int, pq bool) []*account {
-	out := make([]*account, n)
+func derive(kind string, shard, index int) *account {
+	keySeed := seedOf(kind, shard, index)
+	pk, sk := mldsa44.NewKeyFromSeed(&keySeed)
+	return &account{address: abevm.PQAddress(must(pk.MarshalBinary())), pqKey: sk}
+}
+
+func deriveSenders() []*account {
+	out := make([]*account, *senders)
 	var wg sync.WaitGroup
 	workers := runtime.GOMAXPROCS(0)
 	for w := range workers {
 		wg.Go(func() {
-			for i := w; i < n; i += workers {
-				out[i] = derive(kind, *shard, i)
-				if pq {
-					_, out[i].pqKey = mldsa44.NewKeyFromSeed((*[32]byte)(crypto.Keccak256([]byte("pq"), out[i].address[:])))
-				}
+			for i := w; i < len(out); i += workers {
+				out[i] = derive("sender", *shard, i)
 			}
 		})
 	}
 	wg.Wait()
+	return out
+}
+
+// receiverAddresses returns accounts that are only paid, so no key of theirs is needed.
+func receiverAddresses() []common.Address {
+	out := make([]common.Address, *receivers)
+	for i := range out {
+		h := seedOf("receiver", *shard, i)
+		out[i] = common.BytesToAddress(h[:])
+	}
 	return out
 }
 
@@ -188,27 +199,26 @@ func syncNonces(url string, accounts []*account) error {
 	return nil
 }
 
-func (a *account) classical(to common.Address, value *big.Int, data []byte, gas uint64) (hexutil.Bytes, common.Hash) {
-	id := big.NewInt(*chainID)
-	tx := must(ethtypes.SignNewTx(a.key, ethtypes.LatestSignerForChainID(id), &ethtypes.DynamicFeeTx{ChainID: id, Nonce: a.nonce,
-		GasTipCap: tip, GasFeeCap: feeCap, Gas: gas, To: &to, Value: value, Data: data}))
-	return must(tx.MarshalBinary()), tx.Hash()
-}
-
 // next returns the sender's next submission, how many transactions it holds and the hash of its last one.
 func (a *account) next(pay func() common.Address) (hexutil.Bytes, int, common.Hash) {
-	if *mode == "classical" {
-		raw, hash := a.classical(pay(), big.NewInt(1), nil, 21_000)
-		return raw, 1, hash
-	}
 	txs := make([]*abevm.PQTx, *pqBatch)
 	for i := range txs {
 		to := pay()
-		txs[i] = &abevm.PQTx{ChainID: big.NewInt(*chainID), Nonce: a.nonce + uint64(i), GasTipCap: tip, GasFeeCap: feeCap, //nolint:gosec // non-negative
-			Gas: 22_000, To: &to, Value: big.NewInt(1), Sender: a.address}
+		txs[i] = a.tx(i, to, big.NewInt(1), nil, 21_000)
 	}
+	return a.sign(txs)
+}
+
+// tx returns the account's i-th next transaction, which spends gas besides its share of the authentication.
+func (a *account) tx(i int, to common.Address, value *big.Int, data []byte, gas uint64) *abevm.PQTx {
+	return &abevm.PQTx{ChainID: big.NewInt(*chainID), Nonce: a.nonce + uint64(i), GasTipCap: tip, GasFeeCap: feeCap, //nolint:gosec // non-negative
+		Gas: gas + 1_000, To: &to, Value: value, Data: data, Sender: a.address}
+}
+
+// sign returns the submission of txs, how many there are and the hash of the last one.
+func (a *account) sign(txs []*abevm.PQTx) (hexutil.Bytes, int, common.Hash) {
 	// The first transaction pays for the signature and one leaf per member.
-	txs[0].Gas = 21_000 + 95_000 + 600*uint64(len(txs)) //nolint:gosec // non-negative
+	txs[0].Gas += 95_000 + 600*uint64(len(txs))
 	if len(txs) == 1 {
 		raw := must(abevm.SignPQTx(txs[0], a.pqKey))
 		return hexutil.Bytes(raw), 1, raw.Hash()
@@ -361,17 +371,10 @@ func waitForStart() {
 }
 
 func run() {
-	accounts := deriveAll("sender", *senders, *mode == "pq")
-	paid := make([]common.Address, 0, *receivers)
-	for _, a := range deriveAll("receiver", *receivers, false) {
-		paid = append(paid, a.address)
-	}
+	accounts := deriveSenders()
+	paid := receiverAddresses()
 	var nextPaid atomic.Uint64
 	pay := func() common.Address { return paid[nextPaid.Add(1)%uint64(len(paid))] }
-	perSender := *pqBatch
-	if *mode == "classical" {
-		perSender = 1
-	}
 	eps := urls()
 	var groups []*group
 	for i := 0; i+*perRequest <= len(accounts); i += *perRequest {
@@ -381,7 +384,7 @@ func run() {
 	if *readers != "" {
 		lat.urls = strings.Split(*readers, ",")
 	}
-	log.Printf("shard %d/%d: %d senders in %d groups, mode %s, %d per signature", *shard, *shards, len(accounts), len(groups), *mode, perSender)
+	log.Printf("shard %d/%d: %d senders in %d groups, %d per signature", *shard, *shards, len(accounts), len(groups), *pqBatch)
 	waitForStart()
 	go func() {
 		var last [4]int64
@@ -406,7 +409,7 @@ func run() {
 		})
 	}
 	next := 0
-	txs := int64(*perRequest * perSender)
+	txs := int64(*perRequest * *pqBatch)
 	for _, s := range parseSteps() {
 		every := time.Duration(float64(time.Second) * float64(txs) * float64(*shards) / s.tps)
 		at, end := time.Now(), time.Now().Add(s.hold)
@@ -433,69 +436,69 @@ func run() {
 	wg.Wait()
 }
 
-// setup funds the shard's accounts from its root, binds its senders' PQ keys, and checks all of it.
+// setup has the shard's root create and fund its senders and pay its receivers, then checks that all exist.
 func setup() {
+	const batch, batches = abevm.MaxPQBatch, 4
 	url := urls()[*shard%len(urls())]
-	accounts := deriveAll("sender", *senders, true)
-	all := slices.Concat(accounts, deriveAll("receiver", *receivers, false))
+	accounts, paid := deriveSenders(), receiverAddresses()
+	total := len(accounts) + len(paid)
 	waitForStart()
 	root := derive("root", *shard, 0)
 	amount := new(big.Int).Mul(big.NewInt(100), big.NewInt(1e18))
-	for done := 0; done < len(all); {
+	// task returns the root's transaction at nonce n: its nonce is how many tasks are done.
+	task := func(i int) *abevm.PQTx {
+		n := int(root.nonce) + i //nolint:gosec // bounded by total.
+		if n < len(accounts) {
+			return root.tx(i, abevm.PQRegistry, amount, append([]byte{1}, accounts[n].public()...), 700_000)
+		}
+		return root.tx(i, paid[n-len(accounts)], big.NewInt(1), nil, 21_000)
+	}
+	for {
+		root.known = false
 		if err := syncNonces(url, []*account{root}); err != nil {
 			log.Print("retry: ", err)
 			time.Sleep(time.Second)
 			continue
 		}
-		// The root's nonce is how many accounts it has paid.
-		done = int(root.nonce) //nolint:gosec // bounded by the account count.
-		unpaid := all[min(done, len(all)):min(done+100, len(all))]
-		calls := make([]call, 0, len(unpaid))
-		for _, a := range unpaid {
-			raw, _ := root.classical(a.address, amount, nil, 21_000)
-			calls = append(calls, call{"eth_sendRawTransaction", []any{raw}})
-			root.nonce++
+		if int(root.nonce) >= total { //nolint:gosec // bounded by total.
+			// A block at its gas limit drops transactions, after which the pending nonce falls back.
+			if committed := committedNonce(url, root.address); committed >= uint64(total) { //nolint:gosec // positive.
+				break
+			}
+			time.Sleep(time.Second)
+			continue
 		}
-		root.known = false
-		if len(calls) == 0 {
-			break
+		var calls []call
+		for range batches {
+			txs := make([]*abevm.PQTx, min(batch, total-int(root.nonce))) //nolint:gosec // bounded by total.
+			for i := range txs {
+				txs[i] = task(i)
+			}
+			if len(txs) == 0 {
+				break
+			}
+			raw, n, _ := root.sign(txs)
+			calls = append(calls, call{"eth_sendRawTransaction", []any{raw}})
+			root.nonce += uint64(n) //nolint:gosec // positive.
 		}
 		if _, err := post(url, calls); err != nil {
 			log.Print("retry: ", err)
+			time.Sleep(time.Second)
 		}
 	}
-	log.Print("paid ", len(all))
-	pending := accounts
-	for round := 0; len(pending) > 0; round++ {
-		if round > 0 {
-			time.Sleep(5 * time.Second)
-		}
-		for chunk := range slices.Chunk(pending, 50) {
-			for _, a := range chunk {
-				a.known = false
-			}
-			if err := syncNonces(url, chunk); err != nil {
-				log.Print("retry: ", err)
-				continue
-			}
-			var calls []call
-			for _, a := range chunk {
-				if a.nonce == 0 {
-					raw, _ := a.classical(abevm.PQRegistry, new(big.Int), must(a.pqKey.Public().(*mldsa44.PublicKey).MarshalBinary()), 500_000)
-					calls = append(calls, call{"eth_sendRawTransaction", []any{raw}})
-				}
-			}
-			if len(calls) > 0 {
-				if _, err := post(url, calls); err != nil {
-					log.Print("retry: ", err)
-				}
-			}
-		}
-		time.Sleep(3 * time.Second)
-		pending = unbound(url, pending)
-		log.Printf("round %d: %d senders without a key", round, len(pending))
+	if missing := unbound(url, accounts); len(missing) > 0 {
+		log.Fatalf("%d senders were not created", len(missing))
 	}
-	log.Printf("ready: %d senders bound, %d accounts paid", len(accounts), len(all))
+	log.Printf("ready: %d senders created, %d receivers paid", len(accounts), len(paid))
+}
+
+func committedNonce(url string, address common.Address) uint64 {
+	replies, err := post(url, []call{{"eth_getTransactionCount", []any{address, "latest"}}})
+	var nonce hexutil.Uint64
+	if err != nil || replies[0].Error != nil || json.Unmarshal(replies[0].Result, &nonce) != nil {
+		return 0
+	}
+	return uint64(nonce)
 }
 
 // unbound returns the accounts without a PQ key in committed state.
@@ -517,17 +520,23 @@ func unbound(url string, accounts []*account) []*account {
 	return out
 }
 
-// printGenesis prints the evm_alloc of the PQ registry and every shard's root.
+// printGenesis prints the evm_alloc of the PQ registry and every shard's root, which has a PQ key.
 func printGenesis() {
 	type entry struct {
-		Balance string        `json:"balance,omitempty"`
-		Nonce   string        `json:"nonce,omitempty"`
-		Code    hexutil.Bytes `json:"code,omitempty"`
+		Balance string                      `json:"balance,omitempty"`
+		Nonce   string                      `json:"nonce,omitempty"`
+		Code    hexutil.Bytes               `json:"code,omitempty"`
+		Storage map[common.Hash]common.Hash `json:"storage,omitempty"`
 	}
-	alloc := map[common.Address]entry{abevm.PQRegistry: {Nonce: "0x1", Code: abevm.PQRegistryCode()}}
+	alloc, bindings := map[common.Address]entry{}, map[common.Hash]common.Hash{}
 	for s := range *shards {
-		alloc[derive("root", s, 0).address] = entry{Balance: "0x33b2e3c9fd0803ce8000000"}
+		root := derive("root", s, 0)
+		id, code := abevm.PQGenesisKey(root.public())
+		alloc[root.address] = entry{Balance: "0x33b2e3c9fd0803ce8000000"}
+		alloc[id] = entry{Nonce: "0x1", Code: code}
+		bindings[abevm.PQKeySlot(root.address)] = common.BytesToHash(id[:])
 	}
+	alloc[abevm.PQRegistry] = entry{Nonce: "0x1", Code: abevm.PQRegistryCode(), Storage: bindings}
 	must(0, json.NewEncoder(os.Stdout).Encode(alloc))
 }
 
@@ -559,7 +568,7 @@ func main() {
 		printValidatorKey()
 	case "setup":
 		setup()
-	case "pq", "classical":
+	case "pq":
 		run()
 	default:
 		log.Fatalf("unknown mode %q", *mode)

@@ -69,7 +69,9 @@ func benchmarkPQBlocks(b *testing.B, txsPerBlock, batch int) {
 	const blocks, warmup = 12, 4
 	senders := txsPerBlock / max(batch, 1)
 	alloc := evmOnlyTestAlloc(1)
-	alloc.Accounts[abevm.PQRegistry] = evmonly.GenesisAccount{Nonce: 1, Code: abevm.PQRegistryCode(), Storage: map[common.Hash]common.Hash{}}
+	if batch > 0 {
+		alloc.Accounts[abevm.PQRegistry] = evmonly.GenesisAccount{Nonce: 1, Code: abevm.PQRegistryCode(), Storage: map[common.Hash]common.Hash{}}
+	}
 	address := func(tag byte, i int) (a common.Address) {
 		var h [9]byte
 		h[0] = tag

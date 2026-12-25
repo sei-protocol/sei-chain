@@ -402,7 +402,7 @@ func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) 
 		return abevm.CheckTxResp{}, err
 	}
 	keys := pqStateView{view}
-	if err := abevm.CheckAuthorized(tx, abevm.PQKeyOf(keys, tx.Sender()), keys); err != nil {
+	if err := abevm.CheckAuthorized(tx, abevm.PQChain(keys), abevm.PQKeyOf(keys, tx.Sender()), keys); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
 	if err := a.checkGasCoversIntrinsic(tx.Transaction(), tx.Sender(), tx.PQSurcharge()); err != nil {

@@ -7,12 +7,12 @@ import (
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	lru "github.com/hashicorp/golang-lru/v2"
 )
 
-// PQRegistry is the genesis contract that binds accounts to PQ keys. PQ transactions are valid on a chain
-// whose genesis holds PQRegistryCode there.
+// PQRegistry is the genesis contract that binds accounts to PQ keys. A chain whose genesis holds PQRegistryCode
+// there takes PQ transactions only, and other chains take none.
 //
 // An account's binding is the registry slot numbered by its address. It holds the PQKeyID of its key.
 var PQRegistry = common.HexToAddress("0x0000000000000000000000000000000000001070")
@@ -29,9 +29,12 @@ const (
 )
 
 var (
+	// pqAddressTag is SIP-5's PQADDR_TAG.
+	pqAddressTag = []byte("SEI_PQ_ADDR_V1__")
+
 	errPQNoKey     = errors.New("the sender has no PQ key")
 	errPQSignature = errors.New("invalid PQ signature")
-	errPQRequired  = errors.New("the account has a PQ key, so its ECDSA signatures are not valid")
+	errPQRequired  = errors.New("the chain takes PQ transactions only")
 )
 
 // PQState reads the state PQ keys live in.
@@ -40,9 +43,26 @@ type PQState interface {
 	GetCode(address common.Address) []byte
 }
 
+// PQChain reports whether state is that of a chain that takes PQ transactions only.
+func PQChain(state PQState) bool { return len(state.GetCode(PQRegistry)) > 0 }
+
+// PQAddress returns the address of the account created for key, an encoded ML-DSA-44 public key.
+func PQAddress(key []byte) common.Address {
+	return common.BytesToAddress(crypto.Keccak256(pqAddressTag, []byte{pqAlgMLDSA44}, key))
+}
+
+// PQKeySlot returns the registry slot that binds account.
+func PQKeySlot(account common.Address) common.Hash { return common.BytesToHash(account[:]) }
+
+// PQGenesisKey returns the account that holds key in genesis: its address, which is the key's ID, and its code.
+func PQGenesisKey(key []byte) (PQKeyID, []byte) {
+	code := append([]byte{0}, key...)
+	return common.BytesToAddress(crypto.Keccak256(code)), code
+}
+
 // PQKeyOf returns the ID of account's key in state, zero when it has none.
 func PQKeyOf(state PQState, account common.Address) PQKeyID {
-	return common.BytesToAddress(state.GetState(PQRegistry, common.BytesToHash(account[:])).Bytes())
+	return common.BytesToAddress(state.GetState(PQRegistry, PQKeySlot(account)).Bytes())
 }
 
 func loadPQKey(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
@@ -105,18 +125,19 @@ func (p *pqProof) check(state PQState, load func(PQState, PQKeyID) (*mldsa44.Pub
 	m.verified.Inc()
 }
 
-// CheckAuthorized reports whether tx is authorized when key is its sender's key in state. It is part of
-// consensus: its answer depends only on tx and state, never on what an earlier check found.
+// CheckAuthorized reports whether tx is authorized on a chain for which PQChain is pqChain, when key is its
+// sender's key in state. It is part of consensus: its answer depends only on its arguments, never on what an
+// earlier check found.
 //
 // Concurrent calls must not share a sender.
-func CheckAuthorized(tx EvmTx, key PQKeyID, state PQState) error {
+func CheckAuthorized(tx EvmTx, pqChain bool, key PQKeyID, state PQState) error {
 	if tx.pq == nil {
-		if key != (PQKeyID{}) {
+		if pqChain {
 			return errPQRequired
 		}
-		return checkDelegations(tx.tx, state)
+		return nil
 	}
-	if key == (PQKeyID{}) {
+	if !pqChain || key == (PQKeyID{}) {
 		return errPQNoKey
 	}
 	for _, proof := range tx.pq.proofs {
@@ -130,33 +151,51 @@ func CheckAuthorized(tx EvmTx, key PQKeyID, state PQState) error {
 	return errPQSignature
 }
 
-// checkDelegations refuses an EIP-7702 transaction that delegates an account with a PQ key, since the
-// delegation is signed with ECDSA.
-func checkDelegations(tx *ethtypes.Transaction, state PQState) error {
-	for _, auth := range tx.SetCodeAuthorizations() {
-		authority, err := auth.Authority()
-		if err == nil && PQKeyOf(state, authority) != (PQKeyID{}) {
-			return fmt.Errorf("delegation of %s: %w", authority, errPQRequired)
-		}
-	}
-	return nil
-}
-
-// PQRegistryCode returns the registry's runtime code. Called with an ML-DSA-44 public key as its whole input,
-// it stores the key and binds the caller to it, replacing any earlier key.
+// PQRegistryCode returns the registry's runtime code. It takes two calls and refuses all others:
+//   - an ML-DSA-44 public key replaces the caller's key;
+//   - 0x01 and an ML-DSA-44 public key create the account PQAddress names, with that key and the call's value.
+//     It fails when the account already has a key.
 func PQRegistryCode() []byte {
 	const (
 		size     = mldsa44.PublicKeySize
 		initSize = 11 + size
+		hashSize = 16 + 1 + size
+
+		create, bind, store, fail = 19, 77, 80, 129
 	)
-	return []byte{
-		0x36, 0x61, size >> 8, size & 0xff, 0x14, 0x60, 0x0b, 0x57, 0x5f, 0x5f, 0xfd, // require(calldatasize == size)
-		0x5b,
-		// mem[21:32] = init code that returns what follows it, and the stored code's leading zero byte
-		0x6a, 0x61, (1 + size) >> 8, (1 + size) & 0xff, 0x80, 0x60, 0x0a, 0x5f, 0x39, 0x5f, 0xf3, 0x00, 0x5f, 0x52,
-		0x36, 0x5f, 0x60, 0x20, 0x37, // mem[32:] = calldata
-		0x61, initSize >> 8, initSize & 0xff, 0x60, 21, 0x5f, 0xf0, // key = create(0, 21, initSize)
-		0x80, 0x60, 0x2d, 0x57, 0x5f, 0x5f, 0xfd, // require(key != 0)
-		0x5b, 0x33, 0x55, 0x00, // sstore(caller, key)
+	code := []byte{
+		0x36, 0x61, size >> 8, size & 0xff, 0x14, 0x60, bind, 0x57, // if calldatasize == size goto bind
+		0x36, 0x61, (1 + size) >> 8, (1 + size) & 0xff, 0x14, 0x60, create, 0x57, // if calldatasize == 1+size goto create
+		0x60, fail, 0x56, // goto fail
+
+		0x5b,                               // create:
+		0x5f, 0x35, 0x5f, 0x1a, 0x60, 0x01, // require(calldata[0] == 1)
+		0x14, 0x15, 0x60, fail, 0x57,
+		0x6f, // mem[16:32] = pqAddressTag
 	}
+	code = append(code, pqAddressTag...)
+	code = append(code,
+		0x5f, 0x52,
+		0x36, 0x5f, 0x60, 0x20, 0x37, // mem[32:] = calldata
+		0x61, hashSize>>8, hashSize&0xff, 0x60, 0x10, 0x20, // account = uint160(keccak(mem[16:]))
+		0x60, 0x60, 0x1b, 0x60, 0x60, 0x1c,
+		0x80, 0x54, 0x60, fail, 0x57, // require(sload(account) == 0)
+		0x60, 0x01, 0x60, store, 0x56, // offset = 1, goto store
+
+		0x5b,       // bind:
+		0x33, 0x5f, // account = caller, offset = 0
+
+		0x5b, // store:
+		// mem[21:32] = init code that returns what follows it, and the stored code's leading zero byte
+		0x6a, 0x61, (1+size)>>8, (1+size)&0xff, 0x80, 0x60, 0x0a, 0x5f, 0x39, 0x5f, 0xf3, 0x00, 0x5f, 0x52,
+		0x61, size>>8, size&0xff, 0x90, 0x60, 0x20, 0x37, // mem[32:] = calldata[offset:]
+		0x61, initSize>>8, initSize&0xff, 0x60, 21, 0x5f, 0xf0, // key = create(0, 21, initSize)
+		0x80, 0x15, 0x60, fail, 0x57, // require(key != 0)
+		0x81, 0x55, // sstore(account, key)
+		0x5f, 0x5f, 0x5f, 0x5f, 0x34, 0x85, 0x5a, 0xf1, // require(account.call{value: callvalue}())
+		0x15, 0x60, fail, 0x57, 0x00,
+
+		0x5b, 0x5f, 0x5f, 0xfd, // fail: revert
+	)
+	return code
 }

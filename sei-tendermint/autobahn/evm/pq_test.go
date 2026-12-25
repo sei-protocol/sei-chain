@@ -165,3 +165,19 @@ func FuzzDecodePQTx(f *testing.F) {
 		}
 	})
 }
+
+func TestPQRegistryJumpsLandOnLabels(t *testing.T) {
+	code := PQRegistryCode()
+	jumps := 0
+	for pc := 0; pc < len(code); pc++ {
+		op := code[pc]
+		if op == 0x60 && (code[pc+2] == 0x56 || code[pc+2] == 0x57) {
+			require.Equal(t, byte(0x5b), code[code[pc+1]], "the jump at %d", pc+2)
+			jumps++
+		}
+		if op >= 0x60 && op <= 0x7f {
+			pc += int(op - 0x5f)
+		}
+	}
+	require.Equal(t, 8, jumps)
+}
