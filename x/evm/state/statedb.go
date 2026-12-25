@@ -133,6 +133,7 @@ func (s *DBImpl) ResetForTracer() {
 	s.coinbaseEvmAddress = feeCollector
 	s.tempState = NewTemporaryState()
 	s.journal = []journalEntry{}
+	s.snapshottedCtxs = []sdk.Context{}
 	clear(s.codeCache)
 	s.Snapshot()
 }
@@ -219,8 +220,14 @@ func (s *DBImpl) Copy() vm.SeiStateDB {
 	return copied
 }
 
+// Finalise clears state and pre-SeiAmsterdam residual funds for accounts
+// self-destructed in the current transaction.
 func (s *DBImpl) Finalise(params.Rules) *bal.ConstructionBlockAccessList {
-	logger.Info("Finalise should only be called during simulation and will no-op")
+	if s.err != nil {
+		return nil
+	}
+	s.handleResidualFundsInDestructedAccounts(s.tempState)
+	s.clearAccountStateIfDestructed(s.tempState)
 	return nil
 }
 
@@ -228,8 +235,9 @@ func (s *DBImpl) Commit(uint64, bool, bool) (common.Hash, error) {
 	panic("Commit is not implemented and called unexpectedly")
 }
 
-func (s *DBImpl) SetTxContext(common.Hash, int, uint32) {
-	//noop
+// SetTxContext updates the per-transaction coinbase address for txIndex.
+func (s *DBImpl) SetTxContext(_ common.Hash, txIndex int, _ uint32) {
+	s.coinbaseAddress = GetCoinbaseAddress(txIndex)
 }
 
 func (s *DBImpl) AccessEvents() *state.AccessEvents { return nil }

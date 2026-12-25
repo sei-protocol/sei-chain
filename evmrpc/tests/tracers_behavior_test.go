@@ -21,6 +21,7 @@ import (
 	"github.com/sei-protocol/sei-chain/app"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
+	evmkeeper "github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -318,11 +319,10 @@ func TestBehaviorTracersPrecompileFrames(t *testing.T) {
 		res = requireRPCResult(t, port, "debug_traceTransaction", mb.sh.Hash().Hex(), map[string]any{"tracer": "4byteTracer"})
 		require.JSONEq(t, `{"0x68656c6c-1":1}`, string(res))
 
-		// prestateTracer omits empty accounts, including precompiles, and reports codeHash
+		// prestateTracer omits empty accounts, including precompiles and the per-tx coinbase, and reports codeHash
 		res = requireRPCResult(t, port, "debug_traceTransaction", mb.pointerviewTx.Hash().Hex(), map[string]any{"tracer": "prestateTracer"})
 		require.JSONEq(t, fmt.Sprintf(`{
 			"0x00000000000000000000000000000000000b0001":{"balance":"0x0","code":"%s","codeHash":"%s"},
-			"0x27f7b8b8b5a4e71e8e9aa671f4e4031e3773303f":{"balance":"0x1319718a5000"},
 			"%s":{"balance":"0x21dfe1f5c5363780000"}}`,
 			hexutil.Encode(proxyCode(pointerviewAddr)), crypto.Keccak256Hash(proxyCode(pointerviewAddr)).Hex(),
 			strings.ToLower(mnemonic1Addr.Hex())), string(res))
@@ -404,5 +404,163 @@ func TestBehaviorTraceCallStateOverrides(t *testing.T) {
 		require.JSONEq(t, `{"error":"insufficient funds for gas * price + value: address 0x00000000000000000000000000000000000E0001 have 0 want 100",
 			"from":"0x00000000000000000000000000000000000E0001","gas":"0x989680","gasUsed":"0x0","input":"0x",
 			"to":"0x00000000000000000000000000000000000F0001","type":"CALL","value":"0x64"}`, string(res))
+	})
+}
+
+// createAndSelfDestructFactoryCode deploys a child contract with runtime code
+// 0x33ff (CALLER SELFDESTRUCT) via CREATE and immediately calls it so EIP-6780
+// destroys the child in the same transaction.
+func createAndSelfDestructFactoryCode() []byte {
+	return []byte{
+		// PUSH11 initcode: PUSH2 0x33ff PUSH1 0 MSTORE PUSH1 2 PUSH1 30 RETURN
+		0x6a, 0x61, 0x33, 0xff, 0x60, 0x00, 0x52, 0x60, 0x02, 0x60, 0x1e, 0xf3,
+		0x60, 0x00, 0x52, // MSTORE at offset 0 (bytes [21..32])
+		0x60, 0x0b, 0x60, 0x15, 0x60, 0x00, 0xf0, // CREATE(0, 21, 11) -> child
+		0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, // retSize..value
+		0x85, 0x5a, 0xf1, 0x50, // DUP6(child) GAS CALL POP
+		0x00, // STOP
+	}
+}
+
+// branchSendIfNonZeroCode runs condPrefix (which must leave one word on the stack)
+// and sends 1000 wei to recipient iff that word is non-zero.
+func branchSendIfNonZeroCode(condPrefix []byte, recipient common.Address) []byte {
+	callSeq := []byte{
+		0x60, 0x00, 0x60, 0x00, 0x60, 0x00, 0x60, 0x00, // retSize retOffset argsSize argsOffset
+		0x61, 0x03, 0xe8, // PUSH2 1000 (value)
+		0x73, // PUSH20 recipient
+	}
+	callSeq = append(callSeq, recipient.Bytes()...)
+	callSeq = append(callSeq, 0x5a, 0xf1, 0x50) // GAS CALL POP
+
+	// condPrefix + ISZERO + PUSH1 jumpdest + JUMPI + callSeq + JUMPDEST + STOP
+	jumpDest := len(condPrefix) + 4 + len(callSeq)
+	code := make([]byte, 0, jumpDest+2)
+	code = append(code, condPrefix...)
+	code = append(code, 0x15, 0x60, byte(jumpDest), 0x57)
+	code = append(code, callSeq...)
+	code = append(code, 0x5b, 0x00)
+	return code
+}
+
+// TestBehaviorTraceBlockSelfDestructParity ensures debug_traceBlockBy* clears
+// EIP-6780 self-destructed contracts between transactions, matching on-chain
+// execution and debug_traceTransaction.
+func TestBehaviorTraceBlockSelfDestructParity(t *testing.T) {
+	factoryAddr := common.HexToAddress("0x00000000000000000000000000000000000d0001")
+	brancherAddr := common.HexToAddress("0x00000000000000000000000000000000000d0002")
+	ephemeralChild := crypto.CreateAddress(factoryAddr, 0)
+
+	extCodeSizeCond := append([]byte{0x73}, ephemeralChild.Bytes()...)
+	extCodeSizeCond = append(extCodeSizeCond, 0x3b) // EXTCODESIZE
+
+	d0 := behaviorCallTx(0, factoryAddr, nil)
+	tx0 := signTxWithMnemonic(d0, mnemonic1)
+	d1 := behaviorCallTx(1, brancherAddr, nil)
+	tx1 := signTxWithMnemonic(d1, mnemonic1)
+	block := [][]byte{encodeEvmTx(d0, tx0), encodeEvmTx(d1, tx1)}
+
+	initContracts := func(ctx sdk.Context, a *app.App) {
+		a.EvmKeeper.SetCode(ctx, factoryAddr, createAndSelfDestructFactoryCode())
+		a.EvmKeeper.SetCode(ctx, brancherAddr, branchSendIfNonZeroCode(extCodeSizeCond, behaviorRecipient))
+		brancherSei := a.EvmKeeper.GetSeiAddressOrDefault(ctx, brancherAddr)
+		require.NoError(t, a.BankKeeper.MintCoins(ctx, "evm", sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000)))))
+		require.NoError(t, a.BankKeeper.SendCoinsFromModuleToAccount(ctx, "evm", brancherSei, sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000)))))
+	}
+
+	ts := SetupTestServer(t, [][][]byte{block}, mnemonicInitializer(mnemonic1), initContracts)
+	ts.Run(func(port int) {
+		ts.RequireTxSucceeded(t, 2, 0)
+		ts.RequireTxSucceeded(t, 2, 1)
+
+		// Confirm tx0 actually deployed ephemeralChild (0x33ff) and called it.
+		var tx0Frame struct {
+			Calls []struct {
+				Type   string `json:"type"`
+				To     string `json:"to"`
+				Output string `json:"output"`
+			} `json:"calls"`
+		}
+		tx0Raw := requireRPCResult(t, port, "debug_traceTransaction", tx0.Hash().Hex(), map[string]any{"tracer": "callTracer"})
+		require.NoError(t, json.Unmarshal(tx0Raw, &tx0Frame))
+		require.Len(t, tx0Frame.Calls, 2)
+		require.Equal(t, "CREATE", tx0Frame.Calls[0].Type)
+		require.Equal(t, strings.ToLower(ephemeralChild.Hex()), tx0Frame.Calls[0].To)
+		require.Equal(t, "0x33ff", tx0Frame.Calls[0].Output)
+		require.Equal(t, "CALL", tx0Frame.Calls[1].Type)
+		require.Equal(t, strings.ToLower(ephemeralChild.Hex()), tx0Frame.Calls[1].To)
+
+		var singleFrame struct {
+			Calls []json.RawMessage `json:"calls"`
+		}
+		singleRaw := requireRPCResult(t, port, "debug_traceTransaction", tx1.Hash().Hex(), map[string]any{"tracer": "callTracer"})
+		require.NoError(t, json.Unmarshal(singleRaw, &singleFrame))
+		require.Empty(t, singleFrame.Calls, "canonical tx1 must not emit an internal transfer")
+
+		for _, method := range []string{"debug_traceBlockByNumber", "debug_traceBlockByHash"} {
+			param := any("0x2")
+			if method == "debug_traceBlockByHash" {
+				param = mockedBlockHash
+			}
+			var blockTraces []struct {
+				TxHash string          `json:"txHash"`
+				Result json.RawMessage `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal(requireRPCResult(t, port, method, param, map[string]any{"tracer": "callTracer"}), &blockTraces))
+			require.Len(t, blockTraces, 2)
+			require.Equal(t, tx1.Hash().Hex(), blockTraces[1].TxHash)
+			require.JSONEq(t, string(singleRaw), string(blockTraces[1].Result), "%s tx1 trace must match debug_traceTransaction", method)
+		}
+	})
+}
+
+// TestBehaviorTraceBlockCoinbaseBalanceParity ensures debug_traceBlockBy*
+// isolates per-transaction temporary coinbase balances across transactions in
+// the same block, matching on-chain execution and debug_traceTransaction.
+func TestBehaviorTraceBlockCoinbaseBalanceParity(t *testing.T) {
+	coinbaseBrancherAddr := common.HexToAddress("0x00000000000000000000000000000000000d0003")
+	coinbaseCond := []byte{0x41, 0x31} // COINBASE BALANCE
+
+	// Tx 0 sends wei directly to block.coinbase (tx 0's temporary coinbase bucket);
+	// tx 1 branches on COINBASE.balance, which must start at 0 for tx 1.
+	d0 := behaviorSendTx(0, evmkeeper.GetCoinbaseAddress())
+	tx0 := signTxWithMnemonic(d0, mnemonic1)
+	d1 := behaviorCallTx(1, coinbaseBrancherAddr, nil)
+	tx1 := signTxWithMnemonic(d1, mnemonic1)
+	block := [][]byte{encodeEvmTx(d0, tx0), encodeEvmTx(d1, tx1)}
+
+	initContracts := func(ctx sdk.Context, a *app.App) {
+		a.EvmKeeper.SetCode(ctx, coinbaseBrancherAddr, branchSendIfNonZeroCode(coinbaseCond, behaviorRecipient))
+		brancherSei := a.EvmKeeper.GetSeiAddressOrDefault(ctx, coinbaseBrancherAddr)
+		require.NoError(t, a.BankKeeper.MintCoins(ctx, "evm", sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000)))))
+		require.NoError(t, a.BankKeeper.SendCoinsFromModuleToAccount(ctx, "evm", brancherSei, sdk.NewCoins(sdk.NewCoin("usei", sdk.NewInt(1_000_000)))))
+	}
+
+	ts := SetupTestServer(t, [][][]byte{block}, mnemonicInitializer(mnemonic1), initContracts)
+	ts.Run(func(port int) {
+		ts.RequireTxSucceeded(t, 2, 0)
+		ts.RequireTxSucceeded(t, 2, 1)
+
+		var singleFrame struct {
+			Calls []json.RawMessage `json:"calls"`
+		}
+		singleRaw := requireRPCResult(t, port, "debug_traceTransaction", tx1.Hash().Hex(), map[string]any{"tracer": "callTracer"})
+		require.NoError(t, json.Unmarshal(singleRaw, &singleFrame))
+		require.Empty(t, singleFrame.Calls, "canonical tx1 must see zero coinbase balance")
+
+		for _, method := range []string{"debug_traceBlockByNumber", "debug_traceBlockByHash"} {
+			param := any("0x2")
+			if method == "debug_traceBlockByHash" {
+				param = mockedBlockHash
+			}
+			var blockTraces []struct {
+				TxHash string          `json:"txHash"`
+				Result json.RawMessage `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal(requireRPCResult(t, port, method, param, map[string]any{"tracer": "callTracer"}), &blockTraces))
+			require.Len(t, blockTraces, 2)
+			require.Equal(t, tx1.Hash().Hex(), blockTraces[1].TxHash)
+			require.JSONEq(t, string(singleRaw), string(blockTraces[1].Result), "%s tx1 trace must match debug_traceTransaction", method)
+		}
 	})
 }

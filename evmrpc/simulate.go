@@ -734,7 +734,7 @@ func (b *Backend) replayTransactionTillIndex(ctx context.Context, block *ethtype
 		if utils.IsTxPrioritized(sdkTx) {
 			continue
 		}
-		_ = b.app.DeliverTx(sdkCtx, abci.RequestDeliverTxV2{Tx: tx}, sdkTx, sha256.Sum256(tx))
+		_ = b.app.DeliverTx(sdkCtx.WithTxIndex(idx), abci.RequestDeliverTxV2{Tx: tx}, sdkTx, sha256.Sum256(tx))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, emptyRelease, err
