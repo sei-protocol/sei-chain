@@ -883,6 +883,31 @@ func TestPushBlockRemembersTheSendersOfAStoredBlock(t *testing.T) {
 	require.Equal(t, recovered, recoverer.Calls.Load())
 }
 
+func TestPushBlockRemembersNoSenderOfACommittedBlock(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ep := registry.MustEpoch(0)
+	signer, recoverer := newCountingTestSigner()
+	ds := newTestDataState(t, &data.Config{App: abevm.TestEpochApp(registry)})
+	state := utils.OrPanic1(NewState(&Config{Key: keys[0], PersistentStateDir: utils.None[string](), Signer: signer}, ds))
+	lane := ep.Committee().Lane(keys[1].Public()).OrPanic("lane")
+	block := testSignedBlock(keys[1], lane, 0, types.LaneBlockHeaderHash{}, rng)
+	h := block.Msg().Block().Header()
+	// The data state holds a CommitQC of the block before avail receives the block.
+	qc := types.BuildCommitQC(ep, keys, utils.None[*types.CommitQC](), map[types.LaneID]*types.LaneQC{lane: data.TestLaneQC(ep.EpochIndex(), keys, h)})
+	require.NoError(t, ds.PushPartialBlock(ctx, types.NewFullCommitQC(qc, []*types.LaneBlockHeader{h}), nil))
+
+	require.NoError(t, state.PushBlock(ctx, block))
+	// The block is stored.
+	require.Equal(t, types.LaneHeight(1), state.NextBlock(lane))
+	// A later parse recovers the sender of each transaction again.
+	recovered := recoverer.Calls.Load()
+	_, err := signer.ParseTxs(rawTxs(block.Msg().Block().Payload()))
+	require.NoError(t, err)
+	require.Equal(t, recovered+uint64(len(block.Msg().Block().Payload().Txs())), recoverer.Calls.Load())
+}
+
 func TestPushBlockRemembersNoSenderOfARejectedBlock(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()

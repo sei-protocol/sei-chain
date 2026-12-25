@@ -354,8 +354,12 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	if !s.storeIfNext(p) {
 		return nil
 	}
-	// The senders are stored after the block, so a block that storeIfNext drops adds none.
-	s.cfg.Signer.RememberTxs(txs)
+	// The senders are stored after the block, so a block that storeIfNext drops adds none. Execution
+	// forgets the senders of each block it runs, and it runs only committed blocks, so the senders of
+	// a committed block are not stored again.
+	if !s.data.IsCommitted(h.Lane(), h.Height()) {
+		s.cfg.Signer.RememberTxs(txs)
+	}
 	meters.LaneBlockReceive.Observe(time.Since(p.Msg().Block().Payload().CreatedAt()).Seconds())
 	return nil
 }
