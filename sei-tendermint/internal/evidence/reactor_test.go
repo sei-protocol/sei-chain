@@ -295,10 +295,12 @@ func TestReactorEvictsPeerThatSendsWrongABCIField(t *testing.T) {
 	receiver := rts.nodes[1]
 	ev, err := types.NewMockDuplicateVoteEvidenceWithValidator(ctx, height, defaultEvidenceTime, val, evidenceChainID)
 	require.NoError(t, err)
-	require.NoError(t, rts.pools[sender.NodeID].AddEvidence(ctx, ev))
 
 	rts.start(t)
 	conn := receiver.WaitForConnAndGet(ctx, sender.NodeID)
+	// The evidence goes to the sender's pool only after the test holds the connection, so
+	// the eviction closes this connection and not an earlier one.
+	require.NoError(t, rts.pools[sender.NodeID].AddEvidence(ctx, ev))
 
 	// the receiver evicts the sender
 	receiver.WaitForDisconnect(ctx, conn)
