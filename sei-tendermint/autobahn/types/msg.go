@@ -4,7 +4,6 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
@@ -15,6 +14,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/protoutils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
+
+const edSignatureSize = 64
 
 var autobahnTag = utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
 
@@ -170,23 +171,21 @@ func (k SecretKey) GoString() string { return k.String() }
 // Sign signs a message.
 func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
 	hMsg := NewHashed(msg)
-	return &Signed[T]{
-		hashed: hMsg,
-		sig: &Signature{
-			key: k.Public(),
-			sig: k.key.SignWithTag(autobahnTag, hMsg.hash[:]),
-			pq:  k.signPQ(hMsg.hash[:]),
-		},
+	sig := &Signature{key: k.Public()}
+	if c := committee.Load(); c != nil {
+		sig.sig = c.sign(k.pq, c.signMessage(msg.asMsg()))
+	} else {
+		sig.sig = k.key.SignWithTag(autobahnTag, hMsg.hash[:]).Bytes()
 	}
+	return &Signed[T]{hashed: hMsg, sig: sig}
 }
 
 // Signature represents a signature on a validator's message.
 type Signature struct {
 	utils.ReadOnly
 	key PublicKey
-	sig ed25519.Signature
-	// pq is the ML-DSA-44 signature, empty on a chain without validator PQ keys.
-	pq []byte
+	// sig is an ML-DSA-44 signature on a chain whose validators have PQ keys, and an Ed25519 one on others.
+	sig []byte
 }
 
 // Signed is a hashed message with its signature.
@@ -207,28 +206,38 @@ func (m *Signed[T]) Key() PublicKey { return m.sig.key }
 
 // VerifySig verifies the cryptographic signature only. It checks no field of the message, the chain
 // ID included.
-func (m *Signed[T]) VerifySig() error {
-	if err := m.sig.key.key.VerifyWithTag(autobahnTag, m.hashed.hash[:], m.sig.sig); err != nil {
-		return err
+func (m *Signed[T]) VerifySig() error { return m.hashed.verifier()(m.sig) }
+
+// verifier returns a function that verifies signatures of m.
+func (m *Hashed[T]) verifier() func(*Signature) error {
+	if c := committee.Load(); c != nil {
+		message := c.signMessage(m.msg.asMsg())
+		return func(s *Signature) error { return c.verify(s.key, message, s.sig) }
 	}
-	return m.sig.key.verifyPQ(m.hashed.hash[:], m.sig.pq)
+	return func(s *Signature) error {
+		sig, err := ed25519.SignatureFromBytes(s.sig)
+		if err != nil {
+			return err
+		}
+		return s.key.key.VerifyWithTag(autobahnTag, m.hash[:], sig)
+	}
 }
 
 // verifyQC verifies a slice of signatures and checks if they form a quorum.
 func (m *Hashed[T]) verifyQC(c *Committee, quorumWeight uint64, sigs []*Signature) error {
 	done := map[PublicKey]struct{}{}
 	weight := uint64(0)
+	verify := m.verifier()
 	for _, sig := range sigs {
 		if _, ok := done[sig.key]; ok {
 			return fmt.Errorf("duplicate signature from %q", sig.key)
 		}
 		done[sig.key] = struct{}{}
 		weight += c.Weight(sig.key)
-		sm := &Signed[T]{hashed: m, sig: sig}
-		if !c.HasReplica(sm.Key()) {
-			return fmt.Errorf("%q is not a replica", sm.Key())
+		if !c.HasReplica(sig.key) {
+			return fmt.Errorf("%q is not a replica", sig.key)
 		}
-		if err := sm.VerifySig(); err != nil {
+		if err := verify(sig); err != nil {
 			return err
 		}
 	}
@@ -259,7 +268,7 @@ var SignatureConv = protoutils.Conv[*Signature, *pb.Signature]{
 	Encode: func(s *Signature) *pb.Signature {
 		return &pb.Signature{
 			Key: PublicKeyConv.Encode(s.key),
-			Sig: slices.Concat(s.sig.Bytes(), s.pq),
+			Sig: s.sig,
 		}
 	},
 	Decode: func(p *pb.Signature) (*Signature, error) {
@@ -267,18 +276,10 @@ var SignatureConv = protoutils.Conv[*Signature, *pb.Signature]{
 		if err != nil {
 			return nil, fmt.Errorf("key: %w", err)
 		}
-		if len(p.Sig) != edSignatureSize && len(p.Sig) != hybridSignatureSize {
+		if len(p.Sig) != edSignatureSize && len(p.Sig) != mldsa44.SignatureSize {
 			return nil, fmt.Errorf("sig: %d bytes", len(p.Sig))
 		}
-		sig, err := ed25519.SignatureFromBytes(p.Sig[:edSignatureSize])
-		if err != nil {
-			return nil, fmt.Errorf("sig: %w", err)
-		}
-		s := &Signature{key: key, sig: sig}
-		if len(p.Sig) == hybridSignatureSize {
-			s.pq = p.Sig[edSignatureSize:]
-		}
-		return s, nil
+		return &Signature{key: key, sig: p.Sig}, nil
 	},
 }
 

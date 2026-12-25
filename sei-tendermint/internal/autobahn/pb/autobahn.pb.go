@@ -523,8 +523,8 @@ func (x *LaneID) GetJoined() uint64 {
 type Signature struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   *PublicKey             `protobuf:"bytes,1,opt,name=key,proto3,oneof" json:"key,omitempty"` // required
-	// An Ed25519 signature, followed on a chain whose genesis sets the validators' PQ keys by an
-	// ML-DSA-44 signature of the same message.
+	// An ML-DSA-44 signature on a chain whose genesis sets the validators\' PQ keys, and an
+	// Ed25519 one on others.
 	Sig           []byte `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"` // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

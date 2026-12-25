@@ -193,11 +193,7 @@ func makeNode(
 	)
 	gigaEnabled := cfg.AutobahnConfigFile != ""
 	if gigaEnabled {
-		validatorPQKeys, err := genDoc.GetAutobahn().ValidatorPQKeys()
-		if err != nil {
-			return nil, err
-		}
-		if err := atypes.SetValidatorPQKeys(validatorPQKeys); err != nil {
+		if err := setPQCommittee(genDoc); err != nil {
 			return nil, err
 		}
 		evm, storage, start, err := makeEVMApplication(ctx, cfg, opts.giga, genDoc)
@@ -1025,4 +1021,18 @@ func LoadStateFromDBOrGenesisDocProvider(stateStore sm.Store, genDoc *types.Gene
 	}
 
 	return state, nil
+}
+
+// setPQCommittee makes this process sign and verify with the PQ keys genDoc gives the validators, if any.
+func setPQCommittee(genDoc *types.GenesisDoc) error {
+	params := genDoc.GetAutobahn()
+	keys, err := params.ValidatorPQKeys()
+	if err != nil || len(keys) == 0 {
+		return err
+	}
+	evmChainID, err := params.GetEVMChainID()
+	if err != nil {
+		return err
+	}
+	return atypes.SetPQCommittee(evmChainID, keys)
 }

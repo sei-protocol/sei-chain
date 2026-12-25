@@ -187,7 +187,7 @@ func GenSignature(rng utils.Rng) *Signature {
 	key := GenSecretKey(rng)
 	return &Signature{
 		key: key.Public(),
-		sig: key.key.Sign(utils.GenBytes(rng, 10)),
+		sig: key.key.Sign(utils.GenBytes(rng, 10)).Bytes(),
 	}
 }
 
@@ -200,7 +200,7 @@ func SignatureForTesting(key PublicKey, sigBytes []byte) (*Signature, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sig: %w", err)
 	}
-	return &Signature{key: key, sig: sig}, nil
+	return &Signature{key: key, sig: sig.Bytes()}, nil
 }
 
 // SignedForTesting attaches a precomputed (typically fake) signature to a message

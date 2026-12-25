@@ -1,64 +1,75 @@
 package types
 
 import (
-	"crypto/hkdf"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync/atomic"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 )
 
-const (
-	edSignatureSize     = 64
-	hybridSignatureSize = edSignatureSize + mldsa44.SignatureSize
-)
+// pqSignKind is SIP-5's AUTH_KIND_VAL_SIGN.
+const pqSignKind = 0x05
 
 var (
-	pqSignatureContext = []byte("sei_giga_autobahn_pq")
+	// pqContext is SIP-5's ML-DSA context.
+	pqContext = []byte("SEI_SIP_5_V1")
+	// pqAuthPrefix is SIP-5's SIP5_AUTH_PREFIX.
+	pqAuthPrefix = append(append([]byte{0x19, 0x00}, make([]byte, 20)...), "SEI_SIP_5_AUTH_V1"...)
 
-	errNoPQSignature = errors.New("missing PQ signature")
-	errPQSignature   = errors.New("invalid PQ signature")
+	errNotPQSignature = errors.New("the committee signs with ML-DSA-44 only")
+	errPQSignature    = errors.New("invalid PQ signature")
 )
 
-// validatorPQKeys is what SetValidatorPQKeys set.
-var validatorPQKeys atomic.Pointer[map[PublicKey]*mldsa44.PublicKey]
+// pqCommittee is the PQ keys that validators sign with on one chain.
+type pqCommittee struct {
+	evmChainID uint64
+	keys       map[PublicKey]*mldsa44.PublicKey
+}
 
-// SetValidatorPQKeys makes this process sign validator messages with ML-DSA-44 beside Ed25519, and accept only
-// messages that keys, the validators' encoded PQ keys, verify both ways. Every node of the chain must set the
-// same keys, before it signs or verifies anything. An empty keys leaves Ed25519 alone.
-func SetValidatorPQKeys(keys map[PublicKey][]byte) error {
+// committee is what SetPQCommittee set.
+var committee atomic.Pointer[pqCommittee]
+
+// SetPQCommittee makes this process sign validator messages with ML-DSA-44 in place of Ed25519, and accept only
+// signatures of keys, the validators' encoded ML-DSA-44 keys. Every node of the chain must set the same keys,
+// before it signs or verifies anything. Empty keys restore Ed25519.
+func SetPQCommittee(evmChainID uint64, keys map[PublicKey][]byte) error {
 	if len(keys) == 0 {
-		validatorPQKeys.Store(nil)
+		committee.Store(nil)
 		return nil
 	}
-	parsed := make(map[PublicKey]*mldsa44.PublicKey, len(keys))
+	c := &pqCommittee{evmChainID: evmChainID, keys: make(map[PublicKey]*mldsa44.PublicKey, len(keys))}
+	owners := make(map[string]PublicKey, len(keys))
 	for validator, raw := range keys {
 		key := new(mldsa44.PublicKey)
 		if err := key.UnmarshalBinary(raw); err != nil {
 			return fmt.Errorf("PQ key of %s: %w", validator, err)
 		}
-		parsed[validator] = key
+		if owner, ok := owners[string(raw)]; ok {
+			return fmt.Errorf("%s and %s have the same PQ key", owner, validator)
+		}
+		owners[string(raw)], c.keys[validator] = validator, key
 	}
-	validatorPQKeys.Store(&parsed)
+	committee.Store(c)
 	return nil
 }
 
-// derivePQKey derives a validator's ML-DSA-44 key from its Ed25519 seed. Breaking Ed25519 reveals the scalar
-// hashed from the seed, never the seed.
+// derivePQKey derives a validator's ML-DSA-44 key from its Ed25519 seed, as Axion does. Breaking Ed25519 reveals
+// the scalar hashed from the seed, never the seed.
 func derivePQKey(key ed25519.SecretKey) *mldsa44.PrivateKey {
-	seed, err := hkdf.Key(sha256.New, key.SecretBytes()[:32], nil, "sei_giga_validator_ml_dsa_44", mldsa44.SeedSize)
-	if err != nil {
-		panic(fmt.Sprintf("derive the validator PQ key: %v", err))
-	}
-	_, sk := mldsa44.NewKeyFromSeed((*[mldsa44.SeedSize]byte)(seed))
+	seed := sha256.Sum256(append([]byte("sei_giga_pq_hot_seed"), key.SecretBytes()[:32]...))
+	_, sk := mldsa44.NewKeyFromSeed(&seed)
 	return sk
 }
 
-// PQPublicKey returns the encoded ML-DSA-44 public key of the validator, for the chain's genesis.
+// PQPublicKey returns the encoded ML-DSA-44 public key of the validator.
 func (k SecretKey) PQPublicKey() []byte {
 	raw, err := k.pq.Public().(*mldsa44.PublicKey).MarshalBinary()
 	if err != nil {
@@ -67,34 +78,53 @@ func (k SecretKey) PQPublicKey() []byte {
 	return raw
 }
 
-// signPQ returns the PQ signature of hash, nil on a chain without validator PQ keys.
-func (k SecretKey) signPQ(hash []byte) []byte {
-	if validatorPQKeys.Load() == nil {
-		return nil
+// signMessage returns SIP-5's validator_sign_message of the canonical encoding of msg.
+func (c *pqCommittee) signMessage(msg *pb.Msg) (digest [32]byte) {
+	hashable.WithCanonical(msg, func(encoded []byte) {
+		var chainID [8]byte
+		binary.BigEndian.PutUint64(chainID[:], c.evmChainID)
+		size := uint64(len(chainID) + len(encoded))
+		field := rlpHeader(0x80, size)
+		h := crypto.NewKeccakState()
+		for _, part := range [][]byte{
+			pqAuthPrefix, {pqSignKind}, rlpHeader(0xc0, uint64(len(field))+size), field, chainID[:], encoded,
+		} {
+			_, _ = h.Write(part)
+		}
+		_, _ = h.Read(digest[:])
+	})
+	return digest
+}
+
+// rlpHeader returns the RLP header of a payload of size bytes: a list for base 0xc0, a string for base 0x80.
+func rlpHeader(base byte, size uint64) []byte {
+	if size < 56 {
+		return []byte{base + byte(size)}
 	}
+	length := binary.BigEndian.AppendUint64(nil, size)
+	for length[0] == 0 {
+		length = length[1:]
+	}
+	return append([]byte{base + 55 + byte(len(length))}, length...) //nolint:gosec // at most 8.
+}
+
+func (c *pqCommittee) sign(key *mldsa44.PrivateKey, message [32]byte) []byte {
 	sig := make([]byte, mldsa44.SignatureSize)
-	if err := mldsa44.SignTo(k.pq, hash, pqSignatureContext, true, sig); err != nil {
+	if err := mldsa44.SignTo(key, message[:], pqContext, false, sig); err != nil {
 		panic(fmt.Sprintf("sign with the validator PQ key: %v", err))
 	}
 	return sig
 }
 
-// verifyPQ verifies the PQ signature of hash when the chain requires one.
-func (k PublicKey) verifyPQ(hash, sig []byte) error {
-	keys := validatorPQKeys.Load()
-	switch {
-	case keys == nil && len(sig) == 0:
-		return nil
-	case keys == nil:
-		return errors.New("PQ signature on a chain without validator PQ keys")
-	case len(sig) == 0:
-		return errNoPQSignature
+func (c *pqCommittee) verify(validator PublicKey, message [32]byte, sig []byte) error {
+	if len(sig) != mldsa44.SignatureSize {
+		return errNotPQSignature
 	}
-	key, ok := (*keys)[k]
+	key, ok := c.keys[validator]
 	if !ok {
-		return fmt.Errorf("no PQ key for %s", k)
+		return fmt.Errorf("no PQ key for %s", validator)
 	}
-	if !mldsa44.Verify(key, hash, pqSignatureContext, sig) {
+	if !mldsa44.Verify(key, message[:], pqContext, sig) {
 		return errPQSignature
 	}
 	return nil

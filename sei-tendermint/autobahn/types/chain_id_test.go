@@ -60,7 +60,8 @@ func TestSignatureUsesTheFixedTag(t *testing.T) {
 	rng := utils.TestRng()
 	signed := GenSecretKey(rng).Sign(GenLaneVote(rng))
 	tag := utils.OrPanic1(ed25519.NewTag("sei_giga_autobahn"))
-	require.NoError(t, signed.Key().ED25519().VerifyWithTag(tag, signed.hashed.hash[:], signed.sig.sig))
+	sig := utils.OrPanic1(ed25519.SignatureFromBytes(signed.sig.sig))
+	require.NoError(t, signed.Key().ED25519().VerifyWithTag(tag, signed.hashed.hash[:], sig))
 }
 
 func TestHeaderHashCoversChainID(t *testing.T) {

@@ -256,8 +256,8 @@ func (p AutobahnParams) validateEVMDistribution() error {
 // AutobahnGenesisValidator is an epoch-0 Autobahn consensus validator in genesis.json.
 type AutobahnGenesisValidator struct {
 	ValidatorKey atypes.PublicKey `json:"validator_key"`
-	// PQKey is the validator's ML-DSA-44 public key. Set for every validator, it makes consensus
-	// require a PQ signature beside each Ed25519 one.
+	// PQKey is the validator's ML-DSA-44 public key. Set for every validator, it replaces Ed25519 in
+	// consensus.
 	PQKey hexutil.Bytes `json:"pq_key,omitempty"`
 	// EVMVoter is the EVM address that votes for this validator in EVM
 	// governance. With evm_staking, it votes only until staking bonds its first

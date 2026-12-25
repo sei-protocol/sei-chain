@@ -29,15 +29,21 @@ func ParseHash[T Hashable](raw []byte) (Hash[T], error) {
 	return Hash[T](raw), nil
 }
 
-// scratch holds the buffers ToHash encodes into.
+// scratch holds the buffers WithCanonical encodes into.
 var scratch = sync.Pool{New: func() any { return new(builder) }}
 
-// ToHash hashes a Hashable proto object.
-func ToHash[T Hashable](a T) Hash[T] {
+// WithCanonical calls use with the canonical encoding of msg, which is valid only during the call.
+func WithCanonical[T Hashable](msg T, use func(encoded []byte)) {
 	buf := scratch.Get().(*builder)
 	defer scratch.Put(buf)
-	*buf = (*buf)[:0].Message(a.ProtoReflect())
-	return sha256.Sum256(*buf)
+	*buf = (*buf)[:0].Message(msg.ProtoReflect())
+	use(*buf)
+}
+
+// ToHash hashes a Hashable proto object.
+func ToHash[T Hashable](a T) (h Hash[T]) {
+	WithCanonical(a, func(encoded []byte) { h = sha256.Sum256(encoded) })
+	return h
 }
 
 // MarshalCanonical returns the canonical protobuf encoding of msg according to
