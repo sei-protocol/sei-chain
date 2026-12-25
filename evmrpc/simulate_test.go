@@ -1658,3 +1658,58 @@ func TestGetTransactionUsesBlockIDHash(t *testing.T) {
 		})
 	}
 }
+
+// TestFailedTxCharged checks that whether the chain charged a block transaction that
+// failed before execution follows its receipt where the receipt records it, and where
+// its replay failed otherwise, and that a receipt of an executed transaction is refused.
+func TestFailedTxCharged(t *testing.T) {
+	testApp := app.Setup(t, false, false, false)
+	const v67UpgradeHeight = int64(100)
+	ctx := testApp.GetContextForDeliverTx([]byte{}).WithBlockHeight(v67UpgradeHeight + 1)
+	testApp.UpgradeKeeper.SetDone(ctx.WithBlockHeight(v67UpgradeHeight), "v6.7")
+	primeReceiptStore(t, testApp.EvmKeeper.ReceiptStore(), v67UpgradeHeight+1)
+	backend := evmrpc.NewBackend(func(int64) sdk.Context { return ctx }, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig }, nil, &SConfig, testApp.BaseApp, testApp.TracerAnteHandler, evmrpc.NewBlockCache(3000), &sync.Mutex{}, nil)
+
+	afterCharge := fmt.Errorf("%w: have 22600, want 25000", core.ErrFloorDataGas)
+	beforeCharge := fmt.Errorf("%w: maxFeePerGas: 1, baseFee: 2", core.ErrFeeCapTooLow)
+	for i, tc := range []struct {
+		name                string
+		height              int64 // block of the receipt, none if zero
+		status              uint32
+		gasUsed             uint64
+		preExecutionFailure bool
+		err                 error
+		want                bool
+		wantErr             bool
+	}{
+		{name: "marked receipt, failed after the charge", height: v67UpgradeHeight, gasUsed: 22600, preExecutionFailure: true, err: afterCharge, want: true},
+		{name: "marked receipt, failed before the charge", height: v67UpgradeHeight, gasUsed: 22600, preExecutionFailure: true, err: beforeCharge, wantErr: true},
+		{name: "unmarked receipt since v6.7", height: v67UpgradeHeight, err: afterCharge, want: false},
+		{name: "unmarked receipt before v6.7, failed after the charge", height: v67UpgradeHeight - 1, err: afterCharge, want: true},
+		{name: "unmarked receipt before v6.7, failed before the charge", height: v67UpgradeHeight - 1, err: beforeCharge, want: false},
+		{name: "receipt of an executed transaction", height: v67UpgradeHeight, status: uint32(ethtypes.ReceiptStatusSuccessful), gasUsed: 21000, err: beforeCharge, wantErr: true},
+		{name: "receipt of a reverted transaction", height: v67UpgradeHeight - 1, gasUsed: 30000, err: afterCharge, wantErr: true},
+		{name: "no receipt, failed after the charge", err: afterCharge, want: true},
+		{name: "no receipt, failed before the charge", err: beforeCharge, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hash := common.BigToHash(big.NewInt(int64(i + 1)))
+			if tc.height != 0 {
+				require.NoError(t, testApp.EvmKeeper.MockReceipt(ctx.WithBlockHeight(tc.height), hash, &types.Receipt{
+					TxHashHex:           hash.Hex(),
+					BlockNumber:         uint64(tc.height), //nolint:gosec
+					Status:              tc.status,
+					GasUsed:             tc.gasUsed,
+					PreExecutionFailure: tc.preExecutionFailure,
+				}))
+			}
+			charged, err := backend.FailedTxCharged(t.Context(), hash, tc.err)
+			if tc.wantErr {
+				require.ErrorIs(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, charged)
+		})
+	}
+}

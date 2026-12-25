@@ -253,7 +253,10 @@ type SimulateConfig struct {
 	MaxStateOverrideSlots        int
 }
 
-var _ tracers.Backend = (*Backend)(nil)
+var (
+	_ tracers.Backend         = (*Backend)(nil)
+	_ tracers.FailedTxBackend = (*Backend)(nil)
+)
 
 type Backend struct {
 	*eth.EthAPIBackend
@@ -1032,6 +1035,51 @@ func (b *Backend) GetCustomPrecompiles(int64) map[common.Address]vm.CustomPrecom
 	return b.keeper.CustomPrecompiles()
 }
 
+// KeepsFailedTxs reports that a block transaction that fails before execution stays in
+// its block as a failed transaction that bumps the sender's nonce.
+func (b *Backend) KeepsFailedTxs() bool { return true }
+
+// FailedTxCharged reports whether the chain charged the block transaction txHash, which
+// failed with err before execution, its gas limit. It returns an error if the chain
+// executed the transaction, or charged it although its replay failed before that.
+func (b *Backend) FailedTxCharged(ctx context.Context, txHash common.Hash, err error) (bool, error) {
+	receipt, receiptErr := b.keeper.GetReceipt(b.ctxProvider(LatestCtxHeight).WithContext(ctx), txHash)
+	switch {
+	case receiptErr == nil && receipt.PreExecutionFailure:
+		// It failed after the ante handler charged its fee.
+		if !failedAfterGasPurchase(err) {
+			return false, fmt.Errorf("the chain charged transaction %s, whose replay failed before that: %w", txHash.Hex(), err)
+		}
+		return true, nil
+	case receiptErr == nil && receipt.GasUsed > 0:
+		return false, fmt.Errorf("the chain executed transaction %s, whose replay failed: %w", txHash.Hex(), err)
+	case receiptErr == nil && b.isV67ActiveAtHeight(int64(receipt.BlockNumber)): //nolint:gosec
+		// It failed in the ante handler, which discards its changes.
+		return false, nil
+	case receiptErr != nil && !errors.Is(receiptErr, receiptdb.ErrNotFound):
+		return false, receiptErr
+	}
+	// Receipts from before v6.7 do not tell the two failures apart, so where the replay
+	// failed decides, as it does without a receipt.
+	return failedAfterGasPurchase(err), nil
+}
+
+// failedAfterGasPurchase reports whether a state transition failed with err after it
+// bought its gas, which the ante handler does before the message server runs it.
+func failedAfterGasPurchase(err error) bool {
+	for _, afterGasPurchase := range []error{
+		core.ErrIntrinsicGas,
+		core.ErrGasUintOverflow,
+		core.ErrFloorDataGas,
+		core.ErrInsufficientFundsForTransfer,
+	} {
+		if errors.Is(err, afterGasPurchase) {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *Backend) PrepareTx(statedb vm.StateDB, tx *ethtypes.Transaction) error {
 	typedStateDB := state.GetDBImpl(statedb)
 	typedStateDB.CleanupForTracer()
@@ -1063,31 +1111,32 @@ func (b *Backend) PrepareTx(statedb vm.StateDB, tx *ethtypes.Transaction) error 
 // CleanupForTracer, avoiding CacheMultiStore flushes. This is required in the
 // parallel block trace path where copies of the statedb are concurrently read
 // by worker goroutines; flushing would write to shared CacheMultiStore layers
-// and cause data races.
-func (b *Backend) PrepareTxNoFlush(statedb vm.StateDB, tx *ethtypes.Transaction) error {
+// and cause data races. It returns the snapshot that reverts statedb to the
+// state before tx, which is snapshot 0 after PrepareTx.
+func (b *Backend) PrepareTxNoFlush(statedb vm.StateDB, tx *ethtypes.Transaction) (int, error) {
 	typedStateDB := state.GetDBImpl(statedb)
-	typedStateDB.ResetForTracer()
+	snapshot := typedStateDB.ResetForTracer()
 	ctx, _ := b.keeper.PrepareCtxForEVMTransaction(typedStateDB.Ctx(), tx)
 	ctx = ctx.WithIsEVM(true)
 	if noSignatureSet(tx) {
-		return nil
+		return snapshot, nil
 	}
 	txData, err := ethtx.NewTxDataFromTx(tx)
 	if err != nil {
-		return fmt.Errorf("transaction cannot be converted to TxData due to %s", err)
+		return snapshot, fmt.Errorf("transaction cannot be converted to TxData due to %s", err)
 	}
 	msg, err := types.NewMsgEVMTransaction(txData)
 	if err != nil {
-		return fmt.Errorf("transaction cannot be converted to MsgEVMTransaction due to %s", err)
+		return snapshot, fmt.Errorf("transaction cannot be converted to MsgEVMTransaction due to %s", err)
 	}
 	tb := b.txConfigProvider(ctx.BlockHeight()).NewTxBuilder()
 	_ = tb.SetMsgs(msg)
 	newCtx, err := b.antehandler(ctx, tb.GetTx())
 	if err != nil {
-		return fmt.Errorf("transaction failed ante handler due to %s", err)
+		return snapshot, fmt.Errorf("transaction failed ante handler due to %s", err)
 	}
 	typedStateDB.WithCtx(newCtx)
-	return nil
+	return snapshot, nil
 }
 
 func (b *Backend) GetBlockContext(ctx context.Context, block *ethtypes.Block, statedb vm.StateDB, backend export.ChainContextBackend) (vm.BlockContext, error) {

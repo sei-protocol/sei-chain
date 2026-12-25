@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	gethcommon "github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
 	gethstate "github.com/ethereum/go-ethereum/core/state"
 	gethtracing "github.com/ethereum/go-ethereum/core/tracing"
@@ -125,7 +125,7 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 	results []*tracers.TxTraceResult,
 ) ([]*tracers.TxTraceResult, error) {
 	txs := block.Transactions()
-	traceOne := func(i int, tx *gethtypes.Transaction) {
+	traceOne := func(i int, tx *gethtypes.Transaction) error {
 		msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 		txctx := &tracers.Context{
 			BlockHash:   blockHash,
@@ -139,6 +139,7 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 		} else {
 			results[i] = &tracers.TxTraceResult{TxHash: tx.Hash(), Result: res}
 		}
+		return err
 	}
 
 	if len(metadata) == 0 {
@@ -146,7 +147,10 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			traceOne(i, tx)
+			if err := traceOne(i, tx); leavesUnknownState(err) {
+				fillUntraced(results, txs, metadata, err)
+				break
+			}
 		}
 		return results, nil
 	}
@@ -156,15 +160,45 @@ func (api *DebugAPI) profiledTraceBlockSequential(
 		}
 		if md.ShouldIncludeInTraceResult {
 			i := md.IdxInEthBlock
-			traceOne(i, txs[i])
-			if results[i] != nil && results[i].Error != "" {
-				statedb.RevertToSnapshot(0)
+			if err := traceOne(i, txs[i]); leavesUnknownState(err) {
+				fillUntraced(results, txs, metadata, err)
+				break
 			}
 			continue
 		}
 		md.TraceRunnable(statedb)
 	}
 	return results, nil
+}
+
+// leavesUnknownState reports whether the trace of a block transaction that returned err left
+// a state the chain never had, as the transaction did not end in it as it did on chain.
+func leavesUnknownState(err error) bool {
+	return err != nil && !errors.As(err, new(profiledEndedTxError))
+}
+
+// fillUntraced reports err, which stopped the replay at an earlier transaction, for every
+// transaction that has no result.
+func fillUntraced(results []*tracers.TxTraceResult, txs gethtypes.Transactions, metadata []tracersutils.TraceBlockMetadata, err error) {
+	fill := func(i int) {
+		if results[i] == nil {
+			results[i] = &tracers.TxTraceResult{
+				TxHash: txs[i].Hash(),
+				Error:  fmt.Sprintf("state advancement failed at prior tx: %v", err),
+			}
+		}
+	}
+	if len(metadata) == 0 {
+		for i := range results {
+			fill(i)
+		}
+		return
+	}
+	for _, md := range metadata {
+		if md.ShouldIncludeInTraceResult {
+			fill(md.IdxInEthBlock)
+		}
+	}
 }
 
 type profiledTxTraceTask struct {
@@ -227,11 +261,23 @@ func (api *DebugAPI) profiledTraceBlockParallel(
 	advanceState := func(i int, tx *gethtypes.Transaction) error {
 		msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
 		statedb.SetTxContext(tx.Hash(), i, uint32(i+1)) //nolint:gosec
-		if err := api.backend.PrepareTxNoFlush(statedb, tx); err != nil {
-			return err
+		preTx, err := api.backend.PrepareTxNoFlush(statedb, tx)
+		if err == nil {
+			_, err = core.ApplyMessage(evm, msg, core.NewGasPool(msg.GasLimit))
 		}
-		if _, err := core.ApplyMessage(evm, msg, core.NewGasPool(msg.GasLimit)); err != nil {
-			return err
+		if err != nil {
+			txctx := &tracers.Context{BlockHash: blockHash, BlockNumber: block.Number(), TxIndex: i, TxHash: tx.Hash()}
+			ends, charged, chargedErr := api.failedTxCharged(ctx, statedb, msg, txctx, err)
+			if chargedErr != nil {
+				return chargedErr
+			}
+			if !ends {
+				return err
+			}
+			if !charged {
+				discardTx(statedb, preTx)
+			}
+			tracers.EndFailedTx(nil, statedb, tx, msg, txctx, err, charged)
 		}
 		statedb.Finalise(evm.GetRules())
 		return nil
@@ -293,28 +339,7 @@ func (api *DebugAPI) profiledTraceBlockParallel(
 		}
 		// Fill error entries for txs that were never dispatched to workers,
 		// matching the sequential path's per-tx error semantics.
-		if len(metadata) == 0 {
-			for i := range results {
-				if results[i] == nil {
-					results[i] = &tracers.TxTraceResult{
-						TxHash: txs[i].Hash(),
-						Error:  fmt.Sprintf("state advancement failed at prior tx: %v", failed),
-					}
-				}
-			}
-		} else {
-			for _, md := range metadata {
-				if md.ShouldIncludeInTraceResult {
-					i := md.IdxInEthBlock
-					if results[i] == nil {
-						results[i] = &tracers.TxTraceResult{
-							TxHash: txs[i].Hash(),
-							Error:  fmt.Sprintf("state advancement failed at prior tx: %v", failed),
-						}
-					}
-				}
-			}
-		}
+		fillUntraced(results, txs, metadata, failed)
 	}
 	return results, nil
 }
@@ -341,6 +366,7 @@ func (api *DebugAPI) profiledTraceTx(
 	)
 
 	startingNonce := statedb.GetNonce(message.From)
+	var ended bool
 	defer func() {
 		if r := recover(); r != nil {
 			value, returnErr = profiledErrorTrace(fmt.Errorf("%s", r), tx, message, txctx, vmctx, config)
@@ -349,28 +375,21 @@ func (api *DebugAPI) profiledTraceTx(
 		if nonce == startingNonce {
 			statedb.SetNonce(message.From, nonce+1, gethtracing.NonceChangeUnspecified)
 		}
+		if ended && returnErr != nil {
+			returnErr = profiledEndedTxError{returnErr}
+		}
 	}()
 
 	if config == nil {
 		config = &tracers.TraceConfig{}
 	}
-	if config.Tracer == nil {
-		logger := traceLogger.NewStructLogger(config.Config)
-		tracer = &tracers.Tracer{
-			Hooks:     logger.Hooks(),
-			GetResult: logger.GetResult,
-			Stop:      logger.Stop,
-		}
-	} else {
-		tracer, err = tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig, api.backend.ChainConfigAtHeight(vmctx.BlockNumber.Int64()))
-		if err != nil {
-			return nil, err
-		}
+	if tracer, err = api.newProfiledTracer(config, txctx, vmctx.BlockNumber); err != nil {
+		return nil, err
 	}
 	tracingStateDB := gethstate.NewHookedState(statedb, tracer.Hooks)
 	tracerMtx = &sync.Mutex{}
 	txContext := core.NewEVMTxContext(message)
-	evm := vm.NewEVMWithCustomPrecompiles(vmctx, tracingStateDB, api.backend.ChainConfigAtHeight(vmctx.BlockNumber.Int64()), vm.Config{Tracer: tracer.Hooks, NoBaseFee: true}, api.backend.GetCustomPrecompiles(vmctx.BlockNumber.Int64()))
+	evm := vm.NewEVMWithCustomPrecompiles(vmctx, tracingStateDB, api.backend.ChainConfigAtHeight(vmctx.BlockNumber.Int64()), vm.Config{Tracer: tracers.WithoutFailedTxEnd(tracer.Hooks)}, api.backend.GetCustomPrecompiles(vmctx.BlockNumber.Int64()))
 	if precompiles != nil {
 		evm.SetPrecompiles(precompiles)
 	}
@@ -394,31 +413,69 @@ func (api *DebugAPI) profiledTraceTx(
 	defer cancel()
 
 	statedb.SetTxContext(txctx.TxHash, txctx.TxIndex, uint32(txctx.TxIndex+1)) //nolint:gosec
-	var prepareTxErr error
+	// The snapshot of the state before tx.
+	var preTx int
 	prepareStart := time.Now()
 	if noFlush {
-		prepareTxErr = api.backend.PrepareTxNoFlush(statedb, tx)
+		preTx, err = api.backend.PrepareTxNoFlush(statedb, tx)
 	} else {
-		prepareTxErr = api.backend.PrepareTx(statedb, tx)
+		err = api.backend.PrepareTx(statedb, tx)
 	}
 	if phaseDurations != nil {
 		phaseDurations.PrepareTxNanos = time.Since(prepareStart).Nanoseconds()
 	}
-	if prepareTxErr != nil {
-		return profiledErrorTrace(prepareTxErr, tx, message, txctx, vmctx, config)
-	}
-	executionStart := time.Now()
-	_, _, err = core.ApplyTransactionWithEVM(ctx, message, core.NewGasPool(message.GasLimit), statedb, vmctx.BlockNumber, txctx.BlockHash, vmctx.Time, tx, evm)
-	if phaseDurations != nil {
-		phaseDurations.ExecutionNanos = time.Since(executionStart).Nanoseconds()
+	if err == nil {
+		executionStart := time.Now()
+		_, _, err = core.ApplyTransactionWithEVM(ctx, message, core.NewGasPool(message.GasLimit), statedb, vmctx.BlockNumber, txctx.BlockHash, vmctx.Time, tx, evm)
+		if phaseDurations != nil {
+			phaseDurations.ExecutionNanos = time.Since(executionStart).Nanoseconds()
+		}
 	}
 	if err != nil {
-		return profiledErrorTrace(err, tx, message, txctx, vmctx, config)
+		ends, charged, chargedErr := api.failedTxCharged(ctx, statedb, message, txctx, err)
+		if chargedErr != nil {
+			return nil, chargedErr
+		}
+		if !ends {
+			return profiledErrorTrace(err, tx, message, txctx, vmctx, config)
+		}
+		if !charged {
+			// The chain discarded the changes made before the failure, those of the ante
+			// handler that PrepareTx replays among them, and the tracer saw the transaction
+			// start on them: a new tracer reports it from the state before it.
+			fresh, freshErr := api.newProfiledTracer(config, txctx, vmctx.BlockNumber)
+			if freshErr != nil {
+				return nil, freshErr
+			}
+			discardTx(statedb, preTx)
+			tracingStateDB = gethstate.NewHookedState(statedb, fresh.Hooks)
+			if fresh.OnTxStart != nil {
+				fresh.OnTxStart(evm.GetVMContext(), tx, message.From)
+			}
+			tracerMtx.Lock()
+			if errors.Is(deadlineCtx.Err(), context.DeadlineExceeded) {
+				fresh.Stop(errors.New("execution timeout"))
+			}
+			tracer = fresh
+			tracerMtx.Unlock()
+		}
+		gasUsed, _ := tracers.EndFailedTx(tracer.Hooks, tracingStateDB, tx, message, txctx, err, charged)
+		ended = true
+		if frame, frameErr := tracers.ErrorFrame(err, tx, message, txctx, config, gasUsed); frame != nil || frameErr != nil {
+			return frame, frameErr
+		}
+	} else if evm.Cancelled() {
+		// The trace timed out before the execution was over, which may have cut it short.
+		return nil, errors.New("execution timeout")
+	} else {
+		// The transaction executed, so the state holds it whether or not the tracer
+		// returns its result.
+		ended = true
 	}
 	resultStart := time.Now()
-	tracerMtx.Lock()
+	// Not under tracerMtx: the timeout takes it to stop a tracer that is still busy with
+	// its result.
 	res, err := tracer.GetResult()
-	tracerMtx.Unlock()
 	if phaseDurations != nil {
 		phaseDurations.TraceResultNanos = time.Since(resultStart).Nanoseconds()
 	}
@@ -429,72 +486,56 @@ func (api *DebugAPI) profiledTraceTx(
 }
 
 func profiledErrorTrace(err error, tx *gethtypes.Transaction, message *core.Message, txctx *tracers.Context, vmctx vm.BlockContext, config *tracers.TraceConfig) (value interface{}, returnErr error) {
-	if config != nil && config.Tracer != nil {
-		switch *config.Tracer {
-		case "callTracer":
-			errTrace := map[string]interface{}{
-				"from":    message.From.Hex(),
-				"gas":     hexutil.Uint64(message.GasLimit),
-				"gasUsed": "0x0",
-				"input":   "0x",
-				"error":   err.Error(),
-				"type":    "CALL",
-			}
-			if message.Value != nil {
-				errTrace["value"] = (*hexutil.Big)(message.Value.ToBig())
-			}
-			if message.To != nil {
-				errTrace["to"] = message.To.Hex()
-			} else {
-				errTrace["type"] = "CREATE"
-			}
-			if message.Data != nil {
-				errTrace["input"] = hexutil.Encode(message.Data)
-			}
-			bz, marshalErr := json.Marshal(errTrace)
-			if marshalErr != nil {
-				return nil, fmt.Errorf("tracing failed: %w", marshalErr)
-			}
-			return json.RawMessage(bz), nil
-		case "flatCallTracer":
-			action := map[string]interface{}{
-				"callType": "call",
-				"from":     message.From.Hex(),
-				"gas":      hexutil.Uint64(message.GasLimit),
-				"input":    "0x",
-			}
-			if message.Value != nil {
-				action["value"] = (*hexutil.Big)(message.Value.ToBig())
-			}
-			if message.To != nil {
-				action["to"] = message.To.Hex()
-			}
-			if message.Data != nil {
-				action["input"] = hexutil.Encode(message.Data)
-			}
-			errTrace := map[string]interface{}{
-				"action":      action,
-				"blockHash":   txctx.BlockHash,
-				"blockNumber": txctx.BlockNumber,
-				"result": map[string]interface{}{
-					"gasUsed": "0x0",
-					"output":  "0x",
-				},
-				"subtraces":           0,
-				"traceAddress":        []string{},
-				"transactionHash":     tx.Hash(),
-				"transactionPosition": txctx.TxIndex,
-				"error":               err.Error(),
-			}
-			bz, marshalErr := json.Marshal([]map[string]interface{}{errTrace})
-			if marshalErr != nil {
-				return nil, fmt.Errorf("tracing failed: %w", marshalErr)
-			}
-			return json.RawMessage(bz), nil
-		}
+	if frame, frameErr := tracers.ErrorFrame(err, tx, message, txctx, config, 0); frame != nil || frameErr != nil {
+		return frame, frameErr
 	}
 	if strings.Contains(err.Error(), core.ErrInsufficientFunds.Error()) {
 		return json.RawMessage(`{}`), nil
 	}
 	return nil, fmt.Errorf("tracing failed: %w", err)
+}
+
+// profiledEndedTxError is the error of a trace that failed after its transaction ended,
+// whether it executed or ended as a failed transaction. The state holds the transaction
+// in full.
+type profiledEndedTxError struct {
+	error
+}
+
+func (e profiledEndedTxError) Unwrap() error {
+	return e.error
+}
+
+// newProfiledTracer creates the tracer that config describes for the transaction of
+// txctx, in block number. The default tracer is the struct logger.
+func (api *DebugAPI) newProfiledTracer(config *tracers.TraceConfig, txctx *tracers.Context, number *big.Int) (*tracers.Tracer, error) {
+	if config.Tracer == nil {
+		logger := traceLogger.NewStructLogger(config.Config)
+		return &tracers.Tracer{
+			Hooks:     logger.Hooks(),
+			GetResult: logger.GetResult,
+			Stop:      logger.Stop,
+		}, nil
+	}
+	return tracers.DefaultDirectory.New(*config.Tracer, txctx, config.TracerConfig, api.backend.ChainConfigAtHeight(number.Int64()))
+}
+
+// failedTxCharged reports whether a block transaction that PrepareTx or its state
+// transition failed with txErr before execution ends as a failed transaction, and if so
+// whether the chain charged it. If it did not, the caller discards the changes made since
+// the start of the transaction before ending it, as the chain discarded them.
+func (api *DebugAPI) failedTxCharged(ctx context.Context, statedb vm.StateDB, message *core.Message, txctx *tracers.Context, txErr error) (ends, charged bool, err error) {
+	if !tracers.EndsAsFailedTx(statedb, message, txctx) {
+		return false, false, nil
+	}
+	charged, err = api.backend.FailedTxCharged(ctx, txctx.TxHash, txErr)
+	return err == nil, charged, err
+}
+
+// discardTx reverts statedb to preTx, the snapshot of the state before a transaction,
+// and starts a new layer for the changes that follow: the parallel block trace takes
+// copies of statedb that keep reading the layers below.
+func discardTx(statedb vm.StateDB, preTx int) {
+	statedb.RevertToSnapshot(preTx)
+	statedb.Snapshot()
 }
