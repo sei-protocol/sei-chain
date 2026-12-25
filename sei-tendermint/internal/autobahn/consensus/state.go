@@ -55,7 +55,7 @@ type Config struct {
 	// PersistentStateDir is the directory where the consensus state is persisted.
 	// If None, persistence is disabled - DANGEROUS, may lead to SLASHING on restart.
 	PersistentStateDir utils.Option[string]
-	// Signer is passed to the availability state.
+	// Signer is the parser of the availability state. It must be the parser that execution uses.
 	Signer *abevm.Signer
 }
 

@@ -32,7 +32,8 @@ type Config struct {
 	Key types.SecretKey
 	// PersistentStateDir is None when persistence is disabled for tests.
 	PersistentStateDir utils.Option[string]
-	// Signer parses the transactions of lane blocks from other validators.
+	// Signer parses the transactions of lane blocks from other validators and remembers their senders.
+	// It must be the parser that execution uses, because execution reads the senders from its cache.
 	Signer *abevm.Signer
 }
 
