@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"os"
 	"testing"
@@ -106,8 +107,8 @@ func TestPQBatchCoversOnlyItsOwnSpan(t *testing.T) {
 	_, key := mldsa44.NewKeyFromSeed(&[32]byte{1})
 	forge := func(stolen *PQTx) []*EvmTx {
 		lead := pqTestTxs(attacker, 5, 1)[0]
-		lead.FirstNonce, lead.Count = 5, 3
-		lead.Leaves = append(lead.message().Bytes(), append(stolen.message().Bytes(), stolen.message().Bytes()...)...)
+		lead.FirstNonce, lead.Count = 5, 2
+		lead.Leaves = append(lead.message().Bytes(), stolen.message().Bytes()...)
 		require.NoError(t, lead.sign(key, lead.batchMessage()))
 		var out []*EvmTx
 		for _, tx := range []*PQTx{lead, stolen} {
@@ -126,8 +127,8 @@ func TestPQBatchCoversOnlyItsOwnSpan(t *testing.T) {
 		tx      *PQTx
 		covered bool
 	}{
-		"its own":          {member(attacker, 6, 5, 3), true},
-		"another sender's": {member(victim, 6, 5, 3), false},
+		"its own":          {member(attacker, 6, 5, 2), true},
+		"another sender's": {member(victim, 6, 5, 2), false},
 		"another span":     {member(attacker, 6, 4, 3), false},
 		"another count":    {member(attacker, 6, 5, 4), false},
 		"another position": {member(attacker, 8, 5, 4), false},
@@ -136,10 +137,10 @@ func TestPQBatchCoversOnlyItsOwnSpan(t *testing.T) {
 			txs := forge(tc.tx)
 			errs := make([]error, len(txs))
 			linkPQBatches(txs, errs)
-			require.NoError(t, errs[0])
 			if tc.covered {
-				require.NoError(t, errs[1])
+				require.NoError(t, errors.Join(errs...))
 			} else {
+				require.ErrorIs(t, errs[0], errPQPartial)
 				require.ErrorIs(t, errs[1], errPQNoLeader)
 			}
 		})

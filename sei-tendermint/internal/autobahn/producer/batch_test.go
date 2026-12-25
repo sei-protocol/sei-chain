@@ -66,7 +66,7 @@ func TestInsertBatchIsAtomic(t *testing.T) {
 	params := types.DefaultEpochParams().ToBuilder()
 	params.RoadInterval = time.Hour
 	params.ViewTimeout = 2 * time.Hour
-	params.MaxTxs = 20
+	params.MaxTxs = 10
 	env := newTestEnvWithParams(t, utils.TestRng(), app.Cfg(), batchApp{app}, utils.OrPanic1(params.Build()))
 	poor := common.Address{0xbb}
 	app.SetBalance(poor, 3*batchTestGas)
@@ -86,22 +86,22 @@ func TestInsertBatchIsAtomic(t *testing.T) {
 			}
 			return nil
 		}
-		first := signTestBatch(a, 0, 16)
+		first := signTestBatch(a, 0, 8)
 		return errors.Join(
-			insert(signTestBatch(a, 1, 16), errNonceTooHigh, 0),
+			insert(signTestBatch(a, 1, 8), errNonceTooHigh, 0),
 			insert(signTestBatch(poor, 0, 4), core.ErrInsufficientFunds, 0),
-			insert(signTestBatch(b, 0, 21), errGasLimit, 0),
-			insert(first, nil, 16),
-			insert(first, errAlreadyKnown, 16),
-			insert(signTestBatch(a, 0, 8), errReplaceUnderpriced, 16),
-			insert(signTestBatch(a, 8, 16), errReplaceUnderpriced, 16),
-			// Four fit beside the first batch and five do not, so the block is sealed without any of them.
-			insert(signTestBatch(b, 0, 4), nil, 20),
-			insert(signTestBatch(a, 16, 5), nil, 5),
+			insert(signTestBatch(b, 0, 11), errGasLimit, 0),
+			insert(first, nil, 8),
+			insert(first, errAlreadyKnown, 8),
+			insert(signTestBatch(a, 0, 4), errReplaceUnderpriced, 8),
+			insert(signTestBatch(a, 4, 8), errReplaceUnderpriced, 8),
+			// Two fit beside the first batch and three do not, so the block is sealed without any of them.
+			insert(signTestBatch(b, 0, 2), nil, 10),
+			insert(signTestBatch(a, 8, 3), nil, 3),
 			func() error {
 				for m := range mp.inner.Lock() {
 					r := m.pendingRanges[a]
-					if r.next != 21 || r.totalMaxCost.Uint64() != (r.next-r.first)*batchTestGas {
+					if r.next != 11 || r.totalMaxCost.Uint64() != (r.next-r.first)*batchTestGas {
 						return fmt.Errorf("pending range %+v", r)
 					}
 				}

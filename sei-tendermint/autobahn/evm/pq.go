@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"slices"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/common"
@@ -23,12 +24,12 @@ const (
 	// PQBatchType is the domain of a batch's signed message, and the prefix of a batch submitted whole.
 	PQBatchType = 0x75
 	// MaxPQBatch is the most transactions one signature may cover.
-	MaxPQBatch = 256
+	MaxPQBatch = 16
 
 	pqAlgMLDSA44 = 0x01
 	pqHashKeccak = 0x01
 
-	pqVerifyGas   = 40_000
+	pqVerifyGas   = 50_000
 	pqBindingGas  = 2_100
 	pqAuthByteGas = 16
 	pqBatchLeaf   = 100
@@ -38,6 +39,7 @@ var (
 	pqContext = []byte("SEI_SIP_5_V1")
 
 	errPQNoLeader = errors.New("PQ batch transaction without its batch's signature")
+	errPQPartial  = errors.New("PQ batch without all of its transactions")
 	errPQAlone    = errors.New("a PQ batch must be submitted whole")
 )
 
@@ -386,27 +388,76 @@ type pqLeaf struct {
 }
 
 // linkPQBatches gives each batch transaction in txs the signatures among txs that cover it, and sets an error
-// for one that none covers. A signature covers only its own sender's transactions, each at its own nonce. A
-// nil entry of txs is skipped. The outcome depends only on the bytes of txs.
+// for one that none covers. A signature covers only its own sender's transactions, each at its own nonce, and
+// only when all of them are in txs. A nil entry of txs is skipped. The outcome depends only on the bytes of txs.
 func linkPQBatches(txs []*EvmTx, errs []error) {
-	covered := map[pqLeaf][]*pqProof{}
+	followers := map[pqLeaf][]*EvmTx{}
 	for _, tx := range txs {
-		if tx == nil || tx.pq == nil || tx.pq.span.count == 0 || tx.pq.leaves == nil {
-			continue
-		}
-		for i := 1; i < int(tx.pq.span.count); i++ {
-			key := pqLeaf{tx.pq.span, tx.pq.span.first + uint64(i), common.Hash(tx.pq.leaves[i*common.HashLength:][:common.HashLength])} //nolint:gosec // i is positive.
-			covered[key] = append(covered[key], tx.pq.proofs...)
+		if tx != nil && tx.pq != nil && tx.pq.leaves == nil {
+			at := pqLeaf{tx.pq.span, tx.Nonce(), tx.pq.leaf}
+			followers[at] = append(followers[at], tx)
 		}
 	}
 	for i, tx := range txs {
-		if tx == nil || tx.pq == nil || tx.pq.leaves != nil {
+		if tx == nil || tx.pq == nil || tx.pq.span.count == 0 || tx.pq.leaves == nil {
 			continue
 		}
-		if tx.pq.proofs = covered[pqLeaf{tx.pq.span, tx.Nonce(), tx.pq.leaf}]; len(tx.pq.proofs) == 0 {
+		covered := make([][]*EvmTx, 0, tx.pq.span.count-1)
+		for n := 1; n < int(tx.pq.span.count); n++ {
+			if members := followers[tx.pq.leafAt(n)]; len(members) > 0 {
+				covered = append(covered, members)
+			}
+		}
+		if len(covered) != int(tx.pq.span.count)-1 {
+			txs[i], errs[i] = nil, errPQPartial
+			continue
+		}
+		for _, members := range covered {
+			for _, member := range members {
+				member.pq.proofs = append(member.pq.proofs, tx.pq.proofs...)
+			}
+		}
+	}
+	for i, tx := range txs {
+		if tx != nil && tx.pq != nil && len(tx.pq.proofs) == 0 {
 			txs[i], errs[i] = nil, errPQNoLeader
 		}
 	}
+}
+
+// leafAt returns the n-th transaction that the signature a carries covers.
+func (a *pqAuth) leafAt(n int) pqLeaf {
+	return pqLeaf{a.span, a.span.first + uint64(n), common.Hash(a.leaves[n*common.HashLength:][:common.HashLength])} //nolint:gosec // n is non-negative.
+}
+
+// wholePQBatches returns txs, at most one per sender and nonce and in nonce order, without the batch
+// transactions whose batch is not all in txs.
+func wholePQBatches(txs []EvmTx) []EvmTx {
+	type batch struct {
+		leader  *pqAuth
+		members uint16
+	}
+	batches := map[pqSpan]*batch{}
+	for _, tx := range txs {
+		if tx.pq == nil || tx.pq.span.count == 0 {
+			continue
+		}
+		if tx.pq.leaves != nil {
+			batches[tx.pq.span] = &batch{leader: tx.pq, members: 1}
+			continue
+		}
+		b, ok := batches[tx.pq.span]
+		if ok && b.leader.leafAt(int(tx.Nonce()-tx.pq.span.first)).leaf == tx.pq.leaf { //nolint:gosec // below MaxPQBatch.
+			b.members++
+		}
+	}
+	return slices.DeleteFunc(txs, func(tx EvmTx) bool {
+		if tx.pq == nil || tx.pq.span.count == 0 {
+			return false
+		}
+		b, ok := batches[tx.pq.span]
+		return !ok || b.members != tx.pq.span.count
+	})
 }
 
 // PQSurcharge returns the gas the PQ authentication adds to the transaction, 0 for a classical one.

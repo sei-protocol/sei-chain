@@ -3,6 +3,7 @@ package evmonlyapp
 import (
 	"crypto/ecdsa"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
@@ -20,7 +21,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const pqTestGas = 21_000 + 90_000
+const pqTestGas = 21_000 + 100_000
 
 // pqChain is a chain whose genesis holds the PQ registry.
 type pqChain struct {
@@ -150,14 +151,10 @@ func TestPQBatchEndToEnd(t *testing.T) {
 		submitted, err := c.signer.ParseSubmission(envelope)
 		require.NoError(t, err)
 		require.Len(t, submitted, 16)
-		block := make([]abevm.EvmTx, len(submitted))
+		raw := make([]abevm.RawTx, len(submitted))
 		for i, tx := range submitted {
 			_, err := c.app.CheckTx(tx.EvmTx())
 			require.NoError(t, err)
-			block[i] = c.parse(submitted[0].Raw(), tx.Raw())[0]
-		}
-		raw := make([]abevm.RawTx, len(submitted))
-		for i, tx := range submitted {
 			raw[i] = tx.Raw()
 		}
 		before, err := c.app.EvmBalanceAt(sender, c.height)
@@ -176,6 +173,38 @@ func TestPQBatchEndToEnd(t *testing.T) {
 		require.ErrorIs(t, err, abevm.ErrTxRejected, "a later batch transaction alone")
 		_, dropped := c.signer.ParseValidTxs(raw[1:])
 		require.Len(t, dropped, 15, "a block without the batch's signature")
+	})
+}
+
+// SIP-8 runs a batch only when the block's canonical order holds all of it.
+func TestPQPartialBatchesDoNotExecute(t *testing.T) {
+	forEachPQChain(t, func(t *testing.T, c *pqChain) {
+		key := newEVMOnlyTestKey()
+		sender := crypto.PubkeyToAddress(key.PublicKey)
+		pub, sk := pqKey(t, 7)
+		c.block(c.parse(c.classical(key, 0, &abevm.PQRegistry, pub)))
+
+		for missing := range 4 {
+			batch := c.batch(sender, 1, 4, sk)
+			txs, dropped := c.signer.ParseValidTxs(slices.Delete(batch, missing, missing+1))
+			require.Empty(t, txs)
+			require.Len(t, dropped, 3)
+		}
+
+		// A better paid transaction takes the nonce of the batch's second.
+		rival := pqTransfers(sender, 2, 1)[0]
+		rival.GasTipCap = big.NewInt(3 * evmOnlyMinGasPrice)
+		rival.GasFeeCap = rival.GasTipCap
+		raw, err := abevm.SignPQTx(rival, sk)
+		require.NoError(t, err)
+		c.block(c.parse(append(c.batch(sender, 1, 3, sk), raw)...))
+		require.Equal(t, uint64(1), c.nonce(sender))
+
+		c.block(c.parse(c.single(sender, 1, sk)))
+		c.block(c.parse(c.batch(sender, 1, 3, sk)...))
+		require.Equal(t, uint64(2), c.nonce(sender), "a batch from below the sender's nonce")
+		c.block(c.parse(c.batch(sender, 2, 3, sk)...))
+		require.Equal(t, uint64(5), c.nonce(sender))
 	})
 }
 

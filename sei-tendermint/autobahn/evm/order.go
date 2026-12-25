@@ -180,5 +180,5 @@ func (o CanonicalOrder) Run() []EvmTx {
 	for pos, i := range ord {
 		txs[pos] = o.Txs[i]
 	}
-	return txs
+	return wholePQBatches(txs)
 }

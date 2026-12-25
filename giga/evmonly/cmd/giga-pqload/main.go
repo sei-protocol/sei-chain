@@ -207,7 +207,7 @@ func (a *account) next(pay func() common.Address) (hexutil.Bytes, int, common.Ha
 			Gas: 22_000, To: &to, Value: big.NewInt(1), Sender: a.address}
 	}
 	// The first transaction pays for the signature and one leaf per member.
-	txs[0].Gas = 21_000 + 85_000 + 600*uint64(len(txs)) //nolint:gosec // non-negative
+	txs[0].Gas = 21_000 + 95_000 + 600*uint64(len(txs)) //nolint:gosec // non-negative
 	if len(txs) == 1 {
 		raw := must(abevm.SignPQTx(txs[0], a.pqKey))
 		return hexutil.Bytes(raw), 1, raw.Hash()
