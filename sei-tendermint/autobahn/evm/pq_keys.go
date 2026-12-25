@@ -21,8 +21,12 @@ var PQRegistry = common.HexToAddress("0x0000000000000000000000000000000000001070
 // reuses one, so an ID always names the same key. The zero ID names none.
 type PQKeyID = common.Address
 
-// maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB.
-const maxParsedPQKeys = 1 << 19
+const (
+	// maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB.
+	maxParsedPQKeys = 1 << 19
+	// pqKeyShards is how many independently locked parts those keys are split into.
+	pqKeyShards = 256
+)
 
 var (
 	errPQNoKey     = errors.New("the sender has no PQ key")
@@ -55,24 +59,30 @@ func loadPQKey(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
 
 // pqKeys loads PQ keys, keeping the most recently used parsed ones.
 type pqKeys struct {
-	parsed *lru.Cache[PQKeyID, *mldsa44.PublicKey]
+	shards [pqKeyShards]*lru.Cache[PQKeyID, *mldsa44.PublicKey]
 }
 
 func newPQKeys() *pqKeys {
-	parsed, err := lru.New[PQKeyID, *mldsa44.PublicKey](maxParsedPQKeys)
-	if err != nil {
-		panic(err)
+	k := &pqKeys{}
+	for i := range k.shards {
+		shard, err := lru.New[PQKeyID, *mldsa44.PublicKey](maxParsedPQKeys / pqKeyShards)
+		if err != nil {
+			panic(err)
+		}
+		k.shards[i] = shard
 	}
-	return &pqKeys{parsed: parsed}
+	return k
 }
 
 func (k *pqKeys) load(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
-	if key, ok := k.parsed.Get(id); ok {
+	// An ID is a hash, so any of its bytes spreads the keys evenly.
+	shard := k.shards[id[0]]
+	if key, ok := shard.Get(id); ok {
 		return key, nil
 	}
 	key, err := loadPQKey(state, id)
 	if err == nil {
-		k.parsed.Add(id, key)
+		shard.Add(id, key)
 	}
 	return key, err
 }
