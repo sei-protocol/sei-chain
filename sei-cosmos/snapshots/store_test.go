@@ -267,6 +267,37 @@ func TestStore_Prune(t *testing.T) {
 	assert.Empty(t, snapshots)
 }
 
+func TestStore_PruneAbove(t *testing.T) {
+	dir := t.TempDir()
+	store, err := snapshots.NewStore(db.NewMemDB(), dir)
+	require.NoError(t, err)
+	for _, s := range []struct {
+		height uint64
+		format uint32
+	}{{1, 1}, {2, 1}, {2, 2}, {3, 2}} {
+		_, err := store.Save(s.height, s.format, makeChunks([][]byte{{byte(s.height), byte(s.format)}}))
+		require.NoError(t, err)
+	}
+
+	pruned, err := store.PruneAbove(3)
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, pruned)
+
+	pruned, err = store.PruneAbove(1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, pruned)
+
+	snapshots, err := store.List()
+	require.NoError(t, err)
+	require.Len(t, snapshots, 1)
+	assert.EqualValues(t, 1, snapshots[0].Height)
+	assert.NoDirExists(t, filepath.Join(dir, "2"))
+	assert.NoDirExists(t, filepath.Join(dir, "3"))
+
+	_, err = store.Save(2, 1, makeChunks([][]byte{{2, 1}}))
+	require.NoError(t, err)
+}
+
 func TestStore_Save(t *testing.T) {
 	store := setupStore(t)
 	// Saving a snapshot should work

@@ -2,9 +2,13 @@ package server
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client/flags"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/server/types"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/snapshots"
 	tmcmd "github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands"
 	tmcfg "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/spf13/cobra"
@@ -17,7 +21,46 @@ func rollbackTendermintState(cfg *tmcfg.Config, targetHeight int64) (int64, []by
 	if err != nil {
 		return 0, nil, fmt.Errorf("failed to rollback tendermint state: %w", err)
 	}
+	if err := retireConsensusWAL(cfg, tmHeight); err != nil {
+		return 0, nil, err
+	}
 	return tmHeight, hash, nil
+}
+
+// retireConsensusWAL renames the consensus WAL directory so the next start begins with an empty WAL.
+func retireConsensusWAL(cfg *tmcfg.Config, height int64) error {
+	walDir := filepath.Dir(cfg.Consensus.WalFile())
+	if _, err := os.Stat(walDir); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("stat consensus WAL %s: %w", walDir, err)
+	}
+	// Consensus refuses to start when the WAL ends above the height it resumes at, which is the
+	// case after any rollback of a network that halted at the same height.
+	retired := fmt.Sprintf("%s.rollback-%d-%d", walDir, height, time.Now().Unix())
+	if err := os.Rename(walDir, retired); err != nil {
+		return fmt.Errorf("move consensus WAL aside: %w", err)
+	}
+	fmt.Printf("Moved consensus WAL %s to %s\n", walDir, retired)
+	return nil
+}
+
+// pruneSnapshotsAbove deletes the app's state sync snapshots above height.
+func pruneSnapshotsAbove(app types.Application, height int64) error {
+	withSnapshots, ok := app.(interface{ SnapshotManager() *snapshots.Manager })
+	if !ok || withSnapshots.SnapshotManager() == nil || height < 0 {
+		return nil
+	}
+	// The snapshot manager refuses to create a snapshot below the newest one it holds, so
+	// snapshots of discarded heights would also stop every new one until the chain passes them.
+	pruned, err := withSnapshots.SnapshotManager().PruneAbove(uint64(height)) //nolint:gosec // height is checked non-negative above
+	if err != nil {
+		return fmt.Errorf("prune state sync snapshots above height %d: %w", height, err)
+	}
+	if pruned > 0 {
+		fmt.Printf("Pruned %d state sync snapshots above height %d\n", pruned, height)
+	}
+	return nil
 }
 
 // rollbackAppState rolls back the app state to the target height.
@@ -52,6 +95,11 @@ restarting Tendermint the node will re-fetch and re-execute the transactions in 
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := GetServerContextFromCmd(cmd)
 
+			numBlocks, _ := cmd.Flags().GetInt64("num-blocks")
+			if numBlocks < 1 {
+				return fmt.Errorf("--num-blocks must be at least 1, got %d", numBlocks)
+			}
+
 			app := appCreator(
 				nil,
 				nil,
@@ -75,7 +123,6 @@ restarting Tendermint the node will re-fetch and re-execute the transactions in 
 			// Handle different scenarios based on height comparison
 			if appHeight == tmHeight {
 				// Scenario 1: Both at same height - normal rollback
-				numBlocks, _ := cmd.Flags().GetInt64("num-blocks")
 				targetHeight := appHeight - numBlocks
 				if targetHeight < 0 {
 					return fmt.Errorf("cannot rollback: current height is %d, cannot rollback below 0", appHeight)
@@ -134,7 +181,7 @@ restarting Tendermint the node will re-fetch and re-execute the transactions in 
 				fmt.Printf("Rollback complete to target height %d. App hash %X, state hash %X\n", tmHeight, appHash, tmState.AppHash)
 			}
 
-			return nil
+			return pruneSnapshotsAbove(app, app.CommitMultiStore().LastCommitID().Version)
 		},
 	}
 

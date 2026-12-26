@@ -217,6 +217,49 @@ func (s *Store) Prune(retain uint32) (uint64, error) {
 	return pruned, iter.Error()
 }
 
+// PruneAbove removes every snapshot whose height is greater than the given height, in all formats,
+// and returns how many it removed.
+func (s *Store) PruneAbove(height uint64) (uint64, error) {
+	snapshots, err := s.listAbove(height)
+	if err != nil {
+		return 0, sdkerrors.Wrap(err, "failed to prune snapshots")
+	}
+	heights := make(map[uint64]bool)
+	for _, snapshot := range snapshots {
+		if err := s.Delete(snapshot.Height, snapshot.Format); err != nil {
+			return 0, sdkerrors.Wrap(err, "failed to prune snapshots")
+		}
+		heights[snapshot.Height] = true
+	}
+	for h := range heights {
+		if err := os.Remove(s.pathHeight(h)); err != nil && !os.IsNotExist(err) {
+			return 0, sdkerrors.Wrapf(err, "failed to remove snapshot directory for height %v", h)
+		}
+	}
+	return uint64(len(snapshots)), nil
+}
+
+// listAbove returns the height and format of every snapshot above the given height.
+func (s *Store) listAbove(height uint64) ([]types.Snapshot, error) {
+	if height == math.MaxUint64 {
+		return nil, nil
+	}
+	iter, err := s.db.Iterator(encodeKey(height+1, 0), encodeKey(uint64(math.MaxUint64), math.MaxUint32))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = iter.Close() }()
+	var snapshots []types.Snapshot
+	for ; iter.Valid(); iter.Next() {
+		h, format, err := decodeKey(iter.Key())
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, types.Snapshot{Height: h, Format: format})
+	}
+	return snapshots, iter.Error()
+}
+
 // Save saves a snapshot to disk, returning it.
 func (s *Store) Save(
 	height uint64, format uint32, chunks <-chan io.ReadCloser,
