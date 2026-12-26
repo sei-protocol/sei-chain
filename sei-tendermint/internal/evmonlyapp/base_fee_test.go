@@ -115,6 +115,31 @@ func TestEVMOnlyApplicationSetsTheBaseFeeTwoBlocksAhead(t *testing.T) {
 	require.Equal(t, raised.ToBig(), app.EvmBaseFee())
 }
 
+// The base fee of a committed block is read from its state, and the block after the newest runs at the one its
+// parent set. A later block is above the head, and an earlier one is not stored by a node that holds only its newest
+// state and no archive.
+func TestEVMOnlyApplicationReadsTheBaseFeesOfBlocks(t *testing.T) {
+	app := newEVMOnlyBaseFeeTestApp(t)
+	raised := raisedBaseFee(*uint256.NewInt(evmOnlyGenesisMinFeePerGas))
+	finalizeEVMOnlyTestBlock(t, app, threeTransfersBlock(t, app, 1))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
+	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
+
+	fees, err := app.EvmBaseFeesAt(t.Context(), 2, 5)
+	require.NoError(t, err)
+	require.Equal(t, map[uint64]abevm.BaseFee{
+		2: {Status: abevm.DataTypeNotStored},
+		3: {Status: abevm.BlockFound, Fee: raised.ToBig()},
+		4: {Status: abevm.BlockFound, Fee: app.EvmNextBaseFee()},
+		5: {Status: abevm.BlockAboveHead},
+	}, fees)
+	for height, want := range fees {
+		found, err := app.EvmBaseFeeAt(t.Context(), height)
+		require.NoError(t, err)
+		require.Equal(t, want, found, "block %d", height)
+	}
+}
+
 // A chain starts at its minimum fee, and empty blocks do not lower the base fee below it.
 func TestEVMOnlyApplicationKeepsTheBaseFeeAtTheMinimumFee(t *testing.T) {
 	app := newInitializedEVMOnlyTestApp(t).(*evmOnlyApplication)

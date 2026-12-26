@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 
 	ethereum "github.com/ethereum/go-ethereum"
@@ -24,6 +26,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
+	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
@@ -271,4 +274,13 @@ func heldReceipts(t *testing.T, store receiptdb.GigaReceiptStore, height uint64)
 		receipts[i] = held[i].Receipt
 	}
 	return receipts
+}
+
+// failingBlockStatsStore fails every block stats read.
+type failingBlockStatsStore struct {
+	receiptdb.GigaReceiptStore
+}
+
+func (failingBlockStatsStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
+	return receipttypes.BlockStats{}, errors.New("disk failed")
 }

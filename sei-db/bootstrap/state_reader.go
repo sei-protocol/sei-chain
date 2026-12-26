@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -51,9 +52,12 @@ func (r *StateReader) BlockStartView(ctx context.Context, number int64) (gigatyp
 }
 
 func (r *StateReader) openView(ctx context.Context, height int64, preload bool) (gigatypes.EVMStateView, error) {
-	view, err := r.localViewAt(height)
-	if err == nil || r.archive == nil || !errors.Is(err, abevm.ErrPruned) {
-		return view, err
+	view, status := r.LocalViewAt(height)
+	if status == abevm.BlockFound {
+		return view, nil
+	}
+	if r.archive == nil {
+		return nil, notHeldLocally(height)
 	}
 	block := tmutils.Clamp[uint64](height)
 	if block < r.archive.FirstBlock() || block > r.archive.LatestBlock() {
@@ -98,25 +102,88 @@ func (r *StateReader) StorageAt(ctx context.Context, address common.Address, key
 	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) common.Hash { return view.GetStorage(address, key) })
 }
 
-// localViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
-// longer holds height.
-func (r *StateReader) localViewAt(height int64) (gigatypes.StateView, error) {
+// LocalViewAt opens this node's view of the EVM state after height, and says whether this node holds it. The view is
+// set only when the status is abevm.BlockFound, and the caller must close it.
+func (r *StateReader) LocalViewAt(height int64) (gigatypes.StateView, abevm.BlockStatus) {
 	if r.held != nil {
 		if view, ok := r.held(height); ok {
-			return view, nil
+			return view, abevm.BlockFound
 		}
 	}
 	// The newest block is read from the live state DB, since the historical state DB applies blocks behind it.
 	view := r.stateDB.OpenView()
-	if view.GetBlockHeight() == height {
-		return view, nil
+	tip := view.GetBlockHeight()
+	if tip == height {
+		return view, abevm.BlockFound
 	}
 	view.Close()
+	if height > tip {
+		return nil, abevm.BlockAboveHead
+	}
+	historical := r.stateDB.HistoricalStateDB()
+	if historical == nil {
+		return nil, abevm.DataTypeNotStored
+	}
+	// The tip is read before the view is opened, so a block the historical state DB writes in between does not read
+	// as pruned.
+	if height > historical.GetLatestVersion() {
+		return nil, abevm.BlockAboveHead
+	}
 	view, ok := r.stateDB.OpenViewAt(height)
 	if !ok {
-		return nil, fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
+		return nil, abevm.BlockPruned
 	}
-	return view, nil
+	return view, abevm.BlockFound
+}
+
+// HistoricalHead observes the newest block the historical state DB serves, or is None when this node runs none.
+func (r *StateReader) HistoricalHead() tmutils.Option[tmutils.AtomicRecv[uint64]] {
+	historical := r.stateDB.HistoricalStateDB()
+	if historical == nil {
+		return tmutils.None[tmutils.AtomicRecv[uint64]]()
+	}
+	return tmutils.Some(historical.Head())
+}
+
+// notHeldLocally returns the error for the state after height, which this node does not hold.
+func notHeldLocally(height int64) error {
+	return fmt.Errorf("the EVM state after block %d is not held by this node: %w", height, abevm.ErrPruned)
+}
+
+// ArchivedBaseFees looks up in the archive the base fee of each block in [from, to], returning an entry for every
+// height.
+func (r *StateReader) ArchivedBaseFees(ctx context.Context, from uint64, to uint64) (map[uint64]abevm.BaseFee, error) {
+	var tip uint64
+	var found map[uint64]*big.Int
+	if r.archive != nil {
+		// The tip is read before the base fees, so a block the archive commits in between does not read as pruned.
+		tip = r.archive.LatestBlock()
+		var err error
+		found, err = r.archive.BaseFeeRange(ctx, from, to)
+		if err != nil {
+			message := fmt.Sprintf("read the base fees of blocks %d through %d from the archive", from, to)
+			return nil, archiveError(ctx, err, message)
+		}
+	}
+	fees := make(map[uint64]abevm.BaseFee)
+	for height := from; height <= to; height++ {
+		fee, ok := found[height]
+		switch {
+		case r.archive == nil:
+			fees[height] = abevm.BaseFee{Status: abevm.DataTypeNotStored}
+		case ok:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockFound, Fee: fee}
+		case height > tip:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockAboveHead}
+		default:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockPruned}
+		}
+		if height == to {
+			// Stops before height wraps past the largest block number.
+			break
+		}
+	}
+	return fees, nil
 }
 
 // readAt returns what read reads from the view of the EVM state after height, or the error the view's read failed

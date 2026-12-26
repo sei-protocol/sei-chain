@@ -50,18 +50,23 @@ var logger = seilog.NewLogger("giga", "evmonly", "rpc")
 
 // Backend submits transactions and reads EVM state and finalized blocks.
 type Backend interface {
-	// BlockByNumber returns a finalized block, using the latest servable height when omitted.
-	// Future heights return None; non-positive and pruned heights return abevm.ErrPruned.
+	// BlockByNumber returns a finalized block with its base fee, using the latest servable height when omitted.
+	// A block not yet servable returns None; non-positive and pruned heights return abevm.ErrPruned.
 	BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error)
+	// BlockByHash returns the finalized block with hash with its base fee, or None when no servable block has it.
 	BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error)
 	InsertTx(ctx context.Context, input abevm.RawTx) (common.Hash, error)
 	EvmBalanceAt(address common.Address, height int64) (uint256.Int, error)
 	// EvmHoldState holds the most recently committed EVM state, which the *At methods read at its
 	// height until release is called, and returns that height.
 	EvmHoldState() (height int64, release func())
-	EvmBaseFee() *big.Int
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
+	// EvmBaseFeeAt looks up the base fee the block at height runs at, in this node's state and then in the archive.
+	EvmBaseFeeAt(ctx context.Context, height uint64) (abevm.BaseFee, error)
+	// EvmBaseFeesAt looks up, as EvmBaseFeeAt() does, the base fee of each block in [from, to], returning an entry
+	// for every height.
+	EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]abevm.BaseFee, error)
 	// EvmBlockContext returns the block context block executed at, with BLOCKHASH reading earlier
 	// blocks' hashes from state, the state before the block or any state within it. A nil state
 	// answers only the parent's hash.
@@ -118,8 +123,13 @@ type Backend interface {
 	// GetBlockStats returns the aggregate stats of the block's receipts, or receiptdb.ErrNotFound when
 	// they are not held.
 	GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error)
-	// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
-	BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error)
+	// BlockStatsRange returns the available blocks in [from, to] with the requested price percentiles.
+	BlockStatsRange(
+		ctx context.Context,
+		from uint64,
+		to uint64,
+		percentiles []float64,
+	) (map[uint64]receipttypes.BlockStats, error)
 	// LatestReceiptVersion is the highest block whose receipts are queryable.
 	LatestReceiptVersion() uint64
 	// ReceiptHead observes the highest block whose receipts are queryable.

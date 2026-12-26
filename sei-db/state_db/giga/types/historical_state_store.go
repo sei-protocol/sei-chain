@@ -3,6 +3,8 @@ package types
 import (
 	"io"
 
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+
 	controllertypes "github.com/sei-protocol/sei-chain/sei-db/controller/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types/mutation"
 )
@@ -38,6 +40,9 @@ type HistoricalStateStore interface {
 
 	// GetLatestVersion returns the latest block whose records are written and readable.
 	GetLatestVersion() int64
+
+	// Head observes the latest block whose records are written and readable.
+	Head() tmutils.AtomicRecv[uint64]
 
 	// GetEarliestVersion returns the lowest height a view can open at.
 	GetEarliestVersion() int64

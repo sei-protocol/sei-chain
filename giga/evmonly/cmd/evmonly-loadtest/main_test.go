@@ -48,7 +48,7 @@ type readOnlyReceiptStore struct {
 	*evmonly.MemoryReceiptStore
 }
 
-func (*readOnlyReceiptStore) SetReceipts(sdk.Context, uint64, *big.Int, []receipthash.HashableReceipt) error {
+func (*readOnlyReceiptStore) SetReceipts(sdk.Context, uint64, []receipthash.HashableReceipt) error {
 	return nil
 }
 

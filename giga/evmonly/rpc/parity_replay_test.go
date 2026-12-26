@@ -47,7 +47,9 @@ type replayBackend struct {
 	receipts    *evmonly.MemoryReceiptStore
 	blocks      []*abevm.EvmBlock
 	byHash      map[common.Hash]*abevm.EvmBlock
-	tip         evmonly.BlockContext
+	// baseFees is the base fee each replayed block ran at.
+	baseFees map[uint64]*big.Int
+	tip      evmonly.BlockContext
 }
 
 // serveFixture replays fixture and returns a Caller for an EVM-only RPC
@@ -88,6 +90,7 @@ func replayFixture(t *testing.T, fixture *parity.Fixture) *replayBackend {
 		store:       store,
 		receipts:    receipts,
 		byHash:      map[common.Hash]*abevm.EvmBlock{},
+		baseFees:    map[uint64]*big.Int{},
 	}
 	for _, block := range fixture.Blocks {
 		resultBlock := fixtureBlock(block)
@@ -99,8 +102,10 @@ func replayFixture(t *testing.T, fixture *parity.Fixture) *replayBackend {
 		})
 		require.NoError(t, err, "execute block %d", block.Header.Number)
 		result.Release()
+		resultBlock.BaseFee = blockCtx.BaseFee
 		backend.blocks = append(backend.blocks, resultBlock)
 		backend.byHash[block.Header.Hash] = resultBlock
+		backend.baseFees[blockCtx.Number] = blockCtx.BaseFee
 		backend.tip = blockCtx
 	}
 	require.NoError(t, executor.AwaitCommits())
@@ -207,6 +212,33 @@ func (b *replayBackend) EvmBaseFee() *big.Int {
 
 func (b *replayBackend) EvmNextBaseFee() *big.Int {
 	return new(big.Int).Set(b.tip.BaseFee)
+}
+
+func (b *replayBackend) EvmBaseFeeAt(ctx context.Context, height uint64) (abevm.BaseFee, error) {
+	fees, err := b.EvmBaseFeesAt(ctx, height, height)
+	if err != nil {
+		return abevm.BaseFee{}, fmt.Errorf("read the base fee of block %d: %w", height, err)
+	}
+	return fees[height], nil
+}
+
+// EvmBaseFeesAt answers the base fee each replayed block ran at, and EvmNextBaseFee() for the block after the tip.
+func (b *replayBackend) EvmBaseFeesAt(_ context.Context, from uint64, to uint64) (map[uint64]abevm.BaseFee, error) {
+	fees := make(map[uint64]abevm.BaseFee)
+	for height := from; height <= to; height++ {
+		fee, ok := b.baseFees[height]
+		switch {
+		case ok:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockFound, Fee: new(big.Int).Set(fee)}
+		case height == b.tip.Number+1:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockFound, Fee: b.EvmNextBaseFee()}
+		case height > b.tip.Number+1:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockAboveHead}
+		default:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockPruned}
+		}
+	}
+	return fees, nil
 }
 
 func (*replayBackend) EvmBlockContext(abevm.BlockRef, vm.StateDB) (vm.BlockContext, error) {
@@ -382,8 +414,13 @@ func (b *replayBackend) BlockBloom(ctx context.Context, number uint64) (ethtypes
 	return receiptmetrics.LogsBloom(found.Or(nil)), err
 }
 
-func (b *replayBackend) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
-	return receiptdb.BlockStatsRange(receiptContext(ctx), b.receipts, from, to, percentiles, fallback)
+func (b *replayBackend) BlockStatsRange(
+	ctx context.Context,
+	from uint64,
+	to uint64,
+	percentiles []float64,
+) (map[uint64]receipttypes.BlockStats, error) {
+	return receiptdb.BlockStatsRange(receiptContext(ctx), b.receipts, from, to, percentiles)
 }
 
 func (b *replayBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {

@@ -19,7 +19,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
@@ -57,6 +56,19 @@ func TranslateBlockError(err error, height utils.Option[int64]) error {
 		return rpcerr.ResourceUnavailable(&prunedBlockError{error: err, height: h, base: base})
 	}
 	return rpcerr.ResourceUnavailable(err)
+}
+
+// baseFeeError returns the error answering a lookup of the base fee of the block at height that found no fee and
+// whose status is not abevm.BlockAboveHead.
+func baseFeeError(status abevm.BlockStatus, height uint64) error {
+	switch status {
+	case abevm.BlockPruned:
+		return TranslateBlockError(abevm.ErrPruned, utils.Some(utils.Clamp[int64](height)))
+	case abevm.DataTypeNotStored:
+		return rpcerr.ResourceUnavailable(fmt.Errorf("this node does not store the base fee of block %d", height))
+	default:
+		return fmt.Errorf("unexpected status %d for the base fee of block %d", status, height)
+	}
 }
 
 type blockAPI struct {
@@ -137,12 +149,8 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if !ok {
 		return nil, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
 	}
-	baseFee, err := executionBaseFee(ctx, api.backend, block)
-	if err != nil {
-		return nil, err
-	}
 	chainConfig := api.backend.EvmChainConfig()
-	return api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+	return api.rpcTransaction(ctx, block, i, blockUnix, block.BaseFee, chainConfig)
 }
 
 // transactionCount returns the number of transactions in block, counting every
@@ -214,42 +222,30 @@ func executionBlockAt(ctx context.Context, backend Backend, height int64) (abevm
 	if block == nil {
 		return abevm.BlockRef{}, rpcerr.ResourceNotFound(fmt.Errorf("%w: %d", errBlockNotFound, height))
 	}
-	return executionBlockRef(ctx, backend, block)
-}
-
-func executionBaseFee(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*big.Int, error) {
-	height, ok := utils.SafeCast[int64](block.Height)
-	if !ok {
-		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	if execution, ok := block.Execution.Get(); ok {
-		return execution.BaseFee, nil
-	}
-	return blockBaseFee(ctx, backend, height)
+	return executionBlockRef(block)
 }
 
 // executionBlockRef returns the execution context block executed at.
-func executionBlockRef(ctx context.Context, backend Backend, block *abevm.EvmBlock) (abevm.BlockRef, error) {
+func executionBlockRef(block *abevm.EvmBlock) (abevm.BlockRef, error) {
+	if _, ok := utils.SafeCast[int64](block.Height); !ok {
+		return abevm.BlockRef{}, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
 	unixNano, ok := utils.SafeCast[uint64](block.Time.UnixNano())
 	if !ok {
 		return abevm.BlockRef{}, fmt.Errorf("block %d time is negative: %s", block.Height, block.Time)
-	}
-	baseFee, err := executionBaseFee(ctx, backend, block)
-	if err != nil {
-		return abevm.BlockRef{}, err
 	}
 	return abevm.BlockRef{
 		Height:     block.Height,
 		UnixNano:   unixNano,
 		ParentHash: block.ParentHash,
-		BaseFee:    baseFee,
+		BaseFee:    block.BaseFee,
 		PrevRandao: evmonly.PrevRandao(block.Time),
 	}, nil
 }
 
 // executionHeader returns block's header with the fields its execution context reads.
-func executionHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock) (*ethtypes.Header, error) {
-	ref, err := executionBlockRef(ctx, backend, block)
+func executionHeader(backend Backend, block *abevm.EvmBlock) (*ethtypes.Header, error) {
+	ref, err := executionBlockRef(block)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +266,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	if !ok {
 		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
 	}
-	header, err := executionHeader(ctx, api.backend, block)
+	header, err := executionHeader(api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -343,8 +339,13 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
-func encodeHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
-	header, err := executionHeader(ctx, backend, block)
+func encodeHeader(
+	backend Backend,
+	block *abevm.EvmBlock,
+	gasUsed uint64,
+	logsBloom ethtypes.Bloom,
+) (map[string]any, error) {
+	header, err := executionHeader(backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -393,8 +394,8 @@ func (txs rawTxList) EncodeIndex(i int, w *bytes.Buffer) {
 	w.Write(txs[i])
 }
 
-// blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
-// total from the block's stats when they are recorded. Both are zero when block's receipts are not held.
+// blockTotals returns block's gas total and the union of its receipts' logs blooms. Both are zero when block's
+// receipts are not held.
 func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
 	// The totals cover this lane's block; superblocks merging lanes would need
 	// combined totals instead.
@@ -408,15 +409,6 @@ func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (u
 		switch {
 		case errors.Is(err, receiptdb.ErrNotFound):
 			return 0, ethtypes.Bloom{}, nil
-		case errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
-			// A single receipt read supplies both totals when the block has no recorded gas.
-			found, err := backend.GetBlockReceipts(ctx, number)
-			if err != nil {
-				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
-			}
-			receipts := found.Or(nil)
-			gasUsed := receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed
-			return gasUsed, receiptmetrics.LogsBloom(receipts), nil
 		case err != nil:
 			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
 		}

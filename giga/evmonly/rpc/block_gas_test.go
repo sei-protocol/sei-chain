@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"math/big"
 	"slices"
@@ -17,9 +16,7 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
 
@@ -77,53 +74,20 @@ func TestBlockGasRPCsCountReceiptsAtMatchingHeight(t *testing.T) {
 				return block, nil
 			}
 			backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-			// Stored block stats and recomputation from block receipts must agree.
-			for _, gasStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
-				backend.store = gasStore
-				blocks := &blockAPI{backend: backend}
-				for _, fullTx := range []bool{false, true} {
-					byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
-					require.NoError(t, err)
-					require.Equal(t, hexutil.Uint64(tc.want), byNumber["gasUsed"])
-					byHash, err := blocks.GetBlockByHash(t.Context(), blockHash, fullTx)
-					require.NoError(t, err)
-					require.Equal(t, hexutil.Uint64(tc.want), byHash["gasUsed"])
-				}
-			}
 			backend.store = store
+			blocks := &blockAPI{backend: backend}
+			for _, fullTx := range []bool{false, true} {
+				byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
+				require.NoError(t, err)
+				require.Equal(t, hexutil.Uint64(tc.want), byNumber["gasUsed"])
+				byHash, err := blocks.GetBlockByHash(t.Context(), blockHash, fullTx)
+				require.NoError(t, err)
+				require.Equal(t, hexutil.Uint64(tc.want), byHash["gasUsed"])
+			}
 			history, err := (&infoAPI{backend: backend}).FeeHistory(t.Context(), 1, ethrpc.BlockNumber(9), nil)
 			require.NoError(t, err)
 			require.Equal(t, []float64{float64(tc.want) / 100_000}, history.GasUsedRatio)
 		})
-	}
-}
-
-func TestBlockGasRPCsPropagateReceiptReadErrors(t *testing.T) {
-	_, raw := testSignedTransaction(t)
-	_, trailing := secondSignedTransaction(t)
-	readErr := errors.New("receipt read failed")
-	memory := evmonly.NewMemoryReceiptStore()
-	require.NoError(t, memory.SetLatestVersion(9))
-	store := stubBlockReceiptsStore{
-		GigaReceiptStore: memory,
-		blockReceipts: func(uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
-			return utils.None[[]receipthash.IndexedReceipt](), readErr
-		},
-	}
-	block := &abevm.EvmBlock{
-		Height: 9,
-		Time:   time.Unix(1_700_000_000, 0),
-		Txs:    []abevm.RawTx{raw, trailing},
-	}
-
-	backend := fixedGasLimitBackend(t, 100_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
-		return block, nil
-	})
-	backend.minGasPrice = func() *big.Int { return big.NewInt(1_000_000_000) }
-	backend.store = store
-	for _, fullTx := range []bool{false, true} {
-		_, err := (&blockAPI{backend: backend}).GetBlockByNumber(t.Context(), 9, fullTx)
-		require.ErrorIs(t, err, readErr)
 	}
 }
 

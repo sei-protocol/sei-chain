@@ -36,31 +36,31 @@ func pricedReceipts(t *testing.T, gasUsed []uint64, effectiveGasPrices []int64) 
 	return indexed
 }
 
-func TestComputeIndexedBlockStatsAggregatesGasAndReward(t *testing.T) {
-	// The third receipt paid no price, so it counts toward TotalGasUsed but not toward the reward.
+func TestComputeIndexedBlockStatsAggregatesGasAndPrice(t *testing.T) {
+	// The third receipt paid no price, so it counts toward TotalGasUsed but not toward the percentiles.
 	receipts := pricedReceipts(t, []uint64{10, 20, 5, 30}, []int64{107, 307, 0, 207})
-	stats := ComputeIndexedBlockStats(receipts, big.NewInt(7), []float64{0, 50, 100})
+	stats := ComputeIndexedBlockStats(receipts, []float64{0, 50, 100})
 
 	require.Equal(t, uint64(10+20+5+30), stats.TotalGasUsed)
 	require.Equal(t, uint32(4), stats.TxCount)
-	require.Equal(t, uint64(10+20+30), stats.RewardGasUsed)
-	require.Len(t, stats.RewardPercentiles, 3)
+	require.Equal(t, uint64(10+20+30), stats.PricedGasUsed)
+	require.Len(t, stats.PricePercentiles, 3)
 
-	lowest, ok := stats.RewardAt(0)
+	lowest, ok := stats.PriceAt(0)
 	require.True(t, ok)
-	require.Equal(t, uint64(100), lowest)
+	require.Equal(t, big.NewInt(107), lowest)
 
-	highest, ok := stats.RewardAt(100)
+	highest, ok := stats.PriceAt(100)
 	require.True(t, ok)
-	require.Equal(t, uint64(300), highest)
+	require.Equal(t, big.NewInt(307), highest)
 }
 
-func TestComputeIndexedBlockStatsNoRewardEligibleReceipts(t *testing.T) {
+func TestComputeIndexedBlockStatsNoPricedReceipts(t *testing.T) {
 	receipts := pricedReceipts(t, []uint64{10, 20}, []int64{0, 0})
-	stats := ComputeIndexedBlockStats(receipts, nil, DefaultRewardPercentiles)
+	stats := ComputeIndexedBlockStats(receipts, DefaultRewardPercentiles)
 
 	require.Equal(t, uint64(30), stats.TotalGasUsed)
 	require.Equal(t, uint32(2), stats.TxCount)
-	require.Equal(t, uint64(0), stats.RewardGasUsed)
-	require.Empty(t, stats.RewardPercentiles)
+	require.Equal(t, uint64(0), stats.PricedGasUsed)
+	require.Empty(t, stats.PricePercentiles)
 }

@@ -11,11 +11,16 @@ import (
 
 const (
 	blockStatsKeyPrefix = 's'
-	// percentileFixedPointLen and rewardLen size one encoded receipttypes.RewardPercentile entry.
+	// blockStatsV1 is the version of the block stats value encodeBlockStats() writes.
+	blockStatsV1 = 1
+	// blockStatsHeaderLen is the width of a block stats value ahead of its percentiles: version, TotalGasUsed,
+	// TxCount, PricedGasUsed and the percentile count.
+	blockStatsHeaderLen = versionLen + 8 + 4 + 8 + 2
+	// percentileFixedPointLen is the width of an encoded receipttypes.PricePercentile.Percentile.
 	percentileFixedPointLen = 4
-	rewardLen               = 8
-	// baseFeeLen sizes an encoded receipttypes.BlockStats.BaseFee.
-	baseFeeLen = 32
+	// priceLen is the width of an encoded receipttypes.PricePercentile.Price, the width of an effective gas
+	// price in a receipt.
+	priceLen = 12
 )
 
 func roundPercentile(p float64) int32 {
@@ -33,88 +38,69 @@ func blockStatsKey(blockNumber uint64) []byte {
 
 // encodeBlockStats serializes stats as:
 //
-//	TotalGasUsed (8 BE) + TxCount (4 BE) + RewardGasUsed (8 BE) + count (2 BE) +
-//	  count * (percentile*100 rounded, 4 BE signed + reward, 8 BE) +
-//	  BaseFee (32 BE), present only when stats has one
+//	[version:1][TotalGasUsed:8][TxCount:4][PricedGasUsed:8][count:2]
+//	  [count × (percentile × 100 rounded:4 signed, price:12)]
 //
-// A BaseFee must pass checkBlockBaseFee.
+// Integers are big-endian. Every price must fit in 96 bits, as a receipt's effective gas price does.
 func encodeBlockStats(stats receipttypes.BlockStats) []byte {
-	size := 8 + 4 + 8 + 2 + len(stats.RewardPercentiles)*(percentileFixedPointLen+rewardLen)
-	if stats.BaseFee != nil {
-		size += baseFeeLen
-	}
-	buf := make([]byte, size)
-	off := 0
+	buf := make([]byte, blockStatsHeaderLen+len(stats.PricePercentiles)*(percentileFixedPointLen+priceLen))
+	buf[0] = blockStatsV1
+	off := versionLen
 	binary.BigEndian.PutUint64(buf[off:], stats.TotalGasUsed)
 	off += 8
 	binary.BigEndian.PutUint32(buf[off:], stats.TxCount)
 	off += 4
-	binary.BigEndian.PutUint64(buf[off:], stats.RewardGasUsed)
+	binary.BigEndian.PutUint64(buf[off:], stats.PricedGasUsed)
 	off += 8
 	//nolint:gosec // bounded by percentile config, never near 65536
-	percentileCount := uint16(len(stats.RewardPercentiles))
-	binary.BigEndian.PutUint16(buf[off:], percentileCount)
+	binary.BigEndian.PutUint16(buf[off:], uint16(len(stats.PricePercentiles)))
 	off += 2
-	for _, rp := range stats.RewardPercentiles {
+	for _, pp := range stats.PricePercentiles {
 		//nolint:gosec // percentiles are bounded to [0,100]
-		fixedPoint := uint32(roundPercentile(rp.Percentile))
-		binary.BigEndian.PutUint32(buf[off:], fixedPoint)
+		binary.BigEndian.PutUint32(buf[off:], uint32(roundPercentile(pp.Percentile)))
 		off += percentileFixedPointLen
-		binary.BigEndian.PutUint64(buf[off:], rp.Reward)
-		off += rewardLen
-	}
-	if stats.BaseFee != nil {
-		stats.BaseFee.FillBytes(buf[off : off+baseFeeLen])
+		pp.Price.FillBytes(buf[off : off+priceLen])
+		off += priceLen
 	}
 	return buf
 }
 
-// checkBlockBaseFee requires a block's base fee, when it has one, to be a non-negative value that
-// fits the 32 bytes encodeBlockStats gives it.
-func checkBlockBaseFee(baseFee *big.Int) error {
-	if baseFee != nil && (baseFee.Sign() < 0 || baseFee.BitLen() > 8*baseFeeLen) {
-		return fmt.Errorf("block base fee %s is not a 256-bit unsigned value", baseFee)
-	}
-	return nil
-}
-
+// decodeBlockStats deserializes a value encodeBlockStats() wrote. It returns an error for an unknown version or a
+// length that does not match the percentile count.
 func decodeBlockStats(bz []byte) (receipttypes.BlockStats, error) {
-	const headerLen = 8 + 4 + 8 + 2
-	if len(bz) < headerLen {
+	if len(bz) < blockStatsHeaderLen {
 		return receipttypes.BlockStats{}, fmt.Errorf("block stats value too short: %d bytes", len(bz))
 	}
+	if bz[0] != blockStatsV1 {
+		return receipttypes.BlockStats{}, fmt.Errorf("unsupported block stats version %d", bz[0])
+	}
 	var stats receipttypes.BlockStats
-	off := 0
+	off := versionLen
 	stats.TotalGasUsed = binary.BigEndian.Uint64(bz[off:])
 	off += 8
 	stats.TxCount = binary.BigEndian.Uint32(bz[off:])
 	off += 4
-	stats.RewardGasUsed = binary.BigEndian.Uint64(bz[off:])
+	stats.PricedGasUsed = binary.BigEndian.Uint64(bz[off:])
 	off += 8
-	count := binary.BigEndian.Uint16(bz[off:])
+	count := int(binary.BigEndian.Uint16(bz[off:]))
 	off += 2
-	entryLen := percentileFixedPointLen + rewardLen
-	withoutBaseFee := headerLen + int(count)*entryLen
-	switch len(bz) {
-	case withoutBaseFee:
-	case withoutBaseFee + baseFeeLen:
-		stats.BaseFee = new(big.Int).SetBytes(bz[withoutBaseFee:])
-	default:
-		return receipttypes.BlockStats{}, fmt.Errorf("block stats value has %d bytes, want %d or %d for %d percentiles",
-			len(bz), withoutBaseFee, withoutBaseFee+baseFeeLen, count)
+	if want := blockStatsHeaderLen + count*(percentileFixedPointLen+priceLen); len(bz) != want {
+		return receipttypes.BlockStats{}, fmt.Errorf(
+			"block stats value has %d bytes, want %d for %d percentiles", len(bz), want, count)
 	}
-	if count > 0 {
-		stats.RewardPercentiles = make([]receipttypes.RewardPercentile, count)
-		for i := range stats.RewardPercentiles {
-			//nolint:gosec // round-trips a value this package encoded
-			fixedPoint := int32(binary.BigEndian.Uint32(bz[off:]))
-			off += percentileFixedPointLen
-			reward := binary.BigEndian.Uint64(bz[off:])
-			off += rewardLen
-			stats.RewardPercentiles[i] = receipttypes.RewardPercentile{
-				Percentile: float64(fixedPoint) / 100,
-				Reward:     reward,
-			}
+	if count == 0 {
+		return stats, nil
+	}
+	stats.PricePercentiles = make([]receipttypes.PricePercentile, count)
+	for i := range stats.PricePercentiles {
+		//nolint:gosec // round-trips a value this package encoded
+		fixedPoint := int32(binary.BigEndian.Uint32(bz[off:]))
+		off += percentileFixedPointLen
+		price := new(big.Int).SetBytes(bz[off : off+priceLen])
+		off += priceLen
+		stats.PricePercentiles[i] = receipttypes.PricePercentile{
+			Percentile: float64(fixedPoint) / 100,
+			Price:      price,
 		}
 	}
 	return stats, nil

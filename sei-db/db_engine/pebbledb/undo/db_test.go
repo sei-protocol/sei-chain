@@ -620,6 +620,21 @@ func TestBlocksMustBeContiguous(t *testing.T) {
 	require.False(t, ok)
 }
 
+// Head() observes each block once its records are readable.
+func TestHeadFollowsAppliedBlocks(t *testing.T) {
+	c := newChain(t, t.TempDir(), 10, 0)
+	defer func() { require.NoError(t, c.db.Close()) }()
+	slot := storageKey(contract, 1)
+	head := c.db.Head()
+	require.Equal(t, uint64(0), head.Load())
+	c.apply(map[string][]byte{slot: word(1)}, false)
+	require.Equal(t, uint64(1), head.Load())
+	c.apply(map[string][]byte{slot: word(2)}, true)
+	_, err := head.Wait(t.Context(), func(height uint64) bool { return height >= 2 })
+	require.NoError(t, err)
+	c.requireRead(2, slot)
+}
+
 func TestDiscardStateAboveKeepsOnlyRecordsAtOrBelowTheTarget(t *testing.T) {
 	dir := t.TempDir()
 	c := newChain(t, dir, 10, 0)

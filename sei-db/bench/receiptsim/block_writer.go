@@ -171,7 +171,7 @@ func (w *blockWriter) writeBlock() error {
 	//nolint:gosec // G115 - block heights fit within int64
 	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(w.nextBlock)}, false)
 	start := time.Now()
-	if err := w.store.SetReceipts(ctx, w.nextBlock, nil, receipts); err != nil {
+	if err := w.store.SetReceipts(ctx, w.nextBlock, receipts); err != nil {
 		return fmt.Errorf("write the receipts of block %d: %w", w.nextBlock, err)
 	}
 	callTime := time.Since(start)

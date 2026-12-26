@@ -210,7 +210,7 @@ func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) 
 		receipt, err := receipthash.NewHashableReceipt(true, txHash, 21000, 0, common.HexToAddress("0x5e5de4"),
 			utils.None[common.Address](), utils.None[common.Address](), big.NewInt(0), nil)
 		require.NoError(t, err)
-		require.NoError(t, receiptDB.SetReceipts(ctx, block, nil, []receipthash.HashableReceipt{receipt}))
+		require.NoError(t, receiptDB.SetReceipts(ctx, block, []receipthash.HashableReceipt{receipt}))
 	}
 }
 

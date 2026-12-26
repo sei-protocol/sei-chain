@@ -54,11 +54,11 @@ func TestPipelinedWriteRefusesTheBlockInFlight(t *testing.T) {
 	index := &heldIndex{KeyValueDB: s.index, entered: make(chan struct{}, 2), release: make(chan struct{})}
 	s.index = index
 
-	err := s.writeReceipts(2, nil, []receipthash.HashableReceipt{littCtxTestReceipt(t, 2, 0, addr, topic, 1)})
+	err := s.writeReceipts(2, []receipthash.HashableReceipt{littCtxTestReceipt(t, 2, 0, addr, topic, 1)})
 	require.NoError(t, err)
 	<-index.entered
 
-	err = s.writeReceipts(2, nil, []receipthash.HashableReceipt{littCtxTestReceipt(t, 2, 1, addr, topic, 1)})
+	err = s.writeReceipts(2, []receipthash.HashableReceipt{littCtxTestReceipt(t, 2, 1, addr, topic, 1)})
 	require.ErrorContains(t, err, "receipt block 2 was already written")
 
 	close(index.release)
@@ -92,7 +92,6 @@ func TestPipelinedCommitFailureHoldsTheHead(t *testing.T) {
 	index.failing.Store(false)
 	rcpt := littCtxTestReceipt(t, 3, 0, addr, topic, 1)
 	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(3), 3,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}), errIndexCommit)
 	require.ErrorIs(t, s.Close(), errIndexCommit)
 	require.Equal(t, uint64(1), s.LatestVersion())

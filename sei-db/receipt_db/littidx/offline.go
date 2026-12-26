@@ -56,6 +56,9 @@ func readIndexHead(indexDir string) (head uint64, err error) {
 	}
 	defer func() { err = errors.Join(err, index.Close()) }()
 
+	if _, err := checkSchemaVersion(index); err != nil {
+		return 0, fmt.Errorf("failed to check receipt store schema version: %w", err)
+	}
 	head, _, err = readMetaOffline(index, receiptLatestVersionKey)
 	return head, err
 }
@@ -116,6 +119,9 @@ func PruneAfter(cfg dbconfig.ReceiptStoreConfig, highestBlockToKeep uint64) (err
 	// close means they may not have landed, which must not read as a successful prune.
 	defer func() { err = errors.Join(err, index.Close()) }()
 
+	if _, err := checkSchemaVersion(index); err != nil {
+		return fmt.Errorf("failed to check receipt store schema version: %w", err)
+	}
 	retentionFloor, _, err := readMetaOffline(index, receiptEarliestVersionKey)
 	if err != nil {
 		return err

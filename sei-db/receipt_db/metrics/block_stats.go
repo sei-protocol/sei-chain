@@ -17,86 +17,66 @@ import (
 // explorer/dashboard views ([25,50,75]).
 var DefaultRewardPercentiles = []float64{0, 10, 20, 25, 30, 50, 75, 90, 100}
 
-// PriorityFee returns effectiveGasPrice less baseFee, a nil baseFee counting as zero, or nil when
-// effectiveGasPrice is below baseFee. It is the reward a receipt records for its transaction.
-func PriorityFee(effectiveGasPrice, baseFee *big.Int) *big.Int {
-	fee := new(big.Int).Set(effectiveGasPrice)
-	if baseFee != nil {
-		fee.Sub(fee, baseFee)
-	}
-	if fee.Sign() < 0 {
-		return nil
-	}
-	return fee
+// BlockStatsBuilder aggregates one block of gas and effective gas prices.
+type BlockStatsBuilder struct {
+	stats   receipttypes.BlockStats
+	entries []priceEntry
 }
 
-type rewardEntry struct {
-	reward  *big.Int
+type priceEntry struct {
+	price   *big.Int
 	gasUsed uint64
 }
 
-// ComputeIndexedBlockStats aggregates one block's receipts into TotalGasUsed, TxCount, and a gas-weighted
-// reward-percentile walk, where each receipt with a nonzero effective gas price rewards its PriorityFee() above
-// baseFee.
+// ComputeIndexedBlockStats aggregates one block's receipts into TotalGasUsed, TxCount, and gas-weighted percentiles
+// of the nonzero effective gas prices.
 func ComputeIndexedBlockStats(
 	// The block's receipts.
 	receipts []receipthash.IndexedReceipt,
-	// The block's base fee. Nil counts as zero.
-	baseFee *big.Int,
-	// The reward percentiles to compute.
+	// The price percentiles to compute.
 	percentiles []float64,
 ) receipttypes.BlockStats {
-	b := BlockStatsBuilder{entries: make([]rewardEntry, 0, len(receipts))}
+	b := BlockStatsBuilder{entries: make([]priceEntry, 0, len(receipts))}
 	for i := range receipts {
-		var reward *big.Int
-		if price := receipts[i].Receipt.EffectiveGasPrice(); price.Sign() != 0 {
-			reward = PriorityFee(price, baseFee)
-		}
-		b.Add(receipts[i].Receipt.GasUsed(), reward)
+		b.Add(receipts[i].Receipt.GasUsed(), receipts[i].Receipt.EffectiveGasPrice())
 	}
 	return b.Stats(percentiles)
 }
 
-// BlockStatsBuilder aggregates one block of gas and priority fees.
-type BlockStatsBuilder struct {
-	stats   receipttypes.BlockStats
-	entries []rewardEntry
-}
-
-// Add includes a transaction's gas in the total and its non-nil reward in the percentile calculation.
-func (b *BlockStatsBuilder) Add(gasUsed uint64, reward *big.Int) {
+// Add includes a transaction's gas in the total and, when price is nonzero, its price in the percentile calculation.
+func (b *BlockStatsBuilder) Add(gasUsed uint64, price *big.Int) {
 	b.stats.TotalGasUsed += gasUsed
 	b.stats.TxCount++
-	if reward != nil {
-		b.entries = append(b.entries, rewardEntry{reward: reward, gasUsed: gasUsed})
-		b.stats.RewardGasUsed += gasUsed
+	if price.Sign() != 0 {
+		b.entries = append(b.entries, priceEntry{price: price, gasUsed: gasUsed})
+		b.stats.PricedGasUsed += gasUsed
 	}
 }
 
-// Stats returns the block totals and gas-weighted reward percentiles.
+// Stats returns the block totals and gas-weighted price percentiles.
 func (b *BlockStatsBuilder) Stats(percentiles []float64) receipttypes.BlockStats {
 	stats, entries := b.stats, b.entries
 	if len(percentiles) == 0 || len(entries) == 0 {
 		return stats
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
-		return entries[i].reward.Cmp(entries[j].reward) < 0
+		return entries[i].price.Cmp(entries[j].price) < 0
 	})
 	sortedPercentiles := append([]float64(nil), percentiles...)
 	sort.Float64s(sortedPercentiles)
 
-	stats.RewardPercentiles = make([]receipttypes.RewardPercentile, 0, len(sortedPercentiles))
+	stats.PricePercentiles = make([]receipttypes.PricePercentile, 0, len(sortedPercentiles))
 	var txIndex int
 	sumGasUsed := entries[0].gasUsed
 	for _, p := range sortedPercentiles {
-		threshold := uint64(float64(stats.RewardGasUsed) * p / 100)
+		threshold := uint64(float64(stats.PricedGasUsed) * p / 100)
 		for sumGasUsed < threshold && txIndex < len(entries)-1 {
 			txIndex++
 			sumGasUsed += entries[txIndex].gasUsed
 		}
-		stats.RewardPercentiles = append(stats.RewardPercentiles, receipttypes.RewardPercentile{
+		stats.PricePercentiles = append(stats.PricePercentiles, receipttypes.PricePercentile{
 			Percentile: p,
-			Reward:     entries[txIndex].reward.Uint64(),
+			Price:      new(big.Int).Set(entries[txIndex].price),
 		})
 	}
 	return stats

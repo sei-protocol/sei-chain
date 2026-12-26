@@ -502,7 +502,7 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	require.False(t, want[2].Receipt.Succeeded(), "the failed creation")
 	wantStats, err := local.GetBlockStats(ctx, 1)
 	require.NoError(t, err)
-	require.NotNil(t, wantStats.BaseFee)
+	require.NotEmpty(t, wantStats.PricePercentiles)
 
 	require.NoError(t, local.SetPruningHeight(2))
 	pruned, err := local.GetReceipt(ctx, txs[0].Hash())
@@ -525,7 +525,46 @@ func TestReceiptsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	stats, err := chain.GetBlockStats(t.Context(), 1)
 	require.NoError(t, err)
 	require.Equal(t, wantStats.TotalGasUsed, stats.TotalGasUsed)
-	require.Zero(t, wantStats.BaseFee.Cmp(stats.BaseFee), "base fee %s", stats.BaseFee)
+	require.Equal(t, wantStats.PricedGasUsed, stats.PricedGasUsed)
+	for _, want := range wantStats.PricePercentiles {
+		got, ok := stats.PriceAt(want.Percentile)
+		require.True(t, ok, "percentile %v", want.Percentile)
+		require.Zero(t, want.Price.Cmp(got), "percentile %v: price %s", want.Percentile, got)
+	}
+}
+
+// The base fees of blocks whose state this node no longer holds are read from the archive, and match a node that
+// kept that state.
+func TestBaseFeesAtPrunedHeightsAreReadFromTheArchive(t *testing.T) {
+	chain := newCounterChain(t)
+	archived := newArchivedTestApp(t, chain.alloc)
+	reference := newHistoryTestApp(t, chain.alloc)
+	chain.finalize(t, archived, reference)
+	awaitArchive(t, archived, 4)
+	reference.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
+	requireStateNotHeld(t, archived, 1)
+
+	// Block 5 is not yet committed; block 4 sets its base fee.
+	want, err := reference.EvmBaseFeesAt(t.Context(), 1, 6)
+	require.NoError(t, err)
+	got, err := archived.EvmBaseFeesAt(t.Context(), 1, 6)
+	require.NoError(t, err)
+	for height := uint64(1); height <= 5; height++ {
+		require.Equal(t, abevm.BlockFound, want[height].Status, "block %d", height)
+		require.Equal(t, abevm.BlockFound, got[height].Status, "block %d", height)
+		require.Zero(t, want[height].Fee.Cmp(got[height].Fee),
+			"block %d: base fee %s, want %s", height, got[height].Fee, want[height].Fee)
+		found, err := archived.EvmBaseFeeAt(t.Context(), height)
+		require.NoError(t, err, "block %d", height)
+		require.Equal(t, abevm.BlockFound, found.Status, "block %d", height)
+		require.Zero(t, want[height].Fee.Cmp(found.Fee),
+			"block %d: base fee %s, want %s", height, found.Fee, want[height].Fee)
+	}
+	require.Equal(t, abevm.BaseFee{Status: abevm.BlockAboveHead}, want[6])
+	require.Equal(t, abevm.BaseFee{Status: abevm.BlockAboveHead}, got[6])
+	found, err := archived.EvmBaseFeeAt(t.Context(), 6)
+	require.NoError(t, err)
+	require.Equal(t, abevm.BaseFee{Status: abevm.BlockAboveHead}, found)
 }
 
 // Parity: the archive answers eth_getLogs filters as the local stores do.
@@ -635,7 +674,7 @@ func openMemory(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRece
 	store := evmonly.NewMemoryReceiptStore()
 	ctx := sdk.Context{}.WithContext(t.Context())
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, recordsOf(t, &blocks[i])))
 	}
 	return store
 }
@@ -652,7 +691,7 @@ func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRec
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))
 	for i := range blocks {
-		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, nil, recordsOf(t, &blocks[i])))
+		require.NoError(t, store.SetReceipts(ctx, blocks[i].Number, recordsOf(t, &blocks[i])))
 	}
 	require.NoError(t, store.Flush())
 	return store

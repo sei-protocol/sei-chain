@@ -54,7 +54,10 @@ type testBackend struct {
 	gasLimit           func() uint64
 	minGasPrice        func() *big.Int
 	nextBaseFee        func() *big.Int
-	pendingNonce       func(context.Context, common.Address) (uint64, error)
+	// baseFeesAt holds the outcome of looking up the base fee of each block EvmBaseFeesAt() reports, with every
+	// other block pruned. Unset, every block runs at EvmBaseFee()'s.
+	baseFeesAt   map[uint64]abevm.BaseFee
+	pendingNonce func(context.Context, common.Address) (uint64, error)
 	// initialHeight is the genesis InitialHeight GenesisInitialHeight reports.
 	initialHeight int64
 	// peerCount is the count PeerCount reports.
@@ -102,7 +105,7 @@ func storeReceipts(
 	receipts ...receipthash.HashableReceipt,
 ) {
 	t.Helper()
-	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), height, nil, receipts))
+	require.NoError(t, store.SetReceipts(receiptContext(t.Context()), height, receipts))
 }
 
 // builtTransaction returns the signed transaction builder builds, its encoding, and its receipt.
@@ -181,13 +184,18 @@ func (b *testBackend) BlockBloom(ctx context.Context, number uint64) (ethtypes.B
 	return receiptmetrics.LogsBloom(found.Or(nil)), err
 }
 
-func (b *testBackend) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
-	return receiptdb.BlockStatsRange(receiptContext(ctx), b.store, from, to, percentiles, fallback)
+func (b *testBackend) BlockStatsRange(
+	ctx context.Context,
+	from uint64,
+	to uint64,
+	percentiles []float64,
+) (map[uint64]receipttypes.BlockStats, error) {
+	return receiptdb.BlockStatsRange(receiptContext(ctx), b.store, from, to, percentiles)
 }
 
 func (b *testBackend) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
 	if b.store == nil {
-		return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
+		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
 	return b.store.GetBlockStats(receiptContext(ctx), blockNumber)
 }
@@ -332,19 +340,44 @@ func (b *testBackend) BlockByNumber(ctx context.Context, height utils.Option[int
 		req.Height = &value
 	}
 	result, err := b.block(ctx, req)
-	return optionalTestBlock(result, err)
+	return b.withTestBaseFee(ctx, result, err)
 }
 
 func (b *testBackend) BlockByHash(ctx context.Context, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
 	result, err := b.blockByHash(ctx, &coretypes.RequestBlockByHash{Hash: hash.Bytes()})
-	return optionalTestBlock(result, err)
+	return b.withTestBaseFee(ctx, result, err)
 }
 
-func optionalTestBlock(block *abevm.EvmBlock, err error) (utils.Option[*abevm.EvmBlock], error) {
+// withTestBaseFee returns a copy of block with its base fee set from EvmBaseFeeAt() when it carries none, as the
+// node's backend does: None when that base fee is above the head, and an error when it is not held.
+func (b *testBackend) withTestBaseFee(
+	ctx context.Context,
+	block *abevm.EvmBlock,
+	err error,
+) (utils.Option[*abevm.EvmBlock], error) {
 	if err != nil || block == nil {
 		return utils.None[*abevm.EvmBlock](), err
 	}
-	return utils.Some(block), nil
+	withFee := *block
+	if withFee.BaseFee != nil {
+		return utils.Some(&withFee), nil
+	}
+	baseFee, err := b.EvmBaseFeeAt(ctx, uint64(block.Height))
+	if err != nil {
+		return utils.None[*abevm.EvmBlock](), err
+	}
+	switch baseFee.Status {
+	case abevm.BlockFound:
+		withFee.BaseFee = baseFee.Fee
+		return utils.Some(&withFee), nil
+	case abevm.BlockAboveHead:
+		return utils.None[*abevm.EvmBlock](), nil
+	case abevm.BlockPruned:
+		return utils.None[*abevm.EvmBlock](), &abevm.PrunedError{Height: utils.Clamp[int64](block.Height)}
+	default:
+		return utils.None[*abevm.EvmBlock](), fmt.Errorf("this node does not store the base fee of block %d",
+			block.Height)
+	}
 }
 
 func (b *testBackend) EvmHoldState() (int64, func()) {
@@ -384,6 +417,37 @@ func (b *testBackend) EvmNextBaseFee() *big.Int {
 		return b.EvmBaseFee()
 	}
 	return b.nextBaseFee()
+}
+
+// EvmBaseFeeAt answers the base fee EvmBaseFeesAt() reports for height.
+func (b *testBackend) EvmBaseFeeAt(ctx context.Context, height uint64) (abevm.BaseFee, error) {
+	fees, err := b.EvmBaseFeesAt(ctx, height, height)
+	if err != nil {
+		return abevm.BaseFee{}, fmt.Errorf("read the base fee of block %d: %w", height, err)
+	}
+	return fees[height], nil
+}
+
+// EvmBaseFeesAt answers what baseFeesAt holds for each block in [from, to], or EvmBaseFee() for each when it is unset.
+func (b *testBackend) EvmBaseFeesAt(_ context.Context, from uint64, to uint64) (map[uint64]abevm.BaseFee, error) {
+	fees := make(map[uint64]abevm.BaseFee)
+	for height := from; height <= to; height++ {
+		fee, ok := b.baseFeesAt[height]
+		switch {
+		case b.baseFeesAt == nil:
+			fees[height] = foundBaseFee(b.EvmBaseFee())
+		case ok:
+			fees[height] = fee
+		default:
+			fees[height] = abevm.BaseFee{Status: abevm.BlockPruned}
+		}
+	}
+	return fees, nil
+}
+
+// foundBaseFee returns the outcome of a base fee lookup that found fee.
+func foundBaseFee(fee *big.Int) abevm.BaseFee {
+	return abevm.BaseFee{Status: abevm.BlockFound, Fee: fee}
 }
 
 func (b *testBackend) EvmWaitForBlock(ctx context.Context, height int64) (*abevm.EvmBlock, error) {

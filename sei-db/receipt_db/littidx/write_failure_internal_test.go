@@ -105,7 +105,6 @@ func TestWriteFailureLatches(t *testing.T) {
 
 	rcpt := littCtxTestReceipt(t, 2, 0, addr, topic, 1)
 	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}),
 		errIndexCommit, "a commit after a failed write must be refused rather than queued")
 	require.ErrorIs(t, s.writeFailure(), errIndexCommit, "reading the failure must not consume it")
@@ -137,13 +136,11 @@ func TestInlineWriteFailureRefusesTheNextBlock(t *testing.T) {
 	index.failing.Store(true)
 	rcpt := littCtxTestReceipt(t, 2, 0, addr, topic, 1)
 	require.ErrorIs(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}), errIndexCommit)
 
 	index.failing.Store(false)
 	rcpt = littCtxTestReceipt(t, 3, 0, addr, topic, 1)
 	require.ErrorContains(t, s.SetReceipts(newTestCtxAtHeight(3), 3,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}), "skips block 2")
 	require.Equal(t, uint64(1), s.LatestVersion())
 }
@@ -155,7 +152,7 @@ func TestWriteAfterCloseIsRefused(t *testing.T) {
 	require.NoError(t, s.Close())
 
 	rcpt := littCtxTestReceipt(t, 1, 0, common.HexToAddress("0xfa31"), common.HexToHash("0xfa32"), 1)
-	err := s.SetReceipts(newTestCtxAtHeight(1), 1, nil, []receipthash.HashableReceipt{rcpt})
+	err := s.SetReceipts(newTestCtxAtHeight(1), 1, []receipthash.HashableReceipt{rcpt})
 	require.ErrorIs(t, err, ErrStoreClosed)
 }
 
@@ -173,7 +170,7 @@ func TestWriteAfterCloseIsRefusedWithAFullQueue(t *testing.T) {
 	rcpt := littCtxTestReceipt(t, 1, 0, common.HexToAddress("0xfa41"), common.HexToHash("0xfa42"), 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- s.SetReceipts(newTestCtxAtHeight(1), 1, nil, []receipthash.HashableReceipt{rcpt})
+		done <- s.SetReceipts(newTestCtxAtHeight(1), 1, []receipthash.HashableReceipt{rcpt})
 	}()
 	select {
 	case err := <-done:
@@ -198,7 +195,6 @@ func TestWriteRacingCloseIsEitherAppliedOrRefused(t *testing.T) {
 		go func() {
 			close(started)
 			result <- s.SetReceipts(newTestCtxAtHeight(1), 1,
-				nil,
 				[]receipthash.HashableReceipt{rcpt})
 		}()
 		<-started
@@ -218,6 +214,5 @@ func writeOneReceipt(t *testing.T, s *littReceiptStore, block uint64, addr commo
 	t.Helper()
 	rcpt := littCtxTestReceipt(t, block, 0, addr, topic, 1)
 	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(block), block,
-		nil,
 		[]receipthash.HashableReceipt{rcpt}))
 }

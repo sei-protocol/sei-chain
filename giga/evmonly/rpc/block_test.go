@@ -28,7 +28,6 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -108,7 +107,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 		Time:   time.Unix(1, 0),
 	}
 	wantErr := "block height 9223372036854775808 exceeds int64 range"
-	header, err := executionHeader(t.Context(), api.backend, block)
+	header, err := executionHeader(api.backend, block)
 	require.Nil(t, header)
 	require.EqualError(t, err, wantErr)
 
@@ -1189,43 +1188,15 @@ func TestBlockLogsBloomIsUnionOfReceiptBlooms(t *testing.T) {
 	// blockAPI instances below get their own backend copy instead of mutating the one it holds.
 	sub.Unsubscribe()
 
-	// Stored block stats and recomputation from block receipts must agree.
-	for _, bloomStore := range []receiptdb.GigaReceiptStore{store, &statslessCountingStore{GigaReceiptStore: store}} {
-		blockBackend := *backend
-		blocks := &blockAPI{backend: withStore(&blockBackend, bloomStore)}
-		for _, fullTx := range []bool{false, true} {
-			byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
-			require.NoError(t, err)
-			require.Equal(t, want, byNumber["logsBloom"])
-			byHash, err := blocks.GetBlockByHash(t.Context(), blockHash, fullTx)
-			require.NoError(t, err)
-			require.Equal(t, want, byHash["logsBloom"])
-		}
+	blockBackend := *backend
+	blocks := &blockAPI{backend: withStore(&blockBackend, store)}
+	for _, fullTx := range []bool{false, true} {
+		byNumber, err := blocks.GetBlockByNumber(t.Context(), 9, fullTx)
+		require.NoError(t, err)
+		require.Equal(t, want, byNumber["logsBloom"])
+		require.Equal(t, hexutil.Uint64(43_500), byNumber["gasUsed"])
+		byHash, err := blocks.GetBlockByHash(t.Context(), blockHash, fullTx)
+		require.NoError(t, err)
+		require.Equal(t, want, byHash["logsBloom"])
 	}
-
-	// A block without stored stats reads its receipts once for both its gas total and its bloom.
-	counting := &statslessCountingStore{GigaReceiptStore: store}
-	countingBackend := *backend
-	byNumber, err := (&blockAPI{backend: withStore(&countingBackend, counting)}).GetBlockByNumber(t.Context(), 9, false)
-	require.NoError(t, err)
-	require.Equal(t, hexutil.Uint64(43_500), byNumber["gasUsed"])
-	require.Equal(t, want, byNumber["logsBloom"])
-	require.Equal(t, 1, counting.blockReads)
-}
-
-// statslessCountingStore records no block stats and counts its one-block receipt reads.
-type statslessCountingStore struct {
-	receiptdb.GigaReceiptStore
-	blockReads int
-}
-
-func (*statslessCountingStore) GetBlockStats(sdk.Context, uint64) (receipttypes.BlockStats, error) {
-	return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
-}
-
-func (s *statslessCountingStore) GetBlockReceipts(
-	blockNumber uint64,
-) (utils.Option[[]receipthash.IndexedReceipt], error) {
-	s.blockReads++
-	return s.GigaReceiptStore.GetBlockReceipts(blockNumber)
 }

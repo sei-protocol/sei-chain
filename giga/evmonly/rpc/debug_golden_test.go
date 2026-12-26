@@ -339,12 +339,14 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 			store:       store,
 			receipts:    receipts,
 			byHash:      map[common.Hash]*abevm.EvmBlock{},
+			baseFees:    map[uint64]*big.Int{parentCtx.Number: parentCtx.BaseFee},
 		},
 		contexts: map[uint64]evmonly.BlockContext{parentCtx.Number: parentCtx},
 		parent: &abevm.EvmBlock{
-			Hash:   first.Header.ParentHash,
-			Height: atypes.RoadHeight(parentCtx.Number),
-			Time:   first.Header.Time.Add(-time.Second).UTC(), // one second before the first block, as parentCtx
+			Hash:    first.Header.ParentHash,
+			Height:  atypes.RoadHeight(parentCtx.Number),
+			Time:    first.Header.Time.Add(-time.Second).UTC(), // one second before the first block, as parentCtx
+			BaseFee: parentCtx.BaseFee,
 		},
 	}
 	execute := func(blockCtx evmonly.BlockContext, txs []abevm.RawTx) {
@@ -357,9 +359,11 @@ func replayForTrace(t *testing.T, fixture *parity.Fixture) *traceReplayBackend {
 		blockCtx := evmOnlyReplayContext(chainID, block)
 		resultBlock := fixtureBlock(block)
 		execute(blockCtx, resultBlock.Txs)
+		resultBlock.BaseFee = blockCtx.BaseFee
 		backend.blocks = append(backend.blocks, resultBlock)
 		backend.byHash[block.Header.Hash] = resultBlock
 		backend.contexts[blockCtx.Number] = blockCtx
+		backend.baseFees[blockCtx.Number] = blockCtx.BaseFee
 		backend.tip = blockCtx
 	}
 	require.NoError(t, executor.AwaitCommits())
@@ -389,7 +393,7 @@ func (b *traceReplayBackend) client(t *testing.T) *ethrpc.Client {
 
 func (b *traceReplayBackend) BlockByNumber(ctx context.Context, height utils.Option[int64]) (utils.Option[*abevm.EvmBlock], error) {
 	if h, ok := height.Get(); ok && h == int64(b.parent.Height) {
-		return optionalTestBlock(b.parent, nil)
+		return utils.Some(b.parent), nil
 	}
 	return b.replayBackend.BlockByNumber(ctx, height)
 }

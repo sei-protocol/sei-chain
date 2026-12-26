@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"sort"
 	"sync"
@@ -161,7 +160,6 @@ func (s *MemoryReceiptStore) Flush() error {
 func (s *MemoryReceiptStore) SetReceipts(
 	ctx sdk.Context,
 	blockNumber uint64,
-	baseFee *big.Int,
 	receipts []receipthash.HashableReceipt,
 ) error {
 	if err := receiptContextError(ctx); err != nil {
@@ -174,11 +172,7 @@ func (s *MemoryReceiptStore) SetReceipts(
 	if err != nil {
 		return fmt.Errorf("index the receipts of block %d: %w", blockNumber, err)
 	}
-	if baseFee != nil {
-		baseFee = new(big.Int).Set(baseFee)
-	}
-	stats := receiptmetrics.ComputeIndexedBlockStats(indexed, baseFee, receiptmetrics.DefaultRewardPercentiles)
-	stats.BaseFee = baseFee
+	stats := receiptmetrics.ComputeIndexedBlockStats(indexed, receiptmetrics.DefaultRewardPercentiles)
 	if err := s.storeBlock(ctx, blockNumber, indexed, stats); err != nil {
 		return err
 	}
@@ -187,16 +181,14 @@ func (s *MemoryReceiptStore) SetReceipts(
 	return nil
 }
 
-// GetBlockStats returns the aggregate stats recorded for blockNumber when its receipts were set.
+// GetBlockStats returns the aggregate stats of blockNumber's receipts, or receiptdb.ErrNotFound when the store does
+// not hold the block.
 func (s *MemoryReceiptStore) GetBlockStats(_ sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if blockNumber < s.earliestVersion {
-		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
-	}
 	stats, ok := s.blockStats[blockNumber]
-	if !ok {
-		return receipttypes.BlockStats{}, receiptdb.ErrBlockStatsNotSupported
+	if !ok || blockNumber < s.earliestVersion {
+		return receipttypes.BlockStats{}, receiptdb.ErrNotFound
 	}
 	return stats, nil
 }

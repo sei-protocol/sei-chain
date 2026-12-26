@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -84,9 +83,9 @@ func (r *ChainReader) BlockBloom(ctx context.Context, number uint64) (ethtypes.B
 	return receiptmetrics.LogsBloom(found.Or(nil)), nil
 }
 
-// GetBlockStats returns the aggregate stats recorded when the block's receipts were written, or, for a block the
-// receipt store no longer holds, the same stats computed from the archive over the default reward percentiles. It
-// returns receiptdb.ErrNotFound when neither holds the block.
+// GetBlockStats returns the aggregate stats of the block's receipts, from the receipt store or, for a block it no
+// longer holds, computed from the archive over the default percentiles. It returns receiptdb.ErrNotFound when neither
+// holds the block.
 func (r *ChainReader) GetBlockStats(ctx context.Context, blockNumber uint64) (receipttypes.BlockStats, error) {
 	stats, err := r.receipts.GetBlockStats(receiptContext(ctx), blockNumber)
 	if r.archive == nil || !errors.Is(err, receiptdb.ErrNotFound) {
@@ -103,10 +102,15 @@ func (r *ChainReader) GetBlockStats(ctx context.Context, blockNumber uint64) (re
 	return stats, nil
 }
 
-// BlockStatsRange returns the available blocks in [from, to] with the requested reward percentiles.
-func (r *ChainReader) BlockStatsRange(ctx context.Context, from, to uint64, percentiles []float64, fallback *big.Int) (map[uint64]receipttypes.BlockStats, error) {
+// BlockStatsRange returns the available blocks in [from, to] with the requested price percentiles.
+func (r *ChainReader) BlockStatsRange(
+	ctx context.Context,
+	from uint64,
+	to uint64,
+	percentiles []float64,
+) (map[uint64]receipttypes.BlockStats, error) {
 	floor := r.retentionFloor()
-	rows, err := receiptdb.BlockStatsRange(receiptContext(ctx), r.receipts, max(floor, from), to, percentiles, fallback)
+	rows, err := receiptdb.BlockStatsRange(receiptContext(ctx), r.receipts, max(floor, from), to, percentiles)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +455,8 @@ func evmBlockOf(block *archive.Block) *abevm.EvmBlock {
 		Hash:       block.Hash,
 		Height:     types.RoadHeight(block.Number),
 		Time:       time.Unix(0, tmutils.Clamp[int64](block.UnixNano)),
-		Execution:  tmutils.Some(abevm.BlockExecution{BaseFee: block.BaseFee, GasUsed: block.GasUsed}),
+		BaseFee:    block.BaseFee,
+		Execution:  tmutils.Some(abevm.BlockExecution{GasUsed: block.GasUsed}),
 		Txs:        txs,
 	}
 }

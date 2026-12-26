@@ -161,7 +161,7 @@ func (b *traceBackend) ethBlock(ctx context.Context, block *abevm.EvmBlock) (*et
 			return nil, err
 		}
 	}
-	header, err := executionHeader(ctx, b.backend, block)
+	header, err := executionHeader(b.backend, block)
 	if err != nil {
 		return nil, err
 	}

@@ -1,8 +1,6 @@
 package receiptdb
 
 import (
-	"math/big"
-
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 
@@ -43,8 +41,6 @@ type GigaReceiptStore interface {
 		ctx sdk.Context,
 		// The block that holds the receipts, at least 1.
 		blockNumber uint64,
-		// The base fee the block ran at, recorded as its BlockStats.BaseFee. Nil records none.
-		baseFee *big.Int,
 		// The block's receipts, in execution order. The slice must not be modified after the call.
 		receipts []receipthash.HashableReceipt,
 	) error
@@ -53,8 +49,7 @@ type GigaReceiptStore interface {
 	// and is reflected in LatestVersion().
 	Flush() error
 
-	// GetBlockStats returns the aggregate stats recorded when the block's receipts were written.
-	// See ErrNotFound and ErrBlockStatsNotSupported.
+	// GetBlockStats returns the aggregate stats of the block's receipts, or ErrNotFound when the block is not held.
 	GetBlockStats(ctx sdk.Context, blockNumber uint64) (receipttypes.BlockStats, error)
 
 	// GetBlockReceipts returns a block's receipts in execution order. A stored empty block returns

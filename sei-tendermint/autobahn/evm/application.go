@@ -92,6 +92,11 @@ type Application interface {
 	EvmChainConfig() *params.ChainConfig
 	// EvmBaseFee returns the base fee the most recently committed block ran at.
 	EvmBaseFee() *big.Int
+	// EvmBaseFeeAt looks up the base fee the block at height runs at, in this node's state and then in the archive.
+	EvmBaseFeeAt(ctx context.Context, height uint64) (BaseFee, error)
+	// EvmBaseFeesAt looks up, as EvmBaseFeeAt() does, the base fee of each block in [from, to], returning an entry
+	// for every height.
+	EvmBaseFeesAt(ctx context.Context, from uint64, to uint64) (map[uint64]BaseFee, error)
 	// EvmNextBaseFee returns the base fee the block after the most recently committed one runs at.
 	EvmNextBaseFee() *big.Int
 	// EvmGasLimit returns the gas limit of the most recently committed block.

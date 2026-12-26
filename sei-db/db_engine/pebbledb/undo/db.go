@@ -27,6 +27,8 @@ import (
 	"github.com/cockroachdb/pebble/v2/sstable"
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/sei-protocol/seilog"
+
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/errgroup"
 
@@ -90,7 +92,7 @@ type Database struct {
 	bucketSize uint64
 
 	// latestHeight is the height of the current head: every record at or below it is written.
-	latestHeight atomic.Uint64
+	latestHeight tmutils.AtomicSend[uint64]
 
 	// head is the current-state view reads fall back to, with the height it describes.
 	head atomic.Pointer[head]
@@ -216,8 +218,8 @@ func newDatabase(storage *pebble.DB, dataDir string, cfg config.StateStoreConfig
 		stopPruner:     make(chan struct{}),
 		prunerDone:     make(chan struct{}),
 		queue:          seidbmetrics.NewQueueMeter(meter, "pebble_undo_pending_changes"),
+		latestHeight:   tmutils.NewAtomicSend(latest),
 	}
-	db.latestHeight.Store(latest)
 	db.earliestHeight.Store(earliest)
 	go db.writeInBackground()
 	go db.pruneInBackground()
@@ -702,6 +704,9 @@ func (v *View) Get(key []byte) (_ []byte, err error) {
 func (db *Database) GetLatestVersion() int64 {
 	return int64(db.latestHeight.Load()) //nolint:gosec // heights enter the store as int64
 }
+
+// Head observes the latest block whose records are written and readable.
+func (db *Database) Head() tmutils.AtomicRecv[uint64] { return db.latestHeight.Subscribe() }
 
 // GetEarliestVersion returns the lowest height a view can open at.
 func (db *Database) GetEarliestVersion() int64 {

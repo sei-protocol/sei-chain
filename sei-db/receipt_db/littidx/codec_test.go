@@ -12,7 +12,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // newCodecTestLog returns a log emitted by address with the given topics and two bytes of data.
@@ -87,22 +86,12 @@ func TestDecodeReceiptRecordDoesNotRetainItsInput(t *testing.T) {
 func TestDecodeReceiptRecordRejectsMalformedInput(t *testing.T) {
 	receipt := codecTestReceipt(t)
 	valid := encodeReceiptRecord(&receipt)
-	v1Header := append([]byte{receiptRecordV1}, make([]byte, receiptRecordV1HeaderLen-1)...)
-	badTxHash := legacyReceiptProto()
-	badTxHash.TxHashHex = "0xabc"
-	longBloom := legacyReceiptProto()
-	longBloom.LogsBloom = make([]byte, ethtypes.BloomByteLength+1)
 	testCases := map[string][]byte{
 		"empty":                    nil,
 		"v2 header cut short":      valid[:receiptRecordV2HeaderLen-1],
 		"v2 receipt cut short":     valid[:len(valid)-1],
 		"v2 trailing byte":         append(bytes.Clone(valid), 0),
 		"v2 unknown serialization": append(bytes.Clone(valid[:receiptRecordV2HeaderLen]), 0x09),
-		"v1 header cut short":      v1Header[:3],
-		"v1 body not a receipt":    append(bytes.Clone(v1Header), 0xff, 0xff),
-		"bare body not a receipt":  {0xff, 0xff, 0xff},
-		"bare body bad tx hash":    marshalReceiptProto(t, badTxHash),
-		"bare body bloom too long": marshalReceiptProto(t, longBloom),
 	}
 	for name, raw := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -112,99 +101,16 @@ func TestDecodeReceiptRecordRejectsMalformedInput(t *testing.T) {
 	}
 }
 
-// TestDecodeReceiptRecordRejectsReservedVersions pins that every leading byte below minProtobufTagByte other than a
-// known version is rejected rather than read as a bare receipt proto.
-func TestDecodeReceiptRecordRejectsReservedVersions(t *testing.T) {
-	for version := byte(0); version < minProtobufTagByte; version++ {
-		if version == receiptRecordV1 || version == receiptRecordV2 {
+// TestDecodeReceiptRecordRejectsOtherVersions pins that every leading byte other than the written version is
+// rejected.
+func TestDecodeReceiptRecordRejectsOtherVersions(t *testing.T) {
+	for version := range 256 {
+		if byte(version) == receiptRecordV2 {
 			continue
 		}
 		raw := make([]byte, receiptRecordV2HeaderLen+4)
-		raw[0] = version
+		raw[0] = byte(version)
 		_, err := decodeReceiptRecord(raw)
 		require.ErrorContains(t, err, "unsupported receipt record version", "leading byte 0x%02x", version)
 	}
-}
-
-// marshalReceiptProto returns receipt marshaled, failing the test on an error.
-func marshalReceiptProto(t *testing.T, receipt *evmtypes.Receipt) []byte {
-	t.Helper()
-	raw, err := receipt.Marshal()
-	require.NoError(t, err)
-	return raw
-}
-
-// legacyReceiptProto returns a receipt proto as the executor stored one before records held hashable receipts:
-// block 9, transaction 4, two logs numbered from 6 across the block. Its bloom is not the one its logs produce, so a
-// read that recomputes the bloom instead of taking the stored one is caught.
-func legacyReceiptProto() *evmtypes.Receipt {
-	bloom := codecTestBloom()
-	return &evmtypes.Receipt{
-		TxType:            2,
-		CumulativeGasUsed: 90_000,
-		TxHashHex:         common.HexToHash("0xaa").Hex(),
-		GasUsed:           21_000,
-		EffectiveGasPrice: 1<<64 - 1,
-		BlockNumber:       9,
-		TransactionIndex:  4,
-		Status:            1,
-		From:              common.HexToAddress("0x44").Hex(),
-		To:                common.HexToAddress("0x55").Hex(),
-		LogsBloom:         bloom[:],
-		Logs: []*evmtypes.Log{
-			{Address: common.HexToAddress("0x11").Hex(), Topics: []string{common.HexToHash("0x22").Hex()},
-				Data: []byte{0xbe, 0xef}, Index: 6},
-			{Address: common.HexToAddress("0x33").Hex(), Topics: []string{}, Index: 7},
-		},
-	}
-}
-
-// requireLegacyReceipt requires got to be the receipt legacyReceiptProto() holds.
-func requireLegacyReceipt(t *testing.T, got receipthash.IndexedReceipt) {
-	t.Helper()
-	want, err := convertToHashableReceipt(legacyReceiptProto())
-	require.NoError(t, err)
-	require.Equal(t, receipthash.IndexedReceipt{
-		Receipt:           want,
-		BlockNumber:       9,
-		TransactionIndex:  4,
-		CumulativeGasUsed: 90_000,
-		FirstLogIndex:     6,
-		LogsBloom:         codecTestBloom(),
-	}, got)
-	require.Equal(t, new(big.Int).SetUint64(1<<64-1), got.Receipt.EffectiveGasPrice())
-}
-
-// A version 1 record, a receipt proto behind the location of its transaction in the block store, decodes from the
-// proto alone.
-func TestDecodeReceiptRecordReadsVersion1(t *testing.T) {
-	raw := []byte{receiptRecordV1}
-	raw = binary.BigEndian.AppendUint64(raw, 9)
-	raw = binary.BigEndian.AppendUint32(raw, 42)
-	raw = binary.BigEndian.AppendUint32(raw, 100)
-	raw = append(raw, marshalReceiptProto(t, legacyReceiptProto())...)
-
-	got, err := decodeReceiptRecord(raw)
-	require.NoError(t, err)
-	requireLegacyReceipt(t, got)
-}
-
-// A bare receipt proto, written before records had any prefix, decodes.
-func TestDecodeReceiptRecordReadsABareReceiptProto(t *testing.T) {
-	raw := marshalReceiptProto(t, legacyReceiptProto())
-	require.GreaterOrEqual(t, raw[0], minProtobufTagByte)
-
-	got, err := decodeReceiptRecord(raw)
-	require.NoError(t, err)
-	requireLegacyReceipt(t, got)
-}
-
-// A legacy receipt without logs has no first log to number it by.
-func TestDecodeReceiptRecordOfALegacyReceiptWithoutLogs(t *testing.T) {
-	proto := legacyReceiptProto()
-	proto.Logs = nil
-	got, err := decodeReceiptRecord(marshalReceiptProto(t, proto))
-	require.NoError(t, err)
-	require.Zero(t, got.FirstLogIndex)
-	require.Empty(t, got.Receipt.Logs())
 }

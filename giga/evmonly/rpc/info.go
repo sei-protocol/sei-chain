@@ -224,11 +224,15 @@ func (api *infoAPI) congestionReward(ctx context.Context, current int64) (*big.I
 	if stats.TotalGasUsed <= gasLimit*gasPriceCongestionThresholdPercent/100 {
 		return nil, false
 	}
-	reward, ok := stats.RewardAt(gasPriceCongestionPercentile)
+	price, ok := stats.PriceAt(gasPriceCongestionPercentile)
 	if !ok {
 		return nil, false
 	}
-	return new(big.Int).SetUint64(reward), true
+	baseFee, err := api.backend.EvmBaseFeeAt(ctx, utils.Clamp[uint64](current))
+	if err != nil || baseFee.Status != abevm.BlockFound {
+		return nil, false
+	}
+	return new(big.Int).Sub(price, baseFee.Fee), true
 }
 
 // MaxPriorityFeePerGas returns the suggested priority fee for the latest block.
@@ -245,7 +249,7 @@ func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, err
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
 	n := utils.Clamp[uint64](current)
-	rows, err := api.backend.BlockStatsRange(ctx, n, n, []float64{gasPriceCongestionPercentile}, api.backend.EvmBaseFee())
+	rows, err := api.backend.BlockStatsRange(ctx, n, n, []float64{gasPriceCongestionPercentile})
 	if err != nil {
 		return nil, fmt.Errorf("read block stats for priority fee: %w", err)
 	}
@@ -256,8 +260,21 @@ func (api *infoAPI) MaxPriorityFeePerGas(ctx context.Context) (*hexutil.Big, err
 	if stats.TotalGasUsed <= gasLimit*gasPriceCongestionThresholdPercent/100 {
 		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
 	}
-	reward, _ := stats.RewardAt(gasPriceCongestionPercentile)
-	return (*hexutil.Big)(new(big.Int).SetUint64(reward)), nil
+	price, ok := stats.PriceAt(gasPriceCongestionPercentile)
+	if !ok {
+		// The block holds no priced transaction.
+		return (*hexutil.Big)(new(big.Int)), nil
+	}
+	baseFee, err := api.backend.EvmBaseFeeAt(ctx, n)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("read the base fee of block %d for priority fee: %w", n, err)
+	case baseFee.Status == abevm.BlockAboveHead:
+		return (*hexutil.Big)(big.NewInt(defaultPriorityFeePerGas)), nil
+	case baseFee.Status != abevm.BlockFound:
+		return nil, baseFeeError(baseFee.Status, n)
+	}
+	return (*hexutil.Big)(new(big.Int).Sub(price, baseFee.Fee)), nil
 }
 
 // suggestedGasPrice scales floor up by the gas-price suggestion margin,
@@ -332,26 +349,39 @@ func (api *infoAPI) resolveEndHeight(ctx context.Context, lastBlock ethrpc.Block
 }
 
 // walkFeeHistoryRange collects gasUsedRatio, baseFee, and reward entries for the blockCount
-// blocks ending at end, oldest first, skipping heights before the chain's first block or pruned
-// below the retention floor.
+// blocks ending at end, oldest first, skipping heights before the chain's first block or no longer
+// held. The range ends early when the base fee it needs of a block is not yet available.
 func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int64, gasLimit uint64, rewardPercentiles []float64) (*FeeHistoryResult, error) {
 	result := &FeeHistoryResult{GasUsedRatio: []float64{}}
 	// lastGoodResult is the most recent contiguous run completed before a hole, returned if
 	// nothing follows the hole.
 	var lastGoodResult *FeeHistoryResult
 	start := max(end-blockCount+1, earliestHeight(ctx, api.backend))
-	// A historical request also needs the next committed block's base fee.
-	last := end
-	if end < utils.Clamp[int64](api.backend.LatestReceiptVersion()) {
-		last++
+	// The base fees reach one block past end, whose base fee the response also reports.
+	baseFees, err := api.backend.EvmBaseFeesAt(ctx, utils.Clamp[uint64](start), utils.Clamp[uint64](end+1))
+	if err != nil {
+		return nil, fmt.Errorf("read base fees for fee history: %w", err)
 	}
-	rows, err := api.backend.BlockStatsRange(ctx, utils.Clamp[uint64](start), utils.Clamp[uint64](last), rewardPercentiles, api.backend.EvmBaseFee())
+	for height := start; height <= end+1; height++ {
+		if baseFees[utils.Clamp[uint64](height)].Status == abevm.BlockAboveHead {
+			// The block before this one is reported with this one's base fee, so the range ends two blocks back.
+			end = height - 2
+			break
+		}
+	}
+	if end < start {
+		return nil, rpcerr.ResourceUnavailable(fmt.Errorf("the base fee of block %d is not yet available", start))
+	}
+	rows, err := api.backend.BlockStatsRange(
+		ctx, utils.Clamp[uint64](start), utils.Clamp[uint64](end), rewardPercentiles)
 	if err != nil {
 		return nil, err
 	}
 	for height := start; height <= end; height++ {
 		stats, ok := rows[utils.Clamp[uint64](height)]
-		if !ok {
+		baseFee := baseFees[utils.Clamp[uint64](height)]
+		// A block is reported only when both its receipts and its base fee are held.
+		if !ok || baseFee.Status != abevm.BlockFound {
 			if result.OldestBlock != nil {
 				lastGoodResult = result
 				result = &FeeHistoryResult{GasUsedRatio: []float64{}}
@@ -362,13 +392,9 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 			result.OldestBlock = (*hexutil.Big)(big.NewInt(height))
 		}
 		result.GasUsedRatio = append(result.GasUsedRatio, gasUsedRatio(stats.TotalGasUsed, gasLimit))
-		baseFee := stats.BaseFee
-		if baseFee == nil {
-			baseFee = unrecordedBaseFee(api.backend, height)
-		}
-		result.BaseFee = append(result.BaseFee, (*hexutil.Big)(baseFee))
+		result.BaseFee = append(result.BaseFee, (*hexutil.Big)(baseFee.Fee))
 		if len(rewardPercentiles) > 0 {
-			result.Reward = append(result.Reward, rewardRow(stats, rewardPercentiles))
+			result.Reward = append(result.Reward, rewardRow(stats, baseFee.Fee, rewardPercentiles))
 		}
 	}
 	if result.OldestBlock == nil {
@@ -384,11 +410,11 @@ func (api *infoAPI) walkFeeHistoryRange(ctx context.Context, end, blockCount int
 	// baseFeePerGas carries one more entry than gasUsedRatio: the base fee of the block after the
 	// newest one reported, which is set before that block runs.
 	newest := result.OldestBlock.ToInt().Int64() + int64(len(result.GasUsedRatio)) - 1
-	next := rows[utils.Clamp[uint64](newest+1)].BaseFee
-	if next == nil {
-		next = unrecordedBaseFee(api.backend, newest+1)
+	next := baseFees[utils.Clamp[uint64](newest+1)]
+	if next.Status != abevm.BlockFound {
+		return nil, baseFeeError(next.Status, utils.Clamp[uint64](newest+1))
 	}
-	result.BaseFee = append(result.BaseFee, (*hexutil.Big)(next))
+	result.BaseFee = append(result.BaseFee, (*hexutil.Big)(next.Fee))
 	return result, nil
 }
 
@@ -402,12 +428,16 @@ func gasUsedRatio(totalGasUsed, gasLimit uint64) float64 {
 	return float64(ratioInt) / 10000.0
 }
 
-// rewardRow formats the block's rewards in the order requested by the caller.
-func rewardRow(stats receipttypes.BlockStats, rewardPercentiles []float64) []*hexutil.Big {
+// rewardRow returns the rewards of a block run at baseFee, in the order of rewardPercentiles. A block holding no priced
+// transaction rewards zero.
+func rewardRow(stats receipttypes.BlockStats, baseFee *big.Int, rewardPercentiles []float64) []*hexutil.Big {
 	row := make([]*hexutil.Big, len(rewardPercentiles))
 	for i, p := range rewardPercentiles {
-		reward, _ := stats.RewardAt(p)
-		row[i] = (*hexutil.Big)(new(big.Int).SetUint64(reward))
+		if price, ok := stats.PriceAt(p); ok {
+			row[i] = (*hexutil.Big)(new(big.Int).Sub(price, baseFee))
+		} else {
+			row[i] = (*hexutil.Big)(new(big.Int))
+		}
 	}
 	return row
 }

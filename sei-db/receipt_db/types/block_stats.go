@@ -2,34 +2,33 @@ package types
 
 import "math/big"
 
-// RewardPercentile is one gas-weighted reward percentile computed at block-write time.
-type RewardPercentile struct {
-	// Percentile is matched exactly against a request; no rounding or interpolation.
+// PricePercentile is one gas-weighted effective gas price percentile of a block's priced receipts.
+type PricePercentile struct {
+	// The percentile, matched exactly against a request with no rounding or interpolation.
 	Percentile float64
-	Reward     uint64
+	// The effective gas price at Percentile.
+	Price *big.Int
 }
 
-// BlockStats is the block-level aggregate recorded alongside a block's receipts.
+// BlockStats is the block-level aggregate of a block's receipts.
 type BlockStats struct {
-	// TotalGasUsed is summed over every receipt in the block, for gasUsedRatio.
+	// The gas used by every receipt in the block.
 	TotalGasUsed uint64
-	TxCount      uint32
-	// RewardGasUsed is summed over only the reward-eligible receipts (see ReceiptRecord.Reward) —
-	// the weighting denominator for RewardPercentiles.
-	RewardGasUsed uint64
-	// RewardPercentiles is sorted ascending by Percentile; empty if no receipt was reward-eligible.
-	RewardPercentiles []RewardPercentile
-	// BaseFee is the base fee the block ran at, or nil when its writer recorded none.
-	BaseFee *big.Int
+	// The number of receipts in the block.
+	TxCount uint32
+	// The gas used by the receipts with a nonzero effective gas price, the weight PricePercentiles is taken over.
+	PricedGasUsed uint64
+	// The price percentiles, sorted ascending by Percentile. Empty when no receipt has a nonzero price.
+	PricePercentiles []PricePercentile
 }
 
-// RewardAt returns the stored reward for percentile p and whether it was found, matching
-// exactly: a near-miss (e.g. 50.004 against a stored 50) is a miss, not a match.
-func (s BlockStats) RewardAt(p float64) (uint64, bool) {
-	for _, rp := range s.RewardPercentiles {
-		if rp.Percentile == p {
-			return rp.Reward, true
+// PriceAt returns the stored price for percentile p and whether it was found. A near miss (50.004 against a
+// stored 50) is a miss.
+func (s BlockStats) PriceAt(p float64) (*big.Int, bool) {
+	for _, pp := range s.PricePercentiles {
+		if pp.Percentile == p {
+			return pp.Price, true
 		}
 	}
-	return 0, false
+	return nil, false
 }
