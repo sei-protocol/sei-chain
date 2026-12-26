@@ -44,7 +44,7 @@ func (r *StateReader) ViewAt(ctx context.Context, height int64) (gigatypes.EVMSt
 	return r.openView(ctx, height, false)
 }
 
-// BlockStartView opens the state before block number and preloads recent changes for replay.
+// BlockStartView opens the state before block number and preloads prior account and slot values for replay.
 // The caller must close the view.
 func (r *StateReader) BlockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
 	return r.openView(ctx, number-1, true)

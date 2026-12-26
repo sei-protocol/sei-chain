@@ -69,6 +69,10 @@ type Exporter struct {
 	// onCommit, when not nil, is called with each value latest takes.
 	onCommit func(block uint64)
 
+	// pending guards the undo columns while blocks are appended or batches recycled.
+	// Readers never take mu, which can be held waiting for a ClickHouse write.
+	pending pendingUndo
+
 	// mu guards the fields below, which ArchiveBlock shares with the periodic flush.
 	mu  sync.Mutex
 	cur *batch
@@ -137,6 +141,7 @@ func startExporter(ctx context.Context, cfg clickhouse.Config, chainID, first ui
 		interrupted: interrupted,
 		onCommit:    onCommit,
 		cur:         newBatch(),
+		pending:     pendingUndo{added: make(chan struct{})},
 		next:        next,
 	}
 	if interrupted != nil {
@@ -169,7 +174,7 @@ func (e *Exporter) ArchiveBlock(_ context.Context, block *archive.ExecutedBlock)
 	if number != e.next {
 		return fmt.Errorf("archive expects block %d, got block %d", e.next, number)
 	}
-	if err := e.cur.add(block); err != nil {
+	if err := e.pending.add(e.cur, block); err != nil {
 		return fmt.Errorf("archive block %d: %w", number, err)
 	}
 	e.next = number + 1
@@ -261,6 +266,7 @@ func (e *Exporter) writeBatches() {
 			logger.Error("archive batch given up on", "from", b.first, "to", b.last, "err", err)
 			e.writeErr.Store(&err)
 		}
+		e.pending.release(b)
 		b.reset()
 		e.free <- b
 	}

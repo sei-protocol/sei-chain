@@ -443,7 +443,7 @@ func TestMidChainArchiveReplaysAContractDeployedBeforeArchival(t *testing.T) {
 	require.Equal(t, traced.Output, call.Output)
 }
 
-func TestMidChainArchiveTracesReportUnavailableState(t *testing.T) {
+func TestMidChainArchiveTraceBoundary(t *testing.T) {
 	chain := newCounterChain(t)
 	// The archive starts at 3. This sender's first archived balance and nonce are from block 4.
 	key := newEVMOnlyTestKey()
@@ -483,10 +483,23 @@ func TestMidChainArchiveTracesReportUnavailableState(t *testing.T) {
 	unavailable("debug_traceBlockByNumber", "0x3", tracer)
 	unavailable("debug_traceTransaction", chain.txs[3][0].Hash(), tracer)
 
-	// Block 3 is available, but its state cannot answer reads of the second sender.
+	// Block 4 records the second sender's state before its first archived change.
 	transfer := map[string]any{"from": chain.sender, "to": sender, "value": "0x1"}
-	unavailable("debug_traceCall", transfer, "0x3", tracer)
-	unavailable("debug_traceTransaction", chain.txs[4][0].Hash(), tracer)
-	unavailable("debug_traceBlockByNumber", "0x4", tracer)
-	unavailable("debug_traceBlockByHash", evmOnlyTestBlock(app, 4).Hash, tracer)
+	var credited callTrace
+	require.NoError(t, client.CallContext(t.Context(), &credited, "debug_traceCall", transfer, "0x3", tracer))
+	require.Empty(t, credited.Error)
+	require.Equal(t, hexutil.Uint64(21000), credited.GasUsed)
+	var transaction callTrace
+	require.NoError(t, client.CallContext(t.Context(), &transaction, "debug_traceTransaction", chain.txs[4][0].Hash(), tracer))
+	require.Empty(t, transaction.Error)
+	require.Equal(t, output, transaction.Output)
+	type tracedTx struct {
+		TxHash common.Hash
+		Result callTrace
+	}
+	var block, byHash []tracedTx
+	require.NoError(t, client.CallContext(t.Context(), &block, "debug_traceBlockByNumber", "0x4", tracer))
+	require.NoError(t, client.CallContext(t.Context(), &byHash, "debug_traceBlockByHash", evmOnlyTestBlock(app, 4).Hash, tracer))
+	require.Equal(t, []tracedTx{{TxHash: chain.txs[4][0].Hash(), Result: transaction}}, block)
+	require.Equal(t, block, byHash)
 }

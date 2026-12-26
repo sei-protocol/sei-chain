@@ -44,6 +44,7 @@ func (c Config) options(database string, opts Options) ch.Options {
 		Compression: ch.CompressionLZ4,
 		ClientName:  opts.Name,
 		ReadTimeout: opts.ReadTimeout,
+		Settings:    opts.Settings,
 	}
 }
 
@@ -55,6 +56,8 @@ type Options struct {
 	MaxConns int32
 	// ReadTimeout bounds each wait for the server; 0 uses ch-go's default.
 	ReadTimeout time.Duration
+	// Settings are sent with every query on every pooled connection.
+	Settings []ch.Setting
 }
 
 // Client runs statements against one ClickHouse database. It is safe for concurrent use.

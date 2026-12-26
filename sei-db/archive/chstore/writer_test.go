@@ -75,11 +75,10 @@ func testWriter(t *testing.T, cfg clickhouse.Config) *writer {
 	return w
 }
 
-// rowCounts returns the row count of every archive table.
+// rowCounts returns the row counts of the tables written by the exporter.
 func rowCounts(t *testing.T, cfg clickhouse.Config) map[string]uint64 {
 	out := map[string]uint64{}
-	for _, table := range []string{tableBlocks, tableTxs, tableBlockLocator, tableTxLocator, tableLogs, tableAccountChanges,
-		tableAccountHistory, tableStorageChanges, tableStorageHistory, tableCode, tableCommits} {
+	for _, table := range []string{tableBlocks, tableTxs, tableBlockLocator, tableTxLocator, tableLogs, tableAccountUndo, tableAccountHistory, tableStorageUndo, tableStorageHistory, tableCode, tableCommits} {
 		out[table] = query(t, cfg, "SELECT count() AS a FROM "+table)[0]
 	}
 	return out
@@ -117,10 +116,10 @@ func TestWrite(t *testing.T) {
 		tableBlockLocator:   5,
 		tableTxLocator:      10,
 		tableLogs:           5,
-		tableAccountChanges: 10,
+		tableAccountUndo:    10,
 		tableAccountHistory: 10,
-		tableStorageChanges: 10,
 		tableStorageHistory: 10,
+		tableStorageUndo:    10,
 		tableCode:           5,
 		tableCommits:        4, // a pending and a committed row per batch
 	}, rowCounts(t, cfg))
@@ -134,9 +133,9 @@ func TestWrite(t *testing.T) {
 	require.Equal(t, []uint64{testBlock(2).UnixNano}, query(t, cfg,
 		"SELECT toUInt64(toUnixTimestamp64Nano(block_time)) AS a FROM blocks WHERE block_number = 2"))
 	require.Equal(t, []uint64{900}, query(t, cfg,
-		"SELECT toUInt64(balance) AS a FROM account_changes WHERE block_number = 2 AND nonce = 6"))
+		"SELECT toUInt64(balance) AS a FROM account_undo WHERE block_number = 2 AND nonce = 4"))
 	require.Equal(t, []uint64{0}, query(t, cfg,
-		"SELECT toUInt64(count()) AS a FROM storage_changes WHERE block_number = 2 AND value != repeat('\\0', 32)"+
+		"SELECT toUInt64(count()) AS a FROM storage_undo WHERE block_number = 2 AND value != repeat('\\0', 32)"+
 			" AND slot = unhex('52'||repeat('00', 31))"))
 }
 
@@ -172,35 +171,12 @@ func TestStateReads(t *testing.T) {
 	w := testWriter(t, cfg)
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 5), time.Now()))
 
-	// Block 1's contract wrote slot 0x51 in block 1 only, so at height 4 it still holds that value.
-	const (
-		contract = "toFixedString(unhex('000000000000000000000000000000000000c001'), 20)"
-		slot     = "toFixedString(unhex('51' || repeat('00', 31)), 32)"
-		sender   = "toFixedString(unhex('000000000000000000000000000000000000005e'), 20)"
-	)
-	require.Equal(t, []uint64{1}, query(t, cfg, "SELECT block_number AS a FROM storage_history"+
-		" WHERE "+historyKeySQL("concat("+contract+", "+slot+")")+
-		" AND block_number <= 4 ORDER BY block_number DESC LIMIT 1"))
-	require.Equal(t, []uint64{1}, query(t, cfg, "SELECT toUInt64(count()) AS a FROM storage_changes"+
-		" WHERE block_number = 1 AND address = "+contract+" AND slot = "+slot+
-		" AND value = toFixedString(unhex('7a01' || repeat('00', 30)), 32)"))
-
-	// The sender changes in every block, so its newest change at height 3 is block 3's.
-	require.Equal(t, []uint64{3}, query(t, cfg, "SELECT block_number AS a FROM account_history"+
-		" WHERE "+historyKeySQL(sender)+" AND block_number <= 3 ORDER BY block_number DESC LIMIT 1"))
-	require.Equal(t, []uint64{8}, query(t, cfg,
-		"SELECT nonce AS a FROM account_changes WHERE block_number = 3 AND address = "+sender))
-
-	// Everything block 2 changed.
-	require.Equal(t, []uint64{2}, query(t, cfg, "SELECT toUInt64(count()) AS a FROM account_changes WHERE block_number = 2"))
-	require.Equal(t, []uint64{2}, query(t, cfg, "SELECT toUInt64(count()) AS a FROM storage_changes WHERE block_number = 2"))
-}
-
-// historyKeySQL returns the condition that selects the history rows of the account or slot whose
-// identity, address or address || slot, the SQL expression identity computes.
-func historyKeySQL(identity string) string {
-	return "k_hi = reinterpretAsUInt64(reverse(substring(BLAKE3(" + identity + "), 1, 8)))" +
-		" AND k_lo = reinterpretAsUInt64(reverse(substring(BLAKE3(" + identity + "), 9, 8)))"
+	// The first row strictly after block 3 holds the nonce block 3 left.
+	account, err := testReader(t, cfg, 5).AccountAt(t.Context(), testBlock(3).Changes.Accounts[0].Address, 3, 5)
+	require.NoError(t, err)
+	require.Equal(t, uint64(8), account.Nonce)
+	require.Equal(t, []uint64{2}, query(t, cfg, "SELECT count() AS a FROM account_undo WHERE block_number = 2"))
+	require.Equal(t, []uint64{2}, query(t, cfg, "SELECT count() AS a FROM storage_undo WHERE block_number = 2"))
 }
 
 func TestFailedWriteLeavesItsBatchPending(t *testing.T) {
@@ -244,7 +220,7 @@ func TestWritingABatchAgainStoresOnlyWhatIsMissing(t *testing.T) {
 
 	// An attempt that stopped after some tables, then a retry with the same rows and time.
 	b, at := testBatch(t, 3, 4), time.Now()
-	writePart(t, w, b, at, tableBlocks, tableLogs, tableStorageHistory, tableTxLocator)
+	writePart(t, w, b, at, tableBlocks, tableLogs, tableStorageUndo, tableAccountHistory, tableTxLocator)
 	require.NoError(t, w.write(t.Context(), b, at))
 	require.Equal(t, want, rowCounts(t, cfg), "every row is stored once")
 
@@ -260,7 +236,7 @@ func TestStartExporterWritesAnInterruptedBatchAgain(t *testing.T) {
 	require.NoError(t, w.insertMeta(t.Context(), testChain))
 	require.NoError(t, w.write(t.Context(), testBatch(t, 1, 2), time.Now()))
 	// Blocks 3-5 stop after their pending row and two tables, as a crash part way leaves them.
-	writePart(t, w, testBatch(t, 3, 5), time.Now(), tableBlocks, tableStorageHistory)
+	writePart(t, w, testBatch(t, 3, 5), time.Now(), tableBlocks, tableStorageUndo)
 
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
@@ -357,16 +333,16 @@ func TestStartExporterRefusesATableWithoutADeduplicationWindow(t *testing.T) {
 	exporter, err := StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err)
 	require.NoError(t, exporter.Close())
-	require.Len(t, retriedTables(), 11, "every table but archive_meta")
+	require.Len(t, retriedTables(), 11, "each data table and archive_commits")
 
 	for _, window := range []int{0, deduplicationWindow - 1} {
 		exec(t, cfg, cfg.Database, fmt.Sprintf(
-			"ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d", tableStorageHistory, window))
+			"ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d", tableStorageUndo, window))
 		_, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
-		require.ErrorContains(t, err, fmt.Sprintf("table %s keeps a deduplication window of %d parts", tableStorageHistory, window))
+		require.ErrorContains(t, err, fmt.Sprintf("table %s keeps a deduplication window of %d parts", tableStorageUndo, window))
 	}
 	exec(t, cfg, cfg.Database, fmt.Sprintf(
-		"ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d", tableStorageHistory, 10*deduplicationWindow))
+		"ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d", tableStorageUndo, 10*deduplicationWindow))
 	exporter, err = StartExporter(t.Context(), cfg, testChain, 1, nil)
 	require.NoError(t, err, "a larger window is enough")
 	require.NoError(t, exporter.Close())
@@ -573,10 +549,10 @@ func requireEachBlockOnce(t *testing.T, cfg clickhouse.Config, last uint64) {
 		{tableBlockLocator, "hash_prefix, block_number", last},
 		{tableTxLocator, "hash_prefix, location", 2 * last},
 		{tableLogs, "block_number, transaction_index, log_index", last},
-		{tableAccountChanges, "block_number, address", 2 * last},
+		{tableAccountUndo, "block_number, address", 2 * last},
 		{tableAccountHistory, "k_hi, k_lo, block_number", 2 * last},
-		{tableStorageChanges, "block_number, address, slot", 2 * last},
 		{tableStorageHistory, "k_hi, k_lo, block_number", 2 * last},
+		{tableStorageUndo, "block_number, address, slot", 2 * last},
 	} {
 		require.Equal(t, []uint64{c.rows, c.rows}, query(t, cfg, fmt.Sprintf(
 			"SELECT arrayJoin([count(), uniqExact(%s)]) AS a FROM %s", c.key, c.table)), "%s holds each row once", c.table)
