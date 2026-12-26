@@ -1,6 +1,7 @@
 package migration
 
 import (
+	"errors"
 	"fmt"
 
 	ics23 "github.com/confio/ics23/go"
@@ -51,6 +52,9 @@ type DBReader func(store string, key []byte) ([]byte, bool, error)
 
 // Builds a proof of the value for a key in a store.
 type DBProofBuilder func(store string, key []byte) (*ics23.CommitmentProof, error)
+
+// ErrProofNotSupported is wrapped by a Router's GetProof when it cannot prove any key of the store.
+var ErrProofNotSupported = errors.New("state proofs not supported")
 
 // An object capable of routing/splitting reads and writes between databases.
 type Router interface {

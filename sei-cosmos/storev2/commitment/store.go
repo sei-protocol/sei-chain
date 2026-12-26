@@ -3,15 +3,18 @@ package commitment
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"io"
 
 	"cosmossdk.io/errors"
+	ics23 "github.com/confio/ics23/go"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/cachekv"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/tracekv"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/storev2/query"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	seidbproto "github.com/sei-protocol/sei-chain/sei-db/proto"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/migration"
 	sctypes "github.com/sei-protocol/sei-chain/sei-db/state_db/sc/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/crypto"
@@ -149,7 +152,10 @@ func (st *Store) Query(ctx context.Context, req abci.RequestQuery) (res abci.Res
 		}
 
 		// get proof from tree and convert to merkle.Proof before adding to result
-		commitmentProof := st.tree.GetProof(res.Key)
+		commitmentProof, err := st.proofOf(res.Key)
+		if err != nil {
+			return sdkerrors.QueryResult(err)
+		}
 		op := types.NewIavlCommitmentOp(res.Key, commitmentProof)
 		res.ProofOps = &crypto.ProofOps{Ops: []crypto.ProofOp{op.ProofOp()}}
 	case "/subspace":
@@ -164,6 +170,22 @@ func (st *Store) Query(ctx context.Context, req abci.RequestQuery) (res abci.Res
 	}
 
 	return res
+}
+
+// proofOf returns the tree's proof of key. A tree that can refuse to prove its keys reports the
+// refusal as ErrNotSupported.
+func (st *Store) proofOf(key []byte) (*ics23.CommitmentProof, error) {
+	prover, ok := st.tree.(interface {
+		ProofOf(key []byte) (*ics23.CommitmentProof, error)
+	})
+	if !ok {
+		return st.tree.GetProof(key), nil
+	}
+	proof, err := prover.ProofOf(key)
+	if stderrors.Is(err, migration.ErrProofNotSupported) {
+		return nil, errors.Wrap(sdkerrors.ErrNotSupported, err.Error())
+	}
+	return proof, err
 }
 
 func (st *Store) VersionExists(version int64) bool {

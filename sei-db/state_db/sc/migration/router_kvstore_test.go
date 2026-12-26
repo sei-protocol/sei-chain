@@ -191,6 +191,13 @@ func TestRouterCommitKVStore_GetProofPanicsOnRouterError(t *testing.T) {
 	require.Panics(t, func() { _ = store.GetProof([]byte("k")) })
 }
 
+func TestRouterCommitKVStore_ProofOfReturnsRouterError(t *testing.T) {
+	store, _ := newRouterCommitKVStoreForTest(t, 0)
+	var err error
+	require.NotPanics(t, func() { _, err = store.ProofOf([]byte("k")) })
+	require.Error(t, err)
+}
+
 // failingRouter is a Router whose Read and ApplyChangeSets return injected
 // sentinel errors. It exists so we can exercise the panic-on-error path for
 // the methods that TestInMemoryRouter implements without errors. GetProof

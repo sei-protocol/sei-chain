@@ -485,7 +485,7 @@ func flattenPairsByStore(pairsByStore map[string]map[string]*proto.KVPair) ([]*p
 // GetProof implements [Router].
 func (m *MigrationManager) GetProof(store string, key []byte) (*ics23.CommitmentProof, error) {
 	// We won't be able to serve state proofs for flatKV until we implement BUD proofs.
-	return nil, fmt.Errorf("state proofs not supported for store %q", store)
+	return nil, fmt.Errorf("%w for store %q", ErrProofNotSupported, store)
 }
 
 // SetMigrationBatchSize implements [Router]. It updates the number of keys
