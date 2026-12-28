@@ -417,3 +417,50 @@ func TestSignerUnexpectedResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestSignerGetPubKeys(t *testing.T) {
+	t.Cleanup(leaktest.Check(t))
+
+	ctx := t.Context()
+
+	for _, tc := range getSignerTestCases(ctx, t) {
+		t.Run(tc.name, func(t *testing.T) {
+			defer tc.closer()
+
+			expected, err := tc.mockPV.GetPubKey(ctx)
+			require.NoError(t, err)
+
+			keys, err := tc.signerClient.GetPubKeys(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []crypto.PubKey{expected}, keys)
+
+			keys, err = NewRetrySignerClient(tc.signerClient, 1, 0).GetPubKeys(ctx)
+			require.NoError(t, err)
+			require.Equal(t, []crypto.PubKey{expected}, keys)
+		})
+	}
+}
+
+func TestSignerGetPubKeysErrors(t *testing.T) {
+	t.Cleanup(leaktest.Check(t))
+
+	ctx := t.Context()
+
+	for _, dtc := range getDialerTestCases(t) {
+		chainID := tmrand.Str(12)
+		cctx, cancel := context.WithCancel(ctx)
+		sl, sd := getMockEndpoints(cctx, t, dtc.addr, dtc.dialer)
+		sc, err := NewSignerClient(cctx, sl, chainID)
+		require.NoError(t, err)
+		ss := NewSignerServer(sd, chainID, types.NewErroringMockPV())
+		require.NoError(t, ss.Start(cctx))
+		t.Cleanup(ss.Wait)
+		t.Cleanup(sc.endpoint.Wait)
+		t.Cleanup(cancel)
+
+		_, err = sc.GetPubKeys(ctx)
+		require.Error(t, err)
+		_, err = NewRetrySignerClient(sc, 1, 0).GetPubKeys(ctx)
+		require.Error(t, err)
+	}
+}

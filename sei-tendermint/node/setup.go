@@ -105,7 +105,7 @@ func initDBs(
 	return blockStore, stateDB, makeCloser(closers), nil
 }
 
-func logNodeStartupInfo(state sm.State, pubKey utils.Option[crypto.PubKey], mode string) {
+func logNodeStartupInfo(state sm.State, keys []crypto.PubKey, mode string) {
 	// Log the version info.
 	logger.Info("Version info",
 		"tmVersion", version.TMVersion,
@@ -126,33 +126,46 @@ func logNodeStartupInfo(state sm.State, pubKey utils.Option[crypto.PubKey], mode
 	case config.ModeFull:
 		logger.Info("This node is a fullnode")
 	case config.ModeValidator:
-		k := pubKey.OrPanic("validator node is missing key")
-		addr := k.Address()
-		// Log whether this node is a validator or an observer
-		if state.Validators.HasAddress(addr) {
+		if k, ok := keyInValidatorSet(state.Validators, keys).Get(); ok {
 			logger.Info("This node is a validator",
-				"addr", addr,
+				"addr", k.Address(),
 				"pubKey", k.Bytes(),
 			)
 		} else {
+			k := keys[0]
 			logger.Info("This node is a validator (NOT in the active validator set)",
-				"addr", addr,
+				"addr", k.Address(),
 				"pubKey", k.Bytes(),
 			)
 		}
 	}
 }
 
-func onlyValidatorIsUs(state sm.State, pubKey utils.Option[crypto.PubKey]) bool {
-	k, ok := pubKey.Get()
-	if !ok {
-		return false
+// keyInValidatorSet returns the first of keys whose address is in vals.
+func keyInValidatorSet(vals *types.ValidatorSet, keys []crypto.PubKey) utils.Option[crypto.PubKey] {
+	for _, k := range keys {
+		if vals.HasAddress(k.Address()) {
+			return utils.Some(k)
+		}
 	}
+	return utils.None[crypto.PubKey]()
+}
+
+// onlyValidatorIsUs reports whether the sole validator of state signs with one of keys.
+func onlyValidatorIsUs(state sm.State, keys []crypto.PubKey) bool {
 	if state.Validators.Size() != 1 {
 		return false
 	}
 	addr, _, ok := state.Validators.GetByIndex(0)
-	return ok && bytes.Equal(k.Address(), addr)
+	if !ok {
+		return false
+	}
+	for _, k := range keys {
+		if bytes.Equal(k.Address(), addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func createEvidenceReactor(
@@ -760,10 +773,9 @@ func createAndStartPrivValidatorSocketClient(
 		return nil, fmt.Errorf("starting validator client: %w", err)
 	}
 
-	// try to get a pubkey from private validate first time
-	_, err = pvsc.GetPubKey(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("can't get pubkey: %w", err)
+	if err := checkRemoteSignerKey(ctx, pvsc); err != nil {
+		_ = pvsc.Close()
+		return nil, err
 	}
 
 	const (
@@ -791,13 +803,26 @@ func createAndStartPrivValidatorGRPCClient(
 		return nil, fmt.Errorf("failed to start private validator: %w", err)
 	}
 
-	// try to get a pubkey from private validate first time
-	_, err = pvsc.GetPubKey(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("can't get pubkey: %w", err)
+	if err := checkRemoteSignerKey(ctx, pvsc); err != nil {
+		_ = pvsc.Close()
+		return nil, err
 	}
 
 	return pvsc, nil
+}
+
+// checkRemoteSignerKey returns an error unless pv, a remote signer, signs with
+// an ed25519 key, the only scheme remote signing supports.
+func checkRemoteSignerKey(ctx context.Context, pv types.PrivValidator) error {
+	pk, err := pv.GetPubKey(ctx)
+	if err != nil {
+		return fmt.Errorf("can't get pubkey: %w", err)
+	}
+	if pk.Type() != crypto.KeyTypeEd25519 {
+		return fmt.Errorf("remote signing supports only %s consensus keys, got %s: sign with the local key file instead",
+			crypto.KeyTypeEd25519, pk.Type())
+	}
+	return nil
 }
 
 func createPrivval(ctx context.Context, conf *config.Config, genDoc *types.GenesisDoc, defaultPV *privval.FilePV) (types.PrivValidator, error) {

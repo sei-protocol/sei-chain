@@ -65,6 +65,15 @@ func (sc *SignerClient) GetPubKey(ctx context.Context) (crypto.PubKey, error) {
 	return pk, nil
 }
 
+// GetPubKeys returns the remote signer's key.
+func (sc *SignerClient) GetPubKeys(ctx context.Context) ([]crypto.PubKey, error) {
+	pk, err := sc.GetPubKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []crypto.PubKey{pk}, nil
+}
+
 // SignVote requests a remote signer to sign a vote
 func (sc *SignerClient) SignVote(ctx context.Context, chainID string, vote *tmproto.Vote) error {
 	resp, err := sc.client.SignVote(ctx, &privvalproto.SignVoteRequest{ChainId: sc.chainID, Vote: vote})

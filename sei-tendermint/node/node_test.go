@@ -234,6 +234,32 @@ func TestNodeSetPrivValTCP(t *testing.T) {
 	assert.IsType(t, &privval.RetrySignerClient{}, pval)
 }
 
+func TestNodeRefusesRemoteSignerWithoutEd25519(t *testing.T) {
+	addr := fmt.Sprintf("tcp://%s", freeLoopbackAddr(t))
+	ctx := t.Context()
+
+	cfg, err := config.ResetTestRoot(t.TempDir(), "node_priv_val_mldsa_test")
+	require.NoError(t, err)
+	cfg.PrivValidator.ListenAddr = addr
+
+	dialer := privval.DialTCPFn(addr, 100*time.Millisecond, ed25519.GenerateSecretKey())
+	dialerEndpoint := privval.NewSignerDialerEndpoint(dialer)
+	privval.SignerDialerEndpointTimeoutReadWrite(100 * time.Millisecond)(dialerEndpoint)
+	pq, err := crypto.GeneratePrivKey(crypto.KeyTypeMLDSA44)
+	require.NoError(t, err)
+	signerServer := privval.NewSignerServer(dialerEndpoint, config.TestLoadGenesis(cfg).ChainID,
+		types.NewMockPVWithParams(pq, false, false))
+	go func() {
+		_ = signerServer.Start(ctx)
+	}()
+	defer signerServer.Stop()
+
+	genDoc, err := defaultGenesisDocProviderFunc(cfg)()
+	require.NoError(t, err)
+	_, err = createPrivval(ctx, cfg, genDoc, nil)
+	require.ErrorContains(t, err, "remote signing supports only ed25519")
+}
+
 // address without a protocol must result in error
 func TestPrivValidatorListenAddrNoProtocol(t *testing.T) {
 	ctx := t.Context()

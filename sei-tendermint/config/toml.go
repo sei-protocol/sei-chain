@@ -629,6 +629,7 @@ state-file = "{{ js .PrivValidator.State }}"
 # TCP or UNIX socket address for Tendermint to listen on for
 # connections from an external PrivValidator process
 # when the listenAddr is prefixed with grpc instead of tcp it will use the gRPC Client
+# Remote signing supports only ed25519 consensus keys.
 laddr = "{{ .PrivValidator.ListenAddr }}"
 
 # Path to the client certificate generated while creating needed files for secure connection.
