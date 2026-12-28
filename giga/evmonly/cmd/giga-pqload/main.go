@@ -26,12 +26,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/cloudflare/circl/sign"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 )
@@ -42,6 +43,7 @@ var (
 	readers    = flag.String("readers", "", "comma-separated full node EVM RPC URLs latency is measured at")
 	validators = flag.Int("validators", 40, "")
 	seed       = flag.String("seed", "giga-pq", "")
+	schemeName = flag.String("scheme", "ML-DSA-44", "PQ scheme of the accounts and validators: ML-DSA-44 or ML-DSA-65")
 	shard      = flag.Int("shard", 0, "")
 	shards     = flag.Int("shards", 40, "")
 	senders    = flag.Int("senders", 8000, "sending accounts of each shard")
@@ -78,12 +80,12 @@ func must[T any](v T, err error) T {
 
 type account struct {
 	address common.Address
-	pqKey   *mldsa44.PrivateKey
+	pqKey   sign.PrivateKey
 	nonce   uint64
 	known   bool
 }
 
-func (a *account) public() []byte { return must(a.pqKey.Public().(*mldsa44.PublicKey).MarshalBinary()) }
+func (a *account) public() []byte { return must(a.pqKey.Public().(sign.PublicKey).MarshalBinary()) }
 
 func seedOf(kind string, shard, index int) [32]byte {
 	var at [16]byte
@@ -97,9 +99,18 @@ func derive(kind string, shard, index int) *account {
 	return accountOf(&keySeed)
 }
 
+// pqScheme is the scheme --scheme names.
+func pqScheme() *pqsig.Scheme {
+	s, ok := pqsig.ByName(*schemeName)
+	if !ok {
+		log.Fatalf("unknown PQ scheme %q", *schemeName)
+	}
+	return s
+}
+
 func accountOf(keySeed *[32]byte) *account {
-	pk, sk := mldsa44.NewKeyFromSeed(keySeed)
-	return &account{address: abevm.PQAddress(must(pk.MarshalBinary())), pqKey: sk}
+	pk, sk := pqScheme().DeriveKey(keySeed[:])
+	return &account{address: must(abevm.PQAddress(must(pk.MarshalBinary()))), pqKey: sk}
 }
 
 // deriveSender returns the account that sei-load derives for the same seed, shard and index.
@@ -460,7 +471,7 @@ func setup() {
 	task := func(i int) *abevm.PQTx {
 		n := int(root.nonce) + i //nolint:gosec // bounded by total.
 		if n < len(accounts) {
-			return root.tx(i, abevm.PQRegistry, amount, append([]byte{1}, accounts[n].public()...), 700_000)
+			return root.tx(i, abevm.PQRegistry, amount, append([]byte{pqScheme().ID}, accounts[n].public()...), 900_000)
 		}
 		return root.tx(i, paid[n-len(accounts)], big.NewInt(1), nil, 21_000)
 	}
@@ -592,7 +603,7 @@ func printValidatorKey() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cert := must(atypes.NewPQCert(root, key.Public(), 0, key.PQPublicKey()))
+	cert := must(atypes.NewPQCert(root, key.Public(), 0, key.PQPublicKey(pqScheme())))
 	must(0, json.NewEncoder(os.Stdout).Encode(map[string]any{"validator_key": key.Public(), "pq_root_key": hexutil.Bytes(rootPublic),
 		"pq_cert_file": hex.EncodeToString(key.Public().Bytes()) + ".hex", "pq_cert": hex.EncodeToString(cert.Encode())}))
 }

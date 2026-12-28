@@ -9,15 +9,15 @@ import (
 )
 
 func (*HandshakeV2) MaxSize() int {
-	return 37443
+	return 38268
 }
 
 func (*GigaHandshakeV2) MaxSize() int {
-	return 4715
+	return 5540
 }
 
 func (*ValidatorHandshake) MaxSize() int {
-	return 4629
+	return 5454
 }
 
 func init() {

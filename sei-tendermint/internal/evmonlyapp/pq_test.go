@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/cloudflare/circl/sign"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -18,24 +18,27 @@ import (
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const pqTestGas = 21_000 + 100_000
+const pqTestGas = 21_000 + 150_000
 
 // pqTestAccounts is how many accounts a pqChain has at genesis.
 const pqTestAccounts = 3
 
-// pqChain is a PQ chain. The accounts of the PQ keys of seeds 1 to pqTestAccounts exist, at nonce 1.
+// pqChain is a PQ chain whose accounts use scheme. The accounts of the PQ keys of seeds 1 to pqTestAccounts exist, at nonce 1.
 type pqChain struct {
 	t      *testing.T
+	scheme *pqsig.Scheme
 	app    *evmOnlyApplication
 	signer *abevm.Signer
 	height int64
 }
 
-func newPQChain(t *testing.T, workers int) *pqChain {
+func newPQChain(t *testing.T, scheme *pqsig.Scheme, workers int) *pqChain {
 	t.Helper()
+	c := &pqChain{t: t, scheme: scheme}
 	execution := gigaconfig.DefaultConfig.Execution
 	execution.OCCWorkers = workers
 	config, err := seidbconfig.AutobahnStorageConfig(t.TempDir())
@@ -44,11 +47,12 @@ func newPQChain(t *testing.T, workers int) *pqChain {
 	alloc := evmOnlyTestAlloc(1)
 	bindings := map[common.Hash]common.Hash{}
 	for seed := range byte(pqTestAccounts) {
-		pub, _ := pqKey(t, seed+1)
+		pub, _ := c.key(seed + 1)
+		address, _ := c.account(seed + 1)
 		id, code := abevm.PQGenesisKey(pub)
 		alloc.Accounts[id] = evmonly.GenesisAccount{Nonce: 1, Code: code}
-		alloc.Accounts[abevm.PQAddress(pub)] = evmonly.GenesisAccount{Nonce: 1, Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 100)}
-		bindings[abevm.PQKeySlot(abevm.PQAddress(pub))] = common.BytesToHash(id[:])
+		alloc.Accounts[address] = evmonly.GenesisAccount{Nonce: 1, Balance: new(uint256.Int).Lsh(uint256.NewInt(1), 100)}
+		bindings[abevm.PQKeySlot(address)] = common.BytesToHash(id[:])
 	}
 	alloc.Accounts[abevm.PQRegistry] = evmonly.GenesisAccount{Nonce: 1, Code: abevm.PQRegistryCode(), Storage: bindings}
 	app, err := NewEVMOnlyApplication(evmOnlyTestChainID, storage, openEVMOnlyTestEpochs(t, storage, nil, 1),
@@ -56,7 +60,7 @@ func newPQChain(t *testing.T, workers int) *pqChain {
 	require.NoError(t, err)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
 	require.NoError(t, app.InitChain(evmOnlyTestInitChain()))
-	c := &pqChain{t: t, app: app.(*evmOnlyApplication)}
+	c.app = app.(*evmOnlyApplication)
 	c.signer = c.newSigner()
 	c.signer.SetPQState(c.app.OpenPQState)
 	c.block(nil) // commits genesis
@@ -104,19 +108,28 @@ func (c *pqChain) classical(key *ecdsa.PrivateKey, nonce uint64, to *common.Addr
 	return raw
 }
 
-func pqKey(t *testing.T, seed byte) ([]byte, *mldsa44.PrivateKey) {
+func pqKey(t *testing.T, scheme *pqsig.Scheme, seed byte) ([]byte, sign.PrivateKey) {
 	t.Helper()
-	pk, sk := mldsa44.NewKeyFromSeed(&[32]byte{seed})
+	encodedSeed := [32]byte{seed}
+	pk, sk := scheme.DeriveKey(encodedSeed[:])
 	raw, err := pk.MarshalBinary()
 	require.NoError(t, err)
 	return raw, sk
 }
 
-// pqAccount returns the address and the key of the account of seed's PQ key.
-func pqAccount(t *testing.T, seed byte) (common.Address, *mldsa44.PrivateKey) {
-	t.Helper()
-	pub, sk := pqKey(t, seed)
-	return abevm.PQAddress(pub), sk
+// key returns the PQ key of seed.
+func (c *pqChain) key(seed byte) ([]byte, sign.PrivateKey) {
+	c.t.Helper()
+	return pqKey(c.t, c.scheme, seed)
+}
+
+// account returns the address and the key of the account of seed's PQ key.
+func (c *pqChain) account(seed byte) (common.Address, sign.PrivateKey) {
+	c.t.Helper()
+	pub, sk := c.key(seed)
+	address, err := abevm.PQAddress(pub)
+	require.NoError(c.t, err)
+	return address, sk
 }
 
 func pqTransfers(sender common.Address, first uint64, count int) []*abevm.PQTx {
@@ -130,7 +143,7 @@ func pqTransfers(sender common.Address, first uint64, count int) []*abevm.PQTx {
 }
 
 // batch returns the transactions of a signed batch as a block holds them.
-func (c *pqChain) batch(sender common.Address, first uint64, count int, sk *mldsa44.PrivateKey) []abevm.RawTx {
+func (c *pqChain) batch(sender common.Address, first uint64, count int, sk sign.PrivateKey) []abevm.RawTx {
 	c.t.Helper()
 	txs := pqTransfers(sender, first, count)
 	_, err := abevm.SignPQBatch(txs, sk)
@@ -142,7 +155,7 @@ func (c *pqChain) batch(sender common.Address, first uint64, count int, sk *mlds
 	return raw
 }
 
-func (c *pqChain) single(sender common.Address, nonce uint64, sk *mldsa44.PrivateKey) abevm.RawTx {
+func (c *pqChain) single(sender common.Address, nonce uint64, sk sign.PrivateKey) abevm.RawTx {
 	c.t.Helper()
 	raw, err := abevm.SignPQTx(pqTransfers(sender, nonce, 1)[0], sk)
 	require.NoError(c.t, err)
@@ -151,14 +164,16 @@ func (c *pqChain) single(sender common.Address, nonce uint64, sk *mldsa44.Privat
 
 func forEachPQChain(t *testing.T, run func(t *testing.T, c *pqChain)) {
 	t.Helper()
-	for name, workers := range map[string]int{"sequential": 1, "parallel": 4} {
-		t.Run(name, func(t *testing.T) { run(t, newPQChain(t, workers)) })
+	for _, scheme := range pqsig.Schemes {
+		for name, workers := range map[string]int{"sequential": 1, "parallel": 4} {
+			t.Run(scheme.Name()+"/"+name, func(t *testing.T) { run(t, newPQChain(t, scheme, workers)) })
+		}
 	}
 }
 
 func TestPQBatchEndToEnd(t *testing.T) {
 	forEachPQChain(t, func(t *testing.T, c *pqChain) {
-		sender, sk := pqAccount(t, 1)
+		sender, sk := c.account(1)
 		txs := pqTransfers(sender, 1, 16)
 		envelope, err := abevm.SignPQBatch(txs, sk)
 		require.NoError(t, err)
@@ -193,7 +208,7 @@ func TestPQBatchEndToEnd(t *testing.T) {
 // SIP-8 runs a batch only when the block's canonical order holds all of it.
 func TestPQPartialBatchesDoNotExecute(t *testing.T) {
 	forEachPQChain(t, func(t *testing.T, c *pqChain) {
-		sender, sk := pqAccount(t, 1)
+		sender, sk := c.account(1)
 		for missing := range 4 {
 			batch := c.batch(sender, 1, 4, sk)
 			txs, dropped := c.signer.ParseValidTxs(slices.Delete(batch, missing, missing+1))
@@ -220,8 +235,8 @@ func TestPQPartialBatchesDoNotExecute(t *testing.T) {
 
 func TestPQForgeriesDoNotExecute(t *testing.T) {
 	forEachPQChain(t, func(t *testing.T, c *pqChain) {
-		victim, _ := pqAccount(t, 1)
-		attacker, attackerSK := pqAccount(t, 2)
+		victim, _ := c.account(1)
+		attacker, attackerSK := c.account(2)
 
 		// Signed by the attacker's key, alone and as a batch.
 		_, err := c.signer.ParseSubmission(c.single(victim, 1, attackerSK))
@@ -232,7 +247,7 @@ func TestPQForgeriesDoNotExecute(t *testing.T) {
 
 		// A forged copy of a valid batch's first transaction does not stop the batch.
 		good := c.batch(attacker, 1, 3, attackerSK)
-		_, otherSK := pqKey(t, 3)
+		_, otherSK := c.key(3)
 		forged := c.batch(attacker, 1, 3, otherSK)
 		c.block(c.parse(forged[0], good[0], good[1], good[2]))
 		require.Equal(t, uint64(4), c.nonce(attacker))
@@ -266,9 +281,9 @@ func TestPQChainRefusesECDSA(t *testing.T) {
 
 func TestPQAccountCreation(t *testing.T) {
 	forEachPQChain(t, func(t *testing.T, c *pqChain) {
-		sender, sk := pqAccount(t, 1)
-		created, createdSK := pqAccount(t, 9)
-		pub, _ := pqKey(t, 9)
+		sender, sk := c.account(1)
+		created, createdSK := c.account(9)
+		pub, _ := c.key(9)
 		nonce := uint64(1)
 		// call sends the registry data and value, and returns what the transaction cost.
 		call := func(data []byte, value int64) uint64 {
@@ -294,20 +309,21 @@ func TestPQAccountCreation(t *testing.T) {
 
 		before := balance(created)
 		value := int64(1_000_000 * evmOnlyMinGasPrice)
-		require.Less(t, call(append([]byte{1}, pub...), value), uint64(700_000))
+		require.Less(t, call(append([]byte{c.scheme.ID}, pub...), value), uint64(900_000))
 		require.NotZero(t, keyOf(created))
 		require.Equal(t, big.NewInt(value), new(big.Int).Sub(balance(created), before))
 		c.block(c.parse(c.single(created, 0, createdSK)))
 		require.Equal(t, uint64(1), c.nonce(created))
 
 		key, held := keyOf(created), balance(abevm.PQRegistry)
-		call(append([]byte{1}, pub...), 5)
+		call(append([]byte{c.scheme.ID}, pub...), 5)
 		require.Equal(t, key, keyOf(created), "an account that exists keeps its key")
-		other, _ := pqKey(t, 10)
+		other, _ := c.key(10)
 		call(append([]byte{2}, other...), 5)
-		call(append([]byte{1}, other[1:]...)[:len(other)-1], 5)
+		call(append([]byte{c.scheme.ID}, other[1:]...)[:len(other)-1], 5)
 		call(nil, 5)
-		require.Zero(t, keyOf(abevm.PQAddress(other)))
+		otherAddress, _ := c.account(10)
+		require.Zero(t, keyOf(otherAddress))
 		require.Equal(t, held, balance(abevm.PQRegistry), "refused calls return their value")
 	})
 }
@@ -315,15 +331,15 @@ func TestPQAccountCreation(t *testing.T) {
 // What a block executes depends on its parent's state, not on the state a node had when it parsed the block.
 func TestPQAuthorizationIgnoresWhenTheBlockWasParsed(t *testing.T) {
 	forEachPQChain(t, func(t *testing.T, c *pqChain) {
-		creator, creatorSK := pqAccount(t, 1)
-		oldPub, oldSK := pqKey(t, 7)
-		newPub, newSK := pqKey(t, 8)
-		sender := abevm.PQAddress(oldPub)
+		creator, creatorSK := c.account(1)
+		oldPub, oldSK := c.key(7)
+		newPub, newSK := c.key(8)
+		sender, _ := c.account(7)
 
 		// Parsed before the account exists.
 		early := c.parse(c.batch(sender, 0, 4, oldSK)...)
 		create := pqTransfers(creator, 1, 1)[0]
-		create.To, create.Data, create.Value, create.Gas = &abevm.PQRegistry, append([]byte{1}, oldPub...), big.NewInt(1e18), 900_000
+		create.To, create.Data, create.Value, create.Gas = &abevm.PQRegistry, append([]byte{c.scheme.ID}, oldPub...), big.NewInt(1e18), 900_000
 		created, err := abevm.SignPQTx(create, creatorSK)
 		require.NoError(t, err)
 		c.block(c.parse(created))
@@ -334,7 +350,7 @@ func TestPQAuthorizationIgnoresWhenTheBlockWasParsed(t *testing.T) {
 		stale := c.parse(c.single(sender, 5, oldSK))
 		fresh := c.parse(c.single(sender, 5, newSK))
 		rotate := pqTransfers(sender, 4, 1)[0]
-		rotate.To, rotate.Data, rotate.Value, rotate.Gas = &abevm.PQRegistry, newPub, new(big.Int), 700_000
+		rotate.To, rotate.Data, rotate.Value, rotate.Gas = &abevm.PQRegistry, newPub, new(big.Int), 900_000
 		raw, err := abevm.SignPQTx(rotate, oldSK)
 		require.NoError(t, err)
 		c.block(c.parse(raw))
@@ -349,5 +365,40 @@ func TestPQAuthorizationIgnoresWhenTheBlockWasParsed(t *testing.T) {
 		require.Empty(t, dropped)
 		c.block(unchecked)
 		require.Equal(t, uint64(8), c.nonce(sender))
+	})
+}
+
+func TestPQAccountChangesScheme(t *testing.T) {
+	forEachPQChain(t, func(t *testing.T, c *pqChain) {
+		other := pqsig.MLDSA65
+		if c.scheme == other {
+			other = pqsig.MLDSA44
+		}
+		sender, oldSK := c.account(1)
+		newPub, newSK := pqKey(t, other, 1)
+		registry := func(nonce uint64, data []byte, sk sign.PrivateKey) {
+			tx := pqTransfers(sender, nonce, 1)[0]
+			tx.To, tx.Data, tx.Value, tx.Gas = &abevm.PQRegistry, data, new(big.Int), 900_000
+			raw, err := abevm.SignPQTx(tx, sk)
+			require.NoError(t, err)
+			c.block(c.parse(raw))
+			require.Equal(t, nonce+1, c.nonce(sender))
+		}
+
+		// A key under the other scheme's ID creates no account.
+		mislabelled, _ := c.key(11)
+		registry(1, append([]byte{other.ID}, mislabelled...), oldSK)
+		address, _ := c.account(11)
+		view, release := c.app.OpenPQState()
+		require.Zero(t, view.GetState(abevm.PQRegistry, abevm.PQKeySlot(address)))
+		release()
+
+		c.block(c.parse(c.single(sender, 2, newSK)))
+		require.Equal(t, uint64(2), c.nonce(sender), "a key of the other scheme before it is bound")
+		registry(2, newPub, oldSK)
+		c.block(c.parse(c.batch(sender, 3, 4, oldSK)...))
+		require.Equal(t, uint64(3), c.nonce(sender), "the replaced key no longer signs")
+		c.block(c.parse(c.batch(sender, 3, 4, newSK)...))
+		require.Equal(t, uint64(7), c.nonce(sender))
 	})
 }

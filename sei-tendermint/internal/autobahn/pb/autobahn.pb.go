@@ -523,8 +523,8 @@ func (x *LaneID) GetJoined() uint64 {
 type Signature struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   *PublicKey             `protobuf:"bytes,1,opt,name=key,proto3,oneof" json:"key,omitempty"` // required
-	// An ML-DSA-44 signature on a chain whose genesis sets the validators\' PQ keys, and an
-	// Ed25519 one on others.
+	// A PQ signature on a chain whose genesis sets the validators' PQ keys, and an Ed25519 one on
+	// others.
 	Sig           []byte `protobuf:"bytes,2,opt,name=sig,proto3,oneof" json:"sig,omitempty"` // required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3383,7 +3383,7 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\a_joined\"u\n" +
 	"\tSignature\x12*\n" +
 	"\x03key\x18\x01 \x01(\v2\x13.autobahn.PublicKeyH\x00R\x03key\x88\x01\x01\x12\x1e\n" +
-	"\x03sig\x18\x02 \x01(\fB\a؈\xe2\xab\f\xb4\x13H\x01R\x03sig\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x06\n" +
+	"\x03sig\x18\x02 \x01(\fB\a؈\xe2\xab\f\xed\x19H\x01R\x03sig\x88\x01\x01:\fȈ\xe2\xab\f\x01\xe8\x88\xe2\xab\f\x01B\x06\n" +
 	"\x04_keyB\x06\n" +
 	"\x04_sig\"\xaf\x02\n" +
 	"\x0fLaneBlockHeader\x12\x1e\n" +

@@ -84,9 +84,9 @@ message Signature {
   option (hashable.hashable) = true;
   option (wireguard.sized) = true;
   optional PublicKey key = 1; // required
-  // An ML-DSA-44 signature on a chain whose genesis sets the validators\' PQ keys, and an
-  // Ed25519 one on others.
-  optional bytes sig = 2 [(wireguard.max_size) = 2484]; // required
+  // A PQ signature on a chain whose genesis sets the validators' PQ keys, and an Ed25519 one on
+  // others.
+  optional bytes sig = 2 [(wireguard.max_size) = 3309]; // required
 }
 
 message LaneBlockHeader {

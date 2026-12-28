@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -21,7 +22,7 @@ func TestPQCertMatchesAxion(t *testing.T) {
 	unhex := func(s string) []byte { return utils.OrPanic1(hex.DecodeString(s)) }
 	key := SecretKeyFromED25519(utils.OrPanic1(ed25519.SecretKeyFromSecretBytes(append(unhex(v.Seed), unhex(v.Validator)...))))
 	require.Equal(t, v.Validator, hex.EncodeToString(key.Public().Bytes()))
-	require.Equal(t, v.Hot, hex.EncodeToString(key.PQPublicKey()))
+	require.Equal(t, v.Hot, hex.EncodeToString(key.PQPublicKey(pqsig.MLDSA44)))
 
 	cert, err := DecodePQCert(unhex(v.Cert))
 	require.NoError(t, err)
@@ -35,13 +36,13 @@ func TestPQCertMatchesAxion(t *testing.T) {
 	for i := range message {
 		message[i] = 3
 	}
-	require.Equal(t, v.Signature, hex.EncodeToString((&pqCommittee{}).sign(key.pq, message)))
+	require.Equal(t, v.Signature, hex.EncodeToString(pqsig.MLDSA44.Sign(key.pq[pqsig.MLDSA44.ID], message[:])))
 }
 
 func TestCertifiedPQKey(t *testing.T) {
 	rng := utils.TestRng()
 	validator, other := GenSecretKey(rng).Public(), GenSecretKey(rng).Public()
-	keyA, keyB := GenSecretKey(rng).PQPublicKey(), GenSecretKey(rng).PQPublicKey()
+	keyA, keyB := GenSecretKey(rng).PQPublicKey(pqsig.MLDSA44), GenSecretKey(rng).PQPublicKey(pqsig.MLDSA65)
 	root, rootPublic, err := GeneratePQRoot()
 	require.NoError(t, err)
 	stranger, _, err := GeneratePQRoot()
@@ -51,7 +52,7 @@ func TestCertifiedPQKey(t *testing.T) {
 	b2 := utils.OrPanic1(NewPQCert(root, validator, 2, keyB))
 	foreign := utils.OrPanic1(NewPQCert(stranger, validator, 9, keyB))
 	elsewhere := utils.OrPanic1(NewPQCert(root, other, 9, keyB))
-	raised := &PQCert{Serial: 9, Key: keyB, Signature: b1.Signature}
+	raised := &PQCert{Scheme: pqsig.MLDSA65, Serial: 9, Key: keyB, Signature: b1.Signature}
 
 	for name, tc := range map[string]struct {
 		certs []*PQCert
@@ -76,6 +77,9 @@ func TestCertifiedPQKey(t *testing.T) {
 	}
 	_, err = CertifiedPQKey([]*PQCert{a1}, rootPublic[1:], validator)
 	require.Error(t, err)
+	decoded, err := DecodePQCert(b1.Encode())
+	require.NoError(t, err)
+	require.Equal(t, b1, decoded)
 	_, err = DecodePQCert(a1.Encode()[1:])
 	require.Error(t, err)
 	_, err = DecodePQCert(append(a1.Encode(), 0))

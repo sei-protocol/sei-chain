@@ -7,10 +7,12 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cloudflare/circl/sign"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -36,7 +38,7 @@ func TestPQCommitteeSignatureMatchesSpec(t *testing.T) {
 	validator := GenSecretKey(utils.TestRng()).Public()
 	key := new(mldsa44.PublicKey)
 	require.NoError(t, key.UnmarshalBinary(unhex(v.PublicKey)))
-	c := &pqCommittee{evmChainID: v.ChainID, keys: map[PublicKey]*mldsa44.PublicKey{validator: key}}
+	c := &pqCommittee{evmChainID: v.ChainID, scheme: pqsig.MLDSA44, keys: map[PublicKey]sign.PublicKey{validator: key}}
 	message := c.signMessage(msg)
 	require.Equal(t, v.Message, hex.EncodeToString(message[:]))
 	require.NoError(t, c.verify(validator, message, unhex(v.Signature)))
@@ -55,6 +57,12 @@ func TestPQSignMessageOfEverySize(t *testing.T) {
 }
 
 func TestPQCommittee(t *testing.T) {
+	for _, scheme := range pqsig.Schemes {
+		t.Run(scheme.Name(), func(t *testing.T) { testPQCommittee(t, scheme) })
+	}
+}
+
+func testPQCommittee(t *testing.T, scheme *pqsig.Scheme) {
 	rng := utils.TestRng()
 	key, other := GenSecretKey(rng), GenSecretKey(rng)
 	msg := GenValidatorAddrAnnouncement(rng)
@@ -62,7 +70,7 @@ func TestPQCommittee(t *testing.T) {
 	require.NoError(t, classical.VerifySig())
 
 	t.Cleanup(func() { require.NoError(t, SetPQCommittee(0, nil)) })
-	keys := map[PublicKey][]byte{key.Public(): key.PQPublicKey(), other.Public(): other.PQPublicKey()}
+	keys := map[PublicKey][]byte{key.Public(): key.PQPublicKey(scheme), other.Public(): other.PQPublicKey(scheme)}
 	require.NoError(t, SetPQCommittee(pqTestEVMChainID+1, keys))
 	elsewhere := key.Sign(msg)
 	require.NoError(t, SetPQCommittee(pqTestEVMChainID, keys))
@@ -70,7 +78,7 @@ func TestPQCommittee(t *testing.T) {
 	require.NoError(t, signed.VerifySig())
 
 	encoded := SignatureConv.Encode(signed.sig)
-	require.Equal(t, mldsa44.SignatureSize, len(encoded.Sig))
+	require.Equal(t, scheme.SignatureSize(), len(encoded.Sig))
 	require.True(t, encoded.MaxSize() >= len(encoded.Sig))
 	decoded, err := SignatureConv.Decode(encoded)
 	require.NoError(t, err)
@@ -84,8 +92,10 @@ func TestPQCommittee(t *testing.T) {
 	_, err = SignatureConv.Decode(encoded)
 	require.Error(t, err)
 
-	keys[other.Public()] = key.PQPublicKey()
+	keys[other.Public()] = key.PQPublicKey(scheme)
 	require.Error(t, SetPQCommittee(pqTestEVMChainID, keys), "one PQ key for two validators")
+	keys = map[PublicKey][]byte{key.Public(): key.PQPublicKey(pqsig.MLDSA44), other.Public(): other.PQPublicKey(pqsig.MLDSA65)}
+	require.Error(t, SetPQCommittee(pqTestEVMChainID, keys), "validators with different schemes")
 	require.NoError(t, SetPQCommittee(0, nil))
 	require.NoError(t, classical.VerifySig())
 	require.Error(t, signed.VerifySig(), "a PQ signature on a chain without PQ keys")

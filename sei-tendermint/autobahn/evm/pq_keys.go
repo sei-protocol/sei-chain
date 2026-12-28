@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/cloudflare/circl/sign"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	lru "github.com/hashicorp/golang-lru/v2"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 )
 
 // PQRegistry is the genesis contract that binds accounts to PQ keys. A chain whose genesis holds PQRegistryCode
@@ -22,7 +24,7 @@ var PQRegistry = common.HexToAddress("0x0000000000000000000000000000000000001070
 type PQKeyID = common.Address
 
 const (
-	// maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB.
+	// maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB for ML-DSA-44 and 39 KB for ML-DSA-65.
 	maxParsedPQKeys = 1 << 19
 	// pqKeyShards is how many independently locked parts those keys are split into.
 	pqKeyShards = 256
@@ -46,9 +48,13 @@ type PQState interface {
 // PQChain reports whether state is that of a chain that takes PQ transactions only.
 func PQChain(state PQState) bool { return len(state.GetCode(PQRegistry)) > 0 }
 
-// PQAddress returns the address of the account created for key, an encoded ML-DSA-44 public key.
-func PQAddress(key []byte) common.Address {
-	return common.BytesToAddress(crypto.Keccak256(pqAddressTag, []byte{pqAlgMLDSA44}, key))
+// PQAddress returns the address of the account created for key, an encoded public key.
+func PQAddress(key []byte) (common.Address, error) {
+	scheme, err := pqsig.OfKey(key)
+	if err != nil {
+		return common.Address{}, err
+	}
+	return common.BytesToAddress(crypto.Keccak256(pqAddressTag, []byte{scheme.ID}, key)), nil
 }
 
 // PQKeySlot returns the registry slot that binds account.
@@ -65,13 +71,17 @@ func PQKeyOf(state PQState, account common.Address) PQKeyID {
 	return common.BytesToAddress(state.GetState(PQRegistry, PQKeySlot(account)).Bytes())
 }
 
-func loadPQKey(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
+func loadPQKey(state PQState, id PQKeyID) (sign.PublicKey, error) {
 	code := state.GetCode(id)
-	if len(code) != 1+mldsa44.PublicKeySize {
-		return nil, fmt.Errorf("PQ key %s has %d bytes", id, len(code))
+	if len(code) == 0 {
+		return nil, fmt.Errorf("no PQ key %s", id)
 	}
-	key := new(mldsa44.PublicKey)
-	if err := key.UnmarshalBinary(code[1:]); err != nil {
+	scheme, err := pqsig.OfKey(code[1:])
+	if err != nil {
+		return nil, fmt.Errorf("PQ key %s: %w", id, err)
+	}
+	key, err := scheme.UnmarshalBinaryPublicKey(code[1:])
+	if err != nil {
 		return nil, fmt.Errorf("parse PQ key %s: %w", id, err)
 	}
 	return key, nil
@@ -79,13 +89,13 @@ func loadPQKey(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
 
 // pqKeys loads PQ keys, keeping the most recently used parsed ones.
 type pqKeys struct {
-	shards [pqKeyShards]*lru.Cache[PQKeyID, *mldsa44.PublicKey]
+	shards [pqKeyShards]*lru.Cache[PQKeyID, sign.PublicKey]
 }
 
 func newPQKeys() *pqKeys {
 	k := &pqKeys{}
 	for i := range k.shards {
-		shard, err := lru.New[PQKeyID, *mldsa44.PublicKey](maxParsedPQKeys / pqKeyShards)
+		shard, err := lru.New[PQKeyID, sign.PublicKey](maxParsedPQKeys / pqKeyShards)
 		if err != nil {
 			panic(err)
 		}
@@ -94,7 +104,7 @@ func newPQKeys() *pqKeys {
 	return k
 }
 
-func (k *pqKeys) load(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
+func (k *pqKeys) load(state PQState, id PQKeyID) (sign.PublicKey, error) {
 	// An ID is a hash, so any of its bytes spreads the keys evenly.
 	shard := k.shards[id[0]]
 	if key, ok := shard.Get(id); ok {
@@ -108,7 +118,7 @@ func (k *pqKeys) load(state PQState, id PQKeyID) (*mldsa44.PublicKey, error) {
 }
 
 // check checks the proof against the sender's key in state, whatever it was checked against before.
-func (p *pqProof) check(state PQState, load func(PQState, PQKeyID) (*mldsa44.PublicKey, error), m *pqMetrics) {
+func (p *pqProof) check(state PQState, load func(PQState, PQKeyID) (sign.PublicKey, error), m *pqMetrics) {
 	start := time.Now()
 	p.checkedBy, p.valid = PQKeyOf(state, p.span.sender), false
 	if p.checkedBy == (PQKeyID{}) {
@@ -120,7 +130,7 @@ func (p *pqProof) check(state PQState, load func(PQState, PQKeyID) (*mldsa44.Pub
 	if err != nil {
 		return
 	}
-	p.valid = mldsa44.Verify(key, p.message[:], pqContext, p.sig)
+	p.valid = p.span.scheme.Verify(key, p.message[:], p.sig)
 	m.verifySeconds.Add(time.Since(loaded).Seconds())
 	m.verified.Inc()
 }
@@ -152,44 +162,54 @@ func CheckAuthorized(tx EvmTx, pqChain bool, key PQKeyID, state PQState) error {
 }
 
 // PQRegistryCode returns the registry's runtime code. It takes two calls and refuses all others:
-//   - an ML-DSA-44 public key replaces the caller's key;
-//   - 0x01 and an ML-DSA-44 public key create the account PQAddress names, with that key and the call's value.
-//     It fails when the account already has a key.
+//   - an encoded public key of a pqsig scheme replaces the caller's key;
+//   - a scheme's ID and a public key of the scheme create the account PQAddress names, with that key and the
+//     call's value. It fails when the account already has a key.
 func PQRegistryCode() []byte {
 	const (
-		size     = mldsa44.PublicKeySize
-		initSize = 11 + size
-		hashSize = 16 + 1 + size
+		initSize = 11 // of the init code that returns what follows it
 
-		create, bind, store, fail = 19, 77, 80, 129
+		create, bind, store, fail = 39, 96, 99, 151
 	)
-	code := []byte{
-		0x36, 0x61, size >> 8, size & 0xff, 0x14, 0x60, bind, 0x57, // if calldatasize == size goto bind
-		0x36, 0x61, (1 + size) >> 8, (1 + size) & 0xff, 0x14, 0x60, create, 0x57, // if calldatasize == 1+size goto create
-		0x60, fail, 0x56, // goto fail
-
-		0x5b,                               // create:
-		0x5f, 0x35, 0x5f, 0x1a, 0x60, 0x01, // require(calldata[0] == 1)
-		0x14, 0x15, 0x60, fail, 0x57,
-		0x6f, // mem[16:32] = pqAddressTag
+	size44, size65 := pqsig.MLDSA44.PublicKeySize(), pqsig.MLDSA65.PublicKeySize()
+	var code []byte
+	jumpIfCalldataSize := func(size int, label byte) {
+		code = append(code, 0x36, 0x61, byte(size>>8), byte(size), 0x14, 0x60, label, 0x57) //nolint:gosec // two bytes.
 	}
+	jumpIfCalldataSize(size44, bind)
+	jumpIfCalldataSize(size65, bind)
+	for _, scheme := range pqsig.Schemes {
+		// The ID, under what the jump takes.
+		code = append(code, 0x60, scheme.ID)
+		jumpIfCalldataSize(1+scheme.PublicKeySize(), create)
+	}
+	code = append(code,
+		0x60, fail, 0x56, // goto fail
+	)
+	code = append(code,
+		0x5b,                         // create: the stack holds the ID
+		0x5f, 0x35, 0x5f, 0x1a, 0x14, // require(calldata[0] == ID)
+		0x15, 0x60, fail, 0x57,
+		0x6f, // mem[16:32] = pqAddressTag
+	)
 	code = append(code, pqAddressTag...)
 	code = append(code,
 		0x5f, 0x52,
 		0x36, 0x5f, 0x60, 0x20, 0x37, // mem[32:] = calldata
-		0x61, hashSize>>8, hashSize&0xff, 0x60, 0x10, 0x20, // account = uint160(keccak(mem[16:]))
+		0x36, 0x60, 0x10, 0x01, 0x60, 0x10, 0x20, // account = uint160(keccak(mem[16:]))
 		0x60, 0x60, 0x1b, 0x60, 0x60, 0x1c,
 		0x80, 0x54, 0x60, fail, 0x57, // require(sload(account) == 0)
 		0x60, 0x01, 0x60, store, 0x56, // offset = 1, goto store
-
+	)
+	code = append(code,
 		0x5b,       // bind:
 		0x33, 0x5f, // account = caller, offset = 0
 
 		0x5b, // store:
-		// mem[21:32] = init code that returns what follows it, and the stored code's leading zero byte
-		0x6a, 0x61, (1+size)>>8, (1+size)&0xff, 0x80, 0x60, 0x0a, 0x5f, 0x39, 0x5f, 0xf3, 0x00, 0x5f, 0x52,
-		0x61, size>>8, size&0xff, 0x90, 0x60, 0x20, 0x37, // mem[32:] = calldata[offset:]
-		0x61, initSize>>8, initSize&0xff, 0x60, 21, 0x5f, 0xf0, // key = create(0, 21, initSize)
+		// mem[20:32] = init code, and the stored code's leading zero byte
+		0x6b, 0x60, initSize, 0x38, 0x03, 0x80, 0x60, initSize, 0x5f, 0x39, 0x5f, 0xf3, 0x00, 0x5f, 0x52,
+		0x80, 0x36, 0x03, 0x90, 0x81, 0x90, 0x60, 0x20, 0x37, // size = calldatasize - offset, mem[32:] = calldata[offset:]
+		0x60, initSize+1, 0x01, 0x60, 20, 0x5f, 0xf0, // key = create(0, 20, initSize+1+size)
 		0x80, 0x15, 0x60, fail, 0x57, // require(key != 0)
 		0x81, 0x55, // sstore(account, key)
 		0x5f, 0x5f, 0x5f, 0x5f, 0x34, 0x85, 0x5a, 0xf1, // require(account.call{value: callvalue}())

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -81,7 +82,7 @@ func benchmarkPQBlocks(b *testing.B, txsPerBlock, batch int) {
 	}
 	rich := new(uint256.Int).Lsh(uint256.NewInt(1), 100)
 	ecdsaKeys := make([][]byte, senders)
-	keys := make([]*mldsa44.PrivateKey, senders)
+	keys := make([]sign.PrivateKey, senders)
 	addrs := make([]common.Address, senders)
 	for i := range senders {
 		addrs[i] = address(1, i)

@@ -7,8 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/cloudflare/circl/sign/slhdsa"
+
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 )
 
 const (
@@ -17,10 +18,7 @@ const (
 	PQRootKeySize       = 48
 	pqRootSignatureSize = 35_664
 
-	pqSchemeMLDSA44  = 0x01
 	pqCertHeaderSize = 1 + 8 // scheme and serial
-	// PQCertSize is the size of an encoded PQCert.
-	PQCertSize = pqCertHeaderSize + mldsa44.PublicKeySize + pqRootSignatureSize
 )
 
 var (
@@ -28,9 +26,10 @@ var (
 	pqCertTag     = []byte("sei_giga_pq_hot_cert")
 )
 
-// PQCert is a statement by a validator's offline root key that the validator signs consensus with Key. The
-// valid certificate with the highest Serial is the one in force.
+// PQCert is a statement by a validator's offline root key that the validator signs consensus with Key, a
+// public key of Scheme. The valid certificate with the highest Serial is the one in force.
 type PQCert struct {
+	Scheme    *pqsig.Scheme
 	Serial    uint64
 	Key       []byte
 	Signature []byte
@@ -40,7 +39,7 @@ type PQCert struct {
 func (c *PQCert) message(validator PublicKey) []byte {
 	m := append([]byte{byte(len(pqCertTag))}, pqCertTag...) //nolint:gosec // a short constant.
 	m = append(m, validator.Bytes()...)
-	m = append(m, pqSchemeMLDSA44)
+	m = append(m, c.Scheme.ID)
 	m = binary.BigEndian.AppendUint64(m, c.Serial)
 	return append(m, c.Key...)
 }
@@ -55,9 +54,13 @@ func GeneratePQRoot() (*slhdsa.PrivateKey, []byte, error) {
 	return &key, raw, err
 }
 
-// NewPQCert certifies key, an encoded ML-DSA-44 public key, as validator's.
+// NewPQCert certifies key, an encoded public key of a pqsig scheme, as validator's.
 func NewPQCert(root *slhdsa.PrivateKey, validator PublicKey, serial uint64, key []byte) (*PQCert, error) {
-	c := &PQCert{Serial: serial, Key: key}
+	scheme, err := pqsig.OfKey(key)
+	if err != nil {
+		return nil, err
+	}
+	c := &PQCert{Scheme: scheme, Serial: serial, Key: key}
 	sig, err := slhdsa.SignDeterministic(root, slhdsa.NewMessage(c.message(validator)), pqRootContext)
 	if err != nil {
 		return nil, err
@@ -68,20 +71,25 @@ func NewPQCert(root *slhdsa.PrivateKey, validator PublicKey, serial uint64, key 
 
 // Encode returns the certificate as Axion encodes it.
 func (c *PQCert) Encode() []byte {
-	out := binary.BigEndian.AppendUint64([]byte{pqSchemeMLDSA44}, c.Serial)
+	out := binary.BigEndian.AppendUint64([]byte{c.Scheme.ID}, c.Serial)
 	return append(append(out, c.Key...), c.Signature...)
 }
 
 // DecodePQCert decodes a certificate without verifying it.
 func DecodePQCert(raw []byte) (*PQCert, error) {
-	if len(raw) == 0 || raw[0] != pqSchemeMLDSA44 {
-		return nil, errors.New("PQ certificate: not for an ML-DSA-44 key")
+	if len(raw) == 0 {
+		return nil, errors.New("PQ certificate: empty")
 	}
-	if len(raw) != PQCertSize {
-		return nil, fmt.Errorf("PQ certificate: %d bytes, want %d", len(raw), PQCertSize)
+	scheme, ok := pqsig.ByID(raw[0])
+	if !ok {
+		return nil, fmt.Errorf("PQ certificate: unsupported scheme %#x", raw[0])
 	}
-	keyEnd := pqCertHeaderSize + mldsa44.PublicKeySize
+	keyEnd := pqCertHeaderSize + scheme.PublicKeySize()
+	if size := keyEnd + pqRootSignatureSize; len(raw) != size {
+		return nil, fmt.Errorf("PQ certificate: %d bytes, want %d", len(raw), size)
+	}
 	return &PQCert{
+		Scheme:    scheme,
 		Serial:    binary.BigEndian.Uint64(raw[1:pqCertHeaderSize]),
 		Key:       bytes.Clone(raw[pqCertHeaderSize:keyEnd]),
 		Signature: bytes.Clone(raw[keyEnd:]),

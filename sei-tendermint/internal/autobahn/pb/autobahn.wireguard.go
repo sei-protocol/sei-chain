@@ -25,7 +25,7 @@ func (*LaneID) MaxSize() int {
 }
 
 func (*Signature) MaxSize() int {
-	return 2523
+	return 3348
 }
 
 func (*LaneBlockHeader) MaxSize() int {
@@ -45,7 +45,7 @@ func (*LaneVote) MaxSize() int {
 }
 
 func (*LaneQC) MaxSize() int {
-	return 252756
+	return 335256
 }
 
 func (*LaneRange) MaxSize() int {
@@ -73,19 +73,19 @@ func (*CommitVote) MaxSize() int {
 }
 
 func (*FullProposal) MaxSize() int {
-	return 26064226
+	return 34562551
 }
 
 func (*PrepareQC) MaxSize() int {
-	return 263408
+	return 345908
 }
 
 func (*CommitQC) MaxSize() int {
-	return 263408
+	return 345908
 }
 
 func (*FullCommitQC) MaxSize() int {
-	return 547412
+	return 629912
 }
 
 func (*TimeoutVote) MaxSize() int {
@@ -93,15 +93,15 @@ func (*TimeoutVote) MaxSize() int {
 }
 
 func (*TimeoutQC) MaxSize() int {
-	return 522212
+	return 687212
 }
 
 func (*FullTimeoutVote) MaxSize() int {
-	return 266000
+	return 349325
 }
 
 func (*AppQC) MaxSize() int {
-	return 252669
+	return 335169
 }
 
 func (*AppProposal) MaxSize() int {
@@ -113,39 +113,39 @@ func (*Msg) MaxSize() int {
 }
 
 func (*SignedProposal) MaxSize() int {
-	return 13334
+	return 14159
 }
 
 func (*SignedPrepareVote) MaxSize() int {
-	return 13334
+	return 14159
 }
 
 func (*SignedCommitVote) MaxSize() int {
-	return 13334
+	return 14159
 }
 
 func (*SignedTimeoutVote) MaxSize() int {
-	return 2585
+	return 3410
 }
 
 func (*SignedAppVote) MaxSize() int {
-	return 2595
+	return 3420
 }
 
 func (*SignedLaneBlock) MaxSize() int {
-	return 2058722
+	return 2059547
 }
 
 func (*SignedLaneVote) MaxSize() int {
-	return 2682
+	return 3507
 }
 
 func (*SignedAppProposal) MaxSize() int {
-	return 2595
+	return 3420
 }
 
 func (*ConsensusMsg) MaxSize() int {
-	return 26064231
+	return 34562556
 }
 
 func (*Committee) MaxSize() int {
@@ -161,7 +161,7 @@ func (*EpochParams) MaxSize() int {
 }
 
 func (*StateSyncProof) MaxSize() int {
-	return 4113192348
+	return 4113357348
 }
 
 func (*EpochMember) MaxSize() int {
@@ -177,7 +177,7 @@ func (*Challenge) MaxSize() int {
 }
 
 func (*SignedChallenge) MaxSize() int {
-	return 2575
+	return 3400
 }
 
 func (*ValidatorAddr) MaxSize() int {
@@ -189,7 +189,7 @@ func (*ValidatorAddrAnnouncement) MaxSize() int {
 }
 
 func (*SignedValidatorAddrAnnouncement) MaxSize() int {
-	return 2860
+	return 3685
 }
 
 func init() {
@@ -252,7 +252,7 @@ func init() {
 	// Register the wireguard.Schema generated for autobahn.Signature.
 	runtime.MustRegister[*Signature](runtime.Schema{
 		1: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*PublicKey]())},
-		2: {MaxCount: 1, MaxSize: 2484},
+		2: {MaxCount: 1, MaxSize: 3309},
 	})
 
 	// Register the wireguard.Schema generated for autobahn.LaneBlockHeader.

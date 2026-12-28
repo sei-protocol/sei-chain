@@ -15,6 +15,7 @@ import (
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +23,7 @@ func pqTestTxs(sender common.Address, first uint64, count int) []*PQTx {
 	txs := make([]*PQTx, count)
 	for i := range txs {
 		txs[i] = &PQTx{ChainID: big.NewInt(713950), Nonce: first + uint64(i), GasTipCap: big.NewInt(1), GasFeeCap: big.NewInt(1_000_000_000_000),
-			Gas: 200_000, To: &common.Address{0x11}, Value: big.NewInt(int64(i)), Sender: sender}
+			Gas: 200_000, To: &common.Address{0x11}, Value: big.NewInt(int64(i)), Sender: sender, Alg: pqsig.MLDSA44.ID}
 	}
 	return txs
 }
@@ -50,7 +51,7 @@ func TestPQWireFormatMatchesAxion(t *testing.T) {
 			tx, err := decodePQTx(raw)
 			require.NoError(t, err)
 			require.Equal(t, raw, []byte(tx.Encode()))
-			require.Equal(t, v.Surcharge[i], tx.surcharge())
+			require.Equal(t, v.Surcharge[i], tx.surcharge(pqsig.MLDSA44))
 			leaves = append(leaves, tx.message().Bytes()...)
 			wire, err := decodeWire(raw)
 			require.NoError(t, err)
@@ -111,7 +112,8 @@ func TestPQBatchCoversOnlyItsOwnSpan(t *testing.T) {
 		lead := pqTestTxs(attacker, 5, 1)[0]
 		lead.FirstNonce, lead.Count = 5, 2
 		lead.Leaves = append(lead.message().Bytes(), stolen.message().Bytes()...)
-		require.NoError(t, lead.sign(key, lead.batchMessage()))
+		message := lead.batchMessage()
+		lead.Signature = pqsig.MLDSA44.Sign(key, message[:])
 		var out []*EvmTx
 		for _, tx := range []*PQTx{lead, stolen} {
 			wire, err := decodeWire(tx.Encode())
@@ -125,6 +127,8 @@ func TestPQBatchCoversOnlyItsOwnSpan(t *testing.T) {
 		tx.FirstNonce, tx.Count = first, count
 		return tx
 	}
+	otherScheme := member(attacker, 6, 5, 2)
+	otherScheme.Alg = pqsig.MLDSA65.ID
 	for name, tc := range map[string]struct {
 		tx      *PQTx
 		covered bool
@@ -134,6 +138,7 @@ func TestPQBatchCoversOnlyItsOwnSpan(t *testing.T) {
 		"another span":     {member(attacker, 6, 4, 3), false},
 		"another count":    {member(attacker, 6, 5, 4), false},
 		"another position": {member(attacker, 8, 5, 4), false},
+		"another scheme":   {otherScheme, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			txs := forge(tc.tx)
@@ -181,7 +186,7 @@ func TestPQRegistryJumpsLandOnLabels(t *testing.T) {
 			pc += int(op - 0x5f)
 		}
 	}
-	require.Equal(t, 8, jumps)
+	require.Equal(t, 10, jumps)
 }
 
 // sei-load signed the batch, for chain 713799 with account 1 of shard 0 of its seed "parity-test".
@@ -205,5 +210,5 @@ func TestPQBatchFromSeiLoad(t *testing.T) {
 	linkPQBatches(txs, errs)
 	require.NoError(t, errors.Join(errs...))
 	proof := txs[0].pq.proofs[0]
-	require.True(t, mldsa44.Verify(key, proof.message[:], pqContext, proof.sig))
+	require.True(t, pqsig.MLDSA44.Verify(key, proof.message[:], proof.sig))
 }

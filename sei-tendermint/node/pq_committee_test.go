@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -47,13 +48,13 @@ func TestSetPQCommittee(t *testing.T) {
 	require.Error(t, setPQCommittee(genesis(rootPublic), configFile), "no certificate directory")
 	writeConfig("certs")
 	require.Error(t, setPQCommittee(genesis(rootPublic), configFile), "no certificate")
-	writeCert(key.PQPublicKey())
+	writeCert(key.PQPublicKey(pqsig.MLDSA65))
 	require.Error(t, setPQCommittee(genesis(make([]byte, atypes.PQRootKeySize)), configFile), "another root")
 	require.NoError(t, setPQCommittee(genesis(rootPublic), configFile))
 	require.NoError(t, key.CheckPQCommittee())
 	require.NoError(t, key.Sign(atypes.GenValidatorAddrAnnouncement(rng)).VerifySig())
 
-	writeCert(stranger.PQPublicKey())
+	writeCert(stranger.PQPublicKey(pqsig.MLDSA65))
 	require.NoError(t, setPQCommittee(genesis(rootPublic), configFile))
 	require.Error(t, key.CheckPQCommittee(), "a certificate for a key the node does not have")
 }

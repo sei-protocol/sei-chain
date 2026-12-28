@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/cloudflare/circl/sign"
 	"github.com/ethereum/go-ethereum/crypto"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
@@ -19,37 +20,44 @@ import (
 const pqSignKind = 0x05
 
 var (
-	// pqContext is SIP-5's ML-DSA context.
-	pqContext = []byte("SEI_SIP_5_V1")
 	// pqAuthPrefix is SIP-5's SIP5_AUTH_PREFIX.
 	pqAuthPrefix = append(append([]byte{0x19, 0x00}, make([]byte, 20)...), "SEI_SIP_5_AUTH_V1"...)
 
-	errNotPQSignature = errors.New("the committee signs with ML-DSA-44 only")
+	errNotPQSignature = errors.New("not a signature of the committee's PQ scheme")
 	errPQSignature    = errors.New("invalid PQ signature")
 )
 
-// pqCommittee is the PQ keys that validators sign with on one chain.
+// pqCommittee is the PQ keys that validators sign with on one chain, all of one scheme.
 type pqCommittee struct {
 	evmChainID uint64
-	keys       map[PublicKey]*mldsa44.PublicKey
+	scheme     *pqsig.Scheme
+	keys       map[PublicKey]sign.PublicKey
 }
 
 // committee is what SetPQCommittee set.
 var committee atomic.Pointer[pqCommittee]
 
-// SetPQCommittee makes this process sign validator messages with ML-DSA-44 in place of Ed25519, and accept only
-// signatures of keys, the validators' encoded ML-DSA-44 keys. Every node of the chain must set the same keys,
+// SetPQCommittee makes this process sign validator messages with a PQ scheme in place of Ed25519, and accept only
+// signatures of keys, the validators' encoded public keys of that scheme. Every node of the chain must set the same keys,
 // before it signs or verifies anything. Empty keys restore Ed25519.
 func SetPQCommittee(evmChainID uint64, keys map[PublicKey][]byte) error {
 	if len(keys) == 0 {
 		committee.Store(nil)
 		return nil
 	}
-	c := &pqCommittee{evmChainID: evmChainID, keys: make(map[PublicKey]*mldsa44.PublicKey, len(keys))}
+	c := &pqCommittee{evmChainID: evmChainID, keys: make(map[PublicKey]sign.PublicKey, len(keys))}
 	owners := make(map[string]PublicKey, len(keys))
 	for validator, raw := range keys {
-		key := new(mldsa44.PublicKey)
-		if err := key.UnmarshalBinary(raw); err != nil {
+		scheme, err := pqsig.OfKey(raw)
+		if err != nil {
+			return fmt.Errorf("PQ key of %s: %w", validator, err)
+		}
+		if c.scheme != nil && c.scheme != scheme {
+			return fmt.Errorf("the validators have PQ keys of both %s and %s", c.scheme.Name(), scheme.Name())
+		}
+		c.scheme = scheme
+		key, err := scheme.UnmarshalBinaryPublicKey(raw)
+		if err != nil {
 			return fmt.Errorf("PQ key of %s: %w", validator, err)
 		}
 		if owner, ok := owners[string(raw)]; ok {
@@ -61,17 +69,20 @@ func SetPQCommittee(evmChainID uint64, keys map[PublicKey][]byte) error {
 	return nil
 }
 
-// derivePQKey derives a validator's ML-DSA-44 key from its Ed25519 seed, as Axion does. Breaking Ed25519 reveals
-// the scalar hashed from the seed, never the seed.
-func derivePQKey(key ed25519.SecretKey) *mldsa44.PrivateKey {
+// derivePQKeys derives a validator's key of each PQ scheme from its Ed25519 seed, as Axion does. Breaking Ed25519
+// reveals the scalar hashed from the seed, never the seed.
+func derivePQKeys(key ed25519.SecretKey) map[uint8]sign.PrivateKey {
 	seed := sha256.Sum256(append([]byte("sei_giga_pq_hot_seed"), key.SecretBytes()[:32]...))
-	_, sk := mldsa44.NewKeyFromSeed(&seed)
-	return sk
+	keys := make(map[uint8]sign.PrivateKey, len(pqsig.Schemes))
+	for _, scheme := range pqsig.Schemes {
+		_, keys[scheme.ID] = scheme.DeriveKey(seed[:])
+	}
+	return keys
 }
 
-// PQPublicKey returns the encoded ML-DSA-44 public key of the validator.
-func (k SecretKey) PQPublicKey() []byte {
-	raw, err := k.pq.Public().(*mldsa44.PublicKey).MarshalBinary()
+// PQPublicKey returns the encoded public key of the validator for scheme.
+func (k SecretKey) PQPublicKey(scheme *pqsig.Scheme) []byte {
+	raw, err := k.pq[scheme.ID].Public().(sign.PublicKey).MarshalBinary()
 	if err != nil {
 		panic(fmt.Sprintf("encode the validator PQ key: %v", err))
 	}
@@ -84,7 +95,7 @@ func (k SecretKey) CheckPQCommittee() error {
 	if c == nil {
 		return nil
 	}
-	if key, ok := c.keys[k.Public()]; ok && !key.Equal(k.pq.Public()) {
+	if key, ok := c.keys[k.Public()]; ok && !key.Equal(k.pq[c.scheme.ID].Public().(sign.PublicKey)) {
 		return fmt.Errorf("the PQ certificate of %s is not for the key this node signs with", k.Public())
 	}
 	return nil
@@ -120,23 +131,15 @@ func rlpHeader(base byte, size uint64) []byte {
 	return append([]byte{base + 55 + byte(len(length))}, length...) //nolint:gosec // at most 8.
 }
 
-func (c *pqCommittee) sign(key *mldsa44.PrivateKey, message [32]byte) []byte {
-	sig := make([]byte, mldsa44.SignatureSize)
-	if err := mldsa44.SignTo(key, message[:], pqContext, false, sig); err != nil {
-		panic(fmt.Sprintf("sign with the validator PQ key: %v", err))
-	}
-	return sig
-}
-
 func (c *pqCommittee) verify(validator PublicKey, message [32]byte, sig []byte) error {
-	if len(sig) != mldsa44.SignatureSize {
+	if len(sig) != c.scheme.SignatureSize() {
 		return errNotPQSignature
 	}
 	key, ok := c.keys[validator]
 	if !ok {
 		return fmt.Errorf("no PQ key for %s", validator)
 	}
-	if !mldsa44.Verify(key, message[:], pqContext, sig) {
+	if !c.scheme.Verify(key, message[:], sig) {
 		return errPQSignature
 	}
 	return nil

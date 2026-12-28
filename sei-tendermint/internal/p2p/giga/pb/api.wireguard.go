@@ -21,15 +21,15 @@ func (*PingResp) MaxSize() int {
 }
 
 func (*LaneVote) MaxSize() int {
-	return 2685
+	return 3510
 }
 
 func (*LaneProposal) MaxSize() int {
-	return 2058726
+	return 2059551
 }
 
 func (*AppVote) MaxSize() int {
-	return 2598
+	return 3423
 }
 
 func (*StreamLaneProposalsReq) MaxSize() int {
@@ -65,7 +65,7 @@ func (*StreamAppQCsReq) MaxSize() int {
 }
 
 func (*ValidatorAddrMsg) MaxSize() int {
-	return 2874
+	return 3699
 }
 
 func init() {

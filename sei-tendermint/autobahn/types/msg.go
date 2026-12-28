@@ -4,10 +4,12 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
+	"github.com/cloudflare/circl/sign"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
@@ -85,12 +87,13 @@ func NewHashed[T Msg](msg T) *Hashed[T] {
 // SecretKey is the secret key of the validator.
 type SecretKey struct {
 	key ed25519.SecretKey
-	pq  *mldsa44.PrivateKey
+	// pq is the key of each PQ scheme, by its ID.
+	pq map[uint8]sign.PrivateKey
 }
 
 // SecretKeyFromED25519 constructs a SecretKey from an ed25519.SecretKey.
 func SecretKeyFromED25519(key ed25519.SecretKey) SecretKey {
-	return SecretKey{key: key, pq: derivePQKey(key)}
+	return SecretKey{key: key, pq: derivePQKeys(key)}
 }
 
 // Public returns the public key corresponding to the secret key.
@@ -173,7 +176,8 @@ func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
 	hMsg := NewHashed(msg)
 	sig := &Signature{key: k.Public()}
 	if c := committee.Load(); c != nil {
-		sig.sig = c.sign(k.pq, c.signMessage(msg.asMsg()))
+		message := c.signMessage(msg.asMsg())
+		sig.sig = c.scheme.Sign(k.pq[c.scheme.ID], message[:])
 	} else {
 		sig.sig = k.key.SignWithTag(autobahnTag, hMsg.hash[:]).Bytes()
 	}
@@ -184,7 +188,7 @@ func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
 type Signature struct {
 	utils.ReadOnly
 	key PublicKey
-	// sig is an ML-DSA-44 signature on a chain whose validators have PQ keys, and an Ed25519 one on others.
+	// sig is a PQ signature on a chain whose validators have PQ keys, and an Ed25519 one on others.
 	sig []byte
 }
 
@@ -276,7 +280,8 @@ var SignatureConv = protoutils.Conv[*Signature, *pb.Signature]{
 		if err != nil {
 			return nil, fmt.Errorf("key: %w", err)
 		}
-		if len(p.Sig) != edSignatureSize && len(p.Sig) != mldsa44.SignatureSize {
+		pqSize := func(s *pqsig.Scheme) bool { return len(p.Sig) == s.SignatureSize() }
+		if len(p.Sig) != edSignatureSize && !slices.ContainsFunc(pqsig.Schemes, pqSize) {
 			return nil, fmt.Errorf("sig: %d bytes", len(p.Sig))
 		}
 		return &Signature{key: key, sig: p.Sig}, nil
