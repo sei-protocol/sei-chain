@@ -13,6 +13,10 @@ message PublicKey {
 
   oneof sum {
     bytes ed25519 = 1;
+    bytes ml_dsa_44 = 7;
+    bytes ml_dsa_65 = 8;
+    bytes ml_dsa_87 = 9;
+    bytes slh_dsa_sha2_128s = 16;
   }
   reserved 2, 3;
   reserved "secp256k1", "sr25519";

@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/stretchr/testify/require"
 )
 
-var testKey = ed25519.TestSecretKey([]byte("test"))
+var testKey = crypto.TestEd25519PrivKey([]byte("test"))
 
 func makeSig(data string) crypto.Sig {
 	return testKey.Sign([]byte(data))

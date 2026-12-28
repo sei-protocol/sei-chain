@@ -12,7 +12,6 @@ import (
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/mempool"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
 	sm "github.com/sei-protocol/sei-chain/sei-tendermint/internal/state"
@@ -103,8 +102,8 @@ func makeValidCommit(
 	}, votes
 }
 
-func makePrivKey(i int) ed25519.SecretKey {
-	return ed25519.TestSecretKey(fmt.Appendf(nil, "%d", i))
+func makePrivKey(i int) crypto.PrivKey {
+	return crypto.TestEd25519PrivKey(fmt.Appendf(nil, "%d", i))
 }
 
 func makeState(t *testing.T, nVals, height int) (sm.State, dbm.DB, map[string]types.PrivValidator) {
@@ -144,7 +143,7 @@ func makeState(t *testing.T, nVals, height int) (sm.State, dbm.DB, map[string]ty
 func genValSet(size int) *types.ValidatorSet {
 	vals := make([]*types.Validator, size)
 	for i := 0; i < size; i++ {
-		vals[i] = types.NewValidator(ed25519.GenerateSecretKey().Public(), 10)
+		vals[i] = types.NewValidator(crypto.GenerateEd25519PrivKey().Public(), 10)
 	}
 	return types.NewValidatorSet(vals)
 }
@@ -215,7 +214,7 @@ func makeHeaderPartsResponsesParams(
 }
 
 func randomGenesisDoc() *types.GenesisDoc {
-	pubkey := ed25519.GenerateSecretKey().Public()
+	pubkey := crypto.GenerateEd25519PrivKey().Public()
 	return &types.GenesisDoc{
 		GenesisTime: tmtime.Now(),
 		ChainID:     "abc",

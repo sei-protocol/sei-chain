@@ -37,7 +37,7 @@ type testAppState struct {
 
 func testAppStateJSON(rng utils.Rng) json.RawMessage {
 	return utils.OrPanic1(json.Marshal(&abci.ValidatorUpdate{
-		PubKey: crypto.PubKeyToProto(ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public()),
+		PubKey: crypto.PubKeyToProto(crypto.PubKeyFromEd25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public())),
 		Power:  rng.Int63(),
 	}))
 }

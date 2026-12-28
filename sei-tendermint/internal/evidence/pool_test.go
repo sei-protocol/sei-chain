@@ -12,7 +12,6 @@ import (
 	dbm "github.com/tendermint/tm-db"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evidence"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evidence/mocks"
@@ -36,7 +35,7 @@ var (
 	defaultEvidenceMaxBytes int64 = 1000
 )
 
-var testKey = ed25519.TestSecretKey([]byte("test"))
+var testKey = crypto.TestEd25519PrivKey([]byte("test"))
 
 func makeEvidenceSignature(data []byte) crypto.Sig {
 	return testKey.Sign(data)

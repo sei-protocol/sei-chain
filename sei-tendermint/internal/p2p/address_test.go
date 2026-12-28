@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
@@ -39,7 +40,7 @@ func TestNewNodeID(t *testing.T) {
 
 func TestNewNodeIDFromPubKey(t *testing.T) {
 	privKey := ed25519.TestSecretKey([]byte{43, 55, 33})
-	nodeID := types.NodeIDFromPubKey(privKey.Public())
+	nodeID := types.NodeIDFromPubKey(crypto.PubKeyFromEd25519(privKey.Public()))
 	require.NoError(t, nodeID.Validate())
 }
 

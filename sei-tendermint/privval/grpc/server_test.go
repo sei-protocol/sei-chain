@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	tmrand "github.com/sei-protocol/sei-chain/sei-tendermint/libs/rand"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
@@ -19,7 +18,7 @@ import (
 
 const ChainID = "123"
 
-var testKey = ed25519.TestSecretKey([]byte("test"))
+var testKey = crypto.TestEd25519PrivKey([]byte("test"))
 
 func TestGetPubKey(t *testing.T) {
 

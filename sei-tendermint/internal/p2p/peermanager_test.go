@@ -13,6 +13,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 	"golang.org/x/time/rate"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -77,7 +78,7 @@ func makePeerManager(selfID types.NodeID, options *RouterOptions) *peerManager[*
 	return newPeerManager[*fakeConn](selfID, options)
 }
 
-var selfID = types.NodeIDFromPubKey(ed25519.TestSecretKey([]byte{12, 43}).Public())
+var selfID = types.NodeIDFromPubKey(crypto.PubKeyFromEd25519(ed25519.TestSecretKey([]byte{12, 43}).Public()))
 
 func justIDs[C peerConn](conns connSet[C]) map[types.NodeID]bool {
 	ids := map[types.NodeID]bool{}

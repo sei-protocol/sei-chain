@@ -15,7 +15,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	sm "github.com/sei-protocol/sei-chain/sei-tendermint/internal/state"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/state/test/factory"
 	tmrand "github.com/sei-protocol/sei-chain/sei-tendermint/libs/rand"
@@ -26,7 +25,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/version"
 )
 
-var testKey = ed25519.TestSecretKey([]byte("test"))
+var testKey = crypto.TestEd25519PrivKey([]byte("test"))
 
 // A cleanupFunc cleans up any config / test files created for a particular
 // test.

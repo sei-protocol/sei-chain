@@ -8,11 +8,10 @@ import (
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 )
 
 func TestABCIPubKey(t *testing.T) {
-	pkEd := ed25519.GenerateSecretKey().Public()
+	pkEd := crypto.GenerateEd25519PrivKey().Public()
 	err := testABCIPubKey(t, pkEd)
 	assert.NoError(t, err)
 }
@@ -26,7 +25,7 @@ func testABCIPubKey(t *testing.T, pk crypto.PubKey) error {
 }
 
 func TestABCIValidators(t *testing.T) {
-	pkEd := ed25519.GenerateSecretKey().Public()
+	pkEd := crypto.GenerateEd25519PrivKey().Public()
 
 	// correct validator
 	tmValExpected := NewValidator(pkEd, 10)
@@ -51,7 +50,7 @@ func TestABCIValidators(t *testing.T) {
 }
 
 func TestABCIValidatorWithoutPubKey(t *testing.T) {
-	pkEd := ed25519.GenerateSecretKey().Public()
+	pkEd := crypto.GenerateEd25519PrivKey().Public()
 
 	abciVal := TM2PB.Validator(NewValidator(pkEd, 10))
 

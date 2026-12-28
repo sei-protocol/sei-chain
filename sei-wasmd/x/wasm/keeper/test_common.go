@@ -666,5 +666,5 @@ func keyPubAddr() (crypto.PrivKey, crypto.PubKey, sdk.AccAddress) {
 	key := ed25519.TestSecretKey(seed)
 	pub := key.Public()
 	addr := sdk.AccAddress(pub.Address())
-	return key, pub, addr
+	return crypto.PrivKeyFromEd25519(key), crypto.PubKeyFromEd25519(pub), addr
 }

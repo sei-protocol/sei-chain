@@ -762,7 +762,7 @@ func TestCommitteeWeights(t *testing.T) {
 	sk := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
 	wantPK := utils.OrPanic1(atypes.PublicKeyFromBytes(sk.Public().Bytes()))
 	got, err := committeeWeights([]abci.ValidatorUpdate{{
-		PubKey: crypto.PubKeyToProto(sk.Public()),
+		PubKey: crypto.PubKeyToProto(crypto.PubKeyFromEd25519(sk.Public())),
 		Power:  42,
 	}})
 	require.NoError(t, err)
@@ -773,7 +773,7 @@ func TestCommitteeWeights_SkipsZeroPower(t *testing.T) {
 	rng := utils.TestRng()
 	sk := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
 	got, err := committeeWeights([]abci.ValidatorUpdate{{
-		PubKey: crypto.PubKeyToProto(sk.Public()),
+		PubKey: crypto.PubKeyToProto(crypto.PubKeyFromEd25519(sk.Public())),
 		Power:  0,
 	}})
 	require.NoError(t, err)
@@ -783,7 +783,7 @@ func TestCommitteeWeights_SkipsZeroPower(t *testing.T) {
 func TestCommitteeWeights_DuplicateKey(t *testing.T) {
 	rng := utils.TestRng()
 	sk := ed25519.TestSecretKey(utils.GenBytes(rng, 32))
-	pk := crypto.PubKeyToProto(sk.Public())
+	pk := crypto.PubKeyToProto(crypto.PubKeyFromEd25519(sk.Public()))
 	_, err := committeeWeights([]abci.ValidatorUpdate{
 		{PubKey: pk, Power: 1},
 		{PubKey: pk, Power: 2},

@@ -18,7 +18,7 @@ import (
 
 // NodeKey is the persistent peer key.
 // It contains the nodes private key for authentication.
-type NodeKey crypto.PrivKey
+type NodeKey ed25519.SecretKey
 
 type nodeKeyJSON struct {
 	ID      NodeID          `json:"id"`
@@ -28,7 +28,7 @@ type nodeKeyJSON struct {
 func (nk NodeKey) ID() NodeID { return NodeIDFromPubKey(nk.PubKey()) }
 
 func (nk NodeKey) MarshalJSON() ([]byte, error) {
-	pk, err := jsontypes.Marshal(crypto.PrivKey(nk))
+	pk, err := jsontypes.Marshal(crypto.PrivKeyFromEd25519(ed25519.SecretKey(nk)))
 	if err != nil {
 		return nil, err
 	}
@@ -40,12 +40,21 @@ func (nk *NodeKey) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &nkjson); err != nil {
 		return err
 	}
-	return jsontypes.Unmarshal(nkjson.PrivKey, (*crypto.PrivKey)(nk))
+	var pk crypto.PrivKey
+	if err := jsontypes.Unmarshal(nkjson.PrivKey, &pk); err != nil {
+		return err
+	}
+	k, ok := pk.Ed25519()
+	if !ok {
+		return fmt.Errorf("node key must be %s, got %s", crypto.KeyTypeEd25519, pk.Type())
+	}
+	*nk = NodeKey(k)
+	return nil
 }
 
 // PubKey returns the peer's PubKey
 func (nk NodeKey) PubKey() crypto.PubKey {
-	return crypto.PrivKey(nk).Public()
+	return crypto.PubKeyFromEd25519(ed25519.SecretKey(nk).Public())
 }
 
 // SaveAs persists the NodeKey to filePath.

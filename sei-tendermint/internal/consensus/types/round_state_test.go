@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -31,7 +30,7 @@ func TestRoundStateLeaderChangeDetector(t *testing.T) {
 	weights := [10]int64{5, 6, 7, 8, 9, 10, 5, 6, 7, 8}
 	vals := make([]*tmtypes.Validator, len(seeds))
 	for i, seed := range seeds {
-		vals[i] = tmtypes.NewValidator(ed25519.TestSecretKey([]byte(seed)).Public(), weights[i])
+		vals[i] = tmtypes.NewValidator(crypto.TestEd25519PrivKey([]byte(seed)).Public(), weights[i])
 	}
 
 	rs := RoundState{
@@ -84,7 +83,7 @@ func TestRoundStateLeaderDistribution(t *testing.T) {
 	rng := utils.TestRng()
 	vals := make([]*tmtypes.Validator, 10)
 	for i := range vals {
-		vals[i] = tmtypes.NewValidator(ed25519.TestSecretKey(utils.GenBytes(rng, 32)).Public(), int64(i)+1)
+		vals[i] = tmtypes.NewValidator(crypto.TestEd25519PrivKey(utils.GenBytes(rng, 32)).Public(), int64(i)+1)
 	}
 	vs := tmtypes.NewValidatorSet(vals)
 
