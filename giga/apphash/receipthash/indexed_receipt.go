@@ -24,10 +24,13 @@ type IndexedReceipt struct {
 
 	// The position among its block's logs of the receipt's first log.
 	FirstLogIndex uint32
+
+	// The bloom filter over the addresses and topics of the receipt's logs.
+	LogsBloom ethtypes.Bloom
 }
 
-// NewIndexedReceipts returns a block's receipts, each indexed within the block. It returns an error if the block holds
-// more receipts or logs than a uint32 indexes.
+// NewIndexedReceipts returns a block's receipts, each indexed within the block and carrying the bloom of its logs. It
+// returns an error if the block holds more receipts or logs than a uint32 indexes.
 func NewIndexedReceipts(
 	// The block that holds the receipts.
 	blockNumber uint64,
@@ -48,15 +51,48 @@ func NewIndexedReceipts(
 		}
 		cumulativeGasUsed += receipts[i].GasUsed()
 		logCount += uint64(len(receipts[i].Logs()))
-		indexed[i] = IndexedReceipt{
-			Receipt:           receipts[i],
-			BlockNumber:       blockNumber,
-			TransactionIndex:  transactionIndex,
-			CumulativeGasUsed: cumulativeGasUsed,
-			FirstLogIndex:     firstLogIndex,
-		}
+		indexed[i] = NewIndexedReceipt(
+			receipts[i], blockNumber, transactionIndex, cumulativeGasUsed, firstLogIndex)
 	}
 	return indexed, nil
+}
+
+// NewIndexedReceipt returns receipt with the given place in its block, carrying the bloom of its logs.
+func NewIndexedReceipt(
+	// The fields of the receipt that the receipt hash commits to.
+	receipt HashableReceipt,
+	// The block that holds the receipt.
+	blockNumber uint64,
+	// The receipt's position among its block's receipts.
+	transactionIndex uint32,
+	// The gas used by this transaction and every one before it in the block.
+	cumulativeGasUsed uint64,
+	// The position among its block's logs of the receipt's first log.
+	firstLogIndex uint32,
+) IndexedReceipt {
+	return IndexedReceipt{
+		Receipt:           receipt,
+		BlockNumber:       blockNumber,
+		TransactionIndex:  transactionIndex,
+		CumulativeGasUsed: cumulativeGasUsed,
+		FirstLogIndex:     firstLogIndex,
+		LogsBloom:         computeLogsBloom(&receipt),
+	}
+}
+
+// computeLogsBloom returns the bloom filter over the addresses and topics of the receipt's logs.
+func computeLogsBloom(receipt *HashableReceipt) ethtypes.Bloom {
+	var bloom ethtypes.Bloom
+	var buf [6]byte
+	logs := receipt.Logs()
+	for i := range logs {
+		address := logs[i].Address()
+		bloom.AddWithBuffer(address[:], &buf)
+		for _, topic := range logs[i].Topics() {
+			bloom.AddWithBuffer(topic[:], &buf)
+		}
+	}
+	return bloom
 }
 
 // ConvertToEthLogs returns the logs of receipt as go-ethereum logs, numbered across its block, with no block hash.

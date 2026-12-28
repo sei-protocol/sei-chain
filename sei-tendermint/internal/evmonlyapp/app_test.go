@@ -190,7 +190,7 @@ func TestEpochRegistryRowSurvivesReopen(t *testing.T) {
 		MaxGasWanted:  50_000_000,
 		MaxTxs:        atypes.MaxTxsPerLaneBlock,
 	}.Build())
-	epochs, err := OpenEpochRegistry(storage, 1, evmOnlyTestGenesisValidators(nil), params)
+	epochs, err := OpenEpochRegistry(storage, atypes.TestChainID, 1, evmOnlyTestGenesisValidators(nil), params)
 	require.NoError(t, err)
 	app, err := NewEVMOnlyApplication(
 		evmOnlyTestChainID,
@@ -538,7 +538,7 @@ func openEVMOnlyTestEpochsWithLength(
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = length
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	epochs, err := OpenEpochRegistry(storage, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
+	epochs, err := OpenEpochRegistry(storage, atypes.TestChainID, atypes.RoadHeight(initialHeight), evmOnlyTestGenesisValidators(validators), epochParams) //nolint:gosec // G115: test heights are positive.
 	require.NoError(t, err)
 	return epochs
 }
@@ -546,7 +546,7 @@ func openEVMOnlyTestEpochsWithLength(
 // waitForReceiptVersion blocks until the receipt store has published height. The store applies
 // writes in the background, so a receipt is readable once LatestVersion reaches its block rather
 // than once SetReceipts returns.
-func waitForReceiptVersion(t *testing.T, store receiptdb.GigaReceiptStore, height int64) {
+func waitForReceiptVersion(t *testing.T, store receiptdb.GigaReceiptStore, height uint64) {
 	t.Helper()
 	for store.LatestVersion() < height {
 		select {
@@ -586,9 +586,10 @@ func TestEVMOnlyApplicationExecutesRawEthereumBlock(t *testing.T) {
 	receiptDB := app.(*evmOnlyApplication).storage.ReceiptDB()
 	waitForReceiptVersion(t, receiptDB, 1)
 	receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: 1}, false).WithContext(t.Context())
-	gotReceipt, err := receiptDB.GetReceipt(receiptCtx, tx.Hash())
+	found, err := receiptDB.GetReceipt(receiptCtx, tx.Hash())
 	require.NoError(t, err)
-	require.Equal(t, tx.Hash().Hex(), gotReceipt.TxHashHex)
+	gotReceipt := found.OrPanic("stored receipt")
+	require.Equal(t, tx.Hash(), gotReceipt.Receipt.TxHash())
 	require.Equal(t, uint64(1), gotReceipt.BlockNumber)
 }
 
@@ -1120,11 +1121,12 @@ func TestEVMOnlyApplicationReceiptFollowsLateExecution(t *testing.T) {
 	secondTx := new(ethtypes.Transaction)
 	require.NoError(t, secondTx.UnmarshalBinary(second))
 	receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: 3}, false).WithContext(t.Context())
-	got, err := receiptDB.GetReceipt(receiptCtx, secondTx.Hash())
+	found, err := receiptDB.GetReceipt(receiptCtx, secondTx.Hash())
 	require.NoError(t, err)
+	got := found.OrPanic("stored receipt")
 	require.Equal(t, uint64(3), got.BlockNumber)
-	require.Equal(t, uint32(ethtypes.ReceiptStatusSuccessful), got.Status)
-	require.Equal(t, uint64(21_000), got.GasUsed)
+	require.True(t, got.Receipt.Succeeded())
+	require.Equal(t, uint64(21_000), got.Receipt.GasUsed())
 }
 
 // evmMinGasPricer is implemented by an application that exposes its

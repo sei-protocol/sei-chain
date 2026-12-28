@@ -22,8 +22,11 @@ func NewLaneProposal(block *LaneBlock) *LaneProposal {
 // LaneBlock .
 func (m *LaneProposal) Block() *LaneBlock { return m.block }
 
-// Verify checks the proposal's internal integrity.
-func (m *LaneProposal) Verify() error {
+// Verify checks the block header against the committee of ep and the payload against the header.
+func (m *LaneProposal) Verify(ep *Epoch) error {
+	if err := m.block.Header().Verify(ep.Committee()); err != nil {
+		return err
+	}
 	return m.block.Verify()
 }
 

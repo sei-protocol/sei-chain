@@ -118,7 +118,8 @@ func (e *Executor) applyCalls(ctx context.Context, evmCtx vm.BlockContext, chain
 	return nil
 }
 
-// applyCall applies call to stateDB as a committed transaction would leave it.
+// applyCall applies call to stateDB as a committed transaction would leave it, less the logs it
+// emitted.
 func (e *Executor) applyCall(ctx context.Context, evmCtx vm.BlockContext, chainConfig *params.ChainConfig, stateDB *nativeStateDB, call *core.Message) error {
 	_, cancelled, err := applyMessage(ctx, e.newEVM(evmCtx, stateDB, chainConfig, vm.Config{NoBaseFee: true}), call)
 	if cancelled {
@@ -131,6 +132,9 @@ func (e *Executor) applyCall(ctx context.Context, evmCtx vm.BlockContext, chainC
 		return err
 	}
 	stateDB.clearSnapshots()
+	// Nothing reads a prefix call's logs, and the estimate copies the state per probe, so keeping
+	// them would hold every call's log data for the whole request.
+	stateDB.clearLogs()
 	stateDB.Finalise(params.Rules{IsEIP158: true})
 	return nil
 }

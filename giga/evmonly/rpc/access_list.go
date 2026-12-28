@@ -2,13 +2,16 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+
+	"github.com/sei-protocol/sei-chain/giga/evmonly"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 )
 
 // accessListResult is an eth_createAccessList response.
@@ -23,21 +26,33 @@ type accessListResult struct {
 // and the error its execution ends with, if any. It creates no transaction and persists no state
 // change.
 func (api *callAPI) CreateAccessList(ctx context.Context, args export.TransactionArgs, block *ethrpc.BlockNumberOrHash) (*accessListResult, error) {
+	if err := api.simulations.acquire(); err != nil {
+		return nil, err
+	}
+	defer api.simulations.release()
 	selector := ethrpc.BlockNumberOrHashWithNumber(ethrpc.LatestBlockNumber)
 	if block != nil {
 		selector = *block
 	}
-	height, latest, err := stateHeight(ctx, api.backend, selector)
+	height, err := stateHeight(ctx, api.backend, selector)
 	if err != nil {
 		return nil, err
 	}
-	baseFee := api.backend.EvmBaseFee()
+	executionBlock, err := executionBlockAt(ctx, api.backend, height)
+	if err != nil {
+		return nil, err
+	}
+	// The message is priced at the base fee it executes under.
+	baseFee := executionBlock.BaseFee
 	chainID := new(big.Int).SetUint64(api.backend.EvmChainID())
 	if err := args.CallDefaults(callGasCap(api.backend.EvmChainConfig()), baseFee, chainID); err != nil {
 		return nil, err
 	}
-	accessList, result, err := api.createAccessList(ctx, args.ToMessage(baseFee, true), height, latest)
+	accessList, result, err := api.backend.EvmCreateAccessListAt(ctx, args.ToMessage(baseFee, true), executionBlock)
 	if err != nil {
+		if errors.Is(err, evmonly.ErrAccessListUnstable) {
+			return nil, rpcerr.LimitExceeded(err)
+		}
 		return nil, err
 	}
 	response := &accessListResult{AccessList: &accessList, GasUsed: hexutil.Uint64(result.UsedGas)}
@@ -45,17 +60,4 @@ func (api *callAPI) CreateAccessList(ctx context.Context, args export.Transactio
 		response.Error = result.Err.Error()
 	}
 	return response, nil
-}
-
-// createAccessList builds msg's access list against the latest committed state, or else against
-// the state after the block at height.
-func (api *callAPI) createAccessList(ctx context.Context, msg *core.Message, height int64, latest bool) (ethtypes.AccessList, *core.ExecutionResult, error) {
-	if latest {
-		return api.backend.EvmCreateAccessList(ctx, msg)
-	}
-	block, err := executionBlockAt(ctx, api.backend, height)
-	if err != nil {
-		return nil, nil, err
-	}
-	return api.backend.EvmCreateAccessListAt(ctx, msg, block)
 }

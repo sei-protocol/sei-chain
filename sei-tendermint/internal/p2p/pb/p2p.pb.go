@@ -384,7 +384,8 @@ func (x *HandshakeV2) GetGiga() *GigaHandshakeV2 {
 
 type GigaHandshakeV2 struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
-	Validator *ValidatorHandshake    `protobuf:"bytes,1,opt,name=validator,proto3,oneof" json:"validator,omitempty"` // optional
+	ChainId   *uint64                `protobuf:"varint,4,opt,name=chain_id,json=chainId,proto3,oneof" json:"chain_id,omitempty"` // required
+	Validator *ValidatorHandshake    `protobuf:"bytes,1,opt,name=validator,proto3,oneof" json:"validator,omitempty"`             // optional
 	// The node key the dialer expects at this address. The node reached refuses the connection
 	// during the handshake when this is missing or not its own key, before the caller registers it.
 	ExpectedNodeKey *pb.NodePublicKey `protobuf:"bytes,2,opt,name=expected_node_key,json=expectedNodeKey,proto3,oneof" json:"expected_node_key,omitempty"` // required from a dialer
@@ -423,6 +424,13 @@ func (x *GigaHandshakeV2) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GigaHandshakeV2.ProtoReflect.Descriptor instead.
 func (*GigaHandshakeV2) Descriptor() ([]byte, []int) {
 	return file_p2p_p2p_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GigaHandshakeV2) GetChainId() uint64 {
+	if x != nil && x.ChainId != nil {
+		return *x.ChainId
+	}
+	return 0
 }
 
 func (x *GigaHandshakeV2) GetValidator() *ValidatorHandshake {
@@ -532,11 +540,13 @@ const file_p2p_p2p_proto_rawDesc = "" +
 	"_self_addrB\a\n" +
 	"\x05_gigaJ\x04\b\x03\x10\x04J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\fR\x13sei_giga_connectionR\tvalidatorR\x12validator_auth_keyR\x12validator_auth_sigR\aevm_rpcR\x0evalidator_authR\vevm_rpc_url\"\xa3\x02\n" +
-	"\x0fGigaHandshakeV2\x12:\n" +
-	"\tvalidator\x18\x01 \x01(\v2\x17.p2p.ValidatorHandshakeH\x00R\tvalidator\x88\x01\x01\x12H\n" +
-	"\x11expected_node_key\x18\x02 \x01(\v2\x17.autobahn.NodePublicKeyH\x01R\x0fexpectedNodeKey\x88\x01\x01\x12G\n" +
-	"\x12expected_validator\x18\x03 \x01(\v2\x13.autobahn.PublicKeyH\x02R\x11expectedValidator\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
+	"\x10\vJ\x04\b\v\x10\fR\x13sei_giga_connectionR\tvalidatorR\x12validator_auth_keyR\x12validator_auth_sigR\aevm_rpcR\x0evalidator_authR\vevm_rpc_url\"\xd0\x02\n" +
+	"\x0fGigaHandshakeV2\x12\x1e\n" +
+	"\bchain_id\x18\x04 \x01(\x04H\x00R\achainId\x88\x01\x01\x12:\n" +
+	"\tvalidator\x18\x01 \x01(\v2\x17.p2p.ValidatorHandshakeH\x01R\tvalidator\x88\x01\x01\x12H\n" +
+	"\x11expected_node_key\x18\x02 \x01(\v2\x17.autobahn.NodePublicKeyH\x02R\x0fexpectedNodeKey\x88\x01\x01\x12G\n" +
+	"\x12expected_validator\x18\x03 \x01(\v2\x13.autobahn.PublicKeyH\x03R\x11expectedValidator\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\v\n" +
+	"\t_chain_idB\f\n" +
 	"\n" +
 	"_validatorB\x14\n" +
 	"\x12_expected_node_keyB\x15\n" +

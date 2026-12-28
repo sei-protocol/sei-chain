@@ -12,7 +12,9 @@ var Global = newMetrics()
 func init() {
 	prometheus.MustRegister(
 		Global.latency,
+		Global.receiveToExecuteLatency,
 		Global.nextBlock,
+		Global.appQCEpoch,
 		Global.txSize,
 	)
 }
@@ -26,12 +28,25 @@ func newMetrics() *metrics {
 			Help:      "latency of resource processing up from production to the given stage",
 			Buckets:   prometheus.ExponentialBuckets(0.001, 1.5, 30),
 		}, []string{"resource", "stage"}),
+		receiveToExecuteLatency: tmprometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "receive_to_execute_latency",
+			Help:      "latency of resource processing from the block becoming executable, with it and every earlier block held in full, to its execution",
+			Buckets:   prometheus.ExponentialBuckets(0.005, 1.3, 30),
+		}, []string{"resource"}),
 		nextBlock: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
 			Name:      "next_block",
 			Help:      "Next block to process in the given stage.",
 		}, []string{"stage"}),
+		appQCEpoch: tmprometheus.NewGaugeIntVec(prometheus.GaugeOpts{
+			Namespace: MetricsNamespace,
+			Subsystem: MetricsSubsystem,
+			Name:      "app_qc_epoch",
+			Help:      "Epoch index of the road of the highest persisted AppQC.",
+		}, nil),
 		txSize: tmprometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: MetricsNamespace,
 			Subsystem: MetricsSubsystem,
@@ -45,8 +60,16 @@ func (m *metrics) latencyAt(resource string, stage string) *tmprometheus.Histogr
 	return m.latency.WithLabelValues(resource, stage)
 }
 
+func (m *metrics) receiveToExecuteLatencyAt(resource string) *tmprometheus.Histogram {
+	return m.receiveToExecuteLatency.WithLabelValues(resource)
+}
+
 func (m *metrics) nextBlockAt(stage string) *tmprometheus.GaugeInt {
 	return m.nextBlock.WithLabelValues(stage)
+}
+
+func (m *metrics) appQCEpochAt() *tmprometheus.GaugeInt {
+	return m.appQCEpoch.WithLabelValues()
 }
 
 func (m *metrics) txSizeAt() *tmprometheus.Histogram {

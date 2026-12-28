@@ -25,7 +25,7 @@ message Receipt {
   uint32 status = 9 [(gogoproto.moretags) = "yaml:\"status\""];
   string from = 10 [(gogoproto.moretags) = "yaml:\"from\""];
   string to = 11 [(gogoproto.moretags) = "yaml:\"to\""];
-  string vm_error = 12 [(gogoproto.moretags) = "yaml:\"vm_error\""];
+  string vm_error = 12 [(gogoproto.moretags) = "yaml:\"vm_error\""]; // TODO: Remove when V2 is retired and reserve the field name and number.
   repeated Log logs = 13;
   // buf:lint:ignore FIELD_LOWER_SNAKE_CASE We have caught this late; keeping to avoid breaking changes.
   bytes logsBloom = 14;

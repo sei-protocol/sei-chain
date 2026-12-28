@@ -106,8 +106,6 @@ func TestTheAppHashDataLakeRefusesABlockItHolds(t *testing.T) {
 func TestTheAppHashDataLakeRefusesARecordThatCannotBeSerialized(t *testing.T) {
 	lake := openTestDataLake(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
 
-	anchor := apphash.NewRestoreAnchorAppHashData(testChainID, 5, testHash(5, 0))
-	require.Error(t, lake.Write(t.Context(), anchor))
 	require.Error(t, lake.Write(t.Context(), apphash.NewZeroAppHashData(testChainID, 1)))
 	require.False(t, lake.Next().IsPresent())
 }
@@ -191,7 +189,7 @@ func TestPruningTheAppHashDataLakeKeepsEveryBlock(t *testing.T) {
 	writeBlocks(t, lake, 1, 10)
 	require.NoError(t, lake.Flush(t.Context()))
 
-	require.NoError(t, lake.PruneHistory(100))
+	require.NoError(t, lake.SetPruningHeight(100))
 	require.NoError(t, lake.Close())
 	requireStored(t, config, 1, 10)
 }

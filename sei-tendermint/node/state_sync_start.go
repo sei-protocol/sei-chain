@@ -33,9 +33,9 @@ var (
 	// errRestoreNeedsFullnode is returned for a home with a pending restore that starts as a
 	// validator.
 	errRestoreNeedsFullnode = errors.New("this home has a pending giga state sync restore, which a validator cannot finish")
-	// ErrRestoreAnchorNotSigned is returned for a restored home whose BlockDB holds an AppQC that
-	// does not sign the restore anchor of the app-hash vault.
-	ErrRestoreAnchorNotSigned = errors.New("the AppQC of the BlockDB does not sign the restore anchor of the app-hash vault")
+	// ErrRestoredAppHashNotSigned is returned for a restored home whose BlockDB holds an AppQC that
+	// does not sign the app hash that the app-hash vault holds for the restored road.
+	ErrRestoredAppHashNotSigned = errors.New("the AppQC of the BlockDB does not sign the app hash of the restored road in the app-hash vault")
 )
 
 // stateSyncStart is the giga state sync state of a home at node start.
@@ -81,7 +81,11 @@ func readStateSyncStart(
 	if conf.Mode == config.ModeValidator {
 		return stateSyncStart{}, fmt.Errorf("%w; start it once as a fullnode, which finishes the restore and removes %s", errRestoreNeedsFullnode, marker)
 	}
-	storageConfig, err := buildGigaStorageConfig(psd, conf.Mode, giga.Storage, genDoc, fc.EVMChainID)
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
+	if err != nil {
+		return stateSyncStart{}, fmt.Errorf("genesis autobahn config: %w", err)
+	}
+	storageConfig, err := buildGigaStorageConfig(psd, conf.Mode, giga.Storage, genDoc, evmChainID)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("build Autobahn storage config: %w", err)
 	}
@@ -89,7 +93,7 @@ func readStateSyncStart(
 		return stateSyncStart{}, fmt.Errorf("the pending giga state sync restore of %d on this home is incomplete; run seid statesync import again: %w", road, err)
 	}
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
-	seed, err := readRestoreSeed(p2p.RestoreProofFile(psd), checkpoint, road)
+	seed, err := readRestoreSeed(atypes.ChainID(evmChainID), p2p.RestoreProofFile(psd), checkpoint, road)
 	if err != nil {
 		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
 	}
@@ -141,8 +145,8 @@ func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atyp
 
 // readRestoreSeed returns the road block and the AppQC of road from the state sync proof file at
 // proofPath, or None when that file does not exist. It returns the error of verifyRestoreProof for
-// a proof that the FlatKV checkpoint in checkpointDir does not accept.
-func readRestoreSeed(proofPath, checkpointDir string, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
+// a proof that the FlatKV checkpoint in checkpointDir and chainID do not accept.
+func readRestoreSeed(chainID atypes.ChainID, proofPath, checkpointDir string, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
 	none := utils.None[ablockstore.Seed]()
 	proofFile, err := os.ReadFile(proofPath) //nolint:gosec // proofPath is the proof file under the node's own state dir.
 	// A start removes the proof file before the marker, so a start that stopped between the two
@@ -153,7 +157,7 @@ func readRestoreSeed(proofPath, checkpointDir string, road atypes.RoadHeight) (u
 	if err != nil {
 		return none, fmt.Errorf("read the state sync proof file: %w", err)
 	}
-	proof, _, err := verifyRestoreProof(checkpointDir, road, proofFile)
+	proof, err := verifyRestoreProof(chainID, checkpointDir, road, proofFile)
 	if err != nil {
 		return none, err
 	}
@@ -212,11 +216,11 @@ func requireSeededBlockStore(
 	}
 	entry, err := appHashBuilder.GetAppHash(ctx, uint64(road))
 	if err != nil {
-		return fmt.Errorf("read the restore anchor of road %d: %w", road, err)
+		return fmt.Errorf("read the app hash record of road %d: %w", road, err)
 	}
-	anchor := entry.AppHash()
-	if signed := appQC.Proposal().AppHash(); !bytes.Equal(signed, anchor[:]) {
-		return fmt.Errorf("%w: the app-hash vault holds %x for road %d, but the AppQC signs %x", ErrRestoreAnchorNotSigned, anchor, road, signed)
+	restored := entry.AppHash()
+	if signed := appQC.Proposal().AppHash(); !bytes.Equal(signed, restored[:]) {
+		return fmt.Errorf("%w: the app-hash vault holds %x for road %d, but the AppQC signs %x", ErrRestoredAppHashNotSigned, restored, road, signed)
 	}
 	return nil
 }

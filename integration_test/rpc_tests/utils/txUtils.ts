@@ -1375,8 +1375,3 @@ export async function signRawTransfer(
 export function sendRaw(provider: ethers.JsonRpcProvider, raw: string): Promise<string> {
     return provider.send('eth_sendRawTransaction', [raw]);
 }
-
-/** eth_getVMError wrapper: the stored VM error string for a tx (a Sei-specific method). */
-export function getVmError(provider: ethers.JsonRpcProvider, hash: string): Promise<string> {
-    return provider.send('eth_getVMError', [hash]);
-}

@@ -16,6 +16,14 @@ import (
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
+// maxAccessListRuns bounds the runs CreateAccessListAt makes while the access list keeps changing.
+// A call whose touched addresses do not depend on the gas left settles in two runs, so only a call
+// built to warm a new address on every run reaches the bound.
+const maxAccessListRuns = 64
+
+// ErrAccessListUnstable reports a call whose access list never stopped changing.
+var ErrAccessListUnstable = fmt.Errorf("access list did not stabilize within %d runs", maxAccessListRuns)
+
 // CreateAccessList returns what CreateAccessListAt returns for msg against the current committed
 // state.
 func (e *Executor) CreateAccessList(ctx context.Context, blockCtx BlockContext, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
@@ -46,7 +54,7 @@ func (e *Executor) CreateAccessListAt(ctx context.Context, view gigatypes.EVMSta
 	excluded := e.accessListExclusions(chainConfig, blockCtx, reader, msg)
 	// Each run may touch what the previous list warmed differently, so rerun until the list is stable.
 	prev := logger.NewAccessListTracer(msg.AccessList, excluded)
-	for {
+	for range maxAccessListRuns {
 		accessList := prev.AccessList()
 		run := *msg
 		run.AccessList = accessList
@@ -63,6 +71,7 @@ func (e *Executor) CreateAccessListAt(ctx context.Context, view gigatypes.EVMSta
 		}
 		prev = tracer
 	}
+	return nil, nil, ErrAccessListUnstable
 }
 
 // traceAccessList executes msg on a fresh view of reader with tracer recording what it touches.

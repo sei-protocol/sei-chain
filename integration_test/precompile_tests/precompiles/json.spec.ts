@@ -19,7 +19,6 @@ import {
     PRECOMPILE_ADDRESSES,
     PRECOMPILE_CALLER_ABI,
     precompileInterface,
-    getVmError,
 } from '../utils/precompileUtils';
 import { readRuntimeState, RuntimeState } from '../utils/testUtils';
 
@@ -90,7 +89,7 @@ describe('json precompile (0x1003)', function () {
             ).to.not.match(RETIRED);
         });
 
-        it('a mined tx fails with the retirement reason in its VmError', async () => {
+        it('a mined tx fails', async () => {
             const tx = await admin.wallet.sendTransaction({
                 to: PRECOMPILE_ADDRESSES.json,
                 data: calls.extractAsBytes,
@@ -98,7 +97,6 @@ describe('json precompile (0x1003)', function () {
             });
             const receipt = await tx.wait().catch((e: any) => e.receipt);
             expect(receipt.status, 'tx must fail').to.equal(0);
-            expect(await getVmError(receipt.hash)).to.match(RETIRED);
         });
     });
 

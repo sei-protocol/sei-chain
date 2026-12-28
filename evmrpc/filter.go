@@ -991,7 +991,8 @@ func (f *LogFetcher) newLogBudget(limit int64) *logfilter.LogBudget {
 	if maxLogBytes <= 0 {
 		maxLogBytes = logfilter.DefaultMaxLogBytes
 	}
-	return logfilter.NewLogBudget(limit, maxLogBytes)
+	// 0 leaves the scan ceiling off: only the EVM-only RPC enforces one.
+	return logfilter.NewLogBudget(limit, maxLogBytes, 0)
 }
 
 // storeCandidateBudget caps estimated heap bytes while the litt store

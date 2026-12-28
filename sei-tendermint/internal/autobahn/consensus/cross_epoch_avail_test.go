@@ -25,17 +25,18 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 	for _, key := range keys {
 		weights[key.Public()] = 1
 	}
-	committee := utils.OrPanic1(types.NewCommittee(weights))
+	committee := utils.OrPanic1(types.NewCommittee(types.TestChainID, weights))
 	registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 0, 3))
 	shared, isolated := newTestDataState(t, registry), newTestDataState(t, registry)
 
 	// Only byzantine validator can be the leader.
-	viewTimeout := func(ctx context.Context, spec types.ConsensusSpec, view types.View) error {
-		if spec.Epoch.Committee().Leader(view) == keys[3].Public() {
-			return TestViewTimeout(ctx, spec, view)
+	viewTimeout := func(ctx context.Context, spec types.ViewSpec) error {
+		if spec.Epoch.Committee().Leader(spec.View()) == keys[3].Public() {
+			return TestViewTimeout(ctx, spec)
 		}
 		return nil
 	}
+	// Roads below allowedSpec may be proposed; a road is allowed only once its block has a LaneQC, so no road is empty.
 	allowedSpec := utils.NewAtomicSend(types.RoadHeight(0))
 	var states []*State
 	for i, key := range keys {
@@ -45,7 +46,7 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 		}
 		state := utils.OrPanic1(NewState(&Config{
 			SpecLimiter: func(ctx context.Context, spec types.ConsensusSpec) error {
-				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() <= height })
+				_, err := allowedSpec.Wait(ctx, func(height types.RoadHeight) bool { return spec.Height() < height })
 				return err
 			},
 			Key:         key,
@@ -89,10 +90,14 @@ func TestReconstructRoadBlocksAcrossEpochs(t *testing.T) {
 					if _, err := av.ProduceLocalBlock(lane, av.NextBlock(lane), types.GenPayload(rng)); err != nil {
 						return err
 					}
-					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, byzantine.Avail().ConsensusSpec().Load()); err != nil {
+					spec, err := byzantine.Avail().ConsensusSpec().Wait(ctx, func(spec types.ConsensusSpec) bool { return spec.Height() >= road })
+					if err != nil {
 						return err
 					}
-					allowedSpec.Store(road)
+					if err := byzantine.Avail().TestWaitForLaneQCs(ctx, spec); err != nil {
+						return err
+					}
+					allowedSpec.Store(road + 1)
 					// Byzantine node is guaranteed to get CommitQC.
 					qc, err := byzantine.Avail().CommitQC(ctx, road)
 					if err != nil {

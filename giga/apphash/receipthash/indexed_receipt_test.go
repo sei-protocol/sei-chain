@@ -13,12 +13,49 @@ func TestNewIndexedReceiptsIndexesEachReceiptWithinItsBlock(t *testing.T) {
 
 	indexed, err := NewIndexedReceipts(7, spec)
 	require.NoError(t, err)
-	// The receipts use 21000, 250000 and 50000 gas, and emit 2, 0 and 1 logs.
+	log0, log1 := specHashableLogs()
+	// The receipts use 21000, 250000 and 50000 gas, and emit logs 0 and 1, no logs, and log 1.
 	require.Equal(t, []IndexedReceipt{
-		{Receipt: spec[0], BlockNumber: 7, TransactionIndex: 0, CumulativeGasUsed: 21000},
+		{
+			Receipt:           spec[0],
+			BlockNumber:       7,
+			TransactionIndex:  0,
+			CumulativeGasUsed: 21000,
+			LogsBloom:         gethLogsBloom(log0, log1),
+		},
 		{Receipt: spec[1], BlockNumber: 7, TransactionIndex: 1, CumulativeGasUsed: 271000, FirstLogIndex: 2},
-		{Receipt: spec[2], BlockNumber: 7, TransactionIndex: 2, CumulativeGasUsed: 321000, FirstLogIndex: 2},
+		{
+			Receipt:           spec[2],
+			BlockNumber:       7,
+			TransactionIndex:  2,
+			CumulativeGasUsed: 321000,
+			FirstLogIndex:     2,
+			LogsBloom:         gethLogsBloom(log1),
+		},
 	}, indexed)
+}
+
+func TestNewIndexedReceiptCarriesItsPlaceAndTheBloomOfItsLogs(t *testing.T) {
+	spec := specHashableReceipts()
+	log0, log1 := specHashableLogs()
+
+	require.Equal(t, IndexedReceipt{
+		Receipt:           spec[0],
+		BlockNumber:       7,
+		TransactionIndex:  3,
+		CumulativeGasUsed: 90000,
+		FirstLogIndex:     5,
+		LogsBloom:         gethLogsBloom(log0, log1),
+	}, NewIndexedReceipt(spec[0], 7, 3, 90000, 5))
+}
+
+// gethLogsBloom returns the bloom that go-ethereum computes for a receipt with the given logs.
+func gethLogsBloom(logs ...HashableLog) ethtypes.Bloom {
+	ethLogs := make([]*ethtypes.Log, len(logs))
+	for i := range logs {
+		ethLogs[i] = &ethtypes.Log{Address: logs[i].Address(), Topics: logs[i].Topics()}
+	}
+	return ethtypes.CreateBloom(&ethtypes.Receipt{Logs: ethLogs})
 }
 
 func TestNewIndexedReceiptsOfAnEmptyBlock(t *testing.T) {

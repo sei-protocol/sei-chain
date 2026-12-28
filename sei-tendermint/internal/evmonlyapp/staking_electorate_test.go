@@ -16,6 +16,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -70,7 +71,7 @@ func stakedGovParams(votingPeriod time.Duration) gov.Params {
 // stakedGovRegistry returns the registry a node with evm_staking runs, with
 // the staked gov tests' genesis and gov voting for votingPeriod.
 func stakedGovRegistry(votingPeriod time.Duration) precompiles.Registry {
-	return NewGovRegistry(stakedGovParams(votingPeriod), 0, stakedGovGenesisElectorate, GovUpgrades{Applied: testAppliedUpgrades}, utils.Some(stakedGovStakingGenesis()), nil)
+	return NewGovRegistry(stakedGovParams(votingPeriod), 0, stakedGovGenesisElectorate, GovUpgrades{Applied: testAppliedUpgrades}, utils.Some(stakedGovStakingGenesis()), utils.None[distribution.Genesis](), nil)
 }
 
 // stakedGovBalances returns the staked gov tests' genesis balances: each

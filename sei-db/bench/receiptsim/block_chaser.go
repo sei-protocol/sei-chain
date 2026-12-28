@@ -27,7 +27,7 @@ type blockChaser struct {
 	store receiptdb.GigaReceiptStore
 
 	// The store's head.
-	head tmutils.AtomicRecv[int64]
+	head tmutils.AtomicRecv[uint64]
 
 	// The number of receipts in every block, which each read's result must match.
 	transactionsPerBlock int
@@ -62,7 +62,7 @@ func newBlockChaser(
 		head:                 store.Head(),
 		transactionsPerBlock: transactionsPerBlock,
 		skipToHead:           skipToHead,
-		next:                 uint64(max(store.LatestVersion(), 1)), //nolint:gosec // G115 - positive
+		next:                 max(store.LatestVersion(), 1),
 		stats:                stats,
 	}
 	group.Go(c.run)
@@ -77,12 +77,12 @@ func (c *blockChaser) run() error {
 		if err != nil {
 			return nil
 		}
-		behind := uint64(head) - c.next //nolint:gosec // G115 - head reached c.next
+		behind := head - c.next
 		c.stats.RecordLag(behind)
 		if c.skipToHead {
 			// Tip following: the blocks written during the previous read are never read.
 			c.stats.RecordSkipped(behind)
-			c.next = uint64(head) //nolint:gosec // G115 - head reached c.next
+			c.next = head
 		} else {
 			c.stats.RecordSkipped(0)
 		}
@@ -94,8 +94,8 @@ func (c *blockChaser) run() error {
 }
 
 // reached reports whether head has reached the next block to read.
-func (c *blockChaser) reached(head int64) bool {
-	return head >= int64(c.next) //nolint:gosec // G115 - block heights fit within int64
+func (c *blockChaser) reached(head uint64) bool {
+	return head >= c.next
 }
 
 // readNextBlock reads c.next, records the read, and counts an error if its result does not hold the block's
@@ -115,7 +115,7 @@ func (c *blockChaser) readNextBlock() error {
 
 	if !retained {
 		c.stats.RecordError(fmt.Errorf("%s: block %d is not retained", c.kind, c.next))
-		earliest := uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative
+		earliest := c.store.EarliestVersion()
 		if c.next < earliest {
 			// The client fell behind the retention floor, so the blocks below it are gone.
 			c.next = earliest
@@ -150,10 +150,10 @@ func (c *blockChaser) read() (int, bool, error) {
 			return 0, false, fmt.Errorf("filter logs: %w", err)
 		}
 		// FilterLogs() clamps to the retention floor, so a pruned block reads as one without logs.
-		retained := c.next >= uint64(c.store.EarliestVersion()) //nolint:gosec // G115 - non-negative
+		retained := c.next >= c.store.EarliestVersion()
 		return len(logs), retained, nil
 	case queryBlockTxHashes:
-		found, err := c.store.GetBlockTxHashes(int64(c.next)) //nolint:gosec // G115 - fits within int64
+		found, err := c.store.GetBlockTxHashes(c.next)
 		if err != nil {
 			return 0, false, fmt.Errorf("get block tx hashes: %w", err)
 		}

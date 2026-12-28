@@ -36,12 +36,12 @@ func TestConsensusSpecRestoredFromWALAndAnchor(t *testing.T) {
 	require.Equal(t, qc1.Height()+1, spec.Height())
 
 	// Anchor at f drops qc0; the spec stays at f+2.
-	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc0, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc0.View(), nil))})
+	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc0, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc0.View(), nil))})
 	i.setAnchor(anchor)
 	require.Equal(t, spec, i.consensusSpec.Load())
 
 	// Anchor at f+1 drops all roads; the spec must remain unchanged.
-	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc1, AppQC: data.TestAppQC(keys, types.NewAppProposal(qc1.View(), nil))})
+	anchor.First = utils.Some(data.AnchorFirst{CommitQC: qc1, AppQC: data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc1.View(), nil))})
 	i.setAnchor(anchor)
 	require.Equal(t, spec, i.consensusSpec.Load())
 

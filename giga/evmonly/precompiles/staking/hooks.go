@@ -66,6 +66,58 @@ func (NoHooks) AfterValidatorRemoved(precompiles.BlockContext, precompiles.State
 	return nil
 }
 
+// MultiHooks runs each of its Hooks in order, as x/staking's
+// MultiStakingHooks does, and stops at the first that fails.
+type MultiHooks []Hooks
+
+var _ Hooks = MultiHooks{}
+
+// each runs call on every hook in order, returning the first error.
+func (m MultiHooks) each(call func(Hooks) error) error {
+	for _, h := range m {
+		if err := call(h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m MultiHooks) AfterValidatorCreated(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.AfterValidatorCreated(block, state, validator) })
+}
+
+func (m MultiHooks) BeforeValidatorModified(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.BeforeValidatorModified(block, state, validator) })
+}
+
+func (m MultiHooks) BeforeDelegationCreated(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.BeforeDelegationCreated(block, state, delegator, validator) })
+}
+
+func (m MultiHooks) BeforeDelegationSharesModified(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.BeforeDelegationSharesModified(block, state, delegator, validator) })
+}
+
+func (m MultiHooks) BeforeDelegationRemoved(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.BeforeDelegationRemoved(block, state, delegator, validator) })
+}
+
+func (m MultiHooks) AfterDelegationModified(block precompiles.BlockContext, state precompiles.State, delegator, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.AfterDelegationModified(block, state, delegator, validator) })
+}
+
+func (m MultiHooks) AfterValidatorBonded(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.AfterValidatorBonded(block, state, validator) })
+}
+
+func (m MultiHooks) AfterValidatorBeginUnbonding(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.AfterValidatorBeginUnbonding(block, state, validator) })
+}
+
+func (m MultiHooks) AfterValidatorRemoved(block precompiles.BlockContext, state precompiles.State, validator common.Address) error {
+	return m.each(func(h Hooks) error { return h.AfterValidatorRemoved(block, state, validator) })
+}
+
 // hooks returns p's Hooks, or NoHooks when it has none. When p records hook
 // errors, each hook runs as recordingHooks runs it.
 func (p Precompile) hooks() Hooks {

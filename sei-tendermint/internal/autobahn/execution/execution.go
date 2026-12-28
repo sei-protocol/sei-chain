@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -42,22 +43,17 @@ type Config struct {
 // Executor executes durable blocks on the app, one at a time in road order.
 type Executor struct {
 	cfg      *Config
-	executed utils.AtomicSend[atypes.ExecutedBlocks]
+	executed utils.AtomicSend[executedBlocks]
 }
 
 // New returns an Executor for cfg.
 func New(cfg *Config) *Executor {
 	return &Executor{
 		cfg: cfg,
-		executed: utils.NewAtomicSend(atypes.NewExecutedBlocks(atypes.ExecutedBlock{
-			Height: utils.Clamp[atypes.RoadHeight](cfg.App.LastBlockHeight()),
+		executed: utils.NewAtomicSend(newExecutedBlocks(executedBlock{
+			height: utils.Clamp[atypes.RoadHeight](cfg.App.LastBlockHeight()),
 		})),
 	}
-}
-
-// ExecutedBlocks publishes the most recently committed blocks.
-func (e *Executor) ExecutedBlocks() utils.AtomicRecv[atypes.ExecutedBlocks] {
-	return e.executed.Subscribe()
 }
 
 // Run initializes the app, then executes the durable blocks after its tip in
@@ -71,7 +67,7 @@ func (e *Executor) Run(ctx context.Context) error {
 	err = scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
 		inFlightLimit := max(e.cfg.MaxBlocksInFlight, 1)
 		inFlight := utils.NewSemaphore(inFlightLimit)
-		results := make(chan scope.JoinHandle[atypes.ExecutedBlock], inFlightLimit)
+		results := make(chan scope.JoinHandle[executedBlock], inFlightLimit)
 		s.Spawn(func() error {
 			for n := next; ; n++ {
 				release, err := inFlight.Acquire(ctx)
@@ -87,11 +83,11 @@ func (e *Executor) Run(ctx context.Context) error {
 				if err := e.cfg.AppHashBuilder.ReportBlockHash(ctx, uint64(header.Height()), [32]byte(header.Hash())); err != nil {
 					return fmt.Errorf("AppHashBuilder.ReportBlockHash(%v): %w", header.Height(), err)
 				}
-				result := s.Spawn1(func() (atypes.ExecutedBlock, error) {
+				result := s.Spawn1(func() (executedBlock, error) {
 					defer release()
 					executed, err := e.executeBlock(ctx, block)
 					if err != nil {
-						return atypes.ExecutedBlock{}, fmt.Errorf("executeBlock(%v): %w", n, err)
+						return executedBlock{}, fmt.Errorf("executeBlock(%v): %w", n, err)
 					}
 					return executed, nil
 				})
@@ -155,12 +151,13 @@ func (e *Executor) initApp(ctx context.Context) (atypes.RoadHeight, error) {
 		return 0, fmt.Errorf("WaitForBlock(%v): %w", last, err)
 	}
 	app.RestoreBlockTime(block.Header().Timestamp())
+	metrics.HeadBlockTimestamp.Set(block.Header().Timestamp().Unix())
 	return last + 1, nil
 }
 
 // executeBlock finalizes b and returns its execution result. FinalizeBlock may
 // still be running for earlier blocks; the app finalizes them in road order.
-func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atypes.ExecutedBlock, error) {
+func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (executedBlock, error) {
 	app := e.cfg.App
 	header := b.Header()
 	blockTxs := b.Txs()
@@ -168,9 +165,11 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atype
 	for i, tx := range blockTxs {
 		raw[i] = tx
 	}
-	txs, err := e.cfg.Signer.ParseTxs(raw)
-	if err != nil {
-		return atypes.ExecutedBlock{}, fmt.Errorf("decode block transactions: %w", err)
+	// The parser decides from the transaction bytes and the chain ID alone, so every node drops the
+	// same transactions and executes the rest of the block.
+	txs, dropped := e.cfg.Signer.ParseValidTxs(raw)
+	if len(dropped) > 0 {
+		reportParseDrops(ctx, b, dropped)
 	}
 
 	e.cfg.Signer.ForgetTxs(txs)
@@ -182,16 +181,52 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (atype
 		Time:   header.Timestamp(),
 	})
 	if err != nil {
-		return atypes.ExecutedBlock{}, fmt.Errorf("app.FinalizeBlock(): %w", err)
+		return executedBlock{}, fmt.Errorf("app.FinalizeBlock(): %w", err)
 	}
-	return atypes.ExecutedBlock{Height: header.Height(), GasUsed: resp.GasUsed}, nil
+	return executedBlock{height: header.Height(), gasUsed: resp.GasUsed, timestamp: header.Timestamp()}, nil
 }
 
-// publishExecuted records b in the executed-block window and the gas metric.
-// Blocks must be published in road order.
-func (e *Executor) publishExecuted(b atypes.ExecutedBlock) {
+// reportParseDrops logs the transactions of b that the parser dropped, in one warning for the block and
+// one debug line per transaction, and counts them.
+func reportParseDrops(ctx context.Context, b *atypes.RoadBlock, dropped []abevm.DroppedTx) {
+	first := dropped[0]
+	logger.Warn("Dropped unparseable transactions from a committed block",
+		"height", b.Header().Height(),
+		"count", len(dropped),
+		"first_index", first.Index,
+		"first_lane", laneOfTx(b, first.Index),
+		"first_err", first.Err)
+	// laneOfTx walks the lane blocks for each transaction, so the walk runs only when debug logging is on.
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		for _, d := range dropped {
+			logger.DebugContext(ctx, "Dropped an unparseable transaction from a committed block",
+				"height", b.Header().Height(),
+				"index", d.Index,
+				"lane", laneOfTx(b, d.Index),
+				"err", d.Err)
+		}
+	}
+	metrics.DroppedTxsParse.Add(int64(len(dropped)))
+}
+
+// laneOfTx returns the lane of the lane block that holds the transaction at index i of b.Txs().
+func laneOfTx(b *atypes.RoadBlock, i int) atypes.LaneID {
+	for _, block := range b.LaneBlocks() {
+		n := len(block.Payload().Txs())
+		if i < n {
+			return block.Header().Lane()
+		}
+		i -= n
+	}
+	panic(fmt.Sprintf("transaction index beyond the %d transactions of the road block", len(b.Txs())))
+}
+
+// publishExecuted records b in the executed-block window, the gas metric and the head block
+// timestamp metric. Blocks must be published in road order.
+func (e *Executor) publishExecuted(b executedBlock) {
 	gigametrics.SetStoragePhase(gigametrics.StoragePhaseBookkeeping)
-	metrics.GasUsed.Add(utils.Clamp[int64](b.GasUsed))
-	e.executed.Store(e.executed.Load().Push(b))
+	metrics.GasUsed.Add(utils.Clamp[int64](b.gasUsed))
+	metrics.HeadBlockTimestamp.Set(b.timestamp.Unix())
+	e.executed.Store(e.executed.Load().push(b))
 	gigametrics.EndStoragePhase()
 }

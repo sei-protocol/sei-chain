@@ -115,10 +115,13 @@ func (x *Service) clientStreamAppQCs(ctx context.Context, c rpc.Client[API]) err
 // BlockFetchTimeout after which the block fetch RPC is considered failed and needs to be retried.
 const BlockFetchTimeout = 2 * time.Second
 
-// BlockFetchRetryInterval bounds how often runBlockFetcher resends a
-// GetBlock for the same height when the chosen peer doesn't have it yet
-// (empty Option response). Prevents a tight retry loop when our peer
-// happens to be a fullnode that's also catching up.
+// BlockFetchRetryInitial is the initial backoff before fetchBlock resends a
+// GetBlock after an unsuccessful attempt, such as an empty response from a
+// peer that does not have the block yet.
+const BlockFetchRetryInitial = 50 * time.Millisecond
+
+// BlockFetchRetryInterval caps the exponential backoff in fetchBlock so a
+// peer that is catching up is not hammered in a tight loop.
 const BlockFetchRetryInterval = 1 * time.Second
 
 type req struct {
@@ -225,6 +228,7 @@ func (x *Service) runBlockFetcher(ctx context.Context) error {
 
 // fetchBlock fetches pos until it is no longer needed or ctx is canceled.
 func (x *Service) fetchBlock(ctx context.Context, pos types.LaneBlockPos) error {
+	backoff := BlockFetchRetryInitial
 	for first := true; ; first = false {
 		// NeedBlock skips received gap-fills without consulting BlockStore.
 		// Re-fetching them while a lower hole is empty wastes the
@@ -233,13 +237,14 @@ func (x *Service) fetchBlock(ctx context.Context, pos types.LaneBlockPos) error 
 		if !x.data.NeedBlock(pos) {
 			return nil
 		}
-		// Back off between repeated requests for the same block —
-		// avoids hammering a peer that responded with an empty
-		// block (doesn't have it yet).
+		// Back off exponentially between repeated requests for the same block:
+		// recovers quickly when one peer did not have the block yet, while
+		// capping at BlockFetchRetryInterval if the block stays unavailable.
 		if !first {
-			if err := utils.Sleep(ctx, BlockFetchRetryInterval); err != nil {
+			if err := utils.Sleep(ctx, backoff); err != nil {
 				return err
 			}
+			backoff = min(backoff*2, BlockFetchRetryInterval)
 		}
 		req := req{n: pos, done: make(chan struct{})}
 		if err := utils.Send(ctx, x.getBlockReqs, req); err != nil {

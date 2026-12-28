@@ -14,7 +14,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
@@ -52,7 +51,7 @@ func testAppStateJSON(rng utils.Rng) json.RawMessage {
 }
 
 type testApp struct {
-	head utils.AtomicSend[int64]
+	head utils.AtomicSend[uint64]
 	abevm.Application
 	state utils.Watch[*testAppState]
 }
@@ -61,7 +60,7 @@ func newTestApp(genesis []byte) *testApp {
 	var weights abevm.CommitteeWeights
 	utils.OrPanic(json.Unmarshal(genesis, &weights))
 	return &testApp{
-		head: utils.NewAtomicSend[int64](0),
+		head: utils.NewAtomicSend[uint64](0),
 		state: utils.NewWatch(&testAppState{
 			Txs: map[shaHash]bool{}, Validators: weights, AppHash: sha256.Sum256(genesis),
 		}),
@@ -107,25 +106,8 @@ func (a *testApp) LastBlockHeight() int64 {
 	panic("unreachable")
 }
 
-func (a *testApp) EvmBlockNumber() utils.AtomicRecv[int64] {
+func (a *testApp) EvmBlockNumber() utils.AtomicRecv[uint64] {
 	return a.head.Subscribe()
-}
-
-func (a *testApp) EvmBlockTxHashes(height int64) (utils.Option[[]common.Hash], error) {
-	for state := range a.state.Lock() {
-		for _, block := range state.Blocks {
-			if utils.Clamp[int64](block.Height) != height {
-				continue
-			}
-			hashes := make([]common.Hash, len(block.Txs))
-			for i, raw := range block.Txs {
-				hashes[i] = crypto.Keccak256Hash(raw)
-			}
-			return utils.Some(hashes), nil
-		}
-		return utils.None[[]common.Hash](), nil
-	}
-	panic("unreachable")
 }
 
 func (a *testApp) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
@@ -167,7 +149,7 @@ func (a *testApp) FinalizeBlock(ctx context.Context, req abevm.FinalizeBlockReq)
 		for _, tx := range req.Txs {
 			state.Txs[sha256.Sum256(utils.OrPanic1(tx.MarshalBinary()))] = true
 		}
-		a.head.Store(int64(req.Height)) //nolint:gosec // test heights fit int64.
+		a.head.Store(uint64(req.Height))
 		logger.Info("FinalizeBlock", "n", req.Height-init.InitialHeight)
 		ctrl.Updated()
 		return abevm.FinalizeBlockResp{}, nil

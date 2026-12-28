@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	dbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,13 +31,9 @@ func writeLittIdxReceipts(t *testing.T, dir string, blocks uint64) {
 	addr := common.HexToAddress("0xc0de")
 	topic := common.HexToHash("0xdead")
 	for block := uint64(1); block <= blocks; block++ {
-		txHash := common.BytesToHash([]byte{byte(block)})
-		record := receipttypes.ReceiptRecord{TxHash: txHash, Receipt: makeTestReceipt(txHash, block, 0, addr,
-			[]common.Hash{topic})}
-		//nolint:gosec // small test heights
-		require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(int64(block)),
-			[]receipttypes.ReceiptRecord{record}))
-		requireReceiptVersion(t, store, int64(block)) //nolint:gosec // small test heights
+		receipt := newTestReceipt(t, common.BytesToHash([]byte{byte(block)}), 0, 0, newTestLog(t, addr, topic))
+		require.NoError(t, store.SetReceipts(ctx, block, nil, []receipthash.HashableReceipt{receipt}))
+		requireReceiptVersion(t, store, block)
 	}
 	require.NoError(t, store.Close())
 }

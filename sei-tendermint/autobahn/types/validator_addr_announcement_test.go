@@ -26,6 +26,7 @@ func testAnnouncement() ValidatorAddrAnnouncement {
 			NodeKey:  testNodeKey().Public(),
 			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},
 		},
+		ChainID: TestChainID,
 	}
 }
 

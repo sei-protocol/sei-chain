@@ -74,7 +74,7 @@ func TestGenesisRegistryWithParams(committee *types.Committee, firstRoad types.R
 	for lane := range committee.Lanes().All() {
 		weights[lane.Validator] = committee.Weight(lane.Validator)
 	}
-	registry, err := types.GenesisRegistry(weights, firstRoad, params)
+	registry, err := types.GenesisRegistry(committee.ChainID(), weights, firstRoad, params)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func genRegistry(rng utils.Rng, size int, params *types.EpochParams) (*TestRegis
 		weights[sk.Public()] = 1000 + uint64(rng.Intn(1000)) //nolint:gosec
 	}
 	firstHeight := types.GenRoadHeight(rng)%1000000 + 1
-	snapshot, err := types.GenesisRegistry(weights, firstHeight, params)
+	snapshot, err := types.GenesisRegistry(types.TestChainID, weights, firstHeight, params)
 	utils.OrPanic(err)
 	registry := newTestRegistry(snapshot)
 	return registry, sks, weights

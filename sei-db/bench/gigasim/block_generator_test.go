@@ -118,16 +118,14 @@ func TestReceiptGasMatchesTheReportedGas(t *testing.T) {
 
 			blk, err := g.buildBlock()
 			require.NoError(t, err)
-			require.Len(t, blk.receiptRecords, len(blk.transactions))
+			require.Len(t, blk.receipts, len(blk.transactions))
 
 			var receiptGas uint64
-			for _, record := range blk.receiptRecords {
-				receiptGas += record.Receipt.GasUsed
+			for i := range blk.receipts {
+				receiptGas += blk.receipts[i].GasUsed()
 			}
 			reported := uint64(g.config.gasUsedBy(len(blk.transactions))) //nolint:gosec // positive by construction
 			require.Equal(t, reported, receiptGas, "the receipts' gas must sum to the gas the block reports")
-			require.Equal(t, reported, blk.receiptRecords[len(blk.receiptRecords)-1].Receipt.CumulativeGasUsed,
-				"the last receipt's cumulative gas is the block's total")
 		})
 	}
 }

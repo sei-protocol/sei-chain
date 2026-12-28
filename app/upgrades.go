@@ -28,15 +28,15 @@ var retiredIBCStores = []string{"capability", "ibc", "transfer"}
 // upgrade height. Their module version map entries go with them.
 var v68DeletedStores = append([]string{feegrantModuleName, retiredoracle.ModuleName, retiredtokenfactory.ModuleName}, retiredIBCStores...)
 
-// v69DeletedStores are the KV stores deleted from the multistore at the v6.9
+// v610DeletedStores are the KV stores deleted from the multistore at the v6.10
 // upgrade height. Their module version map entries go with them.
-var v69DeletedStores = []string{retiredauthz.ModuleName}
+var v610DeletedStores = []string{retiredauthz.ModuleName}
 
 // deletedStoresByUpgrade maps an upgrade name to the KV stores its store loader
 // deletes from the multistore and its handler requires to be gone.
 var deletedStoresByUpgrade = map[string][]string{
-	"v6.8": v68DeletedStores,
-	"v6.9": v69DeletedStores,
+	"v6.8":  v68DeletedStores,
+	"v6.10": v610DeletedStores,
 }
 
 // tokenfactoryParamsPrefix is the params-store prefix of the tokenfactory
@@ -176,12 +176,12 @@ func (app *App) RegisterUpgradeHandlers() {
 				return newVM, nil
 			}
 
-			if upgradeName == "v6.9" {
+			if upgradeName == "v6.10" {
 				newVM, err := app.mm.RunMigrations(ctx, app.configurator, fromVM)
 				if err != nil {
 					return nil, err
 				}
-				for _, name := range v69DeletedStores {
+				for _, name := range v610DeletedStores {
 					app.UpgradeKeeper.DeleteModuleVersion(ctx, name)
 				}
 				app.EvmKeeper.ActivateEVMForks(ctx)

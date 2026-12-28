@@ -43,15 +43,6 @@ func ResolveAutobahnLayout(conf *config.Config) (AutobahnLayout, error) {
 	return autobahnLayout(psd), nil
 }
 
-// ResolveAutobahnEVMChainID returns the EVM chain ID that the autobahn config file of conf sets.
-func ResolveAutobahnEVMChainID(conf *config.Config) (uint64, error) {
-	fc, _, err := loadAutobahnCommittee(conf.AutobahnConfigFile)
-	if err != nil {
-		return 0, fmt.Errorf("load the autobahn config: %w", err)
-	}
-	return fc.EVMChainID, nil
-}
-
 // autobahnLayout returns the Autobahn layout of the persistent state dir psd.
 func autobahnLayout(psd string) AutobahnLayout {
 	return AutobahnLayout{

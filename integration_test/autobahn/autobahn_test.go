@@ -602,9 +602,9 @@ var evmOnlyGenesisBalance = new(big.Int).Mul(big.NewInt(1_000_000), big.NewInt(p
 
 // writeEVMOnlyGenesisAlloc writes to path an evm_alloc funding the
 // DeterministicPrivateKey senders the tests sign for: EVMOnlyLoad's, from 1,
-// the progress txs' and the contract deployers.
+// the progress txs' and the contract deployer.
 func writeEVMOnlyGenesisAlloc(path string) error {
-	accounts := []uint64{evmOnlyContractDeployerAccount, evmOnlyFailingDeployerAccount}
+	accounts := []uint64{evmOnlyContractDeployerAccount}
 	for i := uint64(1); i <= evmOnlyLoadTxs; i++ {
 		accounts = append(accounts, i)
 	}
@@ -857,7 +857,6 @@ func testEVMOnlyLoad(t *testing.T) {
 	assertEVMOnlyNewHeads(t, rpcCtx, clients)
 	assertEVMOnlySimulations(t, rpcCtx, clients)
 	assertEVMOnlyFilters(t, rpcCtx, clients)
-	assertEVMOnlyTransactionErrors(t, rpcCtx, clients, block.Txs[0])
 }
 
 func assertEVMOnlyBalances(t *testing.T, ctx context.Context, clients []*ethrpc.Client, txs []abevm.RawTx) {
@@ -1343,11 +1342,7 @@ func assertEVMOnlyBlockQueries(t *testing.T, ctx context.Context, clients []*eth
 	}
 }
 
-// assertEVMOnlyNodeInfo checks the node-level methods on every node: the
-// network version is the chain ID, the node has Giga peers, eth_syncing is
-// false or reports a head below the highest block, the
-// suggested gas price clears the next block's base fee, and the suggested tip
-// is positive.
+// assertEVMOnlyNodeInfo checks the network and client versions, peer count, sync status and fee suggestions on every node.
 func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.Client) {
 	t.Helper()
 	wantVersion := strconv.FormatUint(clusterEVMChainID, 10)
@@ -1356,6 +1351,12 @@ func assertEVMOnlyNodeInfo(t *testing.T, ctx context.Context, clients []*ethrpc.
 		decodeEVMOnlyResult(t, nodeIndex, "net_version", evmOnlyCall(t, ctx, client, nodeIndex, "net_version"), &version)
 		if version != wantVersion {
 			t.Fatalf("node %d net_version = %q, want %q", nodeIndex, version, wantVersion)
+		}
+
+		var clientVersion string
+		decodeEVMOnlyResult(t, nodeIndex, "web3_clientVersion", evmOnlyCall(t, ctx, client, nodeIndex, "web3_clientVersion"), &clientVersion)
+		if !strings.HasPrefix(clientVersion, "Sei/") {
+			t.Fatalf("node %d web3_clientVersion = %q, want the Sei/<seid version>/ form", nodeIndex, clientVersion)
 		}
 
 		var peers hexutil.Uint
@@ -1972,88 +1973,6 @@ func assertEVMOnlyFilters(t *testing.T, ctx context.Context, clients []*ethrpc.C
 		if err := client.CallContext(ctx, &pending, "eth_newPendingTransactionFilter"); err == nil ||
 			!strings.Contains(err.Error(), "eth_newPendingTransactionFilter is not supported") {
 			t.Fatalf("node %d eth_newPendingTransactionFilter = %q, %v; want the not-supported error", nodeIndex, pending, err)
-		}
-	}
-}
-
-// evmOnlyFailingDeployerAccount is past the contract deployer, so the failing
-// deploy is the first transaction from its account.
-const evmOnlyFailingDeployerAccount = 2_000_001
-
-// assertEVMOnlyTransactionErrors sends a deploy whose init code is the INVALID
-// opcode and checks, on every node, that eth_getVMError and
-// eth_getTransactionErrorByHash report its error and report "" for the
-// successful transfer succeeded, that an unknown hash is "" for
-// eth_getTransactionErrorByHash and an error for eth_getVMError, and that
-// web3_clientVersion answers in the Sei/<seid version>/ format.
-func assertEVMOnlyTransactionErrors(t *testing.T, ctx context.Context, clients []*ethrpc.Client, succeeded []byte) {
-	t.Helper()
-	key, err := scenarios.DeterministicPrivateKey(evmOnlyFailingDeployerAccount)
-	if err != nil {
-		t.Fatalf("derive failing deployer key: %v", err)
-	}
-	signed, err := ethtypes.SignTx(ethtypes.NewTx(&ethtypes.LegacyTx{
-		GasPrice: evmOnlyTransferConfig(1).GasPrice,
-		Gas:      evmOnlyContractGasLimit,
-		Data:     []byte{0xfe},
-	}), ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(clusterEVMChainID)), key)
-	if err != nil {
-		t.Fatalf("sign failing deploy: %v", err)
-	}
-	raw, err := signed.MarshalBinary()
-	if err != nil {
-		t.Fatalf("encode failing deploy: %v", err)
-	}
-	if err := clients[0].CallContext(ctx, nil, "eth_sendRawTransaction", hexutil.Bytes(raw)); err != nil {
-		t.Fatalf("send failing deploy: %v", err)
-	}
-	var receipt evmOnlyReceiptSummary
-	decodeEVMOnlyResult(t, 0, "eth_getTransactionReceipt",
-		waitForEVMOnlyResult(t, ctx, clients, "eth_getTransactionReceipt", signed.Hash()), &receipt)
-	if receipt.Status != hexutil.Uint64(ethtypes.ReceiptStatusFailed) {
-		t.Fatalf("failing deploy %s has status %d, want failed", signed.Hash(), receipt.Status)
-	}
-	successful := new(ethtypes.Transaction)
-	if err := successful.UnmarshalBinary(succeeded); err != nil {
-		t.Fatalf("decode successful transfer: %v", err)
-	}
-
-	var wantVMError string
-	for nodeIndex, client := range clients {
-		var vmError, errorByHash string
-		decodeEVMOnlyResult(t, nodeIndex, "eth_getVMError", evmOnlyCall(t, ctx, client, nodeIndex, "eth_getVMError", signed.Hash()), &vmError)
-		decodeEVMOnlyResult(t, nodeIndex, "eth_getTransactionErrorByHash",
-			evmOnlyCall(t, ctx, client, nodeIndex, "eth_getTransactionErrorByHash", signed.Hash()), &errorByHash)
-		if nodeIndex == 0 {
-			wantVMError = vmError
-		}
-		if vmError == "" || vmError != wantVMError || errorByHash != vmError {
-			t.Fatalf("node %d failing deploy: eth_getVMError = %q, eth_getTransactionErrorByHash = %q, want node 0's non-empty %q from both",
-				nodeIndex, vmError, errorByHash, wantVMError)
-		}
-
-		for _, method := range []string{"eth_getVMError", "eth_getTransactionErrorByHash"} {
-			var got string
-			decodeEVMOnlyResult(t, nodeIndex, method, evmOnlyCall(t, ctx, client, nodeIndex, method, successful.Hash()), &got)
-			if got != "" {
-				t.Fatalf("node %d %s(%s) = %q for a successful transfer, want \"\"", nodeIndex, method, successful.Hash(), got)
-			}
-		}
-
-		var unknown string
-		decodeEVMOnlyResult(t, nodeIndex, "eth_getTransactionErrorByHash",
-			evmOnlyCall(t, ctx, client, nodeIndex, "eth_getTransactionErrorByHash", common.Hash{}), &unknown)
-		if unknown != "" {
-			t.Fatalf("node %d eth_getTransactionErrorByHash for an unknown hash = %q, want \"\"", nodeIndex, unknown)
-		}
-		if err := client.CallContext(ctx, &unknown, "eth_getVMError", common.Hash{}); err == nil || !strings.Contains(err.Error(), "receipt not found") {
-			t.Fatalf("node %d eth_getVMError for an unknown hash = %q, %v; want the receipt-not-found error", nodeIndex, unknown, err)
-		}
-
-		var version string
-		decodeEVMOnlyResult(t, nodeIndex, "web3_clientVersion", evmOnlyCall(t, ctx, client, nodeIndex, "web3_clientVersion"), &version)
-		if !strings.HasPrefix(version, "Sei/") {
-			t.Fatalf("node %d web3_clientVersion = %q, want the Sei/<seid version>/ form", nodeIndex, version)
 		}
 	}
 }

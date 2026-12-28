@@ -23,7 +23,8 @@ var distributionSubspace = subspace{
 		{key: keyWithdrawAddrEnabled, kind: boolKind, at: distributionWithdrawAddrEnabled},
 		{key: keyDAOAddress, kind: addressKind, at: distributionDAOAddress},
 	},
-	check: func(v values) error { return distributionFrom(v).Validate() },
+	check:     func(v values) error { return distributionFrom(v).Validate() },
+	writtenBy: keyDAOAddress,
 }
 
 // Distribution is ParamsStorage.Distribution.
@@ -37,12 +38,9 @@ func ReadDistribution(state precompiles.State) Distribution {
 	return distributionFrom(distributionSubspace.read(newStore(state)))
 }
 
-// distributionDAOAddressParam is the param HasDistribution reads.
-var distributionDAOAddressParam = distributionSubspace.mustParam(keyDAOAddress)
-
 // HasDistribution reports whether distribution's params have been written.
 func HasDistribution(state precompiles.State) bool {
-	return distributionSubspace.get(newStore(state), distributionDAOAddressParam).Sign() != 0
+	return distributionSubspace.written(newStore(state))
 }
 
 var errDistributionWritten = errors.New("distribution's params are already written")

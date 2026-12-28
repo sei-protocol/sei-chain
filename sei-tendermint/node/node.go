@@ -370,10 +370,9 @@ func makeNode(
 		}
 		node.executor = utils.Some(buildExecutor(evmApp.OrPanic("Autobahn router requires an EVM application"), evmSigner.OrPanic("Autobahn requires a transaction signer"), genDoc, manager, opts.giga.Execution.MaxBlocksInFlight))
 		node.gigaRPCEnv = utils.Some(&rpccore.GigaEnvironment{
-			Proxy:   evmApp.OrPanic("Autobahn RPC requires an EVM application"),
-			Router:  node.giga.OrPanic("Autobahn RPC requires a router").Common(),
-			GenDoc:  genDoc,
-			Archive: manager.ArchiveReader(),
+			Proxy:  evmApp.OrPanic("Autobahn RPC requires an EVM application"),
+			Router: node.giga.OrPanic("Autobahn RPC requires a router").Common(),
+			GenDoc: genDoc,
 		})
 	}
 
@@ -773,11 +772,10 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 		if !ok {
 			return errors.New("autobahn rpc requires giga storage")
 		}
-		if receipts := storage.ReceiptReader(); receipts != nil {
+		if chain := storage.ChainReader(); chain != nil {
 			evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
-			evmEnv.Receipts = receipts
-			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits,
-				evmonlyrpc.WithHistory(storage.ArchiveReader()))
+			evmEnv.ChainReader = chain
+			n.evmOnlyRPC, err = evmonlyrpc.Start(evmEnv, n.evmOnlyRPCPort, n.evmOnlyWSPort, n.evmOnlyRPCLimits)
 			if err != nil {
 				return err
 			}

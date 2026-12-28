@@ -49,14 +49,11 @@ func writeStateChanges(t *testing.T, config cdkdatalake.DataLakeConfig, from uin
 	require.NoError(t, lake.Close())
 }
 
-// openStateChangesStore opens the state changes data lake store in the configured bucket, and closes it when the
-// test finishes.
-func openStateChangesStore(t *testing.T, config cdkdatalake.DataLakeConfig) *statelake.StateChangesDataLake {
-	t.Helper()
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, lake.Close()) })
-	return lake
+// stateChangesConfigs returns a config storing only state changes, in the configured bucket.
+func stateChangesConfigs(config cdkdatalake.DataLakeConfig) GigaDataLakeConfig {
+	gigaConfig := DefaultGigaDataLakeConfig()
+	gigaConfig.StateChangeConfig = config
+	return gigaConfig
 }
 
 // requireStateChanges checks that the configured bucket holds exactly the test mutations of blocks [first, next). The
@@ -84,11 +81,11 @@ func requireStateChanges(t *testing.T, config cdkdatalake.DataLakeConfig, first 
 func TestBackfillsAnEmptyStateChangesDataLakeFromTheStateWAL(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	wal := openTestStateWAL(t, 3, 8)
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 7)
 	require.NoError(t, err)
 
-	require.NoError(t, WriteMissingStateChanges(t.Context(), lake, wal))
-	require.Equal(t, utils.Some(uint64(8)), lake.Next())
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 7))
+	require.Equal(t, utils.Some(uint64(8)), lake.stateChangesDataLake.Next())
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 3, 8)
 }
@@ -97,10 +94,10 @@ func TestBackfillResumesAfterTheStateChangesDataLakesHighestBlock(t *testing.T) 
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 3, 5)
 	wal := openTestStateWAL(t, 3, 8)
-	lake, err := statelake.NewStateChangesDataLake(t.Context(), config, utils.None[threading.Pool]())
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 7)
 	require.NoError(t, err)
 
-	require.NoError(t, WriteMissingStateChanges(t.Context(), lake, wal))
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 7))
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 3, 8)
 }
@@ -109,19 +106,13 @@ func TestBackfillRefusesAGapBelowTheStateWAL(t *testing.T) {
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	writeStateChanges(t, config, 1, 3)
 	wal := openTestStateWAL(t, 5, 8)
-	lake := openStateChangesStore(t, config)
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 7)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
 
-	err := WriteMissingStateChanges(t.Context(), lake, wal)
+	err = lake.RepairStateChanges(t.Context(), wal, 7)
 	require.ErrorContains(t, err, "heights 3 to 4 would be missing")
-	require.Equal(t, utils.Some(uint64(3)), lake.Next())
-}
-
-func TestBackfillFromAnEmptyStateWALDoesNothing(t *testing.T) {
-	wal := openTestStateWAL(t, 0, 0)
-	lake := openStateChangesStore(t, cdkdatalake.DefaultTestDataLakeConfig(t.TempDir()))
-
-	require.NoError(t, WriteMissingStateChanges(t.Context(), lake, wal))
-	require.False(t, lake.Next().IsPresent())
+	require.Equal(t, utils.Some(uint64(3)), lake.stateChangesDataLake.Next())
 }
 
 func TestOpeningTheStateChangesDataLakeRollsItBackToTheLiveStateDB(t *testing.T) {
@@ -129,9 +120,10 @@ func TestOpeningTheStateChangesDataLakeRollsItBackToTheLiveStateDB(t *testing.T)
 	writeStateChanges(t, config, 1, 10)
 	wal := openTestStateWAL(t, 1, 6)
 
-	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 5, newTestPool(t))
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 5)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(uint64(6)), lake.Next())
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 5))
+	require.Equal(t, utils.Some(uint64(6)), lake.stateChangesDataLake.Next())
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 1, 6)
 }
@@ -141,9 +133,10 @@ func TestOpeningTheStateChangesDataLakeBackfillsItFromTheStateWAL(t *testing.T) 
 	writeStateChanges(t, config, 2, 4)
 	wal := openTestStateWAL(t, 2, 9)
 
-	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 8, newTestPool(t))
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 8)
 	require.NoError(t, err)
-	require.Equal(t, utils.Some(uint64(9)), lake.Next())
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 8))
+	require.Equal(t, utils.Some(uint64(9)), lake.stateChangesDataLake.Next())
 	require.NoError(t, lake.Close())
 	requireStateChanges(t, config, 2, 9)
 }
@@ -153,7 +146,10 @@ func TestOpeningTheStateChangesDataLakeRefusesAStoreEndingBelowTheLiveStateDB(t 
 	writeStateChanges(t, config, 1, 4)
 	wal := openTestStateWAL(t, 0, 0)
 
-	_, err := OpenStateChangesDataLake(t.Context(), config, wal, 10, newTestPool(t))
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 10)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lake.Close()) }()
+	err = lake.RepairStateChanges(t.Context(), wal, 10)
 	require.ErrorContains(t, err, "ends at block 3, but the live state DB stands at block 10")
 }
 
@@ -161,8 +157,23 @@ func TestOpeningAnEmptyStateChangesDataLakeOverAnEmptyStateWALLeavesItEmpty(t *t
 	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
 	wal := openTestStateWAL(t, 0, 0)
 
-	lake, err := OpenStateChangesDataLake(t.Context(), config, wal, 10, newTestPool(t))
+	lake, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 10)
 	require.NoError(t, err)
-	require.False(t, lake.Next().IsPresent())
+	require.NoError(t, lake.RepairStateChanges(t.Context(), wal, 10))
+	require.False(t, lake.stateChangesDataLake.Next().IsPresent())
 	require.NoError(t, lake.Close())
+}
+
+// The collector keeps the state WAL's blocks the data lake could still lose only if it is handed the data lake.
+func TestTheStateChangesDataLakeIsReportedOnlyWhenItIsOn(t *testing.T) {
+	without, err := NewGigaDataLake(t.Context(), DefaultGigaDataLakeConfig(), 0, 0, 0)
+	require.NoError(t, err)
+	require.Nil(t, without.StateChangesDataLake())
+	require.NoError(t, without.Close())
+
+	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
+	with, err := NewGigaDataLake(t.Context(), stateChangesConfigs(config), 0, 0, 0)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, with.Close()) }()
+	require.Same(t, with.stateChangesDataLake, with.StateChangesDataLake())
 }

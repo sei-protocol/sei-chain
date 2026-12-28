@@ -67,8 +67,13 @@ type StateView interface {
 	Get(module string, key []byte) ([]byte, bool)
 }
 
-// EVMStateView is the EVM-specific read surface embedded by StateView, and carries the same contract.
+// EVMStateView is a read-only snapshot of EVM state with the same lifetime and read guarantees as RawStateView.
 type EVMStateView interface {
+	// GetBlockHeight returns the block height of this view.
+	GetBlockHeight() int64
+
+	// Close releases the view. The owner must call it after all reads finish.
+	Close()
 
 	// AccountExists reports whether addr has an account in state,
 	// including accounts that have self-destructed in the current block.

@@ -90,7 +90,7 @@ func (r *GigaRouterCommon) fillInboundHandshake(spec handshakeSpec) handshakeSpe
 }
 
 // BuildDataState validates the common config and returns an initialised data.State backed by
-// blockStore. app supplies the epoch window, and genesisTimestamp is the
+// blockStore. app supplies the epoch window and the chain ID, and genesisTimestamp is the
 // timestamp of the first proposal.
 //
 // Whoever opened blockStore must close it after giga.Run returns, or immediately

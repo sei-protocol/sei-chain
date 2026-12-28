@@ -115,28 +115,3 @@ func TestAWriteFailsWhenTheBlockDataLakeFailsIt(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, stored.IsPresent(), "the record is in the store")
 }
-
-func TestPruningKeepsRecordsTheBlockDataLakeHasNotMadeDurable(t *testing.T) {
-	rng := utils.TestRng()
-	store := newTestStore(t)
-	committee, keys := buildCommittee()
-	batches := generateBatches(committee, keys)
-	for _, b := range batches[:3] {
-		writeBatch(t, store, b)
-	}
-	writeAppData(t, store, rng, keys, batches[:3])
-	config := cdkdatalake.DefaultTestDataLakeConfig(t.TempDir())
-	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, lake.Close()) }()
-	store.SetBlockDataLake(lake)
-
-	require.NoError(t, store.PruneBefore(batches[2].first))
-	require.Equal(t, batches[0].first, store.First(), "the data lake holds none of the records yet")
-
-	writeBatch(t, store, batches[3])
-	writeAppData(t, store, rng, keys, batches[3:])
-	require.NoError(t, lake.Flush(t.Context()))
-	require.NoError(t, store.PruneBefore(batches[3].first))
-	require.Equal(t, batches[3].first, store.First())
-}

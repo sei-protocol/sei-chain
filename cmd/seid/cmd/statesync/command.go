@@ -126,7 +126,7 @@ func resolveTargetFromConfig(cfg *tmcfg.Config, opts gigaconfig.AppOptions) (tar
 	if err != nil {
 		return target{}, fmt.Errorf("resolve the Autobahn layout: %w", err)
 	}
-	evmChainID, err := node.ResolveAutobahnEVMChainID(cfg)
+	evmChainID, err := genDoc.GetAutobahn().GetEVMChainID()
 	if err != nil {
 		return target{}, fmt.Errorf("resolve the EVM chain ID: %w", err)
 	}

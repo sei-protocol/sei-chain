@@ -18,7 +18,7 @@ import (
 func TestBlockBaseFee(t *testing.T) {
 	store := evmonly.NewMemoryReceiptStore()
 	setBlockBaseFee(t, store, 1, 7)
-	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(2), nil))
+	require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()).WithBlockHeight(2), 2, nil, nil))
 	backend := &testBackend{
 		blockNumber: func() uint64 { return 2 },
 		baseFee:     func() *big.Int { return big.NewInt(8) },

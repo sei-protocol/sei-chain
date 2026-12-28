@@ -289,16 +289,19 @@ func (e *Executor) stopEarlySpeculation() {
 }
 
 // touchesAnyChange reports whether any of keys names state one of blocks changed.
-func touchesAnyChange(keys map[stateAccessKey]struct{}, blocks []*pendingIndex) bool {
-	for key := range keys {
+func touchesAnyChange(keys occAccessSet, blocks []*pendingIndex) bool {
+	for i := range keys.addrs {
+		addr := keys.addrs[i].address
 		for _, changes := range blocks {
-			if key.kind == stateAccessStorage {
-				if _, ok := changes.storage[storageChangeKey{address: key.address, key: key.slot}]; ok {
-					return true
-				}
-				continue
+			if _, ok := changes.accounts[addr]; ok {
+				return true
 			}
-			if _, ok := changes.accounts[key.address]; ok {
+		}
+	}
+	for i := range keys.storage {
+		slot := keys.storage[i]
+		for _, changes := range blocks {
+			if _, ok := changes.storage[slot]; ok {
 				return true
 			}
 		}
@@ -311,11 +314,11 @@ func touchesAnyChange(keys map[stateAccessKey]struct{}, blocks []*pendingIndex) 
 func rebaseCredits(result occTxExecution, blocks []*pendingIndex) occTxExecution {
 	var accounts []AccountChange
 	for i, change := range result.changeSet.Accounts {
-		delta := result.commutativeBalanceDeltas[change.Address]
+		delta := findCommutativeBalanceDelta(result.commutativeBalanceDeltas, change.Address)
 		if delta == nil {
 			continue
 		}
-		if _, ok := result.writeSet[stateAccessKey{kind: stateAccessBalance, address: change.Address}]; ok {
+		if result.writeSet.hasBalanceWrite(change.Address) {
 			continue
 		}
 		latest, ok := newestAccountState(blocks, change.Address, change.Prior.Balance)

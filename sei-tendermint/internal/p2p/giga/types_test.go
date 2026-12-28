@@ -16,6 +16,7 @@ func TestValidatorAddrMsgConv_RoundTripsHelloAndAnnouncement(t *testing.T) {
 	node := addrNodeKey(rng)
 	ann := types.ValidatorAddrAnnouncement{
 		Version: 7,
+		ChainID: types.TestChainID,
 		ValidatorAddr: types.ValidatorAddr{
 			NodeKey:  node.Public(),
 			HostPort: tcp.HostPort{Hostname: "10.0.0.1", Port: 26656},

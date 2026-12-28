@@ -10,12 +10,32 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
+
+func TestExecutorApplyCallsDropsEachCallsLogs(t *testing.T) {
+	sender := testAddress(0xa1)
+	emitter := testAddress(0xc1)
+
+	view := newMemoryGigaSnapshot(7)
+	view.code[emitter] = log0Code()
+	view.balances[sender] = common.BigToHash(big.NewInt(1_000_000_000_000_000_000))
+	executor := NewExecutor(Config{}, withTestState(NewMemoryState()))
+	blockCtx := blockContext(big.NewInt(testChainID))
+	reader := gigaSnapshotStateReader{snapshot: view}
+	stateDB := newNativeStateDB(reader)
+	calls := []*core.Message{callMessage(sender, &emitter), callMessage(sender, &emitter)}
+
+	err := executor.applyCalls(t.Context(), EVMBlockContext(blockCtx, reader), executor.chainConfig(blockCtx), stateDB, calls)
+
+	require.NoError(t, err)
+	require.Empty(t, stateDB.Logs())
+}
 
 func TestExecutorEstimateGasPlainTransferReturnsIntrinsicGas(t *testing.T) {
 	chainID := big.NewInt(testChainID)

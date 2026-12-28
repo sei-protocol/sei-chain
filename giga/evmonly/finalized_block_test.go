@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
-	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 )
 
@@ -87,11 +86,12 @@ func TestFinalizedBlockOmitsRejectedAttempts(t *testing.T) {
 		for i, raw := range kept {
 			receipt, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), raw.Hash())
 			require.NoError(t, err)
-			require.Equal(t, uint32(i), receipt.TransactionIndex)
+			require.Equal(t, uint32(i), receipt.OrPanic("kept receipt").TransactionIndex)
 		}
 		for _, i := range []int{0, 1, 2, 7} {
-			_, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), txs[i].Hash())
-			require.ErrorIs(t, err, receiptdb.ErrNotFound)
+			receipt, err := receipts.GetReceipt(newReceiptContext(t.Context(), 1), txs[i].Hash())
+			require.NoError(t, err)
+			require.False(t, receipt.IsPresent())
 		}
 		require.Equal(t, []common.Hash{logTx.Hash(), revertTx.Hash(), transfer.Hash()}, history.hashes)
 		require.Equal(t, []uint{0, 1, 2}, history.indexes)

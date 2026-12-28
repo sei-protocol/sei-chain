@@ -2,12 +2,12 @@ package evmonlyapp
 
 import (
 	"math/big"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -141,28 +141,34 @@ func TestEVMOnlyApplicationRefusesStateItDoesNotHold(t *testing.T) {
 		_, err = app.EvmStateBeforeTx(t.Context(), traceTestHeader(2, first.Hash), nil)
 		require.Error(t, err)
 
-		// Once block 3 commits, the state after block 2 is no longer held, and the latest one is.
+		// Once block 3 commits, the state after block 2 is no longer held, and the state after block 3 is.
 		finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 3))
 		_, err = app.EvmStateAt(t.Context(), 2)
 		require.Error(t, err)
-		latest, err := app.EvmStateAt(t.Context(), rpc.LatestBlockNumber.Int64())
+		latest, err := app.EvmStateAt(t.Context(), 3)
 		require.NoError(t, err)
 		latest.Close()
 		require.NotNil(t, latest)
 	})
 }
 
-// Block 1 traces against the state the chain started from.
+// Replay starts with the genesis allocation even when the chain starts above block one.
 func TestEVMOnlyApplicationReplaysTheFirstBlock(t *testing.T) {
-	app := newUndoLogEVMOnlyTestApp(t)
-	key := newEVMOnlyTestKey()
-	sender := crypto.PubkeyToAddress(key.PublicKey)
-	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1, signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)))
-	app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
+	for _, height := range []int64{1, 5} {
+		t.Run(strconv.FormatInt(height, 10), func(t *testing.T) {
+			app := newUndoLogEVMOnlyTestAppAt(t, height)
+			key := newEVMOnlyTestKey()
+			sender := crypto.PubkeyToAddress(key.PublicKey)
+			tx := signedEVMOnlyTestTxFrom(t, key, evmOnlyTestChainID, 0)
+			finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, height, tx))
+			app.storage.StateDB().HistoricalStateDB().WaitForPendingWrites()
 
-	state, err := app.EvmStateBeforeTx(t.Context(), traceTestHeader(1, common.Hash{}), nil)
-
-	require.NoError(t, err)
-	defer state.Close()
-	require.Zero(t, state.GetNonce(sender))
+			state, err := app.EvmStateBeforeTx(t.Context(), traceTestHeader(height, common.Hash{}), nil)
+			require.NoError(t, err)
+			defer state.Close()
+			require.Zero(t, state.GetNonce(sender))
+			require.Equal(t, 0, evmOnlyTestBalance.Cmp(state.GetBalance(sender).ToBig()))
+			require.NoError(t, state.Error())
+		})
+	}
 }

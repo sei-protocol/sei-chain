@@ -6,14 +6,21 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-db/config"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/littidx"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
+
+// headTestReceipt returns the receipt of a NewDummyReceiptBuilder() transaction with nonce.
+func headTestReceipt(t *testing.T, nonce uint64) receipthash.HashableReceipt {
+	t.Helper()
+	_, receipt := receipttest.NewDummyReceiptBuilder(nonce).Build(t)
+	return receipt
+}
 
 func TestHeadPublishesQueryableReceipts(t *testing.T) {
 	for _, backend := range []string{"memory", "littidx"} {
@@ -36,20 +43,24 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 				head := store.Head()
 				require.Equal(t, store.LatestVersion(), head.Load())
 				height := store.LatestVersion() + 1
-				hash := common.Hash{1}
-				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(height)
-				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
-					TxHashHex: hash.Hex(), BlockNumber: uint64(height), GasUsed: 21_000,
-				}}}))
-				published, err := head.Wait(t.Context(), func(latest int64) bool { return latest >= height })
+				receipt := headTestReceipt(t, 0)
+				ctx := sdk.Context{}.WithContext(t.Context())
+				receipts := []receipthash.HashableReceipt{receipt}
+				require.NoError(t, store.SetReceipts(ctx, height, nil, receipts))
+				published, err := head.Wait(t.Context(), func(latest uint64) bool {
+					return latest >= height
+				})
 				require.NoError(t, err)
 				require.Equal(t, height, published)
-				stored, err := store.GetReceipt(ctx, hash)
+				found, err := store.GetReceipt(ctx, receipt.TxHash())
 				require.NoError(t, err)
-				require.Equal(t, uint64(height), stored.BlockNumber)
-				require.Equal(t, uint64(21_000), stored.GasUsed)
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(height+1), nil))
-				published, err = head.Wait(t.Context(), func(latest int64) bool { return latest >= height+1 })
+				stored := found.OrPanic("stored receipt")
+				require.Equal(t, height, stored.BlockNumber)
+				require.Equal(t, uint64(21_000), stored.Receipt.GasUsed())
+				require.NoError(t, store.SetReceipts(ctx, height+1, nil, nil))
+				published, err = head.Wait(t.Context(), func(latest uint64) bool {
+					return latest >= height+1
+				})
 				require.NoError(t, err)
 				require.Equal(t, height+1, published)
 			})
@@ -83,25 +94,28 @@ func TestReceiptBlockPresence(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, present.IsPresent())
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(5000)
-				hash := common.Hash{1}
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5000), []receipttypes.ReceiptRecord{{TxHash: hash, Receipt: &evmtypes.Receipt{
-					TxHashHex: hash.Hex(), BlockNumber: 5000,
-				}}}))
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(5001), nil))
+				receipt := headTestReceipt(t, 0)
+				receipts := []receipthash.HashableReceipt{receipt}
+				require.NoError(t, store.SetReceipts(ctx, 5000, nil, receipts))
+				require.NoError(t, store.SetReceipts(ctx, 5001, nil, nil))
 				require.NoError(t, store.Flush())
-				pinner, ok := store.(receiptdb.VersionPinner)
+				pinner, ok := store.(interface{ SetLatestVersion(version uint64) error })
 				require.True(t, ok)
 				require.NoError(t, pinner.SetLatestVersion(5003))
 				check := func() {
 					t.Helper()
-					for height, want := range map[int64]bool{4999: false, 5000: true, 5001: true, 5002: false, 5003: false, 5004: false} {
+					held := map[uint64]bool{
+						4999: false, 5000: true, 5001: true,
+						5002: false, 5003: false, 5004: false,
+					}
+					for height, want := range held {
 						present, err := store.GetBlockTxHashes(height)
 						require.NoError(t, err)
 						require.Equal(t, want, present.IsPresent(), "block %d", height)
 						if height == 5000 && want {
 							records := present.OrPanic("stored nonempty block")
 							require.Len(t, records, 1)
-							require.Equal(t, hash, records[0])
+							require.Equal(t, receipt.TxHash(), records[0])
 						} else if height == 5001 && want {
 							require.Empty(t, present.OrPanic("stored empty block"))
 						}
@@ -113,7 +127,7 @@ func TestReceiptBlockPresence(t *testing.T) {
 					store = openTestReceiptStore(t, backend, async, directory)
 					check()
 				}
-				require.NoError(t, store.PruneHistory(5001))
+				require.NoError(t, store.SetPruningHeight(5001))
 				present, err = store.GetBlockTxHashes(5000)
 				require.NoError(t, err)
 				require.False(t, present.IsPresent())
@@ -132,21 +146,19 @@ func TestReceiptBlockTxHashes(t *testing.T) {
 				store := openTestReceiptStore(t, backend, async, t.TempDir())
 				defer func() { require.NoError(t, store.Close()) }()
 				ctx := sdk.Context{}.WithContext(t.Context()).WithBlockHeight(7)
-				record := func(index byte) receipttypes.ReceiptRecord {
-					hash := common.Hash{index + 1}
-					return receipttypes.ReceiptRecord{TxHash: hash, Receipt: &evmtypes.Receipt{
-						TxHashHex: hash.Hex(), BlockNumber: 7, TransactionIndex: uint32(index), GasUsed: 21_000,
-					}}
-				}
-				first, middle, last := record(0), record(1), record(2)
-				require.NoError(t, store.SetReceipts(ctx.WithBlockHeight(6), nil))
-				require.NoError(t, store.SetReceipts(ctx, []receipttypes.ReceiptRecord{last, first, middle}))
+				first := headTestReceipt(t, 0)
+				middle := headTestReceipt(t, 1)
+				last := headTestReceipt(t, 2)
+				require.NoError(t, store.SetReceipts(ctx, 6, nil, nil))
+				receipts := []receipthash.HashableReceipt{first, middle, last}
+				require.NoError(t, store.SetReceipts(ctx, 7, nil, receipts))
 				require.NoError(t, store.Flush())
 				for range 2 {
 					block, err := store.GetBlockTxHashes(7)
 					require.NoError(t, err)
 					hashes := block.OrPanic("stored block")
-					require.Equal(t, []common.Hash{first.TxHash, middle.TxHash, last.TxHash}, hashes)
+					want := []common.Hash{first.TxHash(), middle.TxHash(), last.TxHash()}
+					require.Equal(t, want, hashes)
 					// Mutating the result must not alter a later read.
 					hashes[0] = common.Hash{255}
 				}

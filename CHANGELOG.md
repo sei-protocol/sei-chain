@@ -46,9 +46,16 @@ sei-chain
 
 ## v6.8
 sei-chain
+* [#5211](https://github.com/sei-protocol/sei-chain/pull/5211) Backport `release/v6.8`: Fix selfdestruct, coinbase, and snapshot leaks in block tracing
+* [#4922](https://github.com/sei-protocol/sei-chain/pull/4922) Backport `release/v6.8`: Report freeze mode state in /status
+* [#4907](https://github.com/sei-protocol/sei-chain/pull/4907) Bump version to v6.8.0 in prep for release
+* [#4906](https://github.com/sei-protocol/sei-chain/pull/4906) Backport `release/v6.8`: Update v6.8 changelog from release/v6.8
+* [#4889](https://github.com/sei-protocol/sei-chain/pull/4889) Backport `release/v6.8`: Look up pointers in RPC contexts the way blocks do
 * [#4886](https://github.com/sei-protocol/sei-chain/pull/4886) Backport `release/v6.8`: Drop the GHCR visibility step from the Docker publish workflow
 * [#4876](https://github.com/sei-protocol/sei-chain/pull/4876) Backport `release/v6.8`: fix(evm): discard cached traces written under another format version
+* [#4873](https://github.com/sei-protocol/sei-chain/pull/4873) Backport `release/v6.8`: rpc: return prevrandao for historical queries
 * [#4869](https://github.com/sei-protocol/sei-chain/pull/4869) Backport `release/v6.8`: Rewrite pacific-1's vesting accounts by address in the v6.8 auth migration
+* [#4865](https://github.com/sei-protocol/sei-chain/pull/4865) Trace txs that fail before execution as failed txs on release/v6.8 (PLT-1604)
 * [#4817](https://github.com/sei-protocol/sei-chain/pull/4817) Bump version to v6.8.0-rc3 in prep for release
 * [#4815](https://github.com/sei-protocol/sei-chain/pull/4815) Backport `release/v6.8`: Update v6.8 changelog from release/v6.8
 * [#4811](https://github.com/sei-protocol/sei-chain/pull/4811) Backport `release/v6.8`: Load the full validator set

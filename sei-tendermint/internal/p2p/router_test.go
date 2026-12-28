@@ -487,6 +487,74 @@ func TestRouter_dialPeer_Retry(t *testing.T) {
 	}
 }
 
+func TestRouter_WithoutGigaAcceptsAGigaPeerOfAnyChain(t *testing.T) {
+	for _, routerDials := range []bool{true, false} {
+		t.Run(fmt.Sprintf("routerDials=%v", routerDials), func(t *testing.T) {
+			rng := utils.TestRng()
+			validatorKey := atypes.GenSecretKey(rng)
+			if err := scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+				r := makeRouter(rng)
+				s.SpawnBg(func() error { return utils.IgnoreCancel(r.Run(ctx)) })
+				if err := r.WaitForStart(ctx); err != nil {
+					return err
+				}
+				sub := r.peerManager.Subscribe()
+
+				x := makeRouter(rng)
+				var conn tcp.Conn
+				if routerDials {
+					listener, err := tcp.Listen(x.Endpoint().AddrPort)
+					if err != nil {
+						return fmt.Errorf("tcp.Listen(): %w", err)
+					}
+					defer listener.Close()
+					if err := r.AddAddrs(TestAddress(x).NodeID, utils.Slice(TestAddress(x))); err != nil {
+						return fmt.Errorf("r.AddAddrs(): %w", err)
+					}
+					if conn, err = listener.AcceptOrClose(ctx); err != nil {
+						return fmt.Errorf("listener.AcceptOrClose(): %w", err)
+					}
+				} else {
+					var err error
+					if conn, err = tcp.Dial(ctx, r.Endpoint().AddrPort); err != nil {
+						return fmt.Errorf("tcp.Dial(): %w", err)
+					}
+				}
+				s.SpawnBg(func() error { return utils.IgnoreAfterCancel(ctx, conn.Run(ctx)) })
+				gs := gigaHandshakeSpec{
+					ChainID:      atypes.OtherTestChainID,
+					ValidatorKey: utils.Some(validatorKey),
+					EVMRPC:       testEVMRPCURL(),
+				}
+				if !routerDials {
+					gs.ExpectedNodeKey = utils.Some(r.privKey.Public())
+				}
+				hConn, err := handshake(ctx, conn, handshakeSpec{
+					NodeKey:  x.privKey,
+					IsServer: routerDials,
+					Giga:     utils.Some(gs),
+				})
+				if err != nil {
+					return fmt.Errorf("handshake(): %w", err)
+				}
+				if _, err := exchangeNodeInfo(ctx, hConn, *x.nodeInfoProducer()); err != nil {
+					return fmt.Errorf("exchangeNodeInfo(): %w", err)
+				}
+				update, err := sub.Recv(ctx)
+				if err != nil {
+					return fmt.Errorf("sub.Recv(): %w", err)
+				}
+				if err := utils.TestDiff(TestAddress(x).NodeID, update.NodeID); err != nil {
+					return err
+				}
+				return utils.TestDiff(PeerStatusUp, update.Status)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRouter_dialPeer_Reject(t *testing.T) {
 	rng := utils.TestRng()
 	key := makeKey(rng)

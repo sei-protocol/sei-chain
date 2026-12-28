@@ -58,14 +58,14 @@ func (s *EVMStateStore) scheduleSnapshot(version int64) {
 	if scheduler == nil {
 		return
 	}
-	if !scheduler.ShouldCheckpoint(prunableStoreName, version) {
+	if !scheduler.ShouldCheckpoint(checkpointStoreName, version) {
 		return
 	}
 	// From here the schedule holds this height until it is reported, so every path out has to report
 	// it. An unreported height stops the whole node checkpointing until it restarts.
 	if err := s.startCheckpoint(scheduler, version); err != nil {
 		logger.Error("failed to start EVM state store snapshot", "version", version, "err", err)
-		scheduler.MarkCheckpointComplete(prunableStoreName, version)
+		scheduler.MarkCheckpointComplete(checkpointStoreName, version)
 	}
 }
 
@@ -101,7 +101,7 @@ func (s *EVMStateStore) startCheckpoint(scheduler *controller.CheckpointSchedule
 		// applying blocks.
 		go func() {
 			defer s.checkpoint.publishing.Done()
-			defer scheduler.MarkCheckpointComplete(prunableStoreName, version)
+			defer scheduler.MarkCheckpointComplete(checkpointStoreName, version)
 			s.publishCheckpoint(staged, version, checkpointErr)
 		}()
 	})

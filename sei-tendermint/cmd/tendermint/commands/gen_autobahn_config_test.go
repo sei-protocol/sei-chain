@@ -2,26 +2,14 @@ package commands
 
 import (
 	"encoding/json"
-	"math/big"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
-
-	"github.com/holiman/uint256"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
-
-	"github.com/sei-protocol/sei-chain/app/upgradenames"
-
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/cmd/tendermint/commands/preinstalls"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
-	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
 // genNodeDir writes the files gen-autobahn-config reads for one node, plus
@@ -52,7 +40,7 @@ func runGenAutobahnConfig(t *testing.T, args ...string) (config.AutobahnFileConf
 	t.Helper()
 	output := filepath.Join(t.TempDir(), "autobahn.json")
 	cmd := MakeGenAutobahnConfigCommand()
-	cmd.SetArgs(append([]string{"--output", output, "--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t)}, args...))
+	cmd.SetArgs(append([]string{"--output", output}, args...))
 	if err := cmd.Execute(); err != nil {
 		return config.AutobahnFileConfig{}, err
 	}
@@ -63,185 +51,11 @@ func runGenAutobahnConfig(t *testing.T, args ...string) (config.AutobahnFileConf
 	return cfg, nil
 }
 
-func TestGenAutobahnConfigWithEVMGovernance(t *testing.T) {
-	voters := []string{"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}
-	cfg, err := runGenAutobahnConfig(t,
-		"--evm-governance-voting-period", "40s",
-		"--evm-governance-starting-proposal-id", "500",
-		genNodeDir(t, "node0", voters[0]), genNodeDir(t, "node1", voters[1]))
-	require.NoError(t, err)
-
-	governance, ok := cfg.EVMGovernance.Get()
-	require.True(t, ok)
-	require.Equal(t, 40*time.Second, governance.Params.VotingPeriod.Duration())
-	require.Equal(t, 40*time.Second, governance.Params.MaxDepositPeriod.Duration())
-	require.Equal(t, 20*time.Second, governance.Params.ExpeditedVotingPeriod.Duration())
-	require.Equal(t, uint64(500), governance.StartingProposalID)
-	require.Equal(t, upgradenames.Giga(), governance.AppliedUpgrades)
-	for i, v := range cfg.Validators {
-		voter, ok := v.EVMVoter.Get()
-		require.True(t, ok)
-		require.Equal(t, common.HexToAddress(voters[i]), voter)
-	}
-	require.NoError(t, cfg.Validate())
-}
-
-func TestGenAutobahnConfigWithoutEVMGovernance(t *testing.T) {
-	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"))
-	require.NoError(t, err)
-	require.Equal(t, uint64(713700), cfg.EVMChainID)
-	require.False(t, cfg.EVMGovernance.IsPresent())
-	require.False(t, cfg.Validators[0].EVMVoter.IsPresent(), "evm_voter.txt is ignored without governance")
-}
-
-func TestGenAutobahnConfigRejectsBadFlags(t *testing.T) {
-	for name, args := range map[string][]string{
-		"missing voter file": {"--evm-governance-voting-period", "40s", genNodeDir(t, "node0", "")},
-		"bad voter":          {"--evm-governance-voting-period", "40s", genNodeDir(t, "node0", "not-an-address")},
-		"shared voter": {"--evm-governance-voting-period", "40s",
-			genNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"),
-			genNodeDir(t, "node1", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")},
-		"period below two":      {"--evm-governance-voting-period", "1s", genNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")},
-		"start without enabled": {"--evm-governance-starting-proposal-id", "5", genNodeDir(t, "node0", "")},
-		"zero evm chain id":     {"--evm-chain-id", "0", genNodeDir(t, "node0", "")},
-	} {
-		_, err := runGenAutobahnConfig(t, args...)
-		require.Error(t, err, name)
-	}
-}
-
-// genStakingNodeDir is genNodeDir with voter and, when operator is set, an
-// evm_stake_operator.txt holding it.
-func genStakingNodeDir(t *testing.T, name, voter, operator string) string {
-	t.Helper()
-	dir := genNodeDir(t, name, voter)
-	if operator != "" {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "evm_stake_operator.txt"), []byte(operator+"\n"), 0o600))
-	}
-	return dir
-}
-
-func TestGenAutobahnConfigWithEVMStaking(t *testing.T) {
-	voters := []string{"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"}
-	operators := []string{"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "0x90F79bf6EB2c4f870365E785982E1f101E93b906"}
-	cfg, err := runGenAutobahnConfig(t,
-		"--evm-governance-voting-period", "40s",
-		"--evm-staking-self-delegation-sei", "25",
-		genStakingNodeDir(t, "node0", voters[0], operators[0]), genStakingNodeDir(t, "node1", voters[1], operators[1]))
-	require.NoError(t, err)
-
-	require.Equal(t, utils.Some(config.EVMStaking{}), cfg.EVMStaking, "staking runs at its default params")
-	for i, v := range cfg.Validators {
-		require.Equal(t, utils.Some(config.EVMGenesisStake{
-			Operator:          common.HexToAddress(operators[i]),
-			SelfDelegation:    hexutil.U256(*new(uint256.Int).Mul(uint256.NewInt(25), uint256.NewInt(1e18))),
-			MinSelfDelegation: hexutil.U256(*uint256.NewInt(1e18)),
-		}), v.EVMStake)
-	}
-	require.NoError(t, cfg.Validate())
-}
-
-func TestGenAutobahnConfigWithoutEVMStaking(t *testing.T) {
-	cfg, err := runGenAutobahnConfig(t, "--evm-governance-voting-period", "40s",
-		genStakingNodeDir(t, "node0", "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"))
-	require.NoError(t, err)
-	require.False(t, cfg.EVMStaking.IsPresent())
-	require.False(t, cfg.Validators[0].EVMStake.IsPresent(), "evm_stake_operator.txt is ignored without staking")
-}
-
-func TestGenAutobahnConfigRejectsBadStakingFlags(t *testing.T) {
-	const voter, operator = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
-	for name, tc := range map[string]struct {
-		args []string
-		want string
-	}{
-		"missing operator file": {[]string{"--evm-governance-voting-period", "40s", "--evm-staking-self-delegation-sei", "25",
-			genStakingNodeDir(t, "node0", voter, "")}, "evm_stake_operator.txt"},
-		"bad operator": {[]string{"--evm-governance-voting-period", "40s", "--evm-staking-self-delegation-sei", "25",
-			genStakingNodeDir(t, "node0", voter, "not-an-address")}, "is not an address"},
-		"staking without governance": {[]string{"--evm-staking-self-delegation-sei", "25",
-			genStakingNodeDir(t, "node0", "", operator)}, "needs evm_governance"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := runGenAutobahnConfig(t, tc.args...)
-			require.ErrorContains(t, err, tc.want)
-		})
-	}
-}
-
 func TestGenAutobahnConfigLocalEVMRPC(t *testing.T) {
 	cfg, err := runGenAutobahnConfig(t, "--evmrpc", "ws://local.example:8546", genNodeDir(t, "node0", ""))
 	require.NoError(t, err)
 	endpoint, ok := cfg.EVMRPC.Get()
 	require.True(t, ok)
 	require.Equal(t, "ws://local.example:8546", endpoint.String())
-}
-
-var genFunder = common.HexToAddress("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
-
-// writeGenAlloc writes body to an --evm-alloc file and returns its path.
-func writeGenAlloc(t *testing.T, body string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "alloc.json")
-	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-	return path
-}
-
-func genFundedAlloc(t *testing.T) string {
-	t.Helper()
-	return writeGenAlloc(t, `{"`+genFunder.Hex()+`":"0xde0b6b3a7640000"}`)
-}
-
-func TestGenAutobahnConfigPreinstallsFullWhenTheAllocFunds(t *testing.T) {
-	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""), "--evm-alloc", genFundedAlloc(t))
-	require.NoError(t, err)
-	alloc := cfg.EVMAlloc
-
-	full, err := preinstalls.Accounts(preinstalls.Full, big.NewInt(713700))
-	require.NoError(t, err)
-	require.Len(t, alloc, len(full)+1)
-	require.True(t, alloc[genFunder].Balance.IsPresent())
-	for _, want := range full {
-		got := alloc[want.Address]
-		require.Equal(t, want.Code, []byte(got.Code), want.Name)
-		require.Equal(t, want.Nonce, uint64(got.Nonce), want.Name)
-		require.Equal(t, len(want.Storage), len(got.Storage), want.Name)
-		require.False(t, got.Balance.IsPresent(), want.Name)
-	}
-}
-
-func TestGenAutobahnConfigPreinstallsNoneKeepsTheAllocAlone(t *testing.T) {
-	cfg, err := runGenAutobahnConfig(t, genNodeDir(t, "node0", ""), "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None)
-	require.NoError(t, err)
-	alloc := cfg.EVMAlloc
-	require.Len(t, alloc, 1)
-}
-
-func TestGenAutobahnConfigRefusesABadAllocOrLevel(t *testing.T) {
-	for name, args := range map[string][]string{
-		"no alloc":            {"--evm-alloc", ""},
-		"alloc without funds": {"--evm-alloc", writeGenAlloc(t, `{"0x00000000000000000000000000000000000000c0":{"code":"0x00"}}`), "--evm-preinstalls", preinstalls.None},
-		"empty alloc":         {"--evm-alloc", writeGenAlloc(t, `{}`)},
-		"null alloc":          {"--evm-alloc", writeGenAlloc(t, `null`)},
-		"preinstall address":  {"--evm-alloc", writeGenAlloc(t, `{"`+genFunder.Hex()+`":"0x1","0x4e59b44847b379578588920cA78FbF26c0B4956C":"0x1"}`)},
-		"unknown level":       {"--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", "everything"},
-		"missing file":        {"--evm-alloc", filepath.Join(t.TempDir(), "missing.json")},
-	} {
-		_, err := runGenAutobahnConfig(t, append([]string{genNodeDir(t, "node0", "")}, args...)...)
-		require.Error(t, err, name)
-	}
-}
-
-func TestGenAutobahnConfigWritesAccountObjects(t *testing.T) {
-	output := filepath.Join(t.TempDir(), "autobahn.json")
-	cmd := MakeGenAutobahnConfigCommand()
-	cmd.SetArgs([]string{"--output", output, "--evm-chain-id", "713700", "--evm-alloc", genFundedAlloc(t), "--evm-preinstalls", preinstalls.None, genNodeDir(t, "node0", "")})
-	require.NoError(t, cmd.Execute())
-	data, err := os.ReadFile(output) //nolint:gosec // G304: test temp path
-	require.NoError(t, err)
-	var raw struct {
-		EVMAlloc map[string]json.RawMessage `json:"evm_alloc"`
-	}
-	require.NoError(t, json.Unmarshal(data, &raw))
-	require.JSONEq(t, `{"balance":"0xde0b6b3a7640000"}`, string(raw.EVMAlloc[strings.ToLower(genFunder.Hex())]))
+	require.NoError(t, cfg.Validate())
 }

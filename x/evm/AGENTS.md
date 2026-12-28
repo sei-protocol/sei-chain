@@ -113,7 +113,7 @@ address would instead let the call succeed against empty code.
 retired with the other seven pointer proposals (see below).
 
 **Pointers to and from CW tokens** — an ERC20, ERC721 or ERC1155 pointer to a CW20, CW721
-or CW1155 contract, and a CW20, CW721 or CW1155 wrapper of an ERC token. The v6.9 upgrade
+or CW1155 contract, and a CW20, CW721 or CW1155 wrapper of an ERC token. The v6.10 upgrade
 deletes their registry and reverse registry entries and the code IDs the wrappers were
 instantiated from, and every lookup of one refuses with `ErrCWPointerRetired`:
 pointerview's `getCW20Pointer`, `getCW721Pointer` and `getCW1155Pointer` keep their ABI

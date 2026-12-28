@@ -169,8 +169,8 @@ naming `param`.
 - `GovStorage` holds no params; gov reads `ParamsStorage.gov`. Gov keeps its
   internal types (nanoseconds, wei, `uint64` decimals) and converts on read.
 - `HasParams` and the genesis `SetParams` read and write `ParamsStorage.gov`.
-  The `evm_governance.params` section of `autobahn.json` gives periods as Go
-  duration strings (`"48h"`), converted to nanoseconds when loaded.
+  The `autobahn.evm_governance.params` section of `genesis.json` gives periods
+  as Go duration strings (`"48h"`), converted to nanoseconds when loaded.
 - Autobahn registers the params precompile next to gov when `evm_governance`
   is set. Like gov, it refuses calls until the first block writes gov's params.
 
@@ -201,6 +201,10 @@ naming `param`.
   the DAO.
 - Its check is a nonzero DAO address.
 - `HasDistribution` reads `daoaddress`, which the check keeps nonzero.
+- A param change to `distribution` is refused until genesis has written its
+  params (the subspace's `writtenBy`). Distribution starts when its params are
+  written, and only genesis can start it, so that it writes reward records for
+  the validators staking starts with.
 
 ## Tests
 

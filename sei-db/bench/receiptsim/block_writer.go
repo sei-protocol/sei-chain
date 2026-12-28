@@ -71,7 +71,7 @@ func newBlockWriter(
 	rand *crand.CannedRandom,
 	metrics *ReceiptsimMetrics,
 ) (*blockWriter, error) {
-	nextBlock := uint64(store.LatestVersion()) + 1 //nolint:gosec // G115 - a version is non-negative
+	nextBlock := store.LatestVersion() + 1
 	w := &blockWriter{
 		ctx:                  ctx,
 		store:                store,
@@ -164,21 +164,21 @@ func (w *blockWriter) run() error {
 // writeBlock builds the next block's receipts and hands them to the store in one SetReceipts() call, as a node does
 // at commit.
 func (w *blockWriter) writeBlock() error {
-	records, err := buildBlockReceipts(w.rand, w.nextBlock, w.transactionsPerBlock, w.erc20Contracts)
+	receipts, err := buildBlockReceipts(w.rand, w.nextBlock, w.transactionsPerBlock, w.erc20Contracts)
 	if err != nil {
 		return fmt.Errorf("build block %d's receipts: %w", w.nextBlock, err)
 	}
 	//nolint:gosec // G115 - block heights fit within int64
 	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(w.nextBlock)}, false)
 	start := time.Now()
-	if err := w.store.SetReceipts(ctx, records); err != nil {
+	if err := w.store.SetReceipts(ctx, w.nextBlock, nil, receipts); err != nil {
 		return fmt.Errorf("write the receipts of block %d: %w", w.nextBlock, err)
 	}
 	callTime := time.Since(start)
 	w.writeCalls.Record(callTime)
 	w.blocksWritten.Add(1)
-	w.receiptsWritten.Add(uint64(len(records)))
-	w.metrics.ReportBlockWritten(len(records), callTime, w.store.LatestVersion())
+	w.receiptsWritten.Add(uint64(len(receipts)))
+	w.metrics.ReportBlockWritten(len(receipts), callTime, w.store.LatestVersion())
 	w.nextBlock++
 	return nil
 }

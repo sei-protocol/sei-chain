@@ -137,6 +137,31 @@ func TestExecutorCreateAccessListRefusals(t *testing.T) {
 	}
 }
 
+// gasBalanceCode reads the balance of the address its own remaining gas names: GAS, BALANCE, STOP.
+// Each access-list run leaves a different amount of gas, because the list the previous run warmed
+// raises the call's intrinsic gas, so every run names an address the list does not hold yet.
+var gasBalanceCode = []byte{0x5a, 0x31, 0x00}
+
+func TestExecutorCreateAccessListRefusesAListThatNeverStabilizes(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	sender := testAddress(0xa1)
+	unstable := testAddress(0xc5)
+
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(2_000_000_000_000_000))
+	state.SetCode(unstable, gasBalanceCode)
+	executor := NewExecutor(Config{}, withTestStores(NewMemoryStore(state), NewMemoryReceiptStore()))
+
+	msg := callMessage(sender, &unstable)
+	// Above the intrinsic gas maxAccessListRuns runs reach, so the run bound ends the loop rather
+	// than an out-of-gas error.
+	msg.GasLimit = 5_000_000
+
+	_, _, err := executor.CreateAccessList(t.Context(), blockContext(chainID), msg)
+
+	require.ErrorIs(t, err, ErrAccessListUnstable)
+}
+
 func TestExecutorEstimateGasAfterCalls(t *testing.T) {
 	chainID := big.NewInt(testChainID)
 	sender := testAddress(0xa1)

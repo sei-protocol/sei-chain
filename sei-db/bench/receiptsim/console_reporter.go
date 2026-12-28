@@ -122,7 +122,7 @@ func (r *consoleReporter) ReportSummary() RunSummary {
 
 	summary := RunSummary{
 		FirstBlock:    r.writer.FirstBlock(),
-		Head:          uint64(r.store.LatestVersion()), //nolint:gosec // G115 - non-negative
+		Head:          r.store.LatestVersion(),
 		BlocksWritten: now.blocks - r.start.blocks,
 		Queries:       make(map[string]QuerySummary),
 	}
@@ -180,7 +180,7 @@ func (r *consoleReporter) print(
 	seconds := to.time.Sub(from.time).Seconds()
 	fmt.Printf("%s head %s | %s blocks/s | %s receipts/s | SetReceipts() %s\n",
 		title,
-		utils.Int64Commas(r.store.LatestVersion()),
+		utils.Int64Commas(clampToInt64(r.store.LatestVersion())),
 		perSecond(to.blocks-from.blocks, seconds),
 		perSecond(to.receipts-from.receipts, seconds),
 		formatLatencies(to.writeLatencies.Since(from.writeLatencies)))

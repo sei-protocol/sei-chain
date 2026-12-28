@@ -125,11 +125,10 @@ func (p Precompile) AddGenesisValidator(block precompiles.BlockContext, state pr
 	if s.started() {
 		return errStakingStarted
 	}
-	v, err := p.createValidator(block, s, g.Operator, g.ConsensusPubkey, g.MinSelfDelegation, Description{}, commission{})
-	if err != nil {
+	if _, err := p.createValidator(block, s, g.Operator, g.ConsensusPubkey, g.MinSelfDelegation, Description{}, commission{}); err != nil {
 		return err
 	}
-	_, err = p.delegate(block, s, s.params(), s.lastTotalPower(), g.Operator, g.Operator, &v, g.SelfDelegation, statusUnbonded, g.Operator)
+	_, err := p.delegate(block, s, s.params(), s.lastTotalPower(), g.Operator, g.Operator, g.SelfDelegation, statusUnbonded, g.Operator)
 	return err
 }
 

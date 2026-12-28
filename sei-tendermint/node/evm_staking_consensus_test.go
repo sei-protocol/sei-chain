@@ -72,10 +72,11 @@ func newStakingNetwork(t *testing.T) *stakingNetwork {
 func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *stakingNetwork {
 	t.Helper()
 	net := &stakingNetwork{delegator: newTestAccount(t, "staking-network-delegator")}
-	alloc := map[common.Address]config.EVMGenesisAccount{
+	alloc := map[common.Address]types.EVMGenesisAccount{
 		net.delegator.address: stakingTestAccount(sei(1_000)),
 	}
 	var entries []config.AutobahnValidator
+	var genesisValidators []types.AutobahnGenesisValidator
 	var nodeKeys []types.NodeKey
 	for i := range 4 {
 		v := &stakingNetworkValidator{
@@ -88,8 +89,11 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 			ValidatorKey: v.key.Public(),
 			NodeKey:      atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey)).Public(),
 			Address:      tcp.HostPort{Hostname: addr.Addr().String(), Port: addr.Port()},
+		})
+		genesisValidators = append(genesisValidators, types.AutobahnGenesisValidator{
+			ValidatorKey: v.key.Public(),
 			EVMVoter:     utils.Some(common.BigToAddress(big.NewInt(int64(0xc0 + i)))),
-			EVMStake: utils.Some(config.EVMGenesisStake{
+			EVMStake: utils.Some(types.EVMGenesisStake{
 				Operator:          v.operator.address,
 				SelfDelegation:    seiAmount(stakingNetworkSelfDelegation),
 				MinSelfDelegation: seiAmount(1),
@@ -107,9 +111,14 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 		InitialHeight:   1,
 		ConsensusParams: params,
 		Autobahn: utils.Some(types.AutobahnParams{
-			ViewTimeout:  utils.Some(jsonutil.Duration(500 * time.Millisecond)),
-			RoadInterval: utils.Some(jsonutil.Duration(50 * time.Millisecond)),
-			EpochLength:  utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
+			EVMChainID:    utils.Some(jsonutil.Uint64(testEVMChainID)),
+			ViewTimeout:   utils.Some(jsonutil.Duration(500 * time.Millisecond)),
+			RoadInterval:  utils.Some(jsonutil.Duration(50 * time.Millisecond)),
+			EpochLength:   utils.Some(jsonutil.Uint64(stakingNetworkEpochLength)),
+			EVMAlloc:      alloc,
+			Validators:    genesisValidators,
+			EVMGovernance: utils.Some(types.EVMGovernance{Params: types.NewEVMGovernanceParams(govParams)}),
+			EVMStaking:    utils.Some(types.EVMStaking{}),
 		}),
 	}
 	require.NoError(t, genDoc.ValidateAndComplete())
@@ -117,10 +126,6 @@ func newStakingNetworkWithGovParams(t *testing.T, govParams gov.Params) *staking
 	for i, v := range net.validators {
 		fc := defaultFileConfig(t, entries)
 		fc.DialInterval = jsonutil.Duration(100 * time.Millisecond)
-		fc.EnableEvmProxy = utils.Some(false)
-		fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(govParams)})
-		fc.EVMStaking = utils.Some(config.EVMStaking{})
-		fc.EVMAlloc = alloc
 		cfg := config.TestConfig().SetRoot(t.TempDir())
 		cfg.Mode = config.ModeValidator
 		cfg.P2P.ListenAddress = "tcp://" + entries[i].Address.String()
@@ -190,7 +195,7 @@ func (r runningValidator) stop(ctx context.Context) error {
 
 // waitForBlock waits until v has executed EVM block height.
 func (v *stakingNetworkValidator) waitForBlock(ctx context.Context, height atypes.RoadHeight) error {
-	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head int64) bool { return atypes.RoadHeight(head) >= height }) //nolint:gosec // block numbers are non-negative
+	_, err := v.app.EvmBlockNumber().Wait(ctx, func(head uint64) bool { return atypes.RoadHeight(head) >= height })
 	return err
 }
 
@@ -247,7 +252,7 @@ func (v *stakingNetworkValidator) stagedOperations(ctx context.Context, delegato
 	var queryErr error
 	// The block that stages it is not known in advance, and committed state
 	// trails the receipt head, so each new block reads the state again.
-	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(int64) bool {
+	if _, err := v.app.EvmBlockNumber().Wait(ctx, func(uint64) bool {
 		staged, queryErr = stagedOperations(ctx, v.app, delegator)
 		return queryErr != nil || len(staged) > 0
 	}); err != nil {
@@ -276,7 +281,7 @@ func committeeWeights(e *atypes.Epoch) map[atypes.PublicKey]uint64 {
 
 // withWeights returns e with a committee of weights in place of its own.
 func withWeights(e *atypes.Epoch, weights map[atypes.PublicKey]uint64) (*atypes.Epoch, error) {
-	committee, err := atypes.NewCommittee(weights)
+	committee, err := atypes.NewCommittee(e.Committee().ChainID(), weights)
 	if err != nil {
 		return nil, err
 	}
@@ -370,6 +375,11 @@ func TestEVMOnlyStakingDelegationChangesTheCommitteeConsensusRunsOn(t *testing.T
 			return err
 		}
 		if _, err := a.commitQC(ctx, delegatedEpoch.RoadRange().First); err != nil {
+			return err
+		}
+		// AppQCs are applied in road order, so A cannot leave the delegated epoch until
+		// the genesis committee has certified the last road before it.
+		if _, err := a.router.TestData().AppQC(ctx, delegatedEpoch.RoadRange().First-1); err != nil {
 			return err
 		}
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Writes the Autobahn genesis evm_alloc JSON to $1, for gen-autobahn-config's
+# Writes the Autobahn genesis evm_alloc JSON to $1, for gen-evm-alloc's
 # --evm-alloc. Every node of a cluster writes the same file.
 #
 # It is the file EVM_ALLOC_FILE names when set, otherwise EVM_ALLOC. Without

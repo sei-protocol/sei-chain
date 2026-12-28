@@ -8,7 +8,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -27,10 +26,10 @@ func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.Stat
 	return evmonly.EVMBlockContext(a.traceBlockContext(number, block), state), nil
 }
 
-// EvmStateAt returns the committed state after height, or the latest committed state for
-// rpc.LatestBlockNumber. The caller must close the returned handle.
+// EvmStateAt returns the committed state after height. The caller must close the returned handle.
 func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height int64) (*abevm.StateHandle, error) {
-	return a.openTraceState(height, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
+	open := func() (gigatypes.EVMStateView, error) { return a.evmStateAt(ctx, height) }
+	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
 		return executor.ViewState(view), nil
 	})
 }
@@ -45,9 +44,11 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	if number == 0 {
 		return nil, errTraceGenesis
 	}
-	parent := int64(number - 1) //nolint:gosec // G115: blockNumber bounds number to int64.
+	open := func() (gigatypes.EVMStateView, error) {
+		return a.blockStartView(ctx, int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
+	}
 	req := evmonly.BlockRequest{Context: a.traceBlockContext(number, block), Txs: txs, TxsOrdered: true}
-	return a.openTraceState(parent, func(executor *evmonly.Executor, view gigatypes.StateView) (vm.SeiStateDB, error) {
+	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
 		return executor.ReplayState(ctx, view, req)
 	})
 }
@@ -59,22 +60,25 @@ func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockR
 	return a.blockContext(number, block.UnixNano, a.EvmGasLimit(), block.BaseFee, block.PrevRandao, block.ParentHash, common.Hash{})
 }
 
-// openTraceState opens the committed EVM state after height, or the latest committed state when
-// height is rpc.LatestBlockNumber, and returns the state build makes of it. A read the state store
-// can no longer serve, such as one at a height pruned mid-replay, is returned as an error.
-func (a *evmOnlyApplication) openTraceState(height int64, build func(*evmonly.Executor, gigatypes.StateView) (vm.SeiStateDB, error)) (_ *abevm.StateHandle, err error) {
+// openTraceState returns the state build makes of the committed EVM state that open opens. A read
+// of the state that fails, such as one at a height pruned mid-replay, is returned as an error.
+func (a *evmOnlyApplication) openTraceState(
+	open func() (gigatypes.EVMStateView, error),
+	build func(*evmonly.Executor, gigatypes.EVMStateView) (vm.SeiStateDB, error),
+) (_ *abevm.StateHandle, err error) {
 	executor, err := a.loadedExecutor("trace")
 	if err != nil {
 		return nil, err
 	}
-	view, err := a.traceView(height)
+	view, err := open()
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
 		if r := recover(); r != nil {
+			height := view.GetBlockHeight()
 			view.Close()
-			err = fmt.Errorf("replay the EVM state after block %d: %v", view.GetBlockHeight(), r)
+			err = recoveredReadError(fmt.Sprintf("replay the EVM state after block %d", height), r)
 		}
 	}()
 	stateDB, err := build(executor, view)
@@ -83,15 +87,6 @@ func (a *evmOnlyApplication) openTraceState(height int64, build func(*evmonly.Ex
 		return nil, err
 	}
 	return abevm.NewStateHandle(stateDB, view.Close), nil
-}
-
-// traceView opens the committed EVM state after height, or the latest committed state when height is
-// rpc.LatestBlockNumber.
-func (a *evmOnlyApplication) traceView(height int64) (gigatypes.StateView, error) {
-	if height == rpc.LatestBlockNumber.Int64() {
-		return a.openSettledView(), nil
-	}
-	return a.evmStateAt(height)
 }
 
 // loadedExecutor returns the executor, which exists once the chain is initialized. action names the

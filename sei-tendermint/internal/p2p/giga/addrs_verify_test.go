@@ -26,20 +26,28 @@ func tamperedAddr(t *testing.T, ann *atypes.Signed[atypes.ValidatorAddrAnnouncem
 	return out
 }
 
-// An announcement whose signature does not verify is a violation, and one that verifies is not.
+// Receive stores an announcement whose signature verifies, and refuses one whose signature does not as a
+// violation.
 func TestValidatorAddrVerification(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
 	ann := member.Sign(atypes.ValidatorAddrAnnouncement{
 		Version: 1,
+		ChainID: atypes.TestChainID,
 		ValidatorAddr: atypes.ValidatorAddr{
 			NodeKey:  addrNodeKey(rng).Public(),
 			HostPort: tcp.HostPort{Hostname: "member.example", Port: 26656},
 		},
 	})
-	require.NoError(t, verifyValidatorAddr(ann))
+	addrs := newAddrs(t, rng, member)
+	require.NoError(t, addrs.Receive(ann))
+	require.True(t, hasAddr(addrs, member.Public()))
+
+	// A table that holds no version of member checks the signature of the tampered announcement.
+	addrs = newAddrs(t, rng, member)
 	tampered := tamperedAddr(t, ann, tcp.HostPort{Hostname: "evil.example", Port: 26656})
-	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)
+	require.ErrorIs(t, addrs.Receive(tampered), errValidatorAddrViolation)
+	require.False(t, hasAddr(addrs, member.Public()))
 }
 
 // A loopback or link-local host is not routable unless local addresses are allowed.
@@ -50,6 +58,7 @@ func TestValidatorAddrRoutable(t *testing.T) {
 	signed := func(hostname string) *atypes.Signed[atypes.ValidatorAddrAnnouncement] {
 		return member.Sign(atypes.ValidatorAddrAnnouncement{
 			Version: 1,
+			ChainID: atypes.TestChainID,
 			ValidatorAddr: atypes.ValidatorAddr{
 				NodeKey:  node.Public(),
 				HostPort: tcp.HostPort{Hostname: hostname, Port: 26656},
@@ -75,22 +84,29 @@ func TestValidatorAddrRoutable(t *testing.T) {
 	}
 }
 
-// A validator may announce a node key without a signature by that node.
+// Receive stores an announcement of a node key that only the validator signed, and refuses one whose node
+// key was changed after signing.
 func TestValidatorAddrVerificationAcceptsValidatorSignedNodeKey(t *testing.T) {
 	rng := utils.TestRng()
 	member := atypes.GenSecretKey(rng)
 	msg := atypes.ValidatorAddrAnnouncement{
 		Version: 1,
+		ChainID: atypes.TestChainID,
 		ValidatorAddr: atypes.ValidatorAddr{HostPort: tcp.HostPort{Hostname: "node.example", Port: 26656},
 			NodeKey: addrNodeKey(rng).Public(),
 		},
 	}
 	signed := member.Sign(msg)
-	require.NoError(t, verifyValidatorAddr(signed))
+	addrs := newAddrs(t, rng, member)
+	require.NoError(t, addrs.Receive(signed))
+	require.True(t, hasAddr(addrs, member.Public()))
 
 	raw := atypes.SignedValidatorAddrAnnouncementConv.Encode(signed)
 	raw.Msg.Addr.NodeKey = atypes.NodePublicKeyConv.Encode(addrNodeKey(rng).Public())
 	tampered, err := atypes.SignedValidatorAddrAnnouncementConv.Decode(raw)
 	require.NoError(t, err)
-	require.ErrorIs(t, verifyValidatorAddr(tampered), errValidatorAddrViolation)
+	// A table that holds no version of member checks the signature of the tampered announcement.
+	addrs = newAddrs(t, rng, member)
+	require.ErrorIs(t, addrs.Receive(tampered), errValidatorAddrViolation)
+	require.False(t, hasAddr(addrs, member.Public()))
 }

@@ -14,7 +14,7 @@ func TestRunsLocalPruner(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		externalPruning bool
-		keepRecent      int64
+		keepRecent      uint64
 		pruneInterval   int64
 		want            bool
 	}{

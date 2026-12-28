@@ -19,8 +19,7 @@ type BlockStats struct {
 	RewardGasUsed uint64
 	// RewardPercentiles is sorted ascending by Percentile; empty if no receipt was reward-eligible.
 	RewardPercentiles []RewardPercentile
-	// BaseFee is the base fee the block ran at, or nil when its writer recorded none (see
-	// receiptdb.WithBlockBaseFee).
+	// BaseFee is the base fee the block ran at, or nil when its writer recorded none.
 	BaseFee *big.Int
 }
 

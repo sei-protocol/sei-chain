@@ -142,18 +142,6 @@ func getTransactionReceipt(
 	return result, err
 }
 
-func (t *TransactionAPI) GetVMError(ctx context.Context, hash common.Hash) (result string, returnErr error) {
-	startTime := time.Now()
-	defer func() {
-		recordMetricsWithError(ctx, "eth_getVMError", t.connectionType, startTime, returnErr, recover())
-	}()
-	receipt, err := t.keeper.GetReceipt(t.ctxProvider(LatestCtxHeight).WithContext(ctx), hash)
-	if err != nil {
-		return "", err
-	}
-	return receipt.VmError, nil
-}
-
 func (t *TransactionAPI) GetTransactionByBlockNumberAndIndex(ctx context.Context, blockNr rpc.BlockNumber, txIndex hexutil.Uint) (result *export.RPCTransaction, _err error) {
 	startTime := time.Now()
 	defer func() {
@@ -285,21 +273,6 @@ func (t *TransactionAPI) GetTransactionByHash(ctx context.Context, hash common.H
 		return nil, errors.New("transaction is not an EVM transaction and thus cannot be represented in _getTransaction* endpoints")
 	}
 	return t.encodeRPCTransaction(ctx, ethtx, block, uint32(txIndex)) //nolint:gosec
-}
-
-func (t *TransactionAPI) GetTransactionErrorByHash(ctx context.Context, hash common.Hash) (result string, returnErr error) {
-	startTime := time.Now()
-	defer func() {
-		recordMetricsWithError(ctx, "eth_getTransactionErrorByHash", t.connectionType, startTime, returnErr, recover())
-	}()
-	receipt, err := t.keeper.GetReceipt(t.ctxProvider(LatestCtxHeight).WithContext(ctx), hash)
-	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return "", nil
-		}
-		return "", err
-	}
-	return receipt.VmError, nil
 }
 
 func (t *TransactionAPI) GetTransactionCount(ctx context.Context, address common.Address, blockNrOrHash rpc.BlockNumberOrHash) (result *hexutil.Uint64, returnErr error) {

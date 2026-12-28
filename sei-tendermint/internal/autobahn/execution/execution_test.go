@@ -1,10 +1,12 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -156,14 +158,18 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, rng utils.Rng, count int) *testEnv {
 	t.Helper()
+	return newTestEnvWithPayloads(t, rng, count, func() *atypes.Payload { return atypes.GenEthPayload(rng) })
+}
+
+// newTestEnvWithPayloads is newTestEnv with the lane block payloads taken from payload, in block order.
+func newTestEnvWithPayloads(t *testing.T, rng utils.Rng, count int, payload func() *atypes.Payload) *testEnv {
+	t.Helper()
 	registry, keys := epoch.GenRegistry(rng, 1)
 	ep := registry.MustEpoch(0)
 	blocks := make([]*atypes.RoadBlock, 0, count)
 	prev := utils.None[*atypes.CommitQC]()
 	for range count {
-		qc, laneBlocks := data.TestCommitQCWithPayload(rng, ep, keys, prev, func() *atypes.Payload {
-			return atypes.GenEthPayload(rng)
-		})
+		qc, laneBlocks := data.TestCommitQCWithPayload(rng, ep, keys, prev, payload)
 		blocks = append(blocks, atypes.NewRoadBlock(qc, laneBlocks))
 		prev = utils.Some(qc.QC())
 	}
@@ -218,7 +224,7 @@ func (env *testEnv) road(i int) atypes.RoadHeight {
 
 // waitExecuted waits until executor has committed road n.
 func waitExecuted(ctx context.Context, executor *Executor, n atypes.RoadHeight) error {
-	_, err := executor.ExecutedBlocks().Wait(ctx, func(w atypes.ExecutedBlocks) bool { return w.Latest().Height >= n })
+	_, err := executor.executed.Subscribe().Wait(ctx, func(w executedBlocks) bool { return w.latest().height >= n })
 	return err
 }
 
@@ -341,7 +347,7 @@ func TestNewPublishesTheAppTipAsExecuted(t *testing.T) {
 	env := newTestEnv(t, rng, 1)
 	tip := env.road(0)
 	executor := env.executor(newRecordingApp(env.events, int64(tip)))
-	require.Equal(t, atypes.ExecutedBlock{Height: tip}, executor.ExecutedBlocks().Load().Latest())
+	require.Equal(t, executedBlock{height: tip}, executor.executed.Load().latest())
 }
 
 // TestRunReplaysStoredBlocksAfterRestart verifies that a restarted app executes
@@ -422,7 +428,117 @@ func TestRunCountsGasOnlyAfterFinalization(t *testing.T) {
 	})
 	require.ErrorIs(t, err, errFinalizeFailed)
 	require.Equal(t, before+testGasPerBlock, gasUsedTotal(t), "only the finalized block is counted")
-	require.Equal(t, env.road(0), executor.ExecutedBlocks().Load().Latest().Height)
+	require.Equal(t, env.road(0), executor.executed.Load().latest().height)
+}
+
+func headBlockTimestamp(t *testing.T) int64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, metrics.HeadBlockTimestamp.Write(&m))
+	return int64(m.GetGauge().GetValue())
+}
+
+// TestInitAppPublishesTheTipTimestamp verifies that a restarted app's head block timestamp is its
+// committed tip's, before any block executes.
+func TestInitAppPublishesTheTipTimestamp(t *testing.T) {
+	rng := utils.TestRng()
+	env := newTestEnv(t, rng, 3)
+	require.NoError(t, env.write(t.Context(), 0, 3, true))
+	metrics.HeadBlockTimestamp.Set(0)
+
+	_, err := env.executor(newRecordingApp(env.events, int64(env.road(1)))).initApp(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, env.blocks[1].Header().Timestamp().Unix(), headBlockTimestamp(t))
+}
+
+// TestRunPublishesTheHeadBlockTimestamp verifies that the head block timestamp is the newest
+// executed block's.
+func TestRunPublishesTheHeadBlockTimestamp(t *testing.T) {
+	rng := utils.TestRng()
+	env := newTestEnv(t, rng, 2)
+	require.NoError(t, env.write(t.Context(), 0, 2, true))
+	executor := env.executor(newRecordingApp(env.events, 0))
+	metrics.HeadBlockTimestamp.Set(0)
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
+		return waitExecuted(ctx, executor, env.road(1))
+	}))
+	require.Equal(t, env.blocks[1].Header().Timestamp().Unix(), headBlockTimestamp(t))
+}
+
+func droppedTxsParseTotal(t *testing.T) float64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, metrics.DroppedTxsParse.Write(&m))
+	return m.GetCounter().GetValue()
+}
+
+func TestRunDropsUnparseableTransactions(t *testing.T) {
+	rng := utils.TestRng()
+	unparseable := []byte{1}
+	injected := false
+	// The first lane block holds an unparseable transaction between two valid ones.
+	env := newTestEnvWithPayloads(t, rng, 2, func() *atypes.Payload {
+		payload := atypes.GenEthPayload(rng)
+		if injected {
+			return payload
+		}
+		injected = true
+		b := payload.ToBuilder()
+		b.Txs = slices.Insert(slices.Clone(b.Txs), 1, unparseable)
+		return utils.OrPanic1(b.Build())
+	})
+	require.NoError(t, env.write(t.Context(), 0, 2, true))
+	var want []common.Hash
+	for _, raw := range env.blocks[0].Txs() {
+		if !bytes.Equal(raw, unparseable) {
+			tx := new(ethtypes.Transaction)
+			require.NoError(t, tx.UnmarshalBinary(raw))
+			want = append(want, tx.Hash())
+		}
+	}
+	app := newRecordingApp(env.events, 0)
+	executor := env.executor(app)
+	before := droppedTxsParseTotal(t)
+
+	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
+		return waitExecuted(ctx, executor, env.road(1))
+	}))
+
+	// The app gets the valid transactions of the first block, in block order.
+	finalized := app.finalized()
+	var got []common.Hash
+	for _, tx := range finalized[0].Txs {
+		got = append(got, tx.Hash())
+	}
+	require.Equal(t, want, got)
+	// The next block executes too.
+	require.Equal(t, 2, len(finalized))
+	// The executor counts the dropped transaction.
+	require.Equal(t, before+1, droppedTxsParseTotal(t))
+}
+
+func TestLaneOfTxNamesTheLaneOfEachTransaction(t *testing.T) {
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	qc, laneBlocks := data.TestCommitQCWithPayload(rng, registry.MustEpoch(0), keys, utils.None[*atypes.CommitQC](), func() *atypes.Payload {
+		return atypes.GenPayload(rng)
+	})
+	b := atypes.NewRoadBlock(qc, laneBlocks)
+	// The lane of each transaction, in the order in which b.Txs() joins the lane blocks.
+	var want []atypes.LaneID
+	for _, block := range b.LaneBlocks() {
+		for range block.Payload().Txs() {
+			want = append(want, block.Header().Lane())
+		}
+	}
+
+	for i, lane := range want {
+		require.Equal(t, lane, laneOfTx(b, i))
+	}
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {
@@ -489,11 +605,11 @@ func TestRunPublishesExecutedBlocksInRoadOrder(t *testing.T) {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
 		return waitExecuted(ctx, executor, env.road(3))
 	}))
-	executed := executor.ExecutedBlocks().Load()
+	executed := executor.executed.Load()
 	for i := range 4 {
-		block, ok := executed.Get(env.road(i))
+		block, ok := executed.get(env.road(i))
 		require.True(t, ok)
-		require.Equal(t, env.road(i), block.Height)
+		require.Equal(t, env.road(i), block.height)
 	}
-	require.Equal(t, env.road(3), executed.Latest().Height)
+	require.Equal(t, env.road(3), executed.latest().height)
 }

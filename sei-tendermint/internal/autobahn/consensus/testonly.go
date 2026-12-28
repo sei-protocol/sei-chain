@@ -15,7 +15,7 @@ func TestSpecLimiter() SpecLimiterFunc {
 }
 
 // TestViewTimeout waits until ctx is canceled.
-func TestViewTimeout(ctx context.Context, _ types.ConsensusSpec, _ types.View) error {
+func TestViewTimeout(ctx context.Context, _ types.ViewSpec) error {
 	_, err := utils.Recv(ctx, ctx.Done())
 	return err
 }

@@ -12,6 +12,7 @@ import (
 
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles"
+	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/distribution"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/gov"
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/staking"
@@ -27,7 +28,7 @@ const anvilKey0 = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2f
 
 func newGovEVMOnlyTestApp(t *testing.T, params gov.Params, startingProposalID uint64) abevm.Application {
 	t.Helper()
-	registry := NewGovRegistry(params, startingProposalID, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis](), nil)
+	registry := NewGovRegistry(params, startingProposalID, gov.GenesisElectorate{common.HexToAddress("0xa1"): big.NewInt(1)}, GovUpgrades{Applied: testAppliedUpgrades}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), nil)
 	return newEVMOnlyTestAppWithRegistry(t, registry)
 }
 
@@ -126,7 +127,7 @@ func TestEVMOnlyApplicationStartsGovAtTheFirstBlock(t *testing.T) {
 
 func TestGovEndBlockBackfillsAutobahnGenesisOnExistingChain(t *testing.T) {
 	// Simulate an existing chain where gov params were already written without autobahn params.
-	reg := NewGovRegistry(gov.DefaultParams(), 1, gov.GenesisElectorate{}, GovUpgrades{}, utils.None[staking.Genesis](), atypes.DefaultEpochParams())
+	reg := NewGovRegistry(gov.DefaultParams(), 1, gov.GenesisElectorate{}, GovUpgrades{}, utils.None[staking.Genesis](), utils.None[distribution.Genesis](), atypes.DefaultEpochParams())
 	contract, ok := reg.Get(gov.Address)
 	require.True(t, ok)
 	eb := contract.(precompiles.EndBlocker)

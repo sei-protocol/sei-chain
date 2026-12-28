@@ -11,7 +11,7 @@ func TestLaneVoteVerify(t *testing.T) {
 	rng := utils.TestRng()
 	committee, _ := GenCommittee(rng, 4)
 	epoch := GenEpochWithCommittee(rng, committee)
-	header := NewLaneBlock(committee.Lanes().At(0), 0, LaneBlockHeaderHash{}, GenPayload(rng)).Header()
+	header := NewLaneBlock(TestChainID, committee.Lanes().At(0), 0, LaneBlockHeaderHash{}, GenPayload(rng)).Header()
 	require.NoError(t, NewLaneVote(epoch.EpochIndex(), header).Verify(epoch))
 
 	require.Error(t, NewLaneVote(epoch.EpochIndex()+1, header).Verify(epoch))

@@ -241,7 +241,7 @@ func (s *State) PushCommitQC(ctx context.Context, qc *types.CommitQC) error {
 		inner.roads.pushBack(newRoad(qc, epoch))
 		metrics.ObserveCommitQC(qc)
 		leader := epoch.Committee().Leader(qc.View())
-		consMeters.Commits.WithLabelValues(leader.ED25519().Address().String()).Add(1)
+		consMeters.CommitsInc(leader)
 		// The persist goroutine advances nextCommitQCToPersist after writing to disk
 		// (or immediately for no-op persisters), so consensus won't advance
 		// until the CommitQC is durable.
@@ -261,10 +261,10 @@ func (s *State) PushAppVote(ctx context.Context, v *types.Signed[*types.AppVote]
 		}
 		return err
 	}
-	if err := v.Msg().Proposal().Verify(commitQC); err != nil {
+	c := epoch.Committee()
+	if err := v.Msg().Verify(c, commitQC); err != nil {
 		return fmt.Errorf("invalid vote: %w", err)
 	}
-	c := epoch.Committee()
 	if !c.HasReplica(v.Key()) {
 		return fmt.Errorf("%q is not a replica", v.Key())
 	}
@@ -326,15 +326,17 @@ func (s *State) PushBlock(ctx context.Context, p *types.Signed[*types.LanePropos
 	}
 	lane := h.Lane()
 	n := h.Height()
-	if err := p.Msg().Verify(); err != nil {
-		return fmt.Errorf("Verify(): %w", err)
-	}
 	epoch, err := s.waitForEpoch(ctx, lane.Joined)
 	if err != nil {
 		return err
 	}
-	if !epoch.Committee().HasLane(lane) {
-		return nil
+	if err := p.Msg().Verify(epoch); err != nil {
+		// A lane missing from the current committee closed after its producer made the block, so the
+		// block is dropped. An error here ends the whole connection to the producer.
+		if errors.Is(err, types.ErrNotALane) {
+			return nil
+		}
+		return fmt.Errorf("Verify(): %w", err)
 	}
 	if err := p.VerifySig(); err != nil {
 		return fmt.Errorf("VerifySig(): %w", err)
@@ -629,7 +631,7 @@ func (s *State) ProduceLocalBlock(lane types.LaneID, n types.LaneHeight, payload
 			return nil, fmt.Errorf("unexpected block number: got %v, want %v", n, ls.blocks.next)
 		}
 		parent := ls.lastHash.Or(types.LaneBlockHeaderHash{})
-		result = s.cfg.Key.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, ls.blocks.next, parent, payload)))
+		result = s.cfg.Key.Sign(types.NewLaneProposal(types.NewLaneBlock(s.data.ChainID(), lane, ls.blocks.next, parent, payload)))
 		ls.blocks.pushBack(result)
 		ls.lastHash = utils.Some(result.Msg().Block().Header().Hash())
 		ctrl.Updated()

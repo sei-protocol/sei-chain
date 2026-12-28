@@ -65,6 +65,7 @@ func NewGigaValidatorRouter(cfg *GigaValidatorConfig, key atypes.NodeSecretKey, 
 			mempool:         utils.Some(producerState),
 			validatorKey:    utils.Some(validatorKey),
 			gigaSpec: gigaHandshakeSpec{
+				ChainID:      dataState.ChainID(),
 				ValidatorKey: utils.Some(cfg.ValidatorKey),
 				EVMRPC:       cfg.EVMRPC,
 			},
@@ -187,6 +188,7 @@ func (r *gigaValidatorRouter) signValidatorAddr(version uint64) *atypes.Signed[a
 			NodeKey:  r.key.Public(),
 			HostPort: self.HostPort,
 		},
+		ChainID: r.gigaSpec.ChainID,
 	})
 }
 

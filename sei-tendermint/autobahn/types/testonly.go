@@ -2,10 +2,12 @@ package types
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"slices"
+	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -17,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/pb"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/hashable"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/tcp"
 )
 
@@ -65,7 +68,7 @@ func oneBlockLaneQCMap(vs ViewSpec, keys []SecretKey) map[LaneID]*LaneQC {
 	c := vs.Epoch.Committee()
 	lane := c.Lanes().At(0)
 	n := LaneRangeOpt(vs.CommitQC, lane).Next()
-	header := NewLaneBlock(lane, n, LaneBlockHeaderHash{}, &Payload{}).Header()
+	header := NewLaneBlock(TestChainID, lane, n, LaneBlockHeaderHash{}, &Payload{}).Header()
 	vote := NewLaneVote(vs.Epoch.EpochIndex(), header)
 	votes := make([]*Signed[*LaneVote], 0, len(keys))
 	for _, k := range TestKeysWithWeight(c, keys, c.LaneQuorum()) {
@@ -79,6 +82,7 @@ func GetChallenge(rng utils.Rng) Challenge {
 	return Challenge{
 		SessionKey: SessionKey(utils.GenBytes(rng, len(SessionKey{}))),
 		IsServer:   utils.GenBool(rng),
+		ChainID:    TestChainID,
 	}
 }
 
@@ -92,6 +96,7 @@ func GenSignedValidatorAddrAnnouncement(rng utils.Rng) *Signed[ValidatorAddrAnno
 func GenValidatorAddrAnnouncement(rng utils.Rng) ValidatorAddrAnnouncement {
 	node := NodeSecretKeyFromED25519(ed25519.TestSecretKey(utils.GenBytes(rng, 32)))
 	return ValidatorAddrAnnouncement{
+		ChainID: TestChainID,
 		Version: rng.Uint64(),
 		ValidatorAddr: ValidatorAddr{
 			NodeKey: node.Public(),
@@ -111,6 +116,20 @@ func GenNodeID(rng utils.Rng) NodeID {
 // GenPublicKey generates a random PublicKey.
 func GenPublicKey(rng utils.Rng) PublicKey {
 	return GenSecretKey(rng).Public()
+}
+
+// TestChainID is the chain ID of the messages that the test fixtures build.
+const TestChainID ChainID = 713700
+
+// OtherTestChainID is the chain ID of a second test chain, different from TestChainID.
+const OtherTestChainID ChainID = 713701
+
+// RequireBadSig fails the test unless err reports a signature that does not verify. Call it from
+// the main test goroutine only.
+func RequireBadSig(t *testing.T, err error) {
+	t.Helper()
+	_, ok := errors.AsType[ed25519.ErrBadSig](err)
+	require.True(t, ok, "want ed25519.ErrBadSig, got %v", err)
 }
 
 // GenSecretKey generates a random SecretKey.
@@ -134,7 +153,7 @@ func GenCommittee(rng utils.Rng, size int) (*Committee, []SecretKey) {
 		v := sk.Public()
 		prev[v] = LaneID{Validator: v, Joined: GenEpochIndex(rng)}
 	}
-	return utils.OrPanic1(newCommittee(prev, pks, 0)), sks
+	return utils.OrPanic1(newCommittee(TestChainID, prev, pks, 0)), sks
 }
 
 // TestKeysWithWeight returns a deterministic subset of keys whose committee weight reaches the requested threshold.
@@ -191,25 +210,9 @@ func SignedForTesting[T Msg](msg T, sig *Signature) *Signed[T] {
 	return newSigned(msg, sig)
 }
 
-// NewLaneBlockForTesting builds a LaneBlock with an injected payload hash instead of computing
-// payload.Hash(). FOR TESTS/BENCHMARKS ONLY: the header's payloadHash need not match the
-// payload, so LaneProposal.Verify will fail. This skips a full marshal + SHA-256 of the payload.
-func NewLaneBlockForTesting(
-	lane LaneID,
-	height LaneHeight,
-	parentHash LaneBlockHeaderHash,
-	payload *Payload,
-	payloadHash PayloadHash,
-) *LaneBlock {
-	return &LaneBlock{
-		header: &LaneBlockHeader{
-			lane:        lane,
-			height:      height,
-			parentHash:  parentHash,
-			payloadHash: payloadHash,
-		},
-		payload: payload,
-	}
+// ForgedForTesting returns s with a signature under the same key that does not verify.
+func ForgedForTesting[T Msg](s *Signed[T]) *Signed[T] {
+	return newSigned(s.Msg(), utils.OrPanic1(SignatureForTesting(s.Key(), make([]byte, 64))))
 }
 
 // GenLaneHeight generates a random LaneHeight.
@@ -227,6 +230,7 @@ func GenLaneRangeFor(rng utils.Rng, ep *Epoch) *LaneRange {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
 	header := NewLaneBlock(
+		TestChainID,
 		lane,
 		first+LaneHeight(length-1),
 		GenLaneBlockHeaderHash(rng),
@@ -244,6 +248,7 @@ func GenLaneRange(rng utils.Rng) *LaneRange {
 		return NewLaneRange(lane, first, utils.None[*LaneBlockHeader]())
 	}
 	header := NewLaneBlock(
+		TestChainID,
 		lane,
 		first+LaneHeight(length-1),
 		GenLaneBlockHeaderHash(rng),
@@ -265,6 +270,7 @@ func GenPayloadHash(rng utils.Rng) PayloadHash {
 // GenLaneBlockHeader generates a random LaneBlockHeader.
 func GenLaneBlockHeader(rng utils.Rng) *LaneBlockHeader {
 	return &LaneBlockHeader{
+		chainID:     TestChainID,
 		lane:        GenLaneID(rng),
 		height:      GenLaneHeight(rng),
 		payloadHash: GenPayloadHash(rng),
@@ -306,6 +312,7 @@ func GenEthPayload(rng utils.Rng) *Payload {
 // GenLaneBlock generates a random LaneBlock.
 func GenLaneBlock(rng utils.Rng) *LaneBlock {
 	return NewLaneBlock(
+		TestChainID,
 		GenLaneID(rng),
 		GenLaneHeight(rng),
 		GenLaneBlockHeaderHash(rng),
@@ -375,6 +382,23 @@ func GenEpochWithCommittee(rng utils.Rng, committee *Committee) *Epoch {
 	return NewEpoch(index, first, committee, TestEpochParams(length))
 }
 
+// TestEpochOnChain returns ep with a committee of chainID that has the lanes and weights of the
+// committee of ep.
+func TestEpochOnChain(ep *Epoch, chainID ChainID) *Epoch {
+	c := ep.Committee()
+	committee := utils.OrPanic1(newCommittee(chainID, c.lanes, c.weights, 0))
+	return NewEpoch(ep.EpochIndex(), ep.RoadRange().First, committee, ep.Params())
+}
+
+// TestRegistryOnChain returns r with each epoch replaced by TestEpochOnChain(epoch, chainID).
+func TestRegistryOnChain(r *EpochRegistry, chainID ChainID) *EpochRegistry {
+	epochs := make([]*Epoch, len(r.epochs))
+	for i, ep := range r.epochs {
+		epochs[i] = TestEpochOnChain(ep, chainID)
+	}
+	return utils.OrPanic1(newEpochRegistry(epochs))
+}
+
 // CommitQCAt creates a CommitQC at ep.RoadRange().First, signed by all keys.
 func CommitQCAt(ep *Epoch, keys []SecretKey) *CommitQC {
 	voteProposal := ProposalAt(ep, View{EpochIndex: ep.EpochIndex(), Height: ep.RoadRange().First})
@@ -398,7 +422,7 @@ func GenProposal(rng utils.Rng) *Proposal {
 
 // GenProposalAt generates a Proposal at a specific view.
 func GenProposalAt(rng utils.Rng, view View) *Proposal {
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(TestChainID, view.EpochIndex, view.Height, utils.Some(GenRoadBlockHeaderHash(rng)), utils.GenTimestamp(rng), rng.GenSlice(GenLaneRange))}
 }
 
 // ProposalAt returns a Proposal at view, consistent with ep, with a single 1-block lane range.
@@ -437,7 +461,7 @@ func proposalAtBlocks(ep *Epoch, view View, n int, parent utils.Option[*CommitQC
 	prevHash := prev.LastHash()
 	num := prev.Next()
 	for i := 0; i < n; i++ {
-		b := NewLaneBlock(lane, num, prevHash, &Payload{})
+		b := NewLaneBlock(TestChainID, lane, num, prevHash, &Payload{})
 		blocks[i] = b
 		prevHash = b.Header().Hash()
 		num = b.Header().Next()
@@ -449,7 +473,14 @@ func proposalAtBlocks(ep *Epoch, view View, n int, parent utils.Option[*CommitQC
 			laneRanges = append(laneRanges, NewLaneRange(l, next, utils.None[*LaneBlockHeader]()))
 		}
 	}
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, parentHash, time.Time{}, laneRanges)}, blocks
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(TestChainID, view.EpochIndex, view.Height, parentHash, time.Time{}, laneRanges)}, blocks
+}
+
+// ProposalWithLaneRanges returns a Proposal of ep at view whose header holds laneRanges, with no
+// parent hash and a zero timestamp. It does not check laneRanges.
+func ProposalWithLaneRanges(ep *Epoch, view View, laneRanges ...*LaneRange) *Proposal {
+	view.EpochIndex = ep.EpochIndex()
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(ep.Committee().ChainID(), view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), time.Time{}, laneRanges)}
 }
 
 // GenProposalForEpoch generates a Proposal at a specific view whose epochIndex,
@@ -459,7 +490,7 @@ func GenProposalForEpoch(rng utils.Rng, ep *Epoch, view View) *Proposal {
 	view.EpochIndex = ep.EpochIndex()
 	// The lane ranges start at 0, so they continue from an empty parent.
 	laneRanges := rng.GenSlice(func(rng utils.Rng) *LaneRange { return GenLaneRangeFor(rng, ep) })
-	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), laneRanges)}
+	return &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(TestChainID, view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), laneRanges)}
 }
 
 // GenAppHash generates a random AppHash.
@@ -469,7 +500,7 @@ func GenAppHash(rng utils.Rng) AppHash {
 
 // GenAppProposal generates a random AppProposal.
 func GenAppProposal(rng utils.Rng) *AppProposal {
-	return NewAppProposal(GenProposal(rng).View(), GenAppHash(rng))
+	return NewAppProposal(TestChainID, GenProposal(rng).View(), GenAppHash(rng))
 }
 
 // GenAppVote generates a random AppVote.
@@ -541,7 +572,7 @@ func GenFullCommitQCAt(rng utils.Rng, height RoadHeight, n int) *FullCommitQC {
 		lane := GenLaneID(rng)
 		var parent LaneBlockHeaderHash
 		for i := range headers {
-			headers[i] = NewLaneBlock(lane, LaneHeight(i), parent, GenPayload(rng)).Header() //nolint:gosec // slice indices are nonnegative
+			headers[i] = NewLaneBlock(TestChainID, lane, LaneHeight(i), parent, GenPayload(rng)).Header() //nolint:gosec // slice indices are nonnegative
 			parent = headers[i].Hash()
 		}
 		last := headers[n-1]
@@ -549,19 +580,19 @@ func GenFullCommitQCAt(rng utils.Rng, height RoadHeight, n int) *FullCommitQC {
 	}
 	view := GenView(rng)
 	view.Height = height
-	proposal := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), ranges)}
+	proposal := &Proposal{viewNumber: view.Number, header: newRoadBlockHeader(TestChainID, view.EpochIndex, view.Height, utils.None[RoadBlockHeaderHash](), utils.GenTimestamp(rng), ranges)}
 	qc := NewCommitQC([]*Signed[*CommitVote]{GenSigned(rng, NewCommitVote(BuildPrepareQC([]SecretKey{GenSecretKey(rng)}, proposal)))})
 	return NewFullCommitQC(qc, headers)
 }
 
 // GenTimeoutVote generates a random TimeoutVote.
 func GenTimeoutVote(rng utils.Rng) *TimeoutVote {
-	return NewTimeoutVote(GenView(rng), utils.Some(GenViewNumber(rng)))
+	return NewTimeoutVote(TestChainID, GenView(rng), utils.Some(GenViewNumber(rng)))
 }
 
 // GenFullTimeoutVote generates a random FullTimeoutVote.
 func GenFullTimeoutVote(rng utils.Rng) *FullTimeoutVote {
-	return NewFullTimeoutVote(GenSecretKey(rng), GenView(rng), utils.Some(GenPrepareQC(rng)))
+	return NewFullTimeoutVote(TestChainID, GenSecretKey(rng), GenView(rng), utils.Some(GenPrepareQC(rng)))
 }
 
 // GenTimeoutQC generates a random TimeoutQC.
@@ -573,5 +604,5 @@ func GenTimeoutQC(rng utils.Rng) *TimeoutQC {
 func GenAppProposalAt(rng utils.Rng, height RoadHeight) *AppProposal {
 	view := GenView(rng)
 	view.Height = height
-	return NewAppProposal(GenProposalAt(rng, view).View(), GenAppHash(rng))
+	return NewAppProposal(TestChainID, GenProposalAt(rng, view).View(), GenAppHash(rng))
 }

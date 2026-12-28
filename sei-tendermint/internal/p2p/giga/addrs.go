@@ -101,10 +101,11 @@ func (a *ValidatorAddrs) Get(validator atypes.PublicKey) (*atypes.Signed[atypes.
 	return a.heldRecv.Load().Get(validator)
 }
 
-// Receive stores ann if its signature verifies, its host is routable, its signer is in the Anchor,
-// and it is newer than the held announcement of its validator. It returns errValidatorAddrViolation
-// when the signature does not verify, and nil otherwise, including when ann is dropped. Get
-// reports which announcement is held.
+// Receive stores ann if it is newer than the held announcement of its validator, names the chain of the
+// Anchor, has a valid signature, has a routable host, and has a signer in the Anchor. An ann that is not
+// newer is dropped before any other check. It returns errValidatorAddrViolation when an ann that is newer
+// names another chain or has an invalid signature, and nil otherwise. Get reports which announcement is
+// held.
 func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnouncement]) error {
 	// A version already held is dropped before its signature is checked. The held version is a
 	// best-effort answer: a version that is not held yet is verified below and then checked again
@@ -112,8 +113,12 @@ func (a *ValidatorAddrs) Receive(ann *atypes.Signed[atypes.ValidatorAddrAnnounce
 	if held, ok := a.Get(ann.Key()); ok && held.Msg().Version >= ann.Msg().Version {
 		return nil
 	}
-	if err := verifyValidatorAddr(ann); err != nil {
-		return err
+	// Every epoch of the Anchor names one chain, so the committee of either epoch gives it.
+	if err := ann.Msg().Verify(a.anchor.Load().Epochs[1].Committee()); err != nil {
+		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
+	}
+	if err := ann.VerifySig(); err != nil {
+		return fmt.Errorf("%w: %w", errValidatorAddrViolation, err)
 	}
 	if !routableAddr(ann, a.allowLocal) {
 		return nil

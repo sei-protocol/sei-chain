@@ -4,10 +4,11 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 
 	dbtypes "github.com/sei-protocol/sei-chain/sei-db/db_engine/types"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,16 +16,11 @@ func TestLittGetBlockStatsWriteRead(t *testing.T) {
 	s, cleanup := setupLittCtxStore(t)
 	defer cleanup()
 
-	txHash1, r1 := littCtxTestReceipt(1, 0, [20]byte{}, [32]byte{}, 0)
-	r1.GasUsed = 10
-	r1.EffectiveGasPrice = 200
-	txHash2, r2 := littCtxTestReceipt(1, 1, [20]byte{}, [32]byte{}, 0)
-	r2.GasUsed = 20
-
 	ctx := newTestCtxAtHeight(1)
-	require.NoError(t, s.SetReceipts(ctx, []receipttypes.ReceiptRecord{
-		{TxHash: txHash1, Receipt: r1, Reward: big.NewInt(100)},
-		{TxHash: txHash2, Receipt: r2}, // no Reward: excluded from the percentile walk
+	require.NoError(t, s.SetReceipts(ctx, 1, big.NewInt(7), []receipthash.HashableReceipt{
+		newTestReceipt(t, common.HexToHash("0x01"), 10, 107),
+		// No price: excluded from the percentile walk.
+		newTestReceipt(t, common.HexToHash("0x02"), 20, 0),
 	}))
 	requireReceiptVersion(t, s, 1)
 
@@ -51,12 +47,14 @@ func TestLittGetBlockStatsBelowRetentionFloorIsNotFound(t *testing.T) {
 
 	// pruneBlocksBelow caps its cutoff at the store's head (never prunes the block just written),
 	// so block 1 needs a later block ahead of it before a prune can retire it.
-	txHash1, r1 := littCtxTestReceipt(1, 0, [20]byte{}, [32]byte{}, 0)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash1, Receipt: r1}}))
-	txHash2, r2 := littCtxTestReceipt(2, 0, [20]byte{}, [32]byte{}, 0)
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(2),
-		[]receipttypes.ReceiptRecord{{TxHash: txHash2, Receipt: r2}}))
+	r1 := littCtxTestReceipt(t, 1, 0, [20]byte{}, [32]byte{}, 0)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), 1,
+		nil,
+		[]receipthash.HashableReceipt{r1}))
+	r2 := littCtxTestReceipt(t, 2, 0, [20]byte{}, [32]byte{}, 0)
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(2), 2,
+		nil,
+		[]receipthash.HashableReceipt{r2}))
 	requireReceiptVersion(t, s, 2)
 
 	require.NoError(t, s.pruneBlocksBelow(2))
@@ -92,7 +90,7 @@ func TestLittGetBlockStatsForEmptyBlockIsZeroNotUnsupported(t *testing.T) {
 	s, cleanup := setupLittCtxStore(t)
 	defer cleanup()
 
-	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), nil))
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), 1, nil, nil))
 	requireReceiptVersion(t, s, 1)
 
 	stats, err := s.GetBlockStats(newTestCtxAtHeight(1), 1)
@@ -108,7 +106,7 @@ func TestLittGetBlockStatsRecordsTheBlockBaseFee(t *testing.T) {
 	defer cleanup()
 	baseFee := big.NewInt(1_000_000_000)
 
-	require.NoError(t, s.SetReceipts(receiptdb.WithBlockBaseFee(newTestCtxAtHeight(1), baseFee), nil))
+	require.NoError(t, s.SetReceipts(newTestCtxAtHeight(1), 1, baseFee, nil))
 	baseFee.SetInt64(1)
 	requireReceiptVersion(t, s, 1)
 
@@ -121,6 +119,14 @@ func TestLittSetReceiptsRejectsABaseFeeThatDoesNotFit(t *testing.T) {
 	s, cleanup := setupLittCtxStore(t)
 	defer cleanup()
 
-	ctx := receiptdb.WithBlockBaseFee(newTestCtxAtHeight(1), new(big.Int).Lsh(big.NewInt(1), 256))
-	require.Error(t, s.SetReceipts(ctx, nil))
+	baseFee := new(big.Int).Lsh(big.NewInt(1), 256)
+	require.Error(t, s.SetReceipts(newTestCtxAtHeight(1), 1, baseFee, nil))
+}
+
+func TestLittSetReceiptsRejectsBlockZero(t *testing.T) {
+	s, cleanup := setupLittCtxStore(t)
+	defer cleanup()
+
+	require.ErrorContains(t, s.SetReceipts(newTestCtxAtHeight(0), 0, nil, nil), "must be at least 1")
+	require.Equal(t, uint64(0), s.LatestVersion())
 }

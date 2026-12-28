@@ -23,9 +23,30 @@ func TestLogHeapStructOverheadMatchesStructSize(t *testing.T) {
 
 }
 
+func TestLogBudgetScanLimit(t *testing.T) {
+	t.Parallel()
+	budget := NewLogBudget(0, 0, 100)
+
+	require.NoError(t, budget.ReserveScan(100))
+	require.False(t, budget.Tripped())
+
+	require.ErrorIs(t, budget.ReserveScan(1), ErrTooManyScannedBytes)
+	require.True(t, budget.Tripped())
+	// A tripped budget stays tripped, and refuses the dimensions that were still within budget.
+	require.ErrorIs(t, budget.Reserve(&ethtypes.Log{}), ErrTooManyScannedBytes)
+}
+
+func TestLogBudgetScanLimitDisabled(t *testing.T) {
+	t.Parallel()
+	budget := NewLogBudget(0, 0, 0)
+
+	require.NoError(t, budget.ReserveScan(1<<40))
+	require.False(t, budget.Tripped())
+}
+
 func TestLogBudgetCountLimit(t *testing.T) {
 	t.Parallel()
-	budget := NewLogBudget(3, 0)
+	budget := NewLogBudget(3, 0, 0)
 	log := &ethtypes.Log{Address: common.HexToAddress("0x1")}
 
 	require.NoError(t, budget.Reserve(log))
@@ -41,7 +62,7 @@ func TestLogBudgetByteLimitOffByOne(t *testing.T) {
 		Address: common.HexToAddress("0x1"),
 		Data:    []byte("x"),
 	})
-	budget := NewLogBudget(0, singleLogBytes)
+	budget := NewLogBudget(0, singleLogBytes, 0)
 
 	log := &ethtypes.Log{
 		Address: common.HexToAddress("0x1"),
@@ -58,7 +79,7 @@ func TestLogBudgetHugeDataUnderCountCap(t *testing.T) {
 		Address: common.HexToAddress("0x1"),
 		Data:    hugeData,
 	}
-	budget := NewLogBudget(100, EstimateLogHeapBytes(log)-1)
+	budget := NewLogBudget(100, EstimateLogHeapBytes(log)-1, 0)
 
 	require.ErrorIs(t, budget.Reserve(log), ErrTooManyLogBytes)
 	require.True(t, budget.Tripped())
@@ -95,7 +116,7 @@ func TestLogBudgetConcurrentSlack(t *testing.T) {
 		workers = 8
 		maxLog  = int64(100)
 	)
-	budget := NewLogBudget(maxLog, 0)
+	budget := NewLogBudget(maxLog, 0, 0)
 	log := &ethtypes.Log{Address: common.HexToAddress("0x1")}
 
 	var wg sync.WaitGroup
@@ -120,7 +141,7 @@ func TestLogBudgetConcurrentAtomicSlackDocumented(t *testing.T) {
 	t.Parallel()
 	// Document that Tripped() may be observed slightly after concurrent workers
 	// stop appending; usedCount remains bounded by Reserve's mutex.
-	budget := NewLogBudget(1, 0)
+	budget := NewLogBudget(1, 0, 0)
 	log := &ethtypes.Log{Address: common.HexToAddress("0x1")}
 
 	var started int32

@@ -88,7 +88,7 @@ func TestGovUpgradesAutobahnEpochLength(t *testing.T) {
 			return err
 		}
 		govAddr := gov.Address
-		if _, err := a.app.EvmBlockNumber().Wait(ctx, func(int64) bool {
+		if _, err := a.app.EvmBlockNumber().Wait(ctx, func(uint64) bool {
 			res, callErr := a.app.EvmCall(ctx, &ethcore.Message{
 				To:        &govAddr,
 				GasLimit:  1_000_000,

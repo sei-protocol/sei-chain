@@ -144,6 +144,21 @@ func testSignedTransactionWithNonce(t *testing.T, nonce uint64) (*ethtypes.Trans
 	return tx, raw
 }
 
+// testSenderlessTransaction returns a transaction signed for chain 999, whose sender does not recover against the
+// test chain config.
+func testSenderlessTransaction(t *testing.T) (*ethtypes.Transaction, abevm.RawTx) {
+	t.Helper()
+	key, err := crypto.HexToECDSA("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+	to := common.HexToAddress("0x1000000000000000000000000000000000000001")
+	tx := ethtypes.NewTx(&ethtypes.LegacyTx{GasPrice: big.NewInt(1_000_000_000), Gas: 21_000, To: &to, Value: big.NewInt(1)})
+	tx, err = ethtypes.SignTx(tx, ethtypes.NewEIP155Signer(big.NewInt(999)), key)
+	require.NoError(t, err)
+	raw, err := tx.MarshalBinary()
+	require.NoError(t, err)
+	return tx, raw
+}
+
 func TestSendConcurrencyLimitSharedByHTTPAndWebsocket(t *testing.T) {
 	_, raw := testSignedTransaction(t)
 	started := make(chan struct{}, 2)

@@ -25,9 +25,6 @@ body.
   `eth_getRawTransactionByHash`, and `eth_getTransactionByBlockNumberAndIndex` /
   `eth_getTransactionByBlockHashAndIndex`, which return the transaction at a
   position in a block exactly as the full-transaction block lists it.
-  `eth_getVMError` and `eth_getTransactionErrorByHash` return the EVM error a
-  finalized transaction failed with, or `""` when it succeeded; for an unknown
-  hash the first returns an error and the second `""`, as on the regular RPC.
 - State: `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`,
   `eth_getStorageAt`, `eth_call`, `eth_estimateGas`, `eth_createAccessList`,
   and `eth_estimateGasAfterCalls` (which applies up to
@@ -53,9 +50,18 @@ body.
 - Node: `eth_chainId`, `net_version`, `net_peerCount`, which counts the nodes
   this node holds a Giga connection with, `web3_clientVersion`, which returns
   `Sei/<seid version>/<os>-<arch>/<go version>` (the regular RPC reports
-  `Geth/...`), and `eth_syncing`, which returns `false` once the node's head has
-  reached the highest finalized block it holds, and go-ethereum's
-  `startingBlock`, `currentBlock` and `highestBlock` otherwise.
+  `Geth/...`), and `eth_syncing`, which returns `false` while the node is at
+  most two view timeouts behind the chain, and go-ethereum's `startingBlock`,
+  `currentBlock` and `highestBlock` otherwise. The node is as far behind as its
+  head is stale, the longer of the head block's age by its timestamp and how
+  long the node has served that head, or as the finalized blocks it holds but
+  has not executed take to produce at one block per road interval, whichever is
+  longer. `highestBlock` is the highest block the node knows is finalized, so a
+  node cut off from its validators reports its own head there. The result
+  assumes the node's clock agrees with the block timestamps leaders choose: a
+  node whose clock runs more than two view timeouts ahead of them reports
+  syncing while it keeps up, and one whose clock runs behind them reports a
+  stalled head only once two calls far enough apart both find it unchanged.
 - Tracing: `debug_traceTransaction`, `debug_traceCall`,
   `debug_traceBlockByNumber`, and `debug_traceBlockByHash`, with
   go-ethereum's tracers (see
@@ -123,7 +129,7 @@ subscription other than `newHeads` and `logs`:
 - Blob (EIP-4844) transactions are not accepted.
 
 `make autobahn-integration-test` starts a local four-validator cluster and,
-after a 4,000-transfer load, one contract deploy, and one failing deploy,
+after a 4,000-transfer load and a contract deploy,
 checks every method above except the `debug_trace*` methods on all four
 validators, including that they return the same blocks and receipts. It traces
 the deploy and its block on the RPC node, which keeps the state history a past
@@ -161,8 +167,9 @@ the row says otherwise:
 | `max_block_filter_hashes` | 1000 | unpolled blocks a block filter may fall behind by before it is removed |
 | `max_concurrent_send_calls` | 4096 | `eth_sendRawTransaction` calls in flight across HTTP and WebSocket; excess calls are refused before decoding or proxying; `0` disables transaction submission |
 | `max_concurrent_trace_calls` | 10 | `debug_trace*` calls running at once; a call past it is refused |
+| `max_concurrent_simulation_calls` | `4 * GOMAXPROCS` | `eth_call`, `eth_estimateGas`, `eth_estimateGasAfterCalls` and `eth_createAccessList` calls running at once across HTTP and WebSocket; a call past it is refused; `eth_estimateGasAfterCalls` may hold at most half of it |
 | `trace_timeout` | `30s` | how long one `debug_trace*` call may run |
-| `max_trace_struct_log_bytes` | 33554432 (32 MiB) | output of the default struct logger for each traced transaction |
+| `max_trace_struct_log_bytes` | 33554432 (32 MiB) | output of the default struct logger for each traced transaction; a trace past it fails with `-32005`, unless the request sets a `limit` at or below it, which truncates the output instead |
 | `max_state_override_accounts` | 100 | accounts one `eth_call`, `eth_estimateGas`, `eth_estimateGasAfterCalls`, or `debug_traceCall` state override may name |
 | `max_state_override_slots` | 1000 | storage slots such a state override may set for one account |
 | `default_timeout` | `30s` | how long a method with no `method_timeouts` entry may run, over HTTP and WebSocket, before it fails with error `-32002` |

@@ -23,6 +23,10 @@ var (
 	// ErrBlockStatsNotSupported is returned by GetBlockStats when the backend never recorded
 	// block stats for that block; the caller falls back to summing its receipts.
 	ErrBlockStatsNotSupported = errors.New("block stats not supported")
+	// ErrLogRangePruned reports a log range that reaches below the lowest block whose logs are held.
+	ErrLogRangePruned = errors.New("eth_getLogs block is pruned")
+	// ErrLogRangeNotIndexed reports a log range that reaches a block whose logs are not held.
+	ErrLogRangeNotIndexed = errors.New("eth_getLogs block is not yet indexed")
 )
 
 // ReceiptStore stores Sei v2 receipts, including reads from the legacy Cosmos KV store.

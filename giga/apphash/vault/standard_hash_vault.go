@@ -108,9 +108,6 @@ func knownRange(
 }
 
 func (v *StandardHashVault) Append(records []*apphash.AppHashData) error {
-	if err := v.checkRestoreAnchors(records); err != nil {
-		return err
-	}
 	for _, record := range records {
 		data, err := serializeRecord(record)
 		if err != nil {
@@ -127,28 +124,6 @@ func (v *StandardHashVault) Append(records []*apphash.AppHashData) error {
 	}
 	if len(records) > 0 {
 		v.head.Store(records[len(records)-1].BlockHeight())
-	}
-	return nil
-}
-
-// Errors if records holds a restore anchor anywhere but as the first record stored in an empty vault.
-func (v *StandardHashVault) checkRestoreAnchors(records []*apphash.AppHashData) error {
-	for i, record := range records {
-		if !record.IsRestoreAnchor() {
-			continue
-		}
-		if i > 0 {
-			return fmt.Errorf("the restore anchor of block %d must be the first record of an empty vault",
-				record.BlockHeight())
-		}
-		stored, _, highest, err := v.wal.Bounds()
-		if err != nil {
-			return fmt.Errorf("failed to read hash vault bounds: %w", err)
-		}
-		if stored {
-			return fmt.Errorf("the restore anchor of block %d must be the first record of an empty vault, "+
-				"which holds records through block %d", record.BlockHeight(), highest)
-		}
 	}
 	return nil
 }
@@ -207,27 +182,13 @@ func (v *StandardHashVault) storedRecordIterator(start uint64, end uint64) (*has
 	return newHashVaultIterator(inner, start)
 }
 
-func (v *StandardHashVault) Name() string {
-	return "AppHashVault"
-}
-
-// ExternalPruning is unconditionally true: the vault prunes only when told to.
-func (v *StandardHashVault) ExternalPruning() bool {
-	return true
-}
-
-// PruneHistory schedules removal of the records below blockNumber, capped at the head so the newest record is kept.
+// SetPruningHeight schedules removal of the records below blockNumber, capped at the head so the newest record is kept.
 // It does not wait for the removal.
-func (v *StandardHashVault) PruneHistory(blockNumber uint64) error {
+func (v *StandardHashVault) SetPruningHeight(blockNumber uint64) error {
 	target := min(blockNumber, v.head.Load())
 	if err := v.wal.PruneBefore(target); err != nil {
 		return fmt.Errorf("failed to prune hash vault below block %d: %w", target, err)
 	}
-	return nil
-}
-
-// PruneSnapshots does nothing: the vault keeps no snapshots.
-func (v *StandardHashVault) PruneSnapshots(uint64) error {
 	return nil
 }
 

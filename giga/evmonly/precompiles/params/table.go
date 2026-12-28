@@ -69,6 +69,10 @@ type subspace struct {
 	params []param
 	// check validates the subspace's params as a whole.
 	check func(values) error
+	// writtenBy is the key of a param genesis always writes nonzero, for a
+	// subspace whose params a param change may change only once genesis has
+	// written them, or "" for one a param change may write at any time.
+	writtenBy string
 }
 
 // subspaces are the declared subspaces, in ParamsStorage order.
@@ -118,6 +122,12 @@ func lookupSubspace(name string) (*subspace, bool) {
 
 // mustParam returns the declared param key, panicking at package initialization
 // when it is not in the table.
+// written reports whether genesis has written ss's params, always true for a
+// subspace without writtenBy.
+func (ss *subspace) written(s wordReader) bool {
+	return ss.writtenBy == "" || ss.get(s, ss.mustParam(ss.writtenBy)).Sign() != 0
+}
+
 func (ss *subspace) mustParam(key string) param {
 	p, ok := ss.param(key)
 	if !ok {

@@ -138,7 +138,7 @@ func TestSubscribeLaneProposals_StayLeaveRejoin(t *testing.T) {
 		require.True(t, ep.IsClosed(lane0))
 		inner.setAnchor(data.Anchor{First: utils.Some(data.AnchorFirst{
 			CommitQC: tip,
-			AppQC:    data.TestAppQC([]types.SecretKey{b}, types.NewAppProposal(tip.View(), types.AppHash{})),
+			AppQC:    data.TestAppQC([]types.SecretKey{b}, types.NewAppProposal(types.TestChainID, tip.View(), types.AppHash{})),
 		}), Epochs: [2]*types.Epoch{ep, epJoin}})
 		ctrl.Updated()
 	}
@@ -317,7 +317,7 @@ func TestBlock_WaitForFutureLane(t *testing.T) {
 				rng := utils.TestRng()
 				state := utils.OrPanic1(NewState(&Config{Key: joiner, PersistentStateDir: utils.None[string]()}, ds))
 				defer func() { require.NoError(t, state.Close()) }()
-				want := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))))
+				want := joiner.Sign(types.NewLaneProposal(types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng))))
 				require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, sc scope.Scope) error {
 					// PushBlock should succeed in both cases.
 					sc.Spawn(func() error { return state.PushBlock(ctx, want) })

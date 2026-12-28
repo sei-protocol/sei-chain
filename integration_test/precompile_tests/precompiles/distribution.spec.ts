@@ -27,7 +27,7 @@ import {
     precompileInterface,
     callerContract,
     expectExecutionReverted,
-    expectVmError,
+    expectMinedFailure,
 } from '../utils/precompileUtils';
 import { readRuntimeState, claimPool, RuntimeState } from '../utils/testUtils';
 
@@ -174,12 +174,11 @@ describe('distribution precompile (0x1007)', function () {
     describe('error handling', () => {
         it('setWithdrawAddress rejects an unassociated withdraw address', async () => {
             const [unassociated] = claimPool(runtime, provider, 1, 'distribution:unassoc-target');
-            await expectVmError(
+            await expectMinedFailure(
                 (distribution.connect(delegator.wallet) as ethers.Contract).setWithdrawAddress(
                     unassociated.address,
                     { gasLimit: 500_000 },
                 ),
-                'unassociated address',
             );
         });
 
@@ -202,10 +201,9 @@ describe('distribution precompile (0x1007)', function () {
         });
 
         it('withdrawValidatorCommission from a non-validator fails', async () => {
-            await expectVmError(
+            await expectMinedFailure(
                 (distribution.connect(delegator.wallet) as ethers.Contract)
                     .withdrawValidatorCommission({ gasLimit: 500_000 }),
-                'no validator commission to withdraw',
             );
         });
 
@@ -328,21 +326,19 @@ describe('distribution precompile (0x1007)', function () {
 
         it('write methods are rejected under STATICCALL (readOnly guard)', async () => {
             const data = distrIface.encodeFunctionData('withdrawDelegationRewards', [validator]);
-            await expectVmError(
+            await expectMinedFailure(
                 caller
                     .getFunction('staticcallTarget')
                     .send(PRECOMPILE_ADDRESSES.distribution, data, { gasLimit: 500_000 }),
-                'cannot call distr precompile from staticcall',
             );
         });
 
         it('every method is rejected under DELEGATECALL — including the rewards view', async () => {
             const data = distrIface.encodeFunctionData('rewards', [delegator.address]);
-            await expectVmError(
+            await expectMinedFailure(
                 caller
                     .getFunction('delegatecallTarget')
                     .send(PRECOMPILE_ADDRESSES.distribution, data, { gasLimit: 500_000 }),
-                'cannot delegatecall distr',
             );
         });
     });

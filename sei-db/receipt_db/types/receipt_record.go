@@ -1,4 +1,4 @@
-// Package types holds the data types the receipt store interface reads and returns.
+// Package types holds the records the receipt stores and the Giga chain reader read and return.
 package types
 
 import (

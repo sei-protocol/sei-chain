@@ -426,6 +426,44 @@ func TestABondedValidatorThatLeavesTheIndexBeginsUnbonding(t *testing.T) {
 	h.requireInvariants(append(ops, erin)...)
 }
 
+func TestRedelegateWhenUnbondEvictsDestinationFromPowerIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		amount         *big.Int
+		wantDaveRanked bool
+		wantLastRanked bool
+	}{
+		{name: "power changes", amount: sei(1), wantDaveRanked: false, wantLastRanked: true},
+		{name: "power unchanged", amount: new(big.Int).Set(weiPerUsei), wantDaveRanked: true, wantLastRanked: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, testParams)
+			ops := h.fillPowerIndex()
+			last := ops[len(ops)-1]
+			require.NoError(t, h.stageCreate(dave, sei(2), createArgsFor(dave)))
+			h.endTwoEpochs()
+			require.False(t, h.validator(dave).ranked)
+
+			// Lower last's stake to 1 usei (zero consensus power) while keeping it ranked.
+			require.NoError(t, h.stageUndelegate(last, last, new(big.Int).Sub(sei(2), weiPerUsei)))
+			h.endTwoEpochs()
+			require.True(t, h.validator(last).ranked)
+			require.Equal(t, last, h.powerIndex()[maxRankedValidators-1])
+
+			// Redelegating from unranked dave to ranked last causes unbond(dave) to
+			// rank dave and evict last from the power index before delegate(last) runs.
+			require.NoError(t, h.stageRedelegate(dave, dave, last, tc.amount))
+			h.endTwoEpochs()
+
+			require.Equal(t, new(big.Int).Sub(sei(2), tc.amount), h.validator(dave).tokens)
+			require.Equal(t, new(big.Int).Add(weiPerUsei, tc.amount), h.validator(last).tokens)
+			require.Equal(t, tc.wantDaveRanked, h.validator(dave).ranked)
+			require.Equal(t, tc.wantLastRanked, h.validator(last).ranked)
+			h.requireInvariants(append(ops, dave)...)
+		})
+	}
+}
+
 func TestAFailingCreateHookFailsTheCall(t *testing.T) {
 	h := newHarness(t, testParams)
 	errHook := errors.New("hook failed")

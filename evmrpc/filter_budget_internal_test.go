@@ -26,7 +26,7 @@ func TestLogBudgetByteCapFewLogs(t *testing.T) {
 		Data:    huge,
 	}
 	maxBytes := logfilter.EstimateLogHeapBytes(log) - 1
-	budget := logfilter.NewLogBudget(1000, maxBytes)
+	budget := logfilter.NewLogBudget(1000, maxBytes, 0)
 
 	err := budget.Reserve(log)
 	require.ErrorIs(t, err, logfilter.ErrTooManyLogBytes)

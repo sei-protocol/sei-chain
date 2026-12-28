@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"runtime"
 	"testing"
 	"text/template"
 	"time"
@@ -243,6 +244,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 		"giga.rpc.max_filters":                         "12",
 		"giga.rpc.max_block_filter_hashes":             "34",
 		"giga.rpc.max_concurrent_trace_calls":          "3",
+		"giga.rpc.max_concurrent_simulation_calls":     "8",
 		"giga.rpc.max_concurrent_send_calls":           "7",
 		"giga.rpc.trace_timeout":                       "4s",
 		"giga.rpc.max_trace_struct_log_bytes":          "512",
@@ -319,6 +321,7 @@ func TestReadConfigReadsEveryKey(t *testing.T) {
 			MaxFilters:                    12,
 			MaxBlockFilterHashes:          34,
 			MaxConcurrentTraceCalls:       3,
+			MaxConcurrentSimulationCalls:  8,
 			MaxConcurrentSendCalls:        7,
 			TraceTimeout:                  4 * time.Second,
 			MaxTraceStructLogBytes:        512,
@@ -405,6 +408,8 @@ func TestReadConfigRejectsUnusableValues(t *testing.T) {
 		"negative send calls":             {"giga.rpc.max_concurrent_send_calls": "-1"},
 		"non-numeric send calls":          {"giga.rpc.max_concurrent_send_calls": "many"},
 		"negative trace calls":            {"giga.rpc.max_concurrent_trace_calls": "-1"},
+		"negative simulation calls":       {"giga.rpc.max_concurrent_simulation_calls": "-1"},
+		"non-numeric simulation calls":    {"giga.rpc.max_concurrent_simulation_calls": "many"},
 		"negative trace timeout":          {"giga.rpc.trace_timeout": "-1s"},
 		"negative struct log bytes":       {"giga.rpc.max_trace_struct_log_bytes": "-1"},
 		"non-numeric trace calls":         {"giga.rpc.max_concurrent_trace_calls": "many"},
@@ -495,6 +500,17 @@ func TestTraceTimeoutZeroNeedsTraceDeadlines(t *testing.T) {
 		require.NoError(t, err, name)
 		require.Zero(t, cfg.RPC.TraceTimeout, name)
 	}
+}
+
+func TestSimulationConcurrencyLimitDefaultAndZero(t *testing.T) {
+	want := 4 * runtime.GOMAXPROCS(0)
+	require.Equal(t, want, gigaconfig.DefaultConfig.RPC.MaxConcurrentSimulationCalls)
+	absent, err := gigaconfig.ReadConfig(configtest.AppOpts{})
+	require.NoError(t, err)
+	require.Equal(t, want, absent.RPC.MaxConcurrentSimulationCalls)
+	cfg, err := gigaconfig.ReadConfig(configtest.AppOpts{"giga.rpc.max_concurrent_simulation_calls": "0"})
+	require.NoError(t, err)
+	require.Zero(t, cfg.RPC.MaxConcurrentSimulationCalls)
 }
 
 func TestSendConcurrencyLimitDefaultAndZero(t *testing.T) {

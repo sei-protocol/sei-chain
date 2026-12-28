@@ -316,7 +316,7 @@ func TestEarlySpeculationTreatsAWriteToChangedStateAsStale(t *testing.T) {
 		cancel:  func() {},
 	}
 	for i, addr := range []common.Address{changed, untouched} {
-		s.results[i].writeSet = map[stateAccessKey]struct{}{{kind: stateAccessNonce, address: addr}: {}}
+		s.results[i].writeSet = occAccessSetFromKeys(stateAccessKey{kind: stateAccessNonce, address: addr})
 		s.done[i].Store(true)
 	}
 	setSpeculation(executor, 2, s)
@@ -349,7 +349,7 @@ func TestEarlySpeculationTreatsABeginBlockerWriteAsAChange(t *testing.T) {
 		cancel:  func() {},
 	}
 	for i, addr := range []common.Address{written, untouched} {
-		s.results[i].readSet = map[stateAccessKey]struct{}{{kind: stateAccessStorage, address: addr, slot: slot}: {}}
+		s.results[i].readSet = occAccessSetFromKeys(stateAccessKey{kind: stateAccessStorage, address: addr, slot: slot})
 		s.done[i].Store(true)
 	}
 	setSpeculation(executor, 1, s)

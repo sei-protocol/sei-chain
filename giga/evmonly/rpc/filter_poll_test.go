@@ -15,14 +15,15 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash/receipttest"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
+
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
-	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 )
 
 // pollFixture is a filterAPI over filterFixtureStore whose committed head the test moves.
@@ -61,14 +62,11 @@ func (fx *pollFixture) commit(t *testing.T) uint64 {
 // index writes one contract A log with topic X at height.
 func (fx *pollFixture) index(t *testing.T, height uint64) {
 	t.Helper()
-	hash := filterTxHash(height, 0)
-	require.NoError(t, fx.store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-		TxHash: hash,
-		Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: []*evmtypes.Log{
-			{Address: filterContractA.Hex(), Topics: []string{filterTopicX.Hex()}},
-		}},
-	}}))
-	require.NoError(t, fx.store.SetLatestVersion(int64(height))) //nolint:gosec // test heights are small
+	storeReceipts(t, fx.store, height, filterReceipt(t, height, 0, receipttest.DummyLog{
+		Address: filterContractA,
+		Topics:  []common.Hash{filterTopicX},
+	}))
+	require.NoError(t, fx.store.SetLatestVersion(height))
 }
 
 func logBlocks(logs []*ethtypes.Log) []uint64 {
@@ -109,11 +107,11 @@ func TestNewFilterPollStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newPollFixture(t)
 			if tc.pruneTo > 0 {
-				require.NoError(t, fx.store.PruneHistory(tc.pruneTo))
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
 			}
 			id, err := fx.api.NewFilter(t.Context(), tc.crit)
 			if tc.wantPruned {
-				require.ErrorIs(t, err, errLogRangePruned)
+				require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 				return
 			}
 			if tc.wantInvalid {
@@ -126,6 +124,24 @@ func TestNewFilterPollStart(t *testing.T) {
 			require.Equal(t, tc.want, f.cursor)
 		})
 	}
+}
+
+func TestGetFilterChangesRetriesEarliestAfterAReadFailure(t *testing.T) {
+	fx := newPollFixture(t)
+	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(0), Addresses: []common.Address{filterContractA}})
+	require.NoError(t, err)
+	backend := fx.api.backend.(*testBackend)
+	backend.store = logFailingStore{GigaReceiptStore: fx.store, err: errors.New("temporary read failure")}
+	_, err = fx.api.GetFilterChanges(t.Context(), id)
+	require.ErrorContains(t, err, "temporary read failure")
+	f, err := fx.api.filters.get(id)
+	require.NoError(t, err)
+	require.Zero(t, f.cursor)
+
+	backend.store = fx.store
+	got, err := fx.api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 5, 8}, logBlocks(got.([]*ethtypes.Log)))
 }
 
 func TestGetFilterChangesPollsLogsFromCursor(t *testing.T) {
@@ -187,7 +203,7 @@ func TestGetFilterChangesEarliestToBlockStopsAtInstallFloor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newPollFixture(t)
 			if tc.pruneTo > 0 {
-				require.NoError(t, fx.store.PruneHistory(tc.pruneTo))
+				require.NoError(t, fx.store.SetPruningHeight(tc.pruneTo))
 			}
 			wantLogs, err := fx.api.GetLogs(t.Context(), tc.crit)
 			require.NoError(t, err)
@@ -200,7 +216,7 @@ func TestGetFilterChangesEarliestToBlockStopsAtInstallFloor(t *testing.T) {
 			require.Equal(t, logBlocks(wantLogs), logBlocks(got.([]*ethtypes.Log)))
 
 			fx.commit(t)
-			require.NoError(t, fx.store.PruneHistory(8))
+			require.NoError(t, fx.store.SetPruningHeight(8))
 			got, err = fx.api.GetFilterChanges(t.Context(), id)
 			require.NoError(t, err)
 			require.Empty(t, got)
@@ -225,10 +241,10 @@ func TestGetFilterChangesReportsPrunedBlocksOnce(t *testing.T) {
 	fx := newPollFixture(t)
 	id, err := fx.api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5)})
 	require.NoError(t, err)
-	require.NoError(t, fx.store.PruneHistory(7))
+	require.NoError(t, fx.store.SetPruningHeight(7))
 
 	_, err = fx.api.GetFilterChanges(t.Context(), id)
-	require.ErrorIs(t, err, errLogRangePruned)
+	require.ErrorIs(t, err, receiptdb.ErrLogRangePruned)
 	require.ErrorContains(t, err, "blocks 5 to 6")
 	got, err := fx.api.GetFilterChanges(t.Context(), id)
 	require.NoError(t, err)
@@ -267,16 +283,13 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := evmonly.NewMemoryReceiptStore()
 			for height, count := range tc.logCounts {
-				logs := make([]*evmtypes.Log, count)
+				logs := make([]receipttest.DummyLog, count)
 				for i := range logs {
-					logs[i] = &evmtypes.Log{Address: filterContractA.Hex(), Index: uint32(i)} //nolint:gosec // small test count
+					logs[i] = receipttest.DummyLog{Address: filterContractA}
 				}
-				hash := filterTxHash(height, 0)
-				require.NoError(t, store.SetReceipts(sdk.Context{}.WithContext(t.Context()), []receipttypes.ReceiptRecord{{
-					TxHash: hash, Receipt: &evmtypes.Receipt{TxHashHex: hash.Hex(), BlockNumber: height, Logs: logs},
-				}}))
+				storeReceipts(t, store, height, filterReceipt(t, height, 0, logs...))
 			}
-			require.NoError(t, store.SetLatestVersion(int64(tc.head))) //nolint:gosec // test heights are small
+			require.NoError(t, store.SetLatestVersion(tc.head))
 			api := &filterAPI{backend: withStore(filterFixtureBackend(t, tc.head), store), filters: newFilterRegistry(0, 0)}
 			id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(1)})
 			require.NoError(t, err)
@@ -298,6 +311,40 @@ func TestGetFilterChangesCapsEachPoll(t *testing.T) {
 			}
 		})
 	}
+}
+
+// scanCappedStore refuses a log query wider than one block with ErrTooManyScannedBytes and
+// records the ranges it was asked for.
+type scanCappedStore struct {
+	*evmonly.MemoryReceiptStore
+	ranges *[][2]uint64
+}
+
+func (s scanCappedStore) FilterLogs(ctx sdk.Context, from, to uint64, crit filters.FilterCriteria, budget *logfilter.LogBudget) ([]*ethtypes.Log, error) {
+	*s.ranges = append(*s.ranges, [2]uint64{from, to})
+	if to > from {
+		return nil, logfilter.NewTooManyScannedBytesError(logfilter.DefaultMaxScannedBytes)
+	}
+	return s.MemoryReceiptStore.FilterLogs(ctx, from, to, crit, budget)
+}
+
+func TestScannedBytesCapIsALogCap(t *testing.T) {
+	var ranges [][2]uint64
+	store := scanCappedStore{MemoryReceiptStore: filterFixtureStore(t), ranges: &ranges}
+	backend := withStore(filterFixtureBackend(t, 9), store)
+	api := &filterAPI{backend: backend, filters: newFilterRegistry(0, 0)}
+
+	_, err := api.GetLogs(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5), ToBlock: big.NewInt(8)})
+	requireErrorCode(t, err, rpcerr.CodeLimitExceeded)
+	require.ErrorIs(t, err, logfilter.ErrTooManyScannedBytes)
+
+	id, err := api.NewFilter(t.Context(), filters.FilterCriteria{FromBlock: big.NewInt(5)})
+	require.NoError(t, err)
+	ranges = nil
+	got, err := api.GetFilterChanges(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{5, 5, 5}, logBlocks(got.([]*ethtypes.Log)))
+	require.Equal(t, [][2]uint64{{5, 9}, {5, 7}, {5, 6}, {5, 5}}, ranges)
 }
 
 func TestGetFilterChangesPollsBlockHashes(t *testing.T) {

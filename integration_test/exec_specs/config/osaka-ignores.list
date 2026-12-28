@@ -38,7 +38,7 @@ tests/osaka/eip7934_block_rlp_limit
 # during the run, which a live chain cannot do. These files must stay ignored:
 # SeiAmsterdam is a second enabling fork for these EIPs, so their
 # valid_at_transition_to marker raises a collection error that aborts the shard.
-# app/upgrade_v69_test.go covers the real v6.9 boundary.
+# app/upgrade_v610_test.go covers the real v6.10 boundary.
 tests/amsterdam/eip7708_eth_transfer_logs/test_fork_transition.py
 tests/amsterdam/eip7954_increase_max_contract_size/test_fork_transition.py
 tests/amsterdam/eip8024_dupn_swapn_exchange/test_fork_transition.py

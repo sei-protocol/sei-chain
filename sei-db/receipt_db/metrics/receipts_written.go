@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
 	"go.opentelemetry.io/otel"
@@ -100,6 +101,26 @@ func RecordReceiptsWritten(ctx context.Context, records []receipttypes.ReceiptRe
 			continue
 		}
 		counts[receiptWriteStatus(record.Receipt)]++
+	}
+	for _, status := range receiptWriteStatuses {
+		receiptMetrics.written.Add(ctx, counts[status], receiptWriteStatusAttr(status))
+	}
+}
+
+// RecordHashableReceiptsWritten reports a block of written receipts as RecordReceiptsWritten() reports a batch.
+func RecordHashableReceiptsWritten(ctx context.Context, receipts []receipthash.HashableReceipt) {
+	defer func() {
+		if e := recover(); e != nil {
+			fmt.Fprintf(os.Stderr, "telemetry panic: %v\n%s", e, debug.Stack())
+		}
+	}()
+	counts := make(map[string]int64, len(receiptWriteStatuses))
+	for i := range receipts {
+		if receipts[i].Succeeded() {
+			counts[receiptWriteStatusSuccess]++
+		} else {
+			counts[receiptWriteStatusReverted]++
+		}
 	}
 	for _, status := range receiptWriteStatuses {
 		receiptMetrics.written.Add(ctx, counts[status], receiptWriteStatusAttr(status))

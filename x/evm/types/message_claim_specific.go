@@ -42,12 +42,6 @@ func (msg *MsgClaimSpecific) ValidateBasic() error {
 	if err != nil {
 		return sdkerrors.Wrapf(sdkerrors.ErrInvalidAddress, "Invalid sender address (%s)", err)
 	}
-	for _, asset := range msg.Assets {
-		_, err = sdk.AccAddressFromBech32(asset.ContractAddress)
-		if err != nil {
-			return sdkerrors.Wrapf(sdkerrors.ErrInvalidAddress, "Invalid contract address (%s)", err)
-		}
-	}
 
 	return nil
 }
@@ -57,14 +51,6 @@ func (msg *MsgClaimSpecific) GetIAssets() (res []utils.IAsset) {
 		res = append(res, a)
 	}
 	return
-}
-
-func (a *Asset) IsCW20() bool {
-	return a.AssetType == AssetType_TYPECW20
-}
-
-func (a *Asset) IsCW721() bool {
-	return a.AssetType == AssetType_TYPECW721
 }
 
 func (a *Asset) IsNative() bool {

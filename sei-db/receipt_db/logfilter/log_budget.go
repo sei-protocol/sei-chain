@@ -16,6 +16,10 @@ const (
 	// eth_getLogs query may materialize in its final result before it errors.
 	DefaultMaxLogBytes = 64 << 20 // 64 MiB
 
+	// DefaultMaxScannedBytes is the default stored receipt bytes a single eth_getLogs query may
+	// decode before it errors.
+	DefaultMaxScannedBytes = 1 << 30 // 1 GiB
+
 	// Per-log heap overhead beyond Address/Data/Topics payload bytes: the slice
 	// slot pointer, struct fields, and topics slice header. This bounds peak
 	// heap for OOM prevention, not JSON-RPC wire size.
@@ -37,6 +41,8 @@ var (
 	ErrTooManyLogs = errors.New("query matches too many logs")
 	// ErrTooManyLogBytes is returned when matched logs exceed the byte budget.
 	ErrTooManyLogBytes = errors.New("query matches too many log bytes")
+	// ErrTooManyScannedBytes is returned when the receipts a query decodes exceed the scan budget.
+	ErrTooManyScannedBytes = errors.New("query scans too many receipt bytes")
 )
 
 func NewTooManyLogsError(limit int64) error {
@@ -47,30 +53,36 @@ func NewTooManyLogBytesError(maxBytes int64) error {
 	return fmt.Errorf("%w: result exceeds the maximum of %d bytes; narrow the block range or filter criteria", ErrTooManyLogBytes, maxBytes)
 }
 
-// LogBudget tracks matched-log count and estimated heap bytes for eth_getLogs
-// queries. Call Reserve before appending each log; Reserve returns an error
-// without charging the budget when either ceiling would be exceeded (> limit,
-// not >=). Concurrent Reserve calls may overshoot by ~O(workers) before Tripped
-// is observed.
-type LogBudget struct {
-	mu        sync.Mutex
-	usedBytes int64
-	usedCount int64
-	maxBytes  int64
-	maxLog    int64
-	tripped   atomic.Bool
-	tripErr   error
+func NewTooManyScannedBytesError(maxScanBytes int64) error {
+	return fmt.Errorf("%w: query reads more than the maximum of %d receipt bytes; narrow the block range or filter criteria", ErrTooManyScannedBytes, maxScanBytes)
 }
 
-func NewLogBudget(maxLog, maxBytes int64) *LogBudget {
-	return &LogBudget{maxLog: maxLog, maxBytes: maxBytes}
+// LogBudget tracks what one eth_getLogs query may spend: the count and estimated heap bytes of
+// the logs it returns, and the stored receipt bytes it decodes to find them. Call Reserve before
+// appending each log and ReserveScan before decoding each receipt; both refuse without charging
+// when a ceiling would be exceeded (> limit, not >=). A non-positive limit disables that
+// dimension, and concurrent calls may overshoot by ~O(workers) before Tripped is observed.
+type LogBudget struct {
+	mu           sync.Mutex
+	usedBytes    int64
+	usedCount    int64
+	scannedBytes int64
+	maxBytes     int64
+	maxLog       int64
+	maxScanBytes int64
+	tripped      atomic.Bool
+	tripErr      error
+}
+
+func NewLogBudget(maxLog, maxBytes, maxScanBytes int64) *LogBudget {
+	return &LogBudget{maxLog: maxLog, maxBytes: maxBytes, maxScanBytes: maxScanBytes}
 }
 
 // NewLogBudgetBytesOnly caps estimated heap bytes without a matched-log count
 // ceiling. Used by the litt store on the range-query path for early OOM abort
 // before eth normalization rebuilds canonical logs.
 func NewLogBudgetBytesOnly(maxBytes int64) *LogBudget {
-	return NewLogBudget(0, maxBytes)
+	return NewLogBudget(0, maxBytes, 0)
 }
 
 // EstimateLogHeapBytes approximates the heap footprint of retaining one log in
@@ -119,6 +131,32 @@ func (b *LogBudget) Reserve(log *ethtypes.Log) error {
 
 	b.usedCount = newCount
 	b.usedBytes = newBytes
+	return nil
+}
+
+// ReserveScan charges the budget for the n stored receipt bytes a query is about to decode. The
+// other dimensions count only the logs a query returns, so this is the one that bounds the work
+// a query matching few logs across many large receipts does to find them.
+func (b *LogBudget) ReserveScan(n int64) error {
+	if b == nil {
+		return nil
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.tripErr != nil {
+		return b.tripErr
+	}
+
+	scanned := b.scannedBytes + n
+	if b.maxScanBytes > 0 && scanned > b.maxScanBytes {
+		b.tripErr = NewTooManyScannedBytesError(b.maxScanBytes)
+		b.tripped.Store(true)
+		return b.tripErr
+	}
+
+	b.scannedBytes = scanned
 	return nil
 }
 

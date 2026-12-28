@@ -3,9 +3,9 @@ package gigasim
 import (
 	"fmt"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
@@ -31,11 +31,12 @@ func newReceiptWriter(store receiptdb.GigaReceiptStore, gigasimMetrics *GigasimM
 // skipping the call would leave the receipt head behind the ledger and the state for every setup
 // block — heights recovery takes the minimum of, so a run interrupted during setup over an existing
 // directory would roll state back to a height the ledger has passed and then refuse to reopen.
-func (w *receiptWriter) writeBlock(number int64, records []receipttypes.ReceiptRecord, encodedBytes int64) error {
-	if err := w.store.SetReceipts(sdk.NewContext(nil, tmproto.Header{Height: number}, false), records); err != nil {
+func (w *receiptWriter) writeBlock(number uint64, receipts []receipthash.HashableReceipt) error {
+	//nolint:gosec // G115 - block heights fit within int64
+	ctx := sdk.NewContext(nil, tmproto.Header{Height: int64(number)}, false)
+	if err := w.store.SetReceipts(ctx, number, nil, receipts); err != nil {
 		return fmt.Errorf("failed to write the receipts for block %d: %w", number, err)
 	}
-	w.metrics.ReportReceiptsWritten(int64(len(records)))
-	w.metrics.ReportStoreBytesWritten(storeReceiptDB, encodedBytes)
+	w.metrics.ReportReceiptsWritten(int64(len(receipts)))
 	return nil
 }

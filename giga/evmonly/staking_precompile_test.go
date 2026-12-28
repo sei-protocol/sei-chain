@@ -51,7 +51,10 @@ func stakingGenesis(t *testing.T) *MemoryState {
 	}
 	genesis := blockContext(big.NewInt(testChainID))
 	genesis.Number, genesis.UnixNano = 0, 0
-	result, err := NewExecutor(Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}, withTestState(state)).
+	// Block 0 holds no receipts, so genesis runs without a receipt store.
+	genesisStore := WithStore(&readOnlyTestStore{MemoryStore: NewMemoryStore(state)})
+	cfg := Config{MinGasPrice: big.NewInt(0), CustomPrecompiles: stakingRegistry()}
+	result, err := NewExecutor(cfg, genesisStore).
 		ExecuteBlock(t.Context(), BlockRequest{Context: genesis})
 	require.NoError(t, err)
 	state.ApplyChangeSet(result.ChangeSet)

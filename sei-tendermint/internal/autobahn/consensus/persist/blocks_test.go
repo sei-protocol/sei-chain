@@ -13,7 +13,7 @@ import (
 
 func testSignedProposal(rng utils.Rng, key types.SecretKey, n types.LaneHeight) *types.Signed[*types.LaneProposal] {
 	lane := types.LaneID{Validator: key.Public(), Joined: 0}
-	block := types.NewLaneBlock(lane, n, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
+	block := types.NewLaneBlock(types.TestChainID, lane, n, types.GenLaneBlockHeaderHash(rng), types.GenPayload(rng))
 	return key.Sign(types.NewLaneProposal(block))
 }
 
@@ -551,7 +551,7 @@ func TestSyncLanesDeletesOpenLane(t *testing.T) {
 	leaver := types.GenSecretKey(rng)
 	lane := types.LaneID{Validator: leaver.Public(), Joined: 0}
 	proposal := leaver.Sign(types.NewLaneProposal(
-		types.NewLaneBlock(lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)),
+		types.NewLaneBlock(types.TestChainID, lane, 0, types.LaneBlockHeaderHash{}, types.GenPayload(rng)),
 	))
 
 	require.NoError(t, bp.PruneAndPersist(lane, 0, []*types.Signed[*types.LaneProposal]{proposal}))

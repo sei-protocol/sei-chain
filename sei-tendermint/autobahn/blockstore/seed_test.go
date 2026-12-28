@@ -10,7 +10,7 @@ import (
 
 // seedOf returns a seed of the road of block.
 func seedOf(rng utils.Rng, block *types.RoadBlock) Seed {
-	proposal := types.NewAppProposal(block.QC().QC().View(), types.GenAppHash(rng))
+	proposal := types.NewAppProposal(types.TestChainID, block.QC().QC().View(), types.GenAppHash(rng))
 	return Seed{Block: block, AppQC: types.GenAppQCFor(rng, proposal)}
 }
 

@@ -18,6 +18,7 @@ import (
 // Committee represents the consensus committee.
 // Lanes carry membership (validator + joined); weights are voting stake.
 type Committee struct {
+	chainID     ChainID
 	validators  im.Slice[PublicKey] // ordered list
 	laneIDs     im.Slice[LaneID]    // same order as validators
 	lanes       map[PublicKey]LaneID
@@ -26,6 +27,9 @@ type Committee struct {
 }
 
 const MaxValidators = 100
+
+// ChainID returns the chain ID of the chain the committee validates.
+func (c *Committee) ChainID() ChainID { return c.chainID }
 
 func (c *Committee) HasReplica(k PublicKey) bool {
 	_, ok := c.weights[k]
@@ -112,18 +116,18 @@ func (c *Committee) LaneQuorum() uint64 {
 }
 
 // NewCommittee is genesis: Joined = 0 for every member.
-func NewCommittee(weights map[PublicKey]uint64) (*Committee, error) {
-	return newCommittee(nil, weights, 0)
+func NewCommittee(chainID ChainID, weights map[PublicKey]uint64) (*Committee, error) {
+	return newCommittee(chainID, nil, weights, 0)
 }
 
-// Equal reports whether c and other have the same validators, join epochs, and weights.
+// Equal reports whether c and other have the same chain ID, validators, join epochs, and weights.
 func (c *Committee) Equal(other *Committee) bool {
-	return maps.Equal(c.weights, other.weights) && maps.Equal(c.lanes, other.lanes)
+	return c.chainID == other.chainID && maps.Equal(c.weights, other.weights) && maps.Equal(c.lanes, other.lanes)
 }
 
 var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 	Encode: func(c *Committee) *pb.Committee {
-		record := &pb.Committee{Members: make([]*pb.EpochMember, 0, c.Lanes().Len())}
+		record := &pb.Committee{ChainId: new(uint64(c.chainID)), Members: make([]*pb.EpochMember, 0, c.Lanes().Len())}
 		for lane := range c.Lanes().All() {
 			record.Members = append(record.Members, &pb.EpochMember{
 				LaneId: LaneIDConv.Encode(lane),
@@ -135,6 +139,9 @@ var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 	Decode: func(record *pb.Committee) (*Committee, error) {
 		if record == nil {
 			return nil, errors.New("missing")
+		}
+		if record.ChainId == nil {
+			return nil, errors.New("chain_id: missing")
 		}
 		weights := make(map[PublicKey]uint64, len(record.Members))
 		lanes := make(map[PublicKey]LaneID, len(record.Members))
@@ -159,7 +166,7 @@ var CommitteeConv = protoutils.Conv[*Committee, *pb.Committee]{
 			weights[validator] = *member.Weight
 			lanes[validator] = lane
 		}
-		return newCommittee(lanes, weights, 0)
+		return newCommittee(ChainID(*record.ChainId), lanes, weights, 0)
 	},
 }
 
@@ -169,15 +176,15 @@ func (c *Committee) DeriveNext(weights map[PublicKey]uint64, e EpochIndex) (*Com
 	if e <= 0 {
 		return nil, errors.New("DeriveNext: epoch must be > 0")
 	}
-	return newCommittee(c.lanes, weights, e)
+	return newCommittee(c.chainID, c.lanes, weights, e)
 }
 
-// newCommittee builds a committee from weights for epoch e.
+// newCommittee builds a committee of chainID from weights for epoch e.
 // prev is the prior epoch's lanes (nil for genesis).
 //
 // Weight handling: drop zero-weights, sum stake (error on overflow or empty total),
 // reject more than MaxValidators members.
-func newCommittee(prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e EpochIndex) (*Committee, error) {
+func newCommittee(chainID ChainID, prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e EpochIndex) (*Committee, error) {
 	weights = maps.Clone(weights)
 	totalWeight := uint64(0)
 	for k, w := range weights {
@@ -212,6 +219,7 @@ func newCommittee(prev map[PublicKey]LaneID, weights map[PublicKey]uint64, e Epo
 		laneIDs[i] = lanes[v]
 	}
 	return &Committee{
+		chainID:     chainID,
 		validators:  im.NewSlice(validators),
 		laneIDs:     im.NewSlice(laneIDs),
 		lanes:       lanes,

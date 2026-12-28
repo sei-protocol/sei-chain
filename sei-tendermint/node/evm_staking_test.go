@@ -86,10 +86,17 @@ type stakingTestChain struct {
 	delegator testAccount
 }
 
-// newStakingTestChain writes an autobahn config with evm_governance and
+// newStakingTestChain builds a genesis document with evm_governance and
 // evm_staking, whose staking params edits change, starts an application from it
 // as a node does, and initializes the chain at height 1.
 func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *stakingTestChain {
+	t.Helper()
+	return newStakingTestChainWith(t, func(*types.AutobahnParams) {}, edits...)
+}
+
+// newStakingTestChainWith is newStakingTestChain with editGenesis applied to
+// the Autobahn genesis parameters before the application starts from it.
+func newStakingTestChainWith(t *testing.T, editGenesis func(*types.AutobahnParams), edits ...func(*chainparams.Staking)) *stakingTestChain {
 	t.Helper()
 	c := &stakingTestChain{
 		t:         t,
@@ -100,29 +107,40 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 		opB:       newTestAccount(t, "staking-operator-b"),
 		delegator: newTestAccount(t, "staking-delegator"),
 	}
-	c.a.EVMVoter = utils.Some(common.HexToAddress("0xc1"))
-	c.b.EVMVoter = utils.Some(common.HexToAddress("0xc2"))
-	c.a.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opA.address, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)})
-	c.b.EVMStake = utils.Some(config.EVMGenesisStake{Operator: c.opB.address, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)})
 
 	fc := defaultFileConfig(t, []config.AutobahnValidator{c.a, c.b})
-	fc.EVMGovernance = utils.Some(config.EVMGovernance{Params: config.NewEVMGovernanceParams(gov.DefaultParams())})
 	params := staking.DefaultParams()
 	params.UnbondingTime = uint64(stakingTestUnbondingTime)
 	for _, edit := range edits {
 		edit(&params)
 	}
-	fc.EVMStaking = utils.Some(config.EVMStaking{Params: utils.Some(config.NewEVMStakingParams(params))})
-	// Each operator holds its self-delegation and 1 SEI for gas.
-	fc.EVMAlloc = map[common.Address]config.EVMGenesisAccount{
-		c.opA.address:       stakingTestAccount(sei(31)),
-		c.opB.address:       stakingTestAccount(sei(21)),
-		c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
-	}
 
-	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(types.AutobahnParams{
+	// Each operator holds its self-delegation and 1 SEI for gas.
+	autobahn := types.AutobahnParams{
+		EVMChainID:  utils.Some(jsonutil.Uint64(testEVMChainID)),
 		EpochLength: utils.Some(jsonutil.Uint64(stakingTestEpochLength)),
-	})}
+		EVMAlloc: map[common.Address]types.EVMGenesisAccount{
+			c.opA.address:       stakingTestAccount(sei(31)),
+			c.opB.address:       stakingTestAccount(sei(21)),
+			c.delegator.address: stakingTestAccount(stakingTestDelegatorFunds),
+		},
+		Validators: []types.AutobahnGenesisValidator{
+			{
+				ValidatorKey: c.a.ValidatorKey,
+				EVMVoter:     utils.Some(common.HexToAddress("0xc1")),
+				EVMStake:     utils.Some(types.EVMGenesisStake{Operator: c.opA.address, SelfDelegation: seiAmount(30), MinSelfDelegation: seiAmount(1)}),
+			},
+			{
+				ValidatorKey: c.b.ValidatorKey,
+				EVMVoter:     utils.Some(common.HexToAddress("0xc2")),
+				EVMStake:     utils.Some(types.EVMGenesisStake{Operator: c.opB.address, SelfDelegation: seiAmount(20), MinSelfDelegation: seiAmount(1)}),
+			},
+		},
+		EVMGovernance: utils.Some(types.EVMGovernance{Params: types.NewEVMGovernanceParams(gov.DefaultParams())}),
+		EVMStaking:    utils.Some(types.EVMStaking{Params: utils.Some(types.NewEVMStakingParams(params))}),
+	}
+	editGenesis(&autobahn)
+	genDoc := &types.GenesisDoc{InitialHeight: 1, Autobahn: utils.Some(autobahn)}
 	app, manager, _, err := makeEVMApplication(storageContext(t), &config.Config{
 		AutobahnConfigFile: writeAutobahnConfig(t, fc),
 	}, gigaconfig.DefaultConfig, genDoc)
@@ -133,14 +151,14 @@ func newStakingTestChain(t *testing.T, edits ...func(*chainparams.Staking)) *sta
 	})
 	require.NoError(t, app.InitChain(abevm.InitConfig{InitialHeight: 1, GasLimit: 30_000_000}))
 	c.app, c.storage = app, manager
-	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(fc.EVMChainID))
+	c.ethSigner = ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID()))
 	c.signer = abevm.NewSigner(c.ethSigner, 1024, 0)
 	return c
 }
 
 // stakingTestAccount returns an evm_alloc account holding balance wei.
-func stakingTestAccount(balance *big.Int) config.EVMGenesisAccount {
-	return config.EVMGenesisAccount{Balance: utils.Some(hexutil.U256(*uint256.MustFromBig(balance)))}
+func stakingTestAccount(balance *big.Int) types.EVMGenesisAccount {
+	return types.EVMGenesisAccount{Balance: utils.Some(hexutil.U256(*uint256.MustFromBig(balance)))}
 }
 
 // finalize finalizes the next block, holding txs.
@@ -237,11 +255,16 @@ func (c *stakingTestChain) query(method string, args ...any) ([]any, error) {
 // stakingQuery runs a read-only call of staking's method against app's current
 // state.
 func stakingQuery(ctx context.Context, app abevm.Application, method string, args ...any) ([]any, error) {
-	input, err := staking.ABI.Pack(method, args...)
+	return precompileQuery(ctx, app, staking.Address, staking.ABI, method, args...)
+}
+
+// precompileQuery runs a read-only call of method, from contract, at to against
+// app's current state.
+func precompileQuery(ctx context.Context, app abevm.Application, to common.Address, contract abi.ABI, method string, args ...any) ([]any, error) {
+	input, err := contract.Pack(method, args...)
 	if err != nil {
 		return nil, err
 	}
-	to := staking.Address
 	result, err := app.EvmCall(ctx, &ethcore.Message{
 		To:        &to,
 		GasLimit:  1_000_000,
@@ -257,7 +280,7 @@ func stakingQuery(ctx context.Context, app abevm.Application, method string, arg
 	if result.Err != nil {
 		return nil, result.Err
 	}
-	return staking.ABI.Methods[method].Outputs.Unpack(result.ReturnData)
+	return contract.Methods[method].Outputs.Unpack(result.ReturnData)
 }
 
 // delegation returns delegator's delegation to validator, or false when it has none.

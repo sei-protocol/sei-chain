@@ -255,20 +255,6 @@ func TestReceiptHandlersReturnDeadlineExceededDuringRead(t *testing.T) {
 			},
 		},
 		{
-			name: "transaction error",
-			read: func(ctx context.Context, api *evmrpc.TransactionAPI) error {
-				_, err := api.GetTransactionErrorByHash(ctx, common.Hash{})
-				return err
-			},
-		},
-		{
-			name: "VM error",
-			read: func(ctx context.Context, api *evmrpc.TransactionAPI) error {
-				_, err := api.GetVMError(ctx, common.Hash{})
-				return err
-			},
-		},
-		{
 			name: "transaction by hash",
 			read: func(ctx context.Context, api *evmrpc.TransactionAPI) error {
 				_, err := api.GetTransactionByHash(ctx, common.Hash{})

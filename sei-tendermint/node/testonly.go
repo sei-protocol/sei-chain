@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
@@ -16,22 +17,29 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/statesyncproof"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/evmonlyapp"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
-// StateSyncProofFixture is the FlatKV row of an epoch registry and a state sync proof file that verifies
-// against that registry. Intended for use in tests only.
+// StateSyncProofFixture is the FlatKV row of an epoch registry and the parts of a state sync proof file that
+// verifies against that registry. Intended for use in tests only.
 type StateSyncProofFixture struct {
 	// Module, Key and Value are the FlatKV row of the epoch registry.
 	Module string
 	Key    []byte
 	Value  []byte
-	// Proof is the state sync proof file of the road of the fixture.
-	Proof []byte
-	// AppHash is the app hash that the AppQC of Proof signs.
-	AppHash [32]byte
+	// block is the road block of the road of the fixture.
+	block *atypes.RoadBlock
+	// keys are the secret keys of the committee of the road of the fixture.
+	keys []atypes.SecretKey
+	// blockHash, budHash, receiptHash and previousAppHash are the inputs, other than the state hash, of the app
+	// hash records of the fixture.
+	blockHash       [32]byte
+	budHash         apphash.BUDHash
+	receiptHash     apphash.ReceiptHash
+	previousAppHash [32]byte
 }
 
 // GenStateSyncProofFixture returns a StateSyncProofFixture of road height. Its registry holds the genesis epochs
@@ -46,17 +54,39 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 	epochParamsBuilder := epochParams.ToBuilder()
 	epochParamsBuilder.EpochLength = 10
 	epochParams = utils.OrPanic1(epochParamsBuilder.Build())
-	registry, err := atypes.GenesisRegistry(weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
+	registry, err := atypes.GenesisRegistry(atypes.TestChainID, weights, atypes.RoadHeight(height), epochParams) //nolint:gosec // test heights are positive.
 	if err != nil {
 		return StateSyncProofFixture{}, err
 	}
-	appHash := [32]byte(utils.GenBytes(rng, 32))
-	proof, err := statesyncproof.EncodeWithKeysForTesting(rng, registry.Epochs()[0], keys, appHash[:])
-	if err != nil {
-		return StateSyncProofFixture{}, err
-	}
+	qc, blocks := data.TestCommitQC(rng, registry.Epochs()[0], keys, utils.None[*atypes.CommitQC]())
+	hash := func() [32]byte { return [32]byte(utils.GenBytes(rng, 32)) }
 	module, key, value := evmonlyapp.EpochRegistryRowForTesting(registry)
-	return StateSyncProofFixture{Module: module, Key: key, Value: value, Proof: proof, AppHash: appHash}, nil
+	return StateSyncProofFixture{
+		Module:          module,
+		Key:             key,
+		Value:           value,
+		block:           atypes.NewRoadBlock(qc, blocks),
+		keys:            keys,
+		blockHash:       hash(),
+		budHash:         hash(),
+		receiptHash:     hash(),
+		previousAppHash: hash(),
+	}, nil
+}
+
+// AppHashData returns the app hash record of the road of f on EVM chain evmChainID whose state hash is
+// stateHash. Intended for use in tests only.
+func (f StateSyncProofFixture) AppHashData(evmChainID uint64, stateHash [32]byte) *apphash.AppHashData {
+	return apphash.NewAppHashData(
+		evmChainID, uint64(f.block.QC().Height()), f.blockHash, stateHash, f.budHash, f.receiptHash, f.previousAppHash)
+}
+
+// Proof returns the state sync proof file of the road of f that carries record, whose app hash the committee
+// of f signs. Intended for use in tests only.
+func (f StateSyncProofFixture) Proof(record *apphash.AppHashData) ([]byte, error) {
+	appHash := record.AppHash()
+	appQC := data.TestAppQC(f.keys, atypes.NewAppProposal(atypes.TestChainID, f.block.QC().QC().View(), appHash[:]))
+	return statesyncproof.Encode(f.block, appQC, record)
 }
 
 // BuildFullnodeRouterForTesting builds the giga router of the fullnode that conf, giga and genDoc
@@ -98,11 +128,11 @@ func EVMOnlyChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
 	return evmonlyapp.ChainIDRowForTesting(chainID)
 }
 
-// EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records the
-// evm_alloc of fc as the one an EVM-only chain started with at initialHeight. Intended for use in
+// EVMOnlyGenesisAllocRowForTesting returns the module, key and value of the row that records
+// alloc as the evm_alloc an EVM-only chain started with at initialHeight. Intended for use in
 // tests only.
-func EVMOnlyGenesisAllocRowForTesting(fc *config.AutobahnFileConfig, initialHeight int64) (string, []byte, []byte) {
-	accounts := fc.EVMGenesisAlloc()
+func EVMOnlyGenesisAllocRowForTesting(alloc map[common.Address]types.EVMGenesisAccount, initialHeight int64) (string, []byte, []byte) {
+	accounts := evmGenesisAlloc(alloc)
 	return evmonlyapp.GenesisAllocRowForTesting(evmonlyapp.GenesisAlloc{InitialHeight: initialHeight, Accounts: accounts})
 }
 

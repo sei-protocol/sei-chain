@@ -65,8 +65,9 @@ func TestExecutorPrepareDecodedBlockPreservesSenders(t *testing.T) {
 	for i, tx := range prepared.Txs {
 		require.Equal(t, senders[i], tx.Sender())
 	}
-	recovered, err := executor.PrepareDecodedBlock(t.Context(), prepared.Context, prepared.Txs)
+	recovered, dropped, err := executor.PrepareDecodedBlock(t.Context(), prepared.Context, prepared.Txs)
 	require.NoError(t, err)
+	require.Empty(t, dropped)
 	require.Equal(t, prepared.Context, recovered.Context)
 	require.Len(t, recovered.Txs, n)
 	for i := range n {
