@@ -30,6 +30,7 @@ import (
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/execution"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/blocksync"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/consensus"
@@ -196,6 +197,9 @@ func makeNode(
 		if err := setPQCommittee(genDoc, cfg.AutobahnConfigFile); err != nil {
 			return nil, err
 		}
+		p2pKey := atypes.NodeSecretKeyFromED25519(ed25519.SecretKey(nodeKey))
+		pqKeyHash, _ := p2pKey.PQKeyHash().MarshalText()
+		logger.Info("This node's PQ key, for pq_node_keys of its peers", "node_key", p2pKey.Public(), "pq_key_hash", string(pqKeyHash))
 		evm, storage, start, err := makeEVMApplication(ctx, cfg, opts.giga, genDoc)
 		if err != nil {
 			return nil, err

@@ -43,7 +43,7 @@ var (
 	readers    = flag.String("readers", "", "comma-separated full node EVM RPC URLs latency is measured at")
 	validators = flag.Int("validators", 40, "")
 	seed       = flag.String("seed", "giga-pq", "")
-	schemeName = flag.String("scheme", "ML-DSA-44", "PQ scheme of the accounts and validators: ML-DSA-44 or ML-DSA-65")
+	schemeName = flag.String("scheme", "ML-DSA-44", "PQ scheme of the accounts and validators: ML-DSA-44, ML-DSA-65 or ML-DSA-87")
 	shard      = flag.Int("shard", 0, "")
 	shards     = flag.Int("shards", 40, "")
 	senders    = flag.Int("senders", 8000, "sending accounts of each shard")
@@ -471,7 +471,7 @@ func setup() {
 	task := func(i int) *abevm.PQTx {
 		n := int(root.nonce) + i //nolint:gosec // bounded by total.
 		if n < len(accounts) {
-			return root.tx(i, abevm.PQRegistry, amount, append([]byte{pqScheme().ID}, accounts[n].public()...), 900_000)
+			return root.tx(i, abevm.PQRegistry, amount, append([]byte{pqScheme().ID}, accounts[n].public()...), 1_100_000)
 		}
 		return root.tx(i, paid[n-len(accounts)], big.NewInt(1), nil, 21_000)
 	}

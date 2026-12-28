@@ -86,7 +86,7 @@ message Signature {
   optional PublicKey key = 1; // required
   // A PQ signature on a chain whose genesis sets the validators' PQ keys, and an Ed25519 one on
   // others.
-  optional bytes sig = 2 [(wireguard.max_size) = 3309]; // required
+  optional bytes sig = 2 [(wireguard.max_size) = 4627]; // required
 }
 
 message LaneBlockHeader {

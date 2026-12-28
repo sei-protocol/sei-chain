@@ -28,7 +28,7 @@ func TestPQCertMatchesAxion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(5), cert.Serial)
 	require.Equal(t, v.Cert, hex.EncodeToString(cert.Encode()))
-	got, err := CertifiedPQKey([]*PQCert{cert}, unhex(v.Root), key.Public())
+	got, err := CertifiedPQKey([]*PQCert{cert}, unhex(v.Root), key.Public(), pqsig.MLDSA44)
 	require.NoError(t, err)
 	require.Equal(t, v.Hot, hex.EncodeToString(got))
 
@@ -42,7 +42,7 @@ func TestPQCertMatchesAxion(t *testing.T) {
 func TestCertifiedPQKey(t *testing.T) {
 	rng := utils.TestRng()
 	validator, other := GenSecretKey(rng).Public(), GenSecretKey(rng).Public()
-	keyA, keyB := GenSecretKey(rng).PQPublicKey(pqsig.MLDSA44), GenSecretKey(rng).PQPublicKey(pqsig.MLDSA65)
+	keyA, keyB := GenSecretKey(rng).PQPublicKey(pqsig.MLDSA65), GenSecretKey(rng).PQPublicKey(pqsig.MLDSA65)
 	root, rootPublic, err := GeneratePQRoot()
 	require.NoError(t, err)
 	stranger, _, err := GeneratePQRoot()
@@ -52,6 +52,7 @@ func TestCertifiedPQKey(t *testing.T) {
 	b2 := utils.OrPanic1(NewPQCert(root, validator, 2, keyB))
 	foreign := utils.OrPanic1(NewPQCert(stranger, validator, 9, keyB))
 	elsewhere := utils.OrPanic1(NewPQCert(root, other, 9, keyB))
+	other87 := utils.OrPanic1(NewPQCert(root, validator, 9, GenSecretKey(rng).PQPublicKey(pqsig.MLDSA87)))
 	raised := &PQCert{Scheme: pqsig.MLDSA65, Serial: 9, Key: keyB, Signature: b1.Signature}
 
 	for name, tc := range map[string]struct {
@@ -64,18 +65,19 @@ func TestCertifiedPQKey(t *testing.T) {
 		"a lower serial last":            {[]*PQCert{b2, a1}, keyB},
 		"invalid ones do not count":      {[]*PQCert{foreign, elsewhere, raised, a1, foreign}, keyA},
 		"a conflict that was superseded": {[]*PQCert{a1, b1, b2}, keyB},
+		"of another scheme":              {[]*PQCert{a1, other87}, keyA},
 		"a conflict":                     {[]*PQCert{a1, b1}, nil},
 		"a conflict after a repeat":      {[]*PQCert{a1, b1, a1}, nil},
 		"none valid":                     {[]*PQCert{foreign}, nil},
 		"none":                           {nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := CertifiedPQKey(tc.certs, rootPublic, validator)
+			got, err := CertifiedPQKey(tc.certs, rootPublic, validator, pqsig.MLDSA65)
 			require.Equal(t, tc.want == nil, err != nil)
 			require.Equal(t, hex.EncodeToString(tc.want), hex.EncodeToString(got))
 		})
 	}
-	_, err = CertifiedPQKey([]*PQCert{a1}, rootPublic[1:], validator)
+	_, err = CertifiedPQKey([]*PQCert{a1}, rootPublic[1:], validator, pqsig.MLDSA65)
 	require.Error(t, err)
 	decoded, err := DecodePQCert(b1.Encode())
 	require.NoError(t, err)

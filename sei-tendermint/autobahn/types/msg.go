@@ -4,7 +4,6 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/cloudflare/circl/sign"
@@ -176,8 +175,8 @@ func (k SecretKey) Sign[T Msg](msg T) *Signed[T] {
 	hMsg := NewHashed(msg)
 	sig := &Signature{key: k.Public()}
 	if c := committee.Load(); c != nil {
-		message := c.signMessage(msg.asMsg())
-		sig.sig = c.scheme.Sign(k.pq[c.scheme.ID], message[:])
+		scheme, message := c.signingScheme(msg), c.signMessage(msg.asMsg())
+		sig.sig = scheme.Sign(k.pq[scheme.ID], message[:])
 	} else {
 		sig.sig = k.key.SignWithTag(autobahnTag, hMsg.hash[:]).Bytes()
 	}
@@ -216,7 +215,7 @@ func (m *Signed[T]) VerifySig() error { return m.hashed.verifier()(m.sig) }
 func (m *Hashed[T]) verifier() func(*Signature) error {
 	if c := committee.Load(); c != nil {
 		message := c.signMessage(m.msg.asMsg())
-		return func(s *Signature) error { return c.verify(s.key, message, s.sig) }
+		return func(s *Signature) error { return c.verify(m.msg, s.key, message, s.sig) }
 	}
 	return func(s *Signature) error {
 		sig, err := ed25519.SignatureFromBytes(s.sig)
@@ -280,8 +279,7 @@ var SignatureConv = protoutils.Conv[*Signature, *pb.Signature]{
 		if err != nil {
 			return nil, fmt.Errorf("key: %w", err)
 		}
-		pqSize := func(s *pqsig.Scheme) bool { return len(p.Sig) == s.SignatureSize() }
-		if len(p.Sig) != edSignatureSize && !slices.ContainsFunc(pqsig.Schemes, pqSize) {
+		if _, ok := pqsig.OfSignature(p.Sig); !ok && len(p.Sig) != edSignatureSize {
 			return nil, fmt.Errorf("sig: %d bytes", len(p.Sig))
 		}
 		return &Signature{key: key, sig: p.Sig}, nil

@@ -34,7 +34,7 @@ var StreamLaneVotes = rpc.Register[API](2, "stream_lane_votes",
 var StreamCommitQCs = rpc.Register[API](3, "stream_commit_qcs",
 	rpc.Limit{Rate: 1, Concurrent: 1},
 	rpc.Msg[*pb.StreamCommitQCsReq]{MsgSize: kB, Window: 1},
-	rpc.Msg[*apb.CommitQC]{MsgSize: 800 * kB, Window: 20},
+	rpc.Msg[*apb.CommitQC]{MsgSize: 1100 * kB, Window: 20},
 )
 var StreamAppVotes = rpc.Register[API](4, "stream_app_votes",
 	rpc.Limit{Rate: 1, Concurrent: 1},
@@ -45,18 +45,18 @@ var Consensus = rpc.Register[API](6, "consensus",
 	// Each Consensus stream carries one message type, client to server, one
 	// message per view.
 	rpc.Limit{Rate: 10, Concurrent: 10},
-	rpc.Msg[*apb.ConsensusMsg]{MsgSize: 40 * MB, Window: 1},
+	rpc.Msg[*apb.ConsensusMsg]{MsgSize: 50 * MB, Window: 1},
 	rpc.Msg[*pb.ConsensusResp]{MsgSize: kB, Window: 1},
 )
 var StreamFullCommitQCs = rpc.Register[API](7, "stream_full_commit_qcs",
 	rpc.Limit{Rate: 1, Concurrent: 1},
 	rpc.Msg[*pb.StreamFullCommitQCsReq]{MsgSize: kB, Window: 1},
-	rpc.Msg[*apb.FullCommitQC]{MsgSize: 800 * kB, Window: 20},
+	rpc.Msg[*apb.FullCommitQC]{MsgSize: 1100 * kB, Window: 20},
 )
 var StreamAppQCs = rpc.Register[API](5, "stream_app_qcs",
 	rpc.Limit{Rate: 1, Concurrent: 1},
 	rpc.Msg[*pb.StreamAppQCsReq]{MsgSize: kB, Window: 1},
-	rpc.Msg[*apb.AppQC]{MsgSize: 400 * kB, Window: 20},
+	rpc.Msg[*apb.AppQC]{MsgSize: 500 * kB, Window: 20},
 )
 
 // One stream carries the announcements of the members of one Anchor epoch, so a connection runs at most
@@ -65,8 +65,8 @@ var StreamAppQCs = rpc.Register[API](5, "stream_app_qcs",
 var StreamValidatorAddrs = rpc.Register[API](9, "stream_validator_addrs",
 	rpc.Limit{Rate: rate.Every(10 * time.Second), Concurrent: uint64(len(data.Anchor{}.Epochs))},
 	// Both directions carry announcements: each end sends its own table.
-	rpc.Msg[*pb.ValidatorAddrMsg]{MsgSize: 4 * kB, Window: 64},
-	rpc.Msg[*pb.ValidatorAddrMsg]{MsgSize: 4 * kB, Window: 64},
+	rpc.Msg[*pb.ValidatorAddrMsg]{MsgSize: 8 * kB, Window: 64},
+	rpc.Msg[*pb.ValidatorAddrMsg]{MsgSize: 8 * kB, Window: 64},
 )
 var GetBlock = rpc.Register[API](8, "get_block",
 	// TODO: bumped from 10 to unblock the giga testnet for now. Proper capacity planning later.

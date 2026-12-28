@@ -8,6 +8,7 @@ import (
 
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -582,4 +583,25 @@ func writeHandshake(
 		return err
 	}
 	return sc.Flush(ctx)
+}
+
+func TestHandshakeAuthenticatesNodesByTheirPinnedPQKey(t *testing.T) {
+	rng := utils.TestRng()
+	validator := atypes.GenSecretKey(rng)
+	nodes := [2]handshakeSpec{{NodeKey: makeKey(rng)}, {NodeKey: makeKey(rng)}}
+	run := func(pin atypes.PQNodeKeyHash) error {
+		require.NoError(t, atypes.SetPQCommittee(utils.Some(atypes.PQCommittee{
+			EVMChainID: 1,
+			Schedule:   []atypes.PQStage{{Scheme: pqsig.MLDSA65}},
+			Keys:       map[atypes.PublicKey][][]byte{validator.Public(): {validator.PQPublicKey(pqsig.MLDSA65)}},
+			NodeKeys:   map[atypes.NodePublicKey]atypes.PQNodeKeyHash{nodes[1].NodeKey.Public(): pin},
+		})))
+		return scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
+			_, err := handshakePair(ctx, s, nodes)
+			return err
+		})
+	}
+	t.Cleanup(func() { require.NoError(t, atypes.SetPQCommittee(utils.None[atypes.PQCommittee]())) })
+	require.NoError(t, run(nodes[1].NodeKey.PQKeyHash()))
+	require.ErrorContains(t, run(nodes[0].NodeKey.PQKeyHash()), "pinned")
 }

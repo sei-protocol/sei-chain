@@ -9,15 +9,15 @@ import (
 )
 
 func (*HandshakeV2) MaxSize() int {
-	return 38268
+	return 44853
 }
 
 func (*GigaHandshakeV2) MaxSize() int {
-	return 5540
+	return 6858
 }
 
 func (*ValidatorHandshake) MaxSize() int {
-	return 5454
+	return 6772
 }
 
 func init() {
@@ -56,6 +56,8 @@ func init() {
 	runtime.MustRegister[*HandshakeV2](runtime.Schema{
 		1:  {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*pb.NodePublicKey]())},
 		2:  {MaxCount: 1, MaxSize: 64},
+		13: {MaxCount: 1, MaxSize: 1952},
+		14: {MaxCount: 1, MaxSize: 3309},
 		4:  {MaxCount: 1, MaxSize: 320},
 		5:  {MaxCount: 100, MaxSize: 320},
 		12: {MaxCount: 1, Nested: utils.Some(reflect.TypeFor[*GigaHandshakeV2]())},

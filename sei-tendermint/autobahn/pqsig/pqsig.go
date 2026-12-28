@@ -7,6 +7,7 @@ import (
 	"github.com/cloudflare/circl/sign"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
 
 // Scheme is a signature scheme. Each has its own public key size and signature size.
@@ -24,9 +25,10 @@ const context = "SEI_SIP_5_V1"
 var (
 	MLDSA44 = &Scheme{Scheme: mldsa44.Scheme(), ID: 0x01, VerifyGas: 50_000}
 	MLDSA65 = &Scheme{Scheme: mldsa65.Scheme(), ID: 0x08, VerifyGas: 80_000}
+	MLDSA87 = &Scheme{Scheme: mldsa87.Scheme(), ID: 0x09, VerifyGas: 130_000}
 
 	// Schemes is every supported scheme.
-	Schemes = []*Scheme{MLDSA44, MLDSA65}
+	Schemes = []*Scheme{MLDSA44, MLDSA65, MLDSA87}
 )
 
 // ByID returns the scheme of an alg_id.
@@ -57,6 +59,16 @@ func OfKey(key []byte) (*Scheme, error) {
 		}
 	}
 	return nil, fmt.Errorf("no PQ scheme has %d-byte public keys", len(key))
+}
+
+// OfSignature returns the scheme of an encoded signature, by its size.
+func OfSignature(sig []byte) (*Scheme, bool) {
+	for _, s := range Schemes {
+		if len(sig) == s.SignatureSize() {
+			return s, true
+		}
+	}
+	return nil, false
 }
 
 // Of returns the scheme of key.

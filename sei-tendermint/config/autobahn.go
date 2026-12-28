@@ -61,6 +61,18 @@ type AutobahnFileConfig struct {
 	// <validator key in hex>.hex has one hex certificate a line. A relative path is resolved against the
 	// directory of this file.
 	PQCertsDir string `json:"pq_certs_dir,omitempty"`
+	// PQSchedule gives the PQ scheme that validators sign with from an epoch on. Its first entry is for epoch 0.
+	// Every node needs a new entry, and every validator a certificate for its scheme, before the epoch starts.
+	// Empty means the one scheme that the certificates are for.
+	PQSchedule []PQScheduleEntry `json:"pq_schedule,omitempty"`
+	// PQNodeKeys pins the PQ keys of p2p nodes, by node key. The value is the hash a node logs at startup.
+	PQNodeKeys map[atypes.NodePublicKey]atypes.PQNodeKeyHash `json:"pq_node_keys,omitempty"`
+}
+
+// PQScheduleEntry is one entry of AutobahnFileConfig.PQSchedule.
+type PQScheduleEntry struct {
+	Epoch  uint64 `json:"epoch"`
+	Scheme string `json:"scheme"` // ML-DSA-44, ML-DSA-65 or ML-DSA-87
 }
 
 // DefaultMaxInboundFullnodePeers is the built-in cap used when

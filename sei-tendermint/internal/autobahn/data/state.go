@@ -880,6 +880,7 @@ func (s *State) runPersist(ctx context.Context, writeAppProposal func(*types.App
 
 // setAnchor sets the anchor to the persisted first road and its two epochs.
 func (i *inner) setAnchor(epochs [2]*types.Epoch) {
+	types.SetPQEpoch(epochs[0].EpochIndex())
 	a := Anchor{Epochs: epochs}
 	if i.persisted.First < i.persisted.NextAppQC {
 		a.First = utils.Some(AnchorFirst{

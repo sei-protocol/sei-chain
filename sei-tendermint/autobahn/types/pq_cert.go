@@ -27,7 +27,7 @@ var (
 )
 
 // PQCert is a statement by a validator's offline root key that the validator signs consensus with Key, a
-// public key of Scheme. The valid certificate with the highest Serial is the one in force.
+// public key of Scheme. Of a scheme's valid certificates, the one with the highest Serial is in force.
 type PQCert struct {
 	Scheme    *pqsig.Scheme
 	Serial    uint64
@@ -96,29 +96,32 @@ func DecodePQCert(raw []byte) (*PQCert, error) {
 	}, nil
 }
 
-// CertifiedPQKey returns the key that the valid certificate with the highest serial among certs gives validator
-// under root, an encoded root public key. It fails when none is valid, and when two keys share that serial.
-func CertifiedPQKey(certs []*PQCert, root []byte, validator PublicKey) ([]byte, error) {
+// CertifiedPQKey returns the key of scheme that the valid certificate with the highest serial among certs gives
+// validator under root, an encoded root public key. It fails when none is valid, and when two keys share that serial.
+func CertifiedPQKey(certs []*PQCert, root []byte, validator PublicKey, scheme *pqsig.Scheme) ([]byte, error) {
 	rootKey := slhdsa.PublicKey{ID: pqRootScheme}
 	if err := rootKey.UnmarshalBinary(root); err != nil || len(root) != PQRootKeySize {
 		return nil, fmt.Errorf("PQ root key of %s: want %d bytes", validator, PQRootKeySize)
 	}
 	var newest *PQCert
 	for _, c := range certs {
+		if c.Scheme != scheme {
+			continue
+		}
 		superseded := newest != nil && (c.Serial < newest.Serial || (c.Serial == newest.Serial && bytes.Equal(c.Key, newest.Key)))
 		if superseded || !slhdsa.Verify(&rootKey, slhdsa.NewMessage(c.message(validator)), c.Signature, pqRootContext) {
 			continue
 		}
 		if newest != nil && c.Serial == newest.Serial {
 			// Not final: a certificate with a higher serial would settle it.
-			newest = &PQCert{Serial: c.Serial}
+			newest = &PQCert{Scheme: scheme, Serial: c.Serial}
 			continue
 		}
 		newest = c
 	}
 	switch {
 	case newest == nil:
-		return nil, fmt.Errorf("no valid PQ certificate for %s", validator)
+		return nil, fmt.Errorf("no valid %s certificate for %s", scheme.Name(), validator)
 	case newest.Key == nil:
 		return nil, fmt.Errorf("%s has PQ certificates for different keys at serial %d", validator, newest.Serial)
 	}

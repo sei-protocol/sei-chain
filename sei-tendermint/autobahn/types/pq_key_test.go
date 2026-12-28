@@ -38,10 +38,10 @@ func TestPQCommitteeSignatureMatchesSpec(t *testing.T) {
 	validator := GenSecretKey(utils.TestRng()).Public()
 	key := new(mldsa44.PublicKey)
 	require.NoError(t, key.UnmarshalBinary(unhex(v.PublicKey)))
-	c := &pqCommittee{evmChainID: v.ChainID, scheme: pqsig.MLDSA44, keys: map[PublicKey]sign.PublicKey{validator: key}}
+	c := &pqCommittee{evmChainID: v.ChainID, schedule: []PQStage{{Scheme: pqsig.MLDSA44}}, keys: map[pqKeyOwner]sign.PublicKey{{validator, pqsig.MLDSA44}: key}}
 	message := c.signMessage(msg)
 	require.Equal(t, v.Message, hex.EncodeToString(message[:]))
-	require.NoError(t, c.verify(validator, message, unhex(v.Signature)))
+	require.NoError(t, c.verify(&LaneVote{epochIndex: 5}, validator, message, unhex(v.Signature)))
 }
 
 func TestPQSignMessageOfEverySize(t *testing.T) {
@@ -69,11 +69,14 @@ func testPQCommittee(t *testing.T, scheme *pqsig.Scheme) {
 	classical := key.Sign(msg)
 	require.NoError(t, classical.VerifySig())
 
-	t.Cleanup(func() { require.NoError(t, SetPQCommittee(0, nil)) })
-	keys := map[PublicKey][]byte{key.Public(): key.PQPublicKey(scheme), other.Public(): other.PQPublicKey(scheme)}
-	require.NoError(t, SetPQCommittee(pqTestEVMChainID+1, keys))
+	t.Cleanup(func() { require.NoError(t, SetPQCommittee(utils.None[PQCommittee]())) })
+	keys := map[PublicKey][][]byte{key.Public(): {key.PQPublicKey(scheme)}, other.Public(): {other.PQPublicKey(scheme)}}
+	set := func(evmChainID uint64, keys map[PublicKey][][]byte) error {
+		return SetPQCommittee(utils.Some(PQCommittee{EVMChainID: evmChainID, Schedule: []PQStage{{Scheme: scheme}}, Keys: keys}))
+	}
+	require.NoError(t, set(pqTestEVMChainID+1, keys))
 	elsewhere := key.Sign(msg)
-	require.NoError(t, SetPQCommittee(pqTestEVMChainID, keys))
+	require.NoError(t, set(pqTestEVMChainID, keys))
 	signed := key.Sign(msg)
 	require.NoError(t, signed.VerifySig())
 
@@ -92,11 +95,76 @@ func testPQCommittee(t *testing.T, scheme *pqsig.Scheme) {
 	_, err = SignatureConv.Decode(encoded)
 	require.Error(t, err)
 
-	keys[other.Public()] = key.PQPublicKey(scheme)
-	require.Error(t, SetPQCommittee(pqTestEVMChainID, keys), "one PQ key for two validators")
-	keys = map[PublicKey][]byte{key.Public(): key.PQPublicKey(pqsig.MLDSA44), other.Public(): other.PQPublicKey(pqsig.MLDSA65)}
-	require.Error(t, SetPQCommittee(pqTestEVMChainID, keys), "validators with different schemes")
-	require.NoError(t, SetPQCommittee(0, nil))
+	keys[other.Public()] = keys[key.Public()]
+	require.Error(t, set(pqTestEVMChainID, keys), "one PQ key for two validators")
+	keys[other.Public()] = nil
+	require.Error(t, set(pqTestEVMChainID, keys), "a validator without a key of the scheme")
+	require.NoError(t, SetPQCommittee(utils.None[PQCommittee]()))
 	require.NoError(t, classical.VerifySig())
 	require.Error(t, signed.VerifySig(), "a PQ signature on a chain without PQ keys")
+}
+
+func TestPQScheduleOrder(t *testing.T) {
+	a, b := pqsig.MLDSA44, pqsig.MLDSA65
+	require.NoError(t, checkPQSchedule([]PQStage{{0, a}, {5, b}}))
+	for name, schedule := range map[string][]PQStage{
+		"empty":            nil,
+		"late start":       {{1, a}},
+		"repeated epoch":   {{0, a}, {0, b}},
+		"decreasing epoch": {{0, a}, {5, b}, {4, pqsig.MLDSA87}},
+		"repeated scheme":  {{0, a}, {5, b}, {9, a}},
+	} {
+		require.Error(t, checkPQSchedule(schedule), name)
+	}
+}
+
+func TestPQScheduleSwitchesSchemes(t *testing.T) {
+	const switchAt = 5
+	oldScheme, newScheme := pqsig.MLDSA44, pqsig.MLDSA65
+	rng := utils.TestRng()
+	key := GenSecretKey(rng)
+	keys := map[PublicKey][][]byte{key.Public(): {key.PQPublicKey(oldScheme), key.PQPublicKey(newScheme)}}
+	t.Cleanup(func() { require.NoError(t, SetPQCommittee(utils.None[PQCommittee]())) })
+	set := func(schedule ...PQStage) {
+		require.NoError(t, SetPQCommittee(utils.Some(PQCommittee{EVMChainID: pqTestEVMChainID, Schedule: schedule, Keys: keys})))
+	}
+	vote := func(epoch EpochIndex) *LaneVote { return NewLaneVote(epoch, GenLaneBlockHeader(rng)) }
+	schemeOf := func(sig []byte) *pqsig.Scheme {
+		scheme, _ := pqsig.OfSignature(sig)
+		return scheme
+	}
+
+	// What a node that knows of no switch signs before it, and what each scheme alone gives for a later vote.
+	early, claim := vote(switchAt-1), GetChallenge(rng)
+	late := vote(switchAt)
+	set(PQStage{0, oldScheme})
+	oldVote, oldClaim, oldLate := key.Sign(early), key.Sign(claim), key.Sign(late)
+	set(PQStage{0, newScheme})
+	newEarly, newClaim := key.Sign(early), key.Sign(claim)
+
+	set(PQStage{0, oldScheme}, PQStage{switchAt, newScheme})
+	require.NoError(t, key.CheckPQCommittee())
+	require.NoError(t, oldVote.VerifySig(), "a node that does not know of the switch yet")
+	require.Error(t, oldLate.VerifySig(), "the old scheme for a vote of the new epoch")
+	require.Error(t, newEarly.VerifySig(), "the new scheme for a vote of an old epoch")
+	require.Equal(t, newScheme, schemeOf(key.Sign(late).sig.sig))
+	require.NoError(t, key.Sign(late).VerifySig())
+
+	for _, tc := range []struct {
+		epoch EpochIndex
+		signs *pqsig.Scheme
+		oldOK bool
+	}{
+		{0, oldScheme, true},
+		{switchAt - 1, oldScheme, true},
+		{switchAt, newScheme, true},
+		{switchAt + 1, newScheme, false},
+		{switchAt + 9, newScheme, false},
+	} {
+		SetPQEpoch(tc.epoch)
+		require.Equal(t, tc.signs, schemeOf(key.Sign(claim).sig.sig), "epoch %d", tc.epoch)
+		require.NoError(t, newClaim.VerifySig(), "epoch %d", tc.epoch)
+		require.Equal(t, tc.oldOK, oldClaim.VerifySig() == nil, "epoch %d", tc.epoch)
+		require.NoError(t, oldVote.VerifySig(), "votes of old epochs stay valid")
+	}
 }

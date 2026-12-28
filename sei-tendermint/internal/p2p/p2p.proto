@@ -28,7 +28,7 @@ message Packet {
 message Preface {
   // ephemeral curve25519 key for Diffie-Hellman secret sharing.
   bytes sts_public_key = 1;
-  // ephemeral ML-KEM-768 encapsulation key.
+  // ephemeral ML-KEM-1024 encapsulation key.
   bytes ml_kem_key = 2;
 }
 
@@ -43,6 +43,10 @@ message HandshakeV2 {
   // derived from the secret. It authenticates the node.
   autobahn.NodePublicKey node_auth_key = 1;
   bytes node_auth_sig = 2 [(wireguard.max_size) = 64];
+  // The node's ML-DSA-65 public key and its signature of the session. Set on a chain whose genesis
+  // sets the validators' PQ keys.
+  bytes node_pq_key = 13 [(wireguard.max_size) = 1952];
+  bytes node_pq_sig = 14 [(wireguard.max_size) = 3309];
   // NodeAddress that this peer can be dialed at.
   // 320 fits the longest NodeAddress: "mconn://" + 40-hex node ID + "@" + a
   // 253-char DNS name + ":" + a 5-digit port.

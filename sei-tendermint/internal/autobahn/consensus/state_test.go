@@ -12,6 +12,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/pqsig"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/data"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
@@ -1406,6 +1407,33 @@ func TestPushPrepareQCRejectsAParentOnTheFirstRoadBlock(t *testing.T) {
 func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 3)
+	testCommitsEmptyRoadsAcrossEpochs(t, rng, committee, keys, func(*types.FullCommitQC) error { return nil })
+}
+
+func TestConsensusSwitchesPQSchemeAtAnEpoch(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := types.GenCommittee(rng, 3)
+	schedule := []types.PQStage{{From: 0, Scheme: pqsig.MLDSA44}, {From: 1, Scheme: pqsig.MLDSA65}}
+	pqKeys := map[types.PublicKey][][]byte{}
+	for _, key := range keys {
+		pqKeys[key.Public()] = [][]byte{key.PQPublicKey(pqsig.MLDSA44), key.PQPublicKey(pqsig.MLDSA65)}
+	}
+	require.NoError(t, types.SetPQCommittee(utils.Some(types.PQCommittee{EVMChainID: 1, Schedule: schedule, Keys: pqKeys})))
+	t.Cleanup(func() { require.NoError(t, types.SetPQCommittee(utils.None[types.PQCommittee]())) })
+	testCommitsEmptyRoadsAcrossEpochs(t, rng, committee, keys, func(qc *types.FullCommitQC) error {
+		want := schedule[qc.QC().View().EpochIndex].Scheme.SignatureSize()
+		for _, sig := range types.CommitQCConv.Encode(qc.QC()).Sigs {
+			if len(sig.Sig) != want {
+				return fmt.Errorf("epoch %d: a %d-byte signature, want %d", qc.QC().View().EpochIndex, len(sig.Sig), want)
+			}
+		}
+		return nil
+	})
+}
+
+// testCommitsEmptyRoadsAcrossEpochs runs keys as validators over an epoch change, and calls check on every CommitQC.
+func testCommitsEmptyRoadsAcrossEpochs(t *testing.T, rng utils.Rng, committee *types.Committee, keys []types.SecretKey, check func(*types.FullCommitQC) error) {
+	t.Helper()
 	registry := utils.OrPanic1(epoch.TestGenesisRegistry(committee, 1, 2))
 	weights := map[types.PublicKey]uint64{}
 	for _, key := range keys {
@@ -1438,6 +1466,9 @@ func TestConsensusCommitsEmptyRoadsAcrossEpochs(t *testing.T) {
 					return err
 				}
 				if err := qc.Verify(ep, previous); err != nil {
+					return err
+				}
+				if err := check(qc); err != nil {
 					return err
 				}
 				if len(qc.Headers()) != 0 {

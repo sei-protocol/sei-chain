@@ -22,7 +22,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-const pqTestGas = 21_000 + 150_000
+const pqTestGas = 21_000 + 250_000
 
 // pqTestAccounts is how many accounts a pqChain has at genesis.
 const pqTestAccounts = 3
@@ -288,7 +288,7 @@ func TestPQAccountCreation(t *testing.T) {
 		// call sends the registry data and value, and returns what the transaction cost.
 		call := func(data []byte, value int64) uint64 {
 			tx := pqTransfers(sender, nonce, 1)[0]
-			tx.To, tx.Data, tx.Value, tx.Gas = &abevm.PQRegistry, data, big.NewInt(value), 900_000
+			tx.To, tx.Data, tx.Value, tx.Gas = &abevm.PQRegistry, data, big.NewInt(value), 1_100_000
 			raw, err := abevm.SignPQTx(tx, sk)
 			require.NoError(t, err)
 			gas := c.block(c.parse(raw))
@@ -309,7 +309,7 @@ func TestPQAccountCreation(t *testing.T) {
 
 		before := balance(created)
 		value := int64(1_000_000 * evmOnlyMinGasPrice)
-		require.Less(t, call(append([]byte{c.scheme.ID}, pub...), value), uint64(900_000))
+		require.Less(t, call(append([]byte{c.scheme.ID}, pub...), value), uint64(1_100_000))
 		require.NotZero(t, keyOf(created))
 		require.Equal(t, big.NewInt(value), new(big.Int).Sub(balance(created), before))
 		c.block(c.parse(c.single(created, 0, createdSK)))
@@ -339,7 +339,7 @@ func TestPQAuthorizationIgnoresWhenTheBlockWasParsed(t *testing.T) {
 		// Parsed before the account exists.
 		early := c.parse(c.batch(sender, 0, 4, oldSK)...)
 		create := pqTransfers(creator, 1, 1)[0]
-		create.To, create.Data, create.Value, create.Gas = &abevm.PQRegistry, append([]byte{c.scheme.ID}, oldPub...), big.NewInt(1e18), 900_000
+		create.To, create.Data, create.Value, create.Gas = &abevm.PQRegistry, append([]byte{c.scheme.ID}, oldPub...), big.NewInt(1e18), 1_100_000
 		created, err := abevm.SignPQTx(create, creatorSK)
 		require.NoError(t, err)
 		c.block(c.parse(created))
@@ -350,7 +350,7 @@ func TestPQAuthorizationIgnoresWhenTheBlockWasParsed(t *testing.T) {
 		stale := c.parse(c.single(sender, 5, oldSK))
 		fresh := c.parse(c.single(sender, 5, newSK))
 		rotate := pqTransfers(sender, 4, 1)[0]
-		rotate.To, rotate.Data, rotate.Value, rotate.Gas = &abevm.PQRegistry, newPub, new(big.Int), 900_000
+		rotate.To, rotate.Data, rotate.Value, rotate.Gas = &abevm.PQRegistry, newPub, new(big.Int), 1_100_000
 		raw, err := abevm.SignPQTx(rotate, oldSK)
 		require.NoError(t, err)
 		c.block(c.parse(raw))
@@ -378,7 +378,7 @@ func TestPQAccountChangesScheme(t *testing.T) {
 		newPub, newSK := pqKey(t, other, 1)
 		registry := func(nonce uint64, data []byte, sk sign.PrivateKey) {
 			tx := pqTransfers(sender, nonce, 1)[0]
-			tx.To, tx.Data, tx.Value, tx.Gas = &abevm.PQRegistry, data, new(big.Int), 900_000
+			tx.To, tx.Data, tx.Value, tx.Gas = &abevm.PQRegistry, data, new(big.Int), 1_100_000
 			raw, err := abevm.SignPQTx(tx, sk)
 			require.NoError(t, err)
 			c.block(c.parse(raw))

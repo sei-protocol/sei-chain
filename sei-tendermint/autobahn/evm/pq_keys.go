@@ -24,7 +24,8 @@ var PQRegistry = common.HexToAddress("0x0000000000000000000000000000000000001070
 type PQKeyID = common.Address
 
 const (
-	// maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB for ML-DSA-44 and 39 KB for ML-DSA-65.
+	// maxParsedPQKeys bounds the parsed keys a Signer keeps, each about 22 KB for ML-DSA-44, 39 KB for
+	// ML-DSA-65 and 67 KB for ML-DSA-87.
 	maxParsedPQKeys = 1 << 19
 	// pqKeyShards is how many independently locked parts those keys are split into.
 	pqKeyShards = 256
@@ -169,15 +170,15 @@ func PQRegistryCode() []byte {
 	const (
 		initSize = 11 // of the init code that returns what follows it
 
-		create, bind, store, fail = 39, 96, 99, 151
+		create, bind, store, fail = 57, 114, 117, 169
 	)
-	size44, size65 := pqsig.MLDSA44.PublicKeySize(), pqsig.MLDSA65.PublicKeySize()
 	var code []byte
 	jumpIfCalldataSize := func(size int, label byte) {
 		code = append(code, 0x36, 0x61, byte(size>>8), byte(size), 0x14, 0x60, label, 0x57) //nolint:gosec // two bytes.
 	}
-	jumpIfCalldataSize(size44, bind)
-	jumpIfCalldataSize(size65, bind)
+	for _, scheme := range pqsig.Schemes {
+		jumpIfCalldataSize(scheme.PublicKeySize(), bind)
+	}
 	for _, scheme := range pqsig.Schemes {
 		// The ID, under what the jump takes.
 		code = append(code, 0x60, scheme.ID)

@@ -186,7 +186,7 @@ func TestPQRegistryJumpsLandOnLabels(t *testing.T) {
 			pc += int(op - 0x5f)
 		}
 	}
-	require.Equal(t, 10, jumps)
+	require.Equal(t, 12, jumps)
 }
 
 // sei-load signed the batch, for chain 713799 with account 1 of shard 0 of its seed "parity-test".

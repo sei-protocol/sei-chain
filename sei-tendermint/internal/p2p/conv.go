@@ -101,7 +101,10 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.HandshakeV2]{
 		for i, addr := range m.PexAddrs {
 			pexAddrs[i] = addr.String()
 		}
+		nodePQ := m.NodeAuth.PQ().Or(atypes.PQNodeSig{})
 		return &pb.HandshakeV2{
+			NodePqKey:   nodePQ.Key,
+			NodePqSig:   nodePQ.Sig,
 			NodeAuthKey: atypes.NodePublicKeyConv.Encode(m.NodeAuth.Key()),
 			NodeAuthSig: m.NodeAuth.Signature().Bytes(),
 			SelfAddr:    selfAddr,
@@ -117,6 +120,10 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.HandshakeV2]{
 		nodeAuthSig, err := ed25519.SignatureFromBytes(p.NodeAuthSig)
 		if err != nil {
 			return nil, fmt.Errorf("node_auth_sig: %w", err)
+		}
+		var nodePQ utils.Option[atypes.PQNodeSig]
+		if len(p.NodePqKey) > 0 {
+			nodePQ = utils.Some(atypes.PQNodeSig{Key: p.NodePqKey, Sig: p.NodePqSig})
 		}
 		var selfAddr utils.Option[NodeAddress]
 		if p.SelfAddr != nil {
@@ -135,7 +142,7 @@ var handshakeMsgConv = protoutils.Conv[*handshakeMsg, *pb.HandshakeV2]{
 			return nil, fmt.Errorf("giga: %w", err)
 		}
 		return &handshakeMsg{
-			NodeAuth: atypes.NewNodeChallengeSig(nodeAuthKey, nodeAuthSig),
+			NodeAuth: atypes.NewNodeChallengeSig(nodeAuthKey, nodeAuthSig, nodePQ),
 			SelfAddr: selfAddr,
 			PexAddrs: pexAddrs,
 			Giga:     gigaMsg,

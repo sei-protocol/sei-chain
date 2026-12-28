@@ -257,7 +257,7 @@ type Preface struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ephemeral curve25519 key for Diffie-Hellman secret sharing.
 	StsPublicKey []byte `protobuf:"bytes,1,opt,name=sts_public_key,json=stsPublicKey,proto3" json:"sts_public_key,omitempty"`
-	// ephemeral ML-KEM-768 encapsulation key.
+	// ephemeral ML-KEM-1024 encapsulation key.
 	MlKemKey      []byte `protobuf:"bytes,2,opt,name=ml_kem_key,json=mlKemKey,proto3" json:"ml_kem_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -358,6 +358,10 @@ type HandshakeV2 struct {
 	// derived from the secret. It authenticates the node.
 	NodeAuthKey *pb.NodePublicKey `protobuf:"bytes,1,opt,name=node_auth_key,json=nodeAuthKey,proto3" json:"node_auth_key,omitempty"`
 	NodeAuthSig []byte            `protobuf:"bytes,2,opt,name=node_auth_sig,json=nodeAuthSig,proto3" json:"node_auth_sig,omitempty"`
+	// The node's ML-DSA-65 public key and its signature of the session. Set on a chain whose genesis
+	// sets the validators' PQ keys.
+	NodePqKey []byte `protobuf:"bytes,13,opt,name=node_pq_key,json=nodePqKey,proto3" json:"node_pq_key,omitempty"`
+	NodePqSig []byte `protobuf:"bytes,14,opt,name=node_pq_sig,json=nodePqSig,proto3" json:"node_pq_sig,omitempty"`
 	// NodeAddress that this peer can be dialed at.
 	// 320 fits the longest NodeAddress: "mconn://" + 40-hex node ID + "@" + a
 	// 253-char DNS name + ":" + a 5-digit port.
@@ -411,6 +415,20 @@ func (x *HandshakeV2) GetNodeAuthKey() *pb.NodePublicKey {
 func (x *HandshakeV2) GetNodeAuthSig() []byte {
 	if x != nil {
 		return x.NodeAuthSig
+	}
+	return nil
+}
+
+func (x *HandshakeV2) GetNodePqKey() []byte {
+	if x != nil {
+		return x.NodePqKey
+	}
+	return nil
+}
+
+func (x *HandshakeV2) GetNodePqSig() []byte {
+	if x != nil {
+		return x.NodePqSig
 	}
 	return nil
 }
@@ -587,10 +605,12 @@ const file_p2p_p2p_proto_rawDesc = "" +
 	"\n" +
 	"ml_kem_key\x18\x02 \x01(\fR\bmlKemKey\":\n" +
 	"\fPrefaceReply\x12*\n" +
-	"\x11ml_kem_ciphertext\x18\x01 \x01(\fR\x0fmlKemCiphertext\"\xb3\x03\n" +
+	"\x11ml_kem_ciphertext\x18\x01 \x01(\fR\x0fmlKemCiphertext\"\x85\x04\n" +
 	"\vHandshakeV2\x12;\n" +
 	"\rnode_auth_key\x18\x01 \x01(\v2\x17.autobahn.NodePublicKeyR\vnodeAuthKey\x12*\n" +
-	"\rnode_auth_sig\x18\x02 \x01(\fB\x06؈\xe2\xab\f@R\vnodeAuthSig\x12)\n" +
+	"\rnode_auth_sig\x18\x02 \x01(\fB\x06؈\xe2\xab\f@R\vnodeAuthSig\x12'\n" +
+	"\vnode_pq_key\x18\r \x01(\fB\a؈\xe2\xab\f\xa0\x0fR\tnodePqKey\x12'\n" +
+	"\vnode_pq_sig\x18\x0e \x01(\fB\a؈\xe2\xab\f\xed\x19R\tnodePqSig\x12)\n" +
 	"\tself_addr\x18\x04 \x01(\tB\a؈\xe2\xab\f\xc0\x02H\x00R\bselfAddr\x88\x01\x01\x12*\n" +
 	"\tpex_addrs\x18\x05 \x03(\tB\rЈ\xe2\xab\fd؈\xe2\xab\f\xc0\x02R\bpexAddrs\x12-\n" +
 	"\x04giga\x18\f \x01(\v2\x14.p2p.GigaHandshakeV2H\x01R\x04giga\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
