@@ -96,7 +96,7 @@ func (k Keeper) checkKeyTransition(ctx sdk.Context, keyTypes []string, switchTim
 			return sdkerrors.Wrapf(types.ErrInvalidKeyTransition, "%s is a classical scheme, which may be kept but never added", t)
 		}
 	}
-	if err := k.checkCommitFits(ctx, cp, union(current, keyTypes)); err != nil {
+	if err := k.checkCommitFits(ctx, cp, keyTypes); err != nil {
 		return err
 	}
 	removed := difference(current, keyTypes)

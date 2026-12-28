@@ -264,6 +264,21 @@ func TestKeyTransitionCommitMustFit(t *testing.T) {
 	require.NoError(t, f.pass(keyTypes, f.now()))
 }
 
+// TestKeyTransitionRemovesSchemeThatNoLongerFits removes an allowed scheme
+// whose commit by MaxValidators validators leaves no room for block data, and
+// refuses a transition that keeps it.
+func TestKeyTransitionRemovesSchemeThatNoLongerFits(t *testing.T) {
+	f := newFixture(t, 4)
+	slh := string(tmcrypto.KeyTypeSLHDSASHA2128s)
+	f.setStoredKeyTypes(string(tmcrypto.KeyTypeEd25519), pq, slh)
+	f.setStoredMaxBytes(200_000)
+	require.Equal(t, uint32(35), f.app.StakingKeeper.MaxValidators(f.sh.Ctx))
+
+	switchTime := f.now().Add(f.notice())
+	require.ErrorContains(t, f.pass([]string{pq, slh}, switchTime), "no room for block data")
+	require.NoError(t, f.pass([]string{string(tmcrypto.KeyTypeEd25519), pq}, switchTime))
+}
+
 // TestKeyTransitionPostponeAndWithdraw postpones a scheduled removal without
 // fresh notice, refuses to advance it without notice, and withdraws it.
 func TestKeyTransitionPostponeAndWithdraw(t *testing.T) {
