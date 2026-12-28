@@ -180,7 +180,7 @@ func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}), listTestFiles(t, storeBucket))
 	metadata := readTestMetadata(t, storeBucket)
 	require.Equal(t, uint64(6), metadata.durableWatermark)
-	require.NotZero(t, metadata.partialBatchLength)
+	require.NotZero(t, metadata.partialBatchFileSize)
 	reader := openTestDataLakeReader(t, config)
 	for key := uint64(0); key <= 5; key++ {
 		requireValue(t, reader, key, testValue(key))
@@ -199,7 +199,7 @@ func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
 
 	metadata = readTestMetadata(t, storeBucket)
 	require.Equal(t, uint64(10), metadata.durableWatermark)
-	require.NotZero(t, metadata.partialBatchLength, "the batch from key 8 is partial")
+	require.NotZero(t, metadata.partialBatchFileSize, "the batch from key 8 is partial")
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}, BatchDescriptor{8, 11}),
 		listTestFiles(t, storeBucket))
 	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
@@ -305,7 +305,7 @@ func TestDataLakeBatchSizeChangeTakesEffectAfterThePartialBatch(t *testing.T) {
 	metadata := readTestMetadata(t, storeBucket)
 	require.Equal(t, []BatchSizeChange{{start: 0, batchSize: 4}, {start: 8, batchSize: 3}},
 		metadata.history.Changes())
-	require.Zero(t, metadata.partialBatchLength)
+	require.Zero(t, metadata.partialBatchFileSize)
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}, BatchDescriptor{8, 10}),
 		listTestFiles(t, storeBucket))
 	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
@@ -328,7 +328,7 @@ func TestDataLakeForkRollbackIntoThePartialBatchDropsIt(t *testing.T) {
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 5))
 	metadata := readTestMetadata(t, storeBucket)
 	require.Equal(t, uint64(4), metadata.durableWatermark)
-	require.Zero(t, metadata.partialBatchLength)
+	require.Zero(t, metadata.partialBatchFileSize)
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}), listTestFiles(t, storeBucket))
 
 	forked := openTestDataLake(t, config)

@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-// run processes requests until the store is closed or fails, recording the failure, and then releases the store's
-// resources. Between requests, it finalizes committed batches and finished deletes, writes metadata and starts
-// deletes. It also wakes for this when a batch commits, a delete or metadata write finishes, a comparison fails, and on
-// each tick of config.MetadataWriteInterval.
+// run handles requests and background work until the store is closed or fails, then releases the store's resources.
 func (s *dataLakeWriter) run() {
 	defer close(s.done)
 	// Deferred after close(s.done), so it runs first and closeErr is set before done is closed.
@@ -49,8 +46,8 @@ func (s *dataLakeWriter) run() {
 	}
 }
 
-// releaseResources stops the comparator, the pipeline, which abandons the batch not yet complete, the writer and the
-// reader, and closes the bucket, recording a failure to close the bucket in closeErr.
+// releaseResources stops the comparator, the pipeline, the writer and the reader, and closes the bucket, recording a
+// failure to close the bucket in closeErr.
 func (s *dataLakeWriter) releaseResources() {
 	if s.comparator != nil {
 		s.comparator.Close()
@@ -84,8 +81,8 @@ func (s *dataLakeWriter) isEmpty() bool {
 	return s.scheduledDeletionWatermark >= s.nextKey
 }
 
-// durableWatermark returns the durable watermark recorded in the durable metadata: every key below it is in a batch
-// whose batch file every reader of the store reads.
+// durableWatermark returns the durable watermark recorded in the durable metadata: every key below it is crash durable
+// and visible to readers.
 func (s *dataLakeWriter) durableWatermark() uint64 {
 	return s.metadataManager.DurableMetadata().DurableWatermark()
 }
@@ -110,7 +107,7 @@ func (s *dataLakeWriter) currentMetadata() storeMetadata {
 		s.scheduledDeletionWatermark,
 		deletionWatermark,
 		s.committedWatermark,
-		s.partialBatchLength,
+		s.partialBatchFileSize,
 		s.history.TrimmedTo(deletionWatermark, s.committedWatermark),
 	)
 }
@@ -240,9 +237,7 @@ func (s *dataLakeWriter) handleClose() {
 	}
 }
 
-// flush makes every accepted put durable. It waits for every completed batch to commit, commits the batch not yet
-// complete as a partial batch file, waits for every comparison queued to finish, makes the metadata durable, performs
-// every delete the prunes allow, and makes the metadata durable again.
+// flush makes every accepted put crash durable and performs every delete the prunes allow.
 func (s *dataLakeWriter) flush() error {
 	if err := s.waitForCompletedBatches(); err != nil {
 		return fmt.Errorf("finish batches: %w", err)
@@ -292,7 +287,7 @@ func (s *dataLakeWriter) waitForCompletedBatches() error {
 		}
 		s.pendingBatches.PopFront()
 		s.committedWatermark = result.Key()
-		s.partialBatchLength = 0
+		s.partialBatchFileSize = 0
 	}
 	return nil
 }
@@ -306,12 +301,12 @@ func (s *dataLakeWriter) commitOpenBatch() error {
 	// waitForCompletedBatches() leaves only the batch still waiting for keys. Its result is dropped, since the
 	// partial commit completes it as though the batch were whole.
 	s.pendingBatches.PopFront()
-	length, err := s.pipeline.CommitPartial()
+	size, err := s.pipeline.CommitPartial()
 	if err != nil {
 		return fmt.Errorf("commit the keys below %d: %w", s.nextKey, err)
 	}
 	s.committedWatermark = s.nextKey
-	s.partialBatchLength = length
+	s.partialBatchFileSize = size
 	return nil
 }
 
@@ -332,7 +327,7 @@ func (s *dataLakeWriter) finalizeOperations() error {
 		}
 		s.pendingBatches.PopFront()
 		s.committedWatermark = result.Key()
-		s.partialBatchLength = 0
+		s.partialBatchFileSize = 0
 	}
 	if err := s.deleter.FinalizeDeletes(); err != nil {
 		return fmt.Errorf("finalize deletes: %w", err)

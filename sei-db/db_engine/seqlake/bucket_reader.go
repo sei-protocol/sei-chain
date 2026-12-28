@@ -137,8 +137,8 @@ type listRead struct {
 	done chan struct{}
 }
 
-// newBucketReader returns a reader with config.ReaderCount goroutines, which stops when ctx ends or Close() is
-// called.
+// newBucketReader returns a running reader that performs up to config.ReaderCount reads at once. It stops when ctx
+// ends or Close() is called.
 func newBucketReader(
 	ctx context.Context,
 	storeBucket *storeBucket,
@@ -254,8 +254,7 @@ func (r *bucketReader) ReadMetadata(
 }
 
 // Returns the names of the store's batch files whose first key is at or above the provided key, in ascending order of
-// first key. It lists only the name prefixes that cover those names, so its cost does not grow with the batch files
-// below that key.
+// first key. Its cost does not grow with the number of batch files below that key.
 func (r *bucketReader) ListFilesFrom(ctx context.Context, key uint64) ([]string, error) {
 	var names []string
 	for _, prefix := range prefixesAtOrAbove(key) {

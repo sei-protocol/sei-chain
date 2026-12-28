@@ -7,8 +7,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// metadataManager writes a store's metadata file and tracks which metadata is crash durable. At most one metadata
-// write is in flight at a time, and each write records a sequence number one above the last. Not thread safe.
+// metadataManager writes a store's metadata file and tracks which metadata is crash durable. Not goroutine safe.
 type metadataManager struct {
 	// Performs the metadata writes.
 	writer *bucketWriter
@@ -66,9 +65,9 @@ func (m *metadataManager) FinalizeWrite() error {
 	return nil
 }
 
-// Write starts a write of current, the store's metadata as of now whatever its sequence number, unless a write is in
-// flight or current records what the durable metadata does. Unless force is true, it writes only once the write
-// interval has passed since the last write started.
+// Write starts a write of current, with its sequence number replaced by one above the durable metadata's. It writes
+// nothing if a write is in flight, if current has the same content as the durable metadata, or, unless force is true,
+// if the write interval has not passed since the last write started.
 func (m *metadataManager) Write(
 	current storeMetadata,
 	// True to write whatever the write interval.

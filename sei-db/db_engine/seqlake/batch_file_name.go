@@ -61,8 +61,7 @@ func parseFileNameKey(part string) (uint64, error) {
 }
 
 // Returns name prefixes that, listed in order, cover exactly the file names whose first key is at or above the
-// provided key, in ascending order. The first prefix is the key's own name, and each later one matches the key's digits
-// up to some position and then has a larger digit there.
+// provided key, in ascending order.
 func prefixesAtOrAbove(key uint64) []string {
 	digits := formatFileNameKey(key)
 	prefixes := []string{digits}

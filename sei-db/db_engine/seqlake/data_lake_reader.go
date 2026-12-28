@@ -17,23 +17,8 @@ import (
 var _ datalaketypes.DataLakeReader = (*dataLakeReader)(nil)
 
 // dataLakeReader is a datalaketypes.DataLakeReader over one store's part of a bucket, whose view of the store is the
-// metadata read when it was opened.
-//
-// A read is not safe against the writer rewriting the batch file of the partial batch (the batch holding the view's
-// last key, when the view ends inside it), and may fail or return wrong bytes if the rewrite lands mid-read. Making
-// reads thread safe is out of scope here and planned for a future PR. A read of the partial batch will take these
-// steps; a read of any other batch skips every nonce check:
-//   - Read the batch file's header, noting its nonce.
-//   - Read the index entries bounding the value. If they are short or give an address that cannot hold a value,
-//     read the nonce again: a changed nonce restarts the read, an unchanged one means the batch file is corrupt.
-//   - Open a stream at the value, reading nothing from it yet.
-//   - Read the nonce again. A changed nonce restarts the read.
-//   - Read and parse the value from the stream.
-//
-// A read of a batch file never sees an older version than an earlier read saw, and a stream reads the version it
-// opened on. The index read and the stream's open fall between the two header reads, so their versions lie between
-// those reads' versions, and since the nonce grows with every rewrite, equal nonces mean every step read the same
-// version. A stream that fails and resumes repeats the last three steps against the first nonce.
+// metadata read when it was opened. A read of the batch holding the view's last key, when the view ends inside it, may
+// fail or return wrong bytes if the writer rewrites that batch file during the read.
 type dataLakeReader struct {
 	// The bucket named by the config.
 	bucket *blob.Bucket
@@ -158,8 +143,8 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	return value, true, nil
 }
 
-// Iterator returns an iterator over the reader's view from startKey, which reads ahead into a queue of
-// config.IteratorQueueSize values. See datalaketypes.DataLakeReader.
+// Iterator returns an iterator over the reader's view from startKey, which reads up to config.IteratorQueueSize values
+// ahead. See datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Iterator(_ context.Context, startKey uint64) (datalaketypes.DataLakeIterator, error) {
 	startKey = max(startKey, l.metadata.ScheduledDeletionWatermark())
 	return newStoreIterator(l.view(), startKey), nil

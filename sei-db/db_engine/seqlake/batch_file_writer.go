@@ -16,7 +16,7 @@ type batchFileWriter struct {
 	// The batch the batch file holds.
 	batch BatchDescriptor
 
-	// Receives the outcome of the write.
+	// Completed by Close() or Abort().
 	result *lakecommon.WriteResult
 
 	// Cancels the context of the write. Cancelling it before the stream closes leaves no batch file.
@@ -41,7 +41,7 @@ func openBatchFileWriter(
 	storeBucket *storeBucket,
 	batch BatchDescriptor,
 	header batchHeader,
-	// Receives the outcome of the write.
+	// Completed by Close() or Abort() with the outcome of the write.
 	result *lakecommon.WriteResult,
 ) *batchFileWriter {
 	ctx, cancel := context.WithCancel(ctx)
@@ -59,8 +59,8 @@ func openBatchFileWriter(
 }
 
 // WriteNextValue writes the value of the batch's next key. Call it once per key, in key order, starting with the
-// batch's first key. A partial batch file stops before the batch's last key. Must not be called after Close() or
-// Abort().
+// batch's first key; closing before the last key leaves a partial batch file. A failure is reported by Close(). Must
+// not be called after Close() or Abort().
 func (w *batchFileWriter) WriteNextValue(
 	// The value as the batch file stores it: compressed with the compression its header names.
 	stored []byte,
@@ -81,8 +81,8 @@ func (w *batchFileWriter) WriteNextValue(
 	w.valueEnds = append(w.valueEnds, uint64(w.bytesWritten)) //nolint:gosec // bytesWritten is never negative
 }
 
-// Close writes the end of the batch file and commits it, then completes the batch's result. If a write failed, it
-// discards the batch file instead, and the result and the returned error report the failure.
+// Close commits the batch file and returns its size, completing the result passed to openBatchFileWriter() with the
+// outcome. If any write failed, it discards the batch file and returns that failure.
 func (w *batchFileWriter) Close() (fileSize uint64, err error) {
 	if w.err == nil {
 		if err := w.write(serializeBatchIndex(w.valueEnds, w.batch.Len())); err != nil {
@@ -105,7 +105,8 @@ func (w *batchFileWriter) Close() (fileSize uint64, err error) {
 	return uint64(w.bytesWritten), nil //nolint:gosec // bytesWritten is never negative
 }
 
-// Abort discards the batch file and completes the batch's result with the provided failure.
+// Abort discards the batch file and completes the result passed to openBatchFileWriter() with the provided failure.
+// Call it instead of Close().
 func (w *batchFileWriter) Abort(err error) {
 	w.discard()
 	w.result.Complete(fmt.Errorf("abort batch %s: %w", w.batch.FileName(), err))

@@ -34,9 +34,7 @@ var logger = seilog.NewLogger("db", "db-engine", "cdkdatalake")
 
 var _ datalaketypes.DataLakeWriter = (*dataLakeWriter)(nil)
 
-// dataLakeWriter is a datalaketypes.DataLakeWriter backed by a Go CDK blob bucket. Its interface methods run on their
-// callers' goroutines and hand every change to the store's control loop, a goroutine that owns the fields documented
-// as used only by it.
+// dataLakeWriter is a datalaketypes.DataLakeWriter backed by a Go CDK blob bucket. Goroutine safe.
 type dataLakeWriter struct {
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
@@ -86,7 +84,7 @@ type dataLakeWriter struct {
 
 	// The size of the partial batch file of the batch holding the key below committedWatermark, or 0 if that batch
 	// is not partial. Used only by the control loop.
-	partialBatchLength uint64
+	partialBatchFileSize uint64
 
 	// The writes of the batches started and not yet committed, in key order, each keyed by one above its batch's
 	// last key. Used only by the control loop.
@@ -184,7 +182,7 @@ func NewDataLakeWriter(
 		nextKey:                    metadata.DurableWatermark(),
 		scheduledDeletionWatermark: metadata.ScheduledDeletionWatermark(),
 		committedWatermark:         metadata.DurableWatermark(),
-		partialBatchLength:         metadata.PartialBatchLength(),
+		partialBatchFileSize:       metadata.PartialBatchFileSize(),
 		pendingBatches:             structures.NewDeque[*lakecommon.WriteResult](),
 		deleter:                    newBatchDeleter(writer, metadata.DeletionWatermark()),
 		metadataManager:            newMetadataManager(writer, config.MetadataWriteInterval, metadata),
@@ -349,9 +347,9 @@ func (s *dataLakeWriter) GetFirstKey() (uint64, bool) {
 }
 
 // Close makes every accepted put crash durable, committing the batch not yet complete as a partial batch file, then
-// stops the store's goroutines and closes its bucket. A store that has failed is not flushed, and Close reports its
-// failure. Close may be called more than once, including concurrently; every call waits for the store to close and
-// returns the same outcome. See datalaketypes.DataLakeWriter.
+// closes the store's bucket. A store that has failed is not flushed, and Close reports its failure. Close may be called
+// more than once, including concurrently; every call waits for the store to close and returns the same outcome. See
+// datalaketypes.DataLakeWriter.
 func (s *dataLakeWriter) Close() error {
 	// The send fails only once the control loop has exited, which the wait below covers.
 	_ = s.send(context.Background(), &closeRequest{})

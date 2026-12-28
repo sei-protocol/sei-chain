@@ -10,7 +10,7 @@ import (
 )
 
 // bucketWriter deletes batch files and writes the metadata file of a store's part of the bucket, retrying transient
-// failures. It is not goroutine safe, but the results it returns are.
+// failures. Not goroutine safe.
 type bucketWriter struct {
 	// The store's part of the bucket.
 	storeBucket *storeBucket
@@ -48,7 +48,7 @@ type deleteWrite struct {
 	// The name of the batch file deleted, under the store's prefix.
 	name string
 
-	// Receives the outcome.
+	// Completed once the delete finishes.
 	result *lakecommon.WriteResult
 }
 
@@ -57,12 +57,12 @@ type metadataWrite struct {
 	// The new content of the metadata file.
 	data []byte
 
-	// Receives the outcome.
+	// Completed once the write finishes.
 	result *lakecommon.WriteResult
 }
 
-// newBucketWriter returns a writer whose writes run under ctx, with config.WriterCount goroutines and room for
-// config.WorkBufferSize writes waiting for one.
+// newBucketWriter returns a running writer whose writes run under ctx, performing up to config.WriterCount writes at
+// once. Submitting a write blocks while config.WorkBufferSize writes are waiting.
 func newBucketWriter(
 	ctx context.Context,
 	storeBucket *storeBucket,

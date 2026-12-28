@@ -66,8 +66,7 @@ func writeTestBatchFileWithValues(
 	return size
 }
 
-// decodeTestValue returns the value at the provided position of a batch file, found through the
-// batch file's index.
+// decodeTestValue returns the value at the provided position of a batch file, found through its index.
 func decodeTestValue(
 	decoder *zstd.Decoder,
 	config DataLakeConfig,
@@ -100,8 +99,8 @@ func decodeTestValue(
 	return value, nil
 }
 
-// decodeTestValues returns the values of the first count values of the batch file of a batch of keyCount keys, read in
-// order from its first value, and checks that the batch file's index follows them, zero past the last value.
+// decodeTestValues returns the first count values of the batch file of a batch of keyCount keys, read in order, and
+// checks that the batch file's index follows them, zero past the last value.
 func decodeTestValues(t *testing.T, decoder *zstd.Decoder, file []byte, keyCount uint64, count int) [][]byte {
 	header, err := parseBatchHeader(file[:batchHeaderSize])
 	require.NoError(t, err)
@@ -243,7 +242,7 @@ func TestStoreMetadataRoundTrips(t *testing.T) {
 
 	partial := metadata
 	partial.durableWatermark = 23
-	partial.partialBatchLength = 100
+	partial.partialBatchFileSize = 100
 	parsed, err = deserializeStoreMetadata(partial.Serialize())
 	require.NoError(t, err)
 	require.Equal(t, partial, parsed)

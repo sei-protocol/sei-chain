@@ -7,9 +7,8 @@ import (
 	"sync"
 )
 
-// catchUpComparator compares, on a goroutine of its own, the values put again below the durable watermark with the
-// stored ones, in the order they were put, which must be ascending. It records the first mismatch or failed read. Not
-// goroutine safe.
+// catchUpComparator checks, in the background, that values put again below the durable watermark match the stored
+// ones. Keys must be put again in ascending order. Not goroutine safe.
 type catchUpComparator struct {
 	// Reads the stored values, from the first key put again. Used only by the comparator's goroutine.
 	iterator *storeIterator
@@ -51,8 +50,8 @@ type catchUpItem struct {
 	barrier chan struct{}
 }
 
-// Returns a comparator reading stored values through the provided view, with room for bufferSize items waiting for its
-// goroutine.
+// Returns a running comparator that reads stored values through the provided view. Compare() and Barrier() block while
+// bufferSize values are waiting. The caller must Close() it.
 func newCatchUpComparator(
 	view readView,
 	// The first key that will be queued.

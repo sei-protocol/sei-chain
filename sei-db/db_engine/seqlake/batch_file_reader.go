@@ -10,8 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchFileReader reads the values of one batch file in key order, from a starting key. A read of the batch file that
-// fails partway resumes with a new read from the start of the value it was in. Not goroutine safe.
+// batchFileReader reads the values of one batch file in key order, from a starting key. Not goroutine safe.
 type batchFileReader struct {
 	// Opens the batch file.
 	reader *bucketReader
@@ -81,9 +80,8 @@ func openBatchFileReader(
 	}
 }
 
-// open reads what the reader needs before the value of nextKey. From the batch's first key, it opens a read of the
-// batch file at its start and reads its header. From a later key, it finds the key's value through the batch file's
-// index, leaving the read of the value to the first value read.
+// open reads the batch file's header and size, and finds where the value of nextKey starts. It leaves reading that
+// value to Next().
 func (r *batchFileReader) open(ctx context.Context) (
 	// False if the batch file does not exist.
 	found bool,

@@ -11,11 +11,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchPipeline writes each batch's values into one batch file as they arrive, compressing them on one goroutine while
-// another streams the compressed values into the batch file. A batch file exists only once every value of its batch has
-// been written to it, or once CommitPartial() commits the values written so far; a batch interrupted by Close() or a
-// failure leaves no batch file. Batches commit in the order they start. Not goroutine safe, but the results it returns
-// are.
+// batchPipeline compresses the values handed to it and writes each batch into its batch file in the background. Not
+// goroutine safe.
 type batchPipeline struct {
 	// The store's part of the bucket.
 	storeBucket *storeBucket
@@ -49,8 +46,8 @@ type batchPipeline struct {
 	metrics *dataLakeMetrics
 }
 
-// pipelineValue is one value of a batch, or a request to commit the batch being written, handed through the pipeline's
-// goroutines.
+// pipelineValue is one value of a batch, or a request to commit the batch being written, on its way through the
+// pipeline.
 type pipelineValue struct {
 	// The batch the value belongs to.
 	batch BatchDescriptor
@@ -67,23 +64,23 @@ type pipelineValue struct {
 	// The value as stored with the pipeline's compression. Set by the compression goroutine.
 	stored []byte
 
-	// Receives the outcome of the batch. Set only on the first value the write of a batch receives.
+	// The result StartBatch() returned for the batch. Set only on the batch's first value.
 	result *lakecommon.WriteResult
 
-	// Set for a request to commit the batch being written, which carries no value. Receives the outcome.
+	// Set, with no value, to request a commit of the batch being written. Receives the commit's outcome.
 	partialCommit chan partialCommitOutcome
 }
 
 // partialCommitOutcome is the outcome of committing a batch with only the values written so far.
 type partialCommitOutcome struct {
 	// The size of the committed batch file.
-	length uint64
+	size uint64
 
 	// The commit's failure, if any.
 	err error
 }
 
-// newBatchPipeline returns a pipeline with room for config.WorkBufferSize values waiting for each of its goroutines.
+// newBatchPipeline returns a running pipeline. The caller must Close() it.
 func newBatchPipeline(
 	storeBucket *storeBucket,
 	config DataLakeConfig,
@@ -118,8 +115,9 @@ func newBatchPipeline(
 	return p, nil
 }
 
-// StartBatch hands the pipeline the first value of batch, waiting while the pipeline's queue is full. The returned
-// result completes once the batch file exists, or fails.
+// StartBatch hands the pipeline the first value of batch, blocking while the pipeline is full. Call it after the
+// previous batch's last value, or after CommitPartial(). The returned result completes once the batch file is
+// committed, or with the failure that prevented it. Results complete in the order their batches start.
 func (p *batchPipeline) StartBatch(
 	batch BatchDescriptor,
 	// The nonce of the batch file.
@@ -131,8 +129,8 @@ func (p *batchPipeline) StartBatch(
 	return result
 }
 
-// CommitPartial commits the batch file of the batch being written, holding the values handed to the pipeline so far,
-// and returns its size. The batch's result completes too.
+// CommitPartial commits the batch being written with the values handed to the pipeline so far, completing the result
+// StartBatch() returned for it, and returns the batch file's size. Returns an error if no batch is being written.
 func (p *batchPipeline) CommitPartial() (uint64, error) {
 	reply := make(chan partialCommitOutcome, 1)
 	p.values <- pipelineValue{partialCommit: reply}
@@ -140,23 +138,23 @@ func (p *batchPipeline) CommitPartial() (uint64, error) {
 	if outcome.err != nil {
 		return 0, fmt.Errorf("commit the batch being written: %w", outcome.err)
 	}
-	return outcome.length, nil
+	return outcome.size, nil
 }
 
-// Hands the pipeline a value after the first of the provided batch, waiting while the pipeline's queue is full. Values
-// must arrive in key order.
+// Hands the pipeline the value of the provided key, which must be the key after the last one handed to it, within
+// the same batch. Blocks while the pipeline is full.
 func (p *batchPipeline) Add(batch BatchDescriptor, key uint64, value []byte) {
 	p.values <- pipelineValue{batch: batch, key: key, value: value}
 }
 
-// Finished returns a channel that receives a value after batches commit or fail. Several batches finishing may
-// produce a single value.
+// Finished returns a channel that receives a value after results StartBatch() returned complete. Several completing
+// may produce a single value.
 func (p *batchPipeline) Finished() <-chan struct{} {
 	return p.finished
 }
 
-// Close stops the pipeline, aborting the batch it is writing and failing every batch not yet committed. No value may
-// be handed to it during or after the call.
+// Close stops the pipeline, discarding the batch being written and failing the result of every batch not yet
+// committed. Nothing may be handed to the pipeline during or after the call.
 func (p *batchPipeline) Close() {
 	p.cancel()
 	close(p.values)
@@ -179,7 +177,8 @@ func (p *batchPipeline) compressionGoroutine() {
 	}
 }
 
-// writeGoroutine writes values until the pipeline is closed.
+// writeGoroutine writes each compressed value into its batch file, opening a batchFileWriter at each batch's first
+// value and committing it at the batch's last, until the pipeline is closed.
 func (p *batchPipeline) writeGoroutine() {
 	// The writer of the batch being written, or nil between batches.
 	var writer *batchFileWriter
@@ -214,8 +213,7 @@ func (p *batchPipeline) writeGoroutine() {
 	}
 }
 
-// commit commits the batch file writer is writing, and returns the batch file's size, or the failure the batch's result
-// completes with.
+// commit closes writer, committing its batch file, and returns the file's size. It signals Finished() either way.
 func (p *batchPipeline) commit(writer *batchFileWriter) (uint64, error) {
 	defer p.signalFinished()
 	size, err := writer.Close()
@@ -226,16 +224,16 @@ func (p *batchPipeline) commit(writer *batchFileWriter) (uint64, error) {
 	return size, nil
 }
 
-// commitPartial commits the batch file writer is writing, with the values written so far.
+// commitPartial commits the batch file writer is writing, with the values written so far. Fails if writer is nil.
 func (p *batchPipeline) commitPartial(writer *batchFileWriter) partialCommitOutcome {
 	if writer == nil {
 		return partialCommitOutcome{err: errors.New("no batch is being written")}
 	}
-	length, err := p.commit(writer)
-	return partialCommitOutcome{length: length, err: err}
+	size, err := p.commit(writer)
+	return partialCommitOutcome{size: size, err: err}
 }
 
-// signalFinished wakes the control loop to finalize finished batches.
+// signalFinished sends a value on Finished(), unless one is already waiting.
 func (p *batchPipeline) signalFinished() {
 	select {
 	case p.finished <- struct{}{}:

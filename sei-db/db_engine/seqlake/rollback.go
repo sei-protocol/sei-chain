@@ -9,10 +9,9 @@ import (
 )
 
 // Deletes every key from the start of the batch holding rollbackWatermark up from the store named storeName in the
-// bucket the provided config names, for writing different values there after a fork. A rollbackWatermark above every
-// key deletes nothing. It deletes durable keys, so a concurrent reader of the store may fail. The store must not be
-// open while it runs. Once its metadata write lands, the rollback takes effect even if it is interrupted: the next
-// open of the store finishes deleting.
+// bucket the provided config names. A rollbackWatermark above every key deletes nothing. It deletes durable keys, so a
+// concurrent reader of the store may fail. The store must not be open while it runs. Once its metadata write lands, the
+// rollback takes effect even if it is interrupted: the next open of the store finishes deleting.
 func RollBackDataLake(
 	ctx context.Context,
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.

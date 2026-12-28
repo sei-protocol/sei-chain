@@ -10,12 +10,11 @@ import (
 // storeMetadataVersion is the serialization version of storeMetadata.
 const storeMetadataVersion uint32 = 2
 
-// sequentialStoreKind identifies, in its metadata file, a store written by this package rather than by a sparse
-// data lake store, which shares the metadata file's name and leading version field.
+// sequentialStoreKind identifies, in its metadata file, a store written by this package.
 const sequentialStoreKind uint32 = 1
 
 // storeMetadataFixedSize is the length of a serialized storeMetadata without its batch size changes: the version,
-// the store kind, the sequence number, three watermarks, the partial batch length and the change count.
+// the store kind, the sequence number, three watermarks, the partial batch file size and the change count.
 const storeMetadataFixedSize = 4 + 4 + 8 + 3*8 + 8 + 4
 
 // batchSizeChangeSize is the length of a serialized batch size change: its start and its batch size.
@@ -40,7 +39,7 @@ type storeMetadata struct {
 	// The size of the batch file of the batch holding the key below the durable watermark when that batch is
 	// partial: its batch file holds the batch's keys up to that key only. 0 when the durable watermark is the first
 	// key of a batch.
-	partialBatchLength uint64
+	partialBatchFileSize uint64
 
 	// The store's batch size history, covering every key from the deletion watermark up to the durable watermark.
 	history BatchHistory
@@ -56,7 +55,7 @@ func newStoreMetadata(
 	durableWatermark uint64,
 	// The size of the batch file of the partial batch holding the key below the durable watermark, or 0 if that
 	// batch is not partial.
-	partialBatchLength uint64,
+	partialBatchFileSize uint64,
 	// The batch size history covering every key from the deletion watermark up to the durable watermark.
 	history BatchHistory,
 ) storeMetadata {
@@ -64,7 +63,7 @@ func newStoreMetadata(
 		scheduledDeletionWatermark: scheduledDeletionWatermark,
 		deletionWatermark:          deletionWatermark,
 		durableWatermark:           durableWatermark,
-		partialBatchLength:         partialBatchLength,
+		partialBatchFileSize:       partialBatchFileSize,
 		history:                    history,
 	}
 }
@@ -120,10 +119,10 @@ func (m storeMetadata) DurableWatermark() uint64 {
 	return m.durableWatermark
 }
 
-// PartialBatchLength returns the size of the batch file of the partial batch holding the key below the durable
+// PartialBatchFileSize returns the size of the batch file of the partial batch holding the key below the durable
 // watermark, or 0 if that batch is not partial.
-func (m storeMetadata) PartialBatchLength() uint64 {
-	return m.partialBatchLength
+func (m storeMetadata) PartialBatchFileSize() uint64 {
+	return m.partialBatchFileSize
 }
 
 // History returns the store's batch size history.
@@ -146,7 +145,7 @@ func (m storeMetadata) SameContent(other storeMetadata) bool {
 	return m.scheduledDeletionWatermark == other.scheduledDeletionWatermark &&
 		m.deletionWatermark == other.deletionWatermark &&
 		m.durableWatermark == other.durableWatermark &&
-		m.partialBatchLength == other.partialBatchLength &&
+		m.partialBatchFileSize == other.partialBatchFileSize &&
 		slices.Equal(m.history.Changes(), other.history.Changes())
 }
 
@@ -173,14 +172,15 @@ func (m storeMetadata) Validate() error {
 		return fmt.Errorf("invalid history: %w", err)
 	}
 	midBatch := m.IsMidBatch()
-	if midBatch && m.partialBatchLength < batchHeaderSize {
+	if midBatch && m.partialBatchFileSize < batchHeaderSize {
 		return fmt.Errorf(
-			"durable watermark %d is inside a batch, whose partial batch file length %d is too short",
-			m.durableWatermark, m.partialBatchLength)
+			"durable watermark %d is inside a batch, whose partial batch file size %d is too short",
+			m.durableWatermark, m.partialBatchFileSize)
 	}
-	if !midBatch && m.partialBatchLength != 0 {
-		return fmt.Errorf("durable watermark %d starts a batch, yet a partial batch length of %d is recorded",
-			m.durableWatermark, m.partialBatchLength)
+	if !midBatch && m.partialBatchFileSize != 0 {
+		return fmt.Errorf(
+			"durable watermark %d starts a batch, yet a partial batch file size of %d is recorded",
+			m.durableWatermark, m.partialBatchFileSize)
 	}
 	return nil
 }
@@ -195,7 +195,7 @@ func (m storeMetadata) Serialize() []byte {
 	binary.BigEndian.PutUint64(data[16:24], m.scheduledDeletionWatermark)
 	binary.BigEndian.PutUint64(data[24:32], m.deletionWatermark)
 	binary.BigEndian.PutUint64(data[32:40], m.durableWatermark)
-	binary.BigEndian.PutUint64(data[40:48], m.partialBatchLength)
+	binary.BigEndian.PutUint64(data[40:48], m.partialBatchFileSize)
 	//nolint:gosec // a history never nears 2^32 changes
 	binary.BigEndian.PutUint32(data[48:52], uint32(len(changes)))
 	for _, change := range changes {
@@ -242,7 +242,7 @@ func deserializeStoreMetadata(data []byte) (storeMetadata, error) {
 		scheduledDeletionWatermark: binary.BigEndian.Uint64(data[16:24]),
 		deletionWatermark:          binary.BigEndian.Uint64(data[24:32]),
 		durableWatermark:           binary.BigEndian.Uint64(data[32:40]),
-		partialBatchLength:         binary.BigEndian.Uint64(data[40:48]),
+		partialBatchFileSize:       binary.BigEndian.Uint64(data[40:48]),
 		history:                    newBatchHistory(changes),
 	}
 	if metadata.sequenceNumber == 0 {

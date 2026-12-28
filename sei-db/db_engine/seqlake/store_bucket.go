@@ -30,15 +30,15 @@ func newStoreBucket(bucket *blob.Bucket, storeName string) *storeBucket {
 }
 
 // Returns the bucket key of the batch file holding the provided batch.
-func (o *storeBucket) batchFileKey(batch BatchDescriptor) string {
-	return o.prefix + batch.FileName()
+func (b *storeBucket) batchFileKey(batch BatchDescriptor) string {
+	return b.prefix + batch.FileName()
 }
 
 // Opens a writer of the batch file holding the provided batch. The batch file exists only once the writer closes
 // without error; cancelling ctx aborts the write.
-func (o *storeBucket) NewBatchWriter(ctx context.Context, batch BatchDescriptor) (*blob.Writer, error) {
+func (b *storeBucket) NewBatchWriter(ctx context.Context, batch BatchDescriptor) (*blob.Writer, error) {
 	options := &blob.WriterOptions{ContentType: lakecommon.ObjectContentType}
-	writer, err := o.bucket.NewWriter(ctx, o.batchFileKey(batch), options)
+	writer, err := b.bucket.NewWriter(ctx, b.batchFileKey(batch), options)
 	if err != nil {
 		return nil, fmt.Errorf("open writer for batch %s: %w", batch.FileName(), err)
 	}
@@ -46,7 +46,7 @@ func (o *storeBucket) NewBatchWriter(ctx context.Context, batch BatchDescriptor)
 }
 
 // Opens a reader over the batch file holding the provided batch, from the provided offset to its end.
-func (o *storeBucket) OpenBatch(
+func (b *storeBucket) OpenBatch(
 	ctx context.Context,
 	batch BatchDescriptor,
 	offset uint64,
@@ -59,7 +59,7 @@ func (o *storeBucket) OpenBatch(
 	err error,
 ) {
 	//nolint:gosec // a batch file offset never nears 2^63
-	reader, err := o.bucket.NewRangeReader(ctx, o.batchFileKey(batch), int64(offset), -1, nil)
+	reader, err := b.bucket.NewRangeReader(ctx, b.batchFileKey(batch), int64(offset), -1, nil)
 	if gcerrors.Code(err) == gcerrors.NotFound {
 		return nil, 0, false, nil
 	}
@@ -71,7 +71,7 @@ func (o *storeBucket) OpenBatch(
 }
 
 // Reads the provided range of the batch file holding the provided batch whole.
-func (o *storeBucket) ReadBatchRange(
+func (b *storeBucket) ReadBatchRange(
 	ctx context.Context,
 	batch BatchDescriptor,
 	// The offset in the batch file of the first byte read.
@@ -88,7 +88,7 @@ func (o *storeBucket) ReadBatchRange(
 	err error,
 ) {
 	//nolint:gosec // a batch file offset or length never nears 2^63
-	reader, err := o.bucket.NewRangeReader(ctx, o.batchFileKey(batch), int64(offset), int64(length), nil)
+	reader, err := b.bucket.NewRangeReader(ctx, b.batchFileKey(batch), int64(offset), int64(length), nil)
 	if gcerrors.Code(err) == gcerrors.NotFound {
 		return nil, 0, false, nil
 	}
@@ -113,8 +113,8 @@ func (o *storeBucket) ReadBatchRange(
 }
 
 // Reports whether the batch file holding the provided batch exists.
-func (o *storeBucket) HasBatch(ctx context.Context, batch BatchDescriptor) (bool, error) {
-	exists, err := o.bucket.Exists(ctx, o.batchFileKey(batch))
+func (b *storeBucket) HasBatch(ctx context.Context, batch BatchDescriptor) (bool, error) {
+	exists, err := b.bucket.Exists(ctx, b.batchFileKey(batch))
 	if err != nil {
 		return false, fmt.Errorf("check batch %s: %w", batch.FileName(), err)
 	}
@@ -122,8 +122,8 @@ func (o *storeBucket) HasBatch(ctx context.Context, batch BatchDescriptor) (bool
 }
 
 // Deletes the batch file with the provided name under the store's prefix. Deleting an absent batch file succeeds.
-func (o *storeBucket) DeleteFile(ctx context.Context, name string) error {
-	err := o.bucket.Delete(ctx, o.prefix+name)
+func (b *storeBucket) DeleteFile(ctx context.Context, name string) error {
+	err := b.bucket.Delete(ctx, b.prefix+name)
 	if err != nil && gcerrors.Code(err) != gcerrors.NotFound {
 		return fmt.Errorf("delete batch file %s: %w", name, err)
 	}
@@ -131,7 +131,7 @@ func (o *storeBucket) DeleteFile(ctx context.Context, name string) error {
 }
 
 // ReadMetadata returns the content of the store's metadata file.
-func (o *storeBucket) ReadMetadata(
+func (b *storeBucket) ReadMetadata(
 	ctx context.Context,
 ) (
 	data []byte,
@@ -139,17 +139,17 @@ func (o *storeBucket) ReadMetadata(
 	ok bool,
 	err error,
 ) {
-	return lakecommon.ReadMetadataObject(ctx, o.bucket, o.prefix)
+	return lakecommon.ReadMetadataObject(ctx, b.bucket, b.prefix)
 }
 
 // Replaces the content of the store's metadata file with the provided bytes.
-func (o *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
-	return lakecommon.WriteMetadataObject(ctx, o.bucket, o.prefix, data)
+func (b *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
+	return lakecommon.WriteMetadataObject(ctx, b.bucket, b.prefix, data)
 }
 
 // ListPage lists the page named by pageToken of the store's batch files whose names start with namePrefix, in ascending
 // order of name. It returns each name under the store's prefix, leaving out the metadata file.
-func (o *storeBucket) ListPage(
+func (b *storeBucket) ListPage(
 	ctx context.Context,
 	namePrefix string,
 	// blob.FirstPageToken, or the token returned with the previous page.
@@ -160,14 +160,14 @@ func (o *storeBucket) ListPage(
 	nextPageToken []byte,
 	err error,
 ) {
-	options := &blob.ListOptions{Prefix: o.prefix + namePrefix}
-	listing, nextPageToken, err := o.bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
+	options := &blob.ListOptions{Prefix: b.prefix + namePrefix}
+	listing, nextPageToken, err := b.bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list batch files: %w", err)
 	}
 	names = make([]string, 0, len(listing))
 	for _, listed := range listing {
-		name := strings.TrimPrefix(listed.Key, o.prefix)
+		name := strings.TrimPrefix(listed.Key, b.prefix)
 		if name != lakecommon.MetadataObjectName {
 			names = append(names, name)
 		}

@@ -7,8 +7,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchDeleter deletes, in key order, the batch files of batches every key of which has been pruned, finding them by
-// the names the batch size history gives them. Not thread safe.
+// batchDeleter deletes, in key order, the batch files of batches whose every key has been pruned. Not goroutine safe.
 type batchDeleter struct {
 	// Performs the deletes.
 	writer *bucketWriter
@@ -48,7 +47,7 @@ func (d *batchDeleter) DeletionWatermark() uint64 {
 // Starts up to maxDeletes deletes of the next batch files whose every key is below the provided bound, waiting while
 // the writer's queue is full.
 func (d *batchDeleter) DoBackgroundWork(
-	// Names the batch files deleted.
+	// The history the batches to delete are found in.
 	history BatchHistory,
 	// Only batch files whose every key is below it are deleted.
 	bound uint64,
@@ -74,7 +73,8 @@ func (d *batchDeleter) DoBackgroundWork(
 	}
 }
 
-// FinalizeDeletes records every leading finished delete, stopping at the first still running.
+// FinalizeDeletes advances DeletionWatermark() past each finished delete, in key order, stopping at the first still
+// running. Returns an error if a delete failed.
 func (d *batchDeleter) FinalizeDeletes() error {
 	for !d.inFlight.IsEmpty() {
 		result := d.inFlight.PeekFront()

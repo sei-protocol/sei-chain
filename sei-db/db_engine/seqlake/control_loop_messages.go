@@ -17,7 +17,7 @@ type pruneRequest struct {
 	// The lowest key to keep.
 	key uint64
 
-	// Receives the outcome.
+	// Receives nil once the prune is accepted, or the reason it failed.
 	reply chan error
 }
 

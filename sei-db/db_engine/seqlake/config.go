@@ -21,8 +21,8 @@ type DataLakeConfig struct {
 	// share a bucket, each keeping its batch files under its own name.
 	BucketURL string
 
-	// The number of keys each batch file holds. A store records every change of it, and starts a new value at the
-	// first batch after the store opens.
+	// The number of keys each batch file holds. It may change between opens of a store, taking effect from the
+	// first batch the store starts after opening.
 	BatchSize uint64
 
 	// The minimum time between the starts of metadata writes made while the store's metadata has changed. The

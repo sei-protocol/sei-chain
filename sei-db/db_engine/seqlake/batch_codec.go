@@ -49,8 +49,7 @@ const indexEntrySize = 8
 
 // batchHeader is the header fields after the version.
 type batchHeader struct {
-	// Incremented each time the batch file is rewritten under the same name, so a reader can tell whether two reads
-	// saw the same version of the batch file.
+	// Incremented each time the batch file is rewritten under the same name.
 	nonce uint32
 
 	// The compression applied to every value in the batch file.

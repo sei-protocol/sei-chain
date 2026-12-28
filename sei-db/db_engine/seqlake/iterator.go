@@ -12,9 +12,8 @@ import (
 
 var _ datalaketypes.DataLakeIterator = (*storeIterator)(nil)
 
-// storeIterator visits a store's keys in ascending order, from a start key up to the end of its view. Two goroutines
-// of its own read ahead of it: one reads the batch files one after another, and one decompresses their values into a
-// queue of config.IteratorQueueSize values.
+// storeIterator visits a store's keys in ascending order, from a start key up to the end of its view, reading up to
+// config.IteratorQueueSize values ahead in the background.
 type storeIterator struct {
 	// What the iterator reads.
 	view readView
@@ -74,7 +73,8 @@ type fetchedValue struct {
 	err error
 }
 
-// Returns an iterator over the provided view from startKey, whose goroutines start reading at once.
+// Returns an iterator over the provided view from startKey, which starts reading ahead at once. The caller must Close()
+// it.
 func newStoreIterator(
 	view readView,
 	// The first key visited. The history must cover it.
@@ -140,8 +140,7 @@ func (it *storeIterator) Value(context.Context) ([]byte, error) {
 	return it.value, nil
 }
 
-// Close stops the iterator's goroutines, waits for them to exit, and releases what it holds. See
-// datalaketypes.DataLakeIterator.
+// Close stops the iterator's background reads and waits for them to end. See datalaketypes.DataLakeIterator.
 func (it *storeIterator) Close() error {
 	it.cancel()
 	it.goroutines.Wait()
