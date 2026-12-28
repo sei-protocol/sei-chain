@@ -148,7 +148,7 @@ func (s *dataLakeWriter) handlePut(request *putRequest) {
 		request.reply <- nil
 		// No reader has seen a batch file of a batch the store starts, since opening deleted every batch file
 		// past the durable watermark.
-		s.appendValue(key, request.value, 0)
+		s.appendValue(key, request.value)
 	case key < s.durableWatermark():
 		request.reply <- nil
 		s.compareValue(key, request.value)
@@ -171,19 +171,13 @@ func (s *dataLakeWriter) startStoreAt(key uint64) {
 
 // Hands the pipeline the value for the provided key, one above the store's highest key, starting a batch at the batch's
 // first key.
-func (s *dataLakeWriter) appendValue(
-	key uint64,
-	value []byte,
-	// The nonce of the batch file of the batch the key starts. Unused for a key that starts no batch.
-	nonce uint32,
-) {
+func (s *dataLakeWriter) appendValue(key uint64, value []byte) {
 	// Every key from the first key up is covered, since the history gains a change where the store starts.
 	batch, _ := s.history.BatchOf(key)
 	if key == batch.First {
-		s.pendingBatches.PushBack(s.pipeline.StartBatch(batch, nonce, value))
-	} else {
-		s.pipeline.Add(batch, key, value)
+		s.pendingBatches.PushBack(s.pipeline.StartBatch(batch))
 	}
+	s.pipeline.Add(batch, key, value)
 	s.nextKey = key + 1
 }
 

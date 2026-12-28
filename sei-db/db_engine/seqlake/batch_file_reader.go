@@ -140,11 +140,6 @@ func (r *batchFileReader) Compression() lakecommon.CompressionSchema {
 	return r.header.compression
 }
 
-// Nonce returns the nonce of the batch file's header.
-func (r *batchFileReader) Nonce() uint32 {
-	return r.header.nonce
-}
-
 // Next returns the next value, still compressed with Compression(), and false once every value of the batch from the
 // starting key has been returned.
 func (r *batchFileReader) Next(ctx context.Context) (

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -162,7 +161,7 @@ func NewDataLakeWriter(
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
 
-	pipeline, err := newBatchPipeline(storeBucket, config, metrics)
+	pipeline, err := newBatchPipeline(storeBucket, reader, config, metrics)
 	if err != nil {
 		return nil, fmt.Errorf("create the pipeline of store %q: %w", storeName, err)
 	}
@@ -210,7 +209,7 @@ func NewDataLakeWriter(
 
 // restartPartialBatch hands the pipeline the values the partial batch file holds, read back from it, as the start
 // of a new write of the batch. The new batch file stores them with the configured compression, whatever the partial
-// batch file used, and its nonce is one above the partial batch file's.
+// batch file used.
 func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	batch, _ := s.history.BatchOf(s.committedWatermark - 1)
 	reader, found, err := openBatchFileReader(ctx, s.reader, s.config, batch, batch.First)
@@ -222,11 +221,6 @@ func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	}
 	// The batch file is only read, so closing it cannot lose anything.
 	defer func() { _ = reader.Close() }()
-	if reader.Nonce() == math.MaxUint32 {
-		return fmt.Errorf("the batch file of the partial batch %s has no nonce left to write it again with",
-			batch.FileName())
-	}
-	nonce := reader.Nonce() + 1
 	for reader.NextKey() < s.committedWatermark {
 		key, stored, _, err := reader.Next(ctx)
 		if err != nil {
@@ -236,7 +230,7 @@ func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("decode key %d of the partial batch %s: %w", key, batch.FileName(), err)
 		}
-		s.appendValue(key, value, nonce)
+		s.appendValue(key, value)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
@@ -16,6 +17,9 @@ import (
 type batchPipeline struct {
 	// The store's part of the bucket.
 	storeBucket *storeBucket
+
+	// Reads the header of the batch file the first batch replaces. Used only by the write goroutine.
+	reader *bucketReader
 
 	// The compression of the values the pipeline writes.
 	compression lakecommon.CompressionSchema
@@ -46,17 +50,14 @@ type batchPipeline struct {
 	metrics *dataLakeMetrics
 }
 
-// pipelineValue is one value of a batch, or a request to commit the batch being written, on its way through the
-// pipeline.
+// pipelineValue is the start of a batch, one value of a batch, or a request to commit the batch being written, on its
+// way through the pipeline.
 type pipelineValue struct {
-	// The batch the value belongs to.
+	// The batch started, or the batch the value belongs to.
 	batch BatchDescriptor
 
 	// The value's key.
 	key uint64
-
-	// The nonce of the batch file. Set only on the batch's first value.
-	nonce uint32
 
 	// The value. Cleared once the compression goroutine sets stored.
 	value []byte
@@ -64,7 +65,7 @@ type pipelineValue struct {
 	// The value as stored with the pipeline's compression. Set by the compression goroutine.
 	stored []byte
 
-	// The result StartBatch() returned for the batch. Set only on the batch's first value.
+	// Set, with no value, to start the batch. The result StartBatch() returned for it.
 	result *lakecommon.WriteResult
 
 	// Set, with no value, to request a commit of the batch being written. Receives the commit's outcome.
@@ -80,9 +81,12 @@ type partialCommitOutcome struct {
 	err error
 }
 
-// newBatchPipeline returns a running pipeline. The caller must Close() it.
+// newBatchPipeline returns a running pipeline. The first batch it starts replaces that batch's batch file, if one
+// exists; no later batch may have one. The caller must Close() it.
 func newBatchPipeline(
 	storeBucket *storeBucket,
+	// Reads the batch file the first batch replaces.
+	reader *bucketReader,
 	config DataLakeConfig,
 	// Records the pipeline's measurements.
 	metrics *dataLakeMetrics,
@@ -94,6 +98,7 @@ func newBatchPipeline(
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &batchPipeline{
 		storeBucket: storeBucket,
+		reader:      reader,
 		compression: config.Compression,
 		compressor:  compressor,
 		values:      make(chan pipelineValue, config.WorkBufferSize),
@@ -115,17 +120,13 @@ func newBatchPipeline(
 	return p, nil
 }
 
-// StartBatch hands the pipeline the first value of batch, blocking while the pipeline is full. Call it after the
-// previous batch's last value, or after CommitPartial(). The returned result completes once the batch file is
-// committed, or with the failure that prevented it. Results complete in the order their batches start.
-func (p *batchPipeline) StartBatch(
-	batch BatchDescriptor,
-	// The nonce of the batch file.
-	nonce uint32,
-	value []byte,
-) *lakecommon.WriteResult {
+// StartBatch starts writing the batch file of batch, blocking while the pipeline is full. Call it after the previous
+// batch's last value, or after CommitPartial(), then Add() each of the batch's values in key order. The returned result
+// completes once the batch file is committed, or with the failure that prevented it. Results complete in the order
+// their batches start.
+func (p *batchPipeline) StartBatch(batch BatchDescriptor) *lakecommon.WriteResult {
 	result := lakecommon.NewWriteResult(batch.End())
-	p.values <- pipelineValue{batch: batch, key: batch.First, nonce: nonce, value: value, result: result}
+	p.values <- pipelineValue{batch: batch, result: result}
 	return result
 }
 
@@ -141,8 +142,8 @@ func (p *batchPipeline) CommitPartial() (uint64, error) {
 	return outcome.size, nil
 }
 
-// Hands the pipeline the value of the provided key, which must be the key after the last one handed to it, within
-// the same batch. Blocks while the pipeline is full.
+// Hands the pipeline the value of the provided key of batch: the batch's first key after StartBatch(), then each later
+// key in order. Blocks while the pipeline is full.
 func (p *batchPipeline) Add(batch BatchDescriptor, key uint64, value []byte) {
 	p.values <- pipelineValue{batch: batch, key: key, value: value}
 }
@@ -161,12 +162,12 @@ func (p *batchPipeline) Close() {
 	p.goroutineCount.Wait()
 }
 
-// compressionGoroutine compresses each value handed to the pipeline and passes it, and every commit request, on to the
-// write goroutine in order, until the pipeline is closed.
+// compressionGoroutine compresses each value handed to the pipeline and passes it, and every batch start and commit
+// request, on to the write goroutine in order, until the pipeline is closed.
 func (p *batchPipeline) compressionGoroutine() {
 	defer close(p.compressed)
 	for value := range p.values {
-		if value.partialCommit == nil {
+		if value.result == nil && value.partialCommit == nil {
 			value.stored = value.value
 			if p.compression == lakecommon.CompressionZstd {
 				value.stored = p.compressor.EncodeAll(value.value, make([]byte, 0, len(value.value)/2))
@@ -177,11 +178,13 @@ func (p *batchPipeline) compressionGoroutine() {
 	}
 }
 
-// writeGoroutine writes each compressed value into its batch file, opening a batchFileWriter at each batch's first
-// value and committing it at the batch's last, until the pipeline is closed.
+// writeGoroutine writes each compressed value into its batch file, opening a batchFileWriter at each batch's start and
+// committing it at the batch's last value, until the pipeline is closed.
 func (p *batchPipeline) writeGoroutine() {
 	// The writer of the batch being written, or nil between batches.
 	var writer *batchFileWriter
+	// True until the first batch starts.
+	firstBatch := true
 	for value := range p.compressed {
 		if value.partialCommit != nil {
 			value.partialCommit <- p.commitPartial(writer)
@@ -193,11 +196,12 @@ func (p *batchPipeline) writeGoroutine() {
 				// The previous batch is incomplete, which happens only when the pipeline is closing.
 				writer.Abort(errors.New("a new batch started before this one was complete"))
 			}
-			header := batchHeader{nonce: value.nonce, compression: p.compression}
-			writer = openBatchFileWriter(p.ctx, p.storeBucket, value.batch, header, value.result)
+			writer = p.openWriter(value.batch, value.result, firstBatch)
+			firstBatch = false
+			continue
 		}
 		if writer == nil {
-			// The batch's first value was never received, which happens only when the pipeline is closing.
+			// The batch's start failed, or was never received because the pipeline is closing.
 			continue
 		}
 		writer.WriteNextValue(value.stored)
@@ -211,6 +215,51 @@ func (p *batchPipeline) writeGoroutine() {
 		writer.Abort(fmt.Errorf("abandoned: %w", p.ctx.Err()))
 		p.signalFinished()
 	}
+}
+
+// openWriter opens the writer of the batch file of batch. If the nonce of the batch file it replaces cannot be found,
+// it completes result with the failure and returns nil.
+func (p *batchPipeline) openWriter(
+	batch BatchDescriptor,
+	result *lakecommon.WriteResult,
+	// True for the first batch the pipeline starts, the only one that may replace a batch file.
+	firstBatch bool,
+) *batchFileWriter {
+	var nonce uint32
+	if firstBatch {
+		var err error
+		nonce, err = p.replacementNonce(batch)
+		if err != nil {
+			result.Complete(fmt.Errorf("start batch %s: %w", batch.FileName(), err))
+			p.signalFinished()
+			return nil
+		}
+	}
+	header := batchHeader{nonce: nonce, compression: p.compression}
+	return openBatchFileWriter(p.ctx, p.storeBucket, batch, header, result)
+}
+
+// replacementNonce returns the nonce of a new batch file of batch: one above the nonce of its existing batch file, or 0
+// if there is none.
+func (p *batchPipeline) replacementNonce(batch BatchDescriptor) (uint32, error) {
+	data, _, found, err := p.reader.ReadBatchRange(p.ctx, batch, 0, batchHeaderSize)
+	if err != nil {
+		return 0, fmt.Errorf("read the header of the batch file it replaces: %w", err)
+	}
+	if !found {
+		return 0, nil
+	}
+	if len(data) < batchHeaderSize {
+		return 0, fmt.Errorf("the batch file it replaces is %d bytes, too few to hold its header", len(data))
+	}
+	header, err := parseBatchHeader(data)
+	if err != nil {
+		return 0, fmt.Errorf("parse the header of the batch file it replaces: %w", err)
+	}
+	if header.nonce == math.MaxUint32 {
+		return 0, errors.New("the batch file it replaces has no nonce left to write it again with")
+	}
+	return header.nonce + 1, nil
 }
 
 // commit closes writer, committing its batch file, and returns the file's size. It signals Finished() either way.
