@@ -101,4 +101,10 @@ type StakingHooks interface {
 	BeforeDelegationRemoved(ctx sdk.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress)        // Must be called when a delegation is removed
 	AfterDelegationModified(ctx sdk.Context, delAddr sdk.AccAddress, valAddr sdk.ValAddress)
 	BeforeValidatorSlashed(ctx sdk.Context, valAddr sdk.ValAddress, fraction sdk.Dec)
+	AfterValidatorConsKeyUpdated(ctx sdk.Context, oldConsAddr, newConsAddr sdk.ConsAddress, valAddr sdk.ValAddress) // Must be called when a validator's consensus key is rotated
+}
+
+// TombstoneChecker reports whether a validator's consensus address has been tombstoned.
+type TombstoneChecker interface {
+	IsTombstoned(ctx sdk.Context, consAddr sdk.ConsAddress) bool
 }

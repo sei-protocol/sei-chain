@@ -66,3 +66,9 @@ func (h MultiStakingHooks) BeforeValidatorSlashed(ctx sdk.Context, valAddr sdk.V
 		h[i].BeforeValidatorSlashed(ctx, valAddr, fraction)
 	}
 }
+
+func (h MultiStakingHooks) AfterValidatorConsKeyUpdated(ctx sdk.Context, oldConsAddr, newConsAddr sdk.ConsAddress, valAddr sdk.ValAddress) {
+	for i := range h {
+		h[i].AfterValidatorConsKeyUpdated(ctx, oldConsAddr, newConsAddr, valAddr)
+	}
+}

@@ -14,6 +14,9 @@ import (
 func RegisterLegacyAminoCodec(cdc *codec.LegacyAmino) {
 	cdc.RegisterConcrete(&MsgCreateValidator{}, "cosmos-sdk/MsgCreateValidator", nil)
 	cdc.RegisterConcrete(&MsgEditValidator{}, "cosmos-sdk/MsgEditValidator", nil)
+	cdc.RegisterConcrete(&MsgCommitConsPubKey{}, "cosmos-sdk/MsgCommitConsPubKey", nil)
+	cdc.RegisterConcrete(&MsgDecommitConsPubKey{}, "cosmos-sdk/MsgDecommitConsPubKey", nil)
+	cdc.RegisterConcrete(&MsgActivateConsPubKey{}, "cosmos-sdk/MsgActivateConsPubKey", nil)
 	cdc.RegisterConcrete(&MsgDelegate{}, "cosmos-sdk/MsgDelegate", nil)
 	cdc.RegisterConcrete(&MsgUndelegate{}, "cosmos-sdk/MsgUndelegate", nil)
 	cdc.RegisterConcrete(&MsgBeginRedelegate{}, "cosmos-sdk/MsgBeginRedelegate", nil)
@@ -27,6 +30,9 @@ func RegisterInterfaces(registry types.InterfaceRegistry) {
 		&MsgDelegate{},
 		&MsgUndelegate{},
 		&MsgBeginRedelegate{},
+		&MsgCommitConsPubKey{},
+		&MsgDecommitConsPubKey{},
+		&MsgActivateConsPubKey{},
 	)
 	registry.RegisterImplementations(
 		(*authz.Authorization)(nil),

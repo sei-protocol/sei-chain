@@ -77,3 +77,10 @@ func (k Keeper) BeforeValidatorSlashed(ctx sdk.Context, valAddr sdk.ValAddress, 
 		k.hooks.BeforeValidatorSlashed(ctx, valAddr, fraction)
 	}
 }
+
+// AfterValidatorConsKeyUpdated - call hook if registered
+func (k Keeper) AfterValidatorConsKeyUpdated(ctx sdk.Context, oldConsAddr, newConsAddr sdk.ConsAddress, valAddr sdk.ValAddress) {
+	if k.hooks != nil {
+		k.hooks.AfterValidatorConsKeyUpdated(ctx, oldConsAddr, newConsAddr, valAddr)
+	}
+}

@@ -165,9 +165,9 @@ func generateRandomStringOfLength(len int) string {
 }
 
 func getValAddress(v stakingtypes.Validator) []byte {
-	pub := ed25519.PubKey{}
-	if err := pub.Unmarshal(v.ConsensusPubkey.Value); err != nil {
+	consAddr, err := v.GetConsAddr()
+	if err != nil {
 		panic(err)
 	}
-	return sdk.AccAddress(pub.Address())
+	return consAddr
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,7 +14,9 @@ import (
 	seiapp "github.com/sei-protocol/sei-chain/app"
 	"github.com/sei-protocol/sei-chain/app/apptesting"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
+	cryptocodec "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/codec"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/ed25519"
+	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/teststaking"
@@ -228,6 +231,15 @@ func TestValidateGenesis(t *testing.T) {
 	genValidators1[0] = teststaking.NewValidator(t, sdk.ValAddress(pk.Address()), pk)
 	genValidators1[0].Tokens = sdk.OneInt()
 	genValidators1[0].DelegatorShares = sdk.OneDec()
+	mldsa44 := pqPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "a")
+	// genValidators returns a fresh copy of one bonded-capable genesis validator.
+	genValidators := func() []types.Validator {
+		v := teststaking.NewValidator(t, sdk.ValAddress(pk.Address()), pk)
+		v.Tokens = sdk.OneInt()
+		v.DelegatorShares = sdk.OneDec()
+		return []types.Validator{v}
+	}
+	valAddr := sdk.ValAddress(pk.Address()).String()
 
 	tests := []struct {
 		name    string
@@ -255,6 +267,59 @@ func TestValidateGenesis(t *testing.T) {
 		{"invalid vp ratio", func(data *types.GenesisState) {
 			data.Params.MaxVotingPowerRatio = sdk.NewDec(2)
 		}, true},
+		{"key commitments", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, pk, mldsa44)
+		}, false},
+		{"key commitments for a non-validator", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, sdk.ValAddress(mldsa44.Address()).String(), 0, mldsa44)
+		}, true},
+		{"duplicate key commitments", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			c := commitments(t, valAddr, 0, mldsa44)
+			data.ConsPubKeyCommitments = append(c, c...)
+		}, true},
+		{"too many key commitments", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, pk, mldsa44,
+				pqPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "b"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA87), "c"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "d"))
+		}, true},
+		{"too many key commitments with the active key implied", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, mldsa44,
+				pqPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "b"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA87), "c"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "d"))
+		}, true},
+		{"four key commitments with the active key implied", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, mldsa44,
+				pqPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "b"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA87), "c"))
+		}, false},
+		{"key committed twice", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, mldsa44, mldsa44)
+		}, true},
+		{"negative key commitment height", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, -1, mldsa44)
+		}, true},
+		{"key commitment without a key", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = []types.ValidatorConsPubKeyCommitments{{
+				ValidatorAddress: valAddr, Commitments: []types.ConsPubKeyCommitment{{}},
+			}}
+		}, true},
+		{"committed key not committable", func(data *types.GenesisState) {
+			data.Validators = genValidators()
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, ed25519.GenPrivKey().PubKey())
+		}, true},
+		{"committed key is another validator's", func(data *types.GenesisState) {
+			other := teststaking.NewValidator(t, sdk.ValAddress(mldsa44.Address()), mldsa44)
+			other.Tokens = sdk.OneInt()
+			other.DelegatorShares = sdk.OneDec()
+			data.Validators = append(genValidators(), other)
+			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, mldsa44)
+		}, true},
 	}
 
 	for _, tt := range tests {
@@ -269,4 +334,23 @@ func TestValidateGenesis(t *testing.T) {
 			}
 		})
 	}
+}
+
+func pqPubKey(t *testing.T, keyType, seed string) cryptotypes.PubKey {
+	t.Helper()
+	pk, err := cryptocodec.FromTmPubKeyInterface(tmcrypto.TestPrivKey(tmcrypto.KeyType(keyType), []byte(seed)).Public())
+	require.NoError(t, err)
+	return pk
+}
+
+// commitments returns valAddr's commitments to pks, all at height.
+func commitments(t *testing.T, valAddr string, height int64, pks ...cryptotypes.PubKey) []types.ValidatorConsPubKeyCommitments {
+	t.Helper()
+	vc := types.ValidatorConsPubKeyCommitments{ValidatorAddress: valAddr}
+	for _, pk := range pks {
+		pkAny, err := codectypes.NewAnyWithValue(pk)
+		require.NoError(t, err)
+		vc.Commitments = append(vc.Commitments, types.ConsPubKeyCommitment{Pubkey: pkAny, Height: height})
+	}
+	return []types.ValidatorConsPubKeyCommitments{vc}
 }

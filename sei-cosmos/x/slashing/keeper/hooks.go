@@ -45,6 +45,46 @@ func (k Keeper) AfterValidatorRemoved(ctx sdk.Context, address sdk.ConsAddress) 
 	k.deleteAddrPubkeyRelation(ctx, crypto.Address(address))
 }
 
+// AfterValidatorConsKeyUpdated moves the validator's signing info and missed
+// blocks to its new consensus address and records the new address-pubkey relation.
+func (k Keeper) AfterValidatorConsKeyUpdated(ctx sdk.Context, oldConsAddr, newConsAddr sdk.ConsAddress, valAddr sdk.ValAddress) error {
+	consPk, err := k.sk.Validator(ctx, valAddr).ConsPubKey()
+	if err != nil {
+		return err
+	}
+	if err := k.AddPubkey(ctx, consPk); err != nil {
+		return err
+	}
+	k.deleteAddrPubkeyRelation(ctx, crypto.Address(oldConsAddr))
+
+	store := ctx.KVStore(k.storeKey)
+	if info, found := k.GetValidatorSigningInfo(ctx, oldConsAddr); found {
+		info.Address = newConsAddr.String()
+		k.SetValidatorSigningInfo(ctx, newConsAddr, info)
+		store.Delete(types.ValidatorSigningInfoKey(oldConsAddr))
+	}
+	if missed, found := k.GetValidatorMissedBlocks(ctx, oldConsAddr); found {
+		missed.Address = newConsAddr.String()
+		k.SetValidatorMissedBlocks(ctx, newConsAddr, missed)
+		k.ClearValidatorMissedBlockBitArray(ctx, oldConsAddr)
+	}
+	return nil
+}
+
+// currentConsAddr returns the consensus address addr's validator holds now,
+// which differs from addr after a consensus key rotation.
+func (k Keeper) currentConsAddr(ctx sdk.Context, addr sdk.ConsAddress) sdk.ConsAddress {
+	validator := k.sk.ValidatorByConsAddr(ctx, addr)
+	if validator == nil {
+		return addr
+	}
+	current, err := validator.GetConsAddr()
+	if err != nil {
+		return addr
+	}
+	return current
+}
+
 // Hooks wrapper struct for slashing keeper
 type Hooks struct {
 	k Keeper
@@ -79,3 +119,9 @@ func (h Hooks) BeforeDelegationSharesModified(_ sdk.Context, _ sdk.AccAddress, _
 func (h Hooks) BeforeDelegationRemoved(_ sdk.Context, _ sdk.AccAddress, _ sdk.ValAddress)        {}
 func (h Hooks) AfterDelegationModified(_ sdk.Context, _ sdk.AccAddress, _ sdk.ValAddress)        {}
 func (h Hooks) BeforeValidatorSlashed(_ sdk.Context, _ sdk.ValAddress, _ sdk.Dec)                {}
+
+func (h Hooks) AfterValidatorConsKeyUpdated(ctx sdk.Context, oldConsAddr, newConsAddr sdk.ConsAddress, valAddr sdk.ValAddress) {
+	if err := h.k.AfterValidatorConsKeyUpdated(ctx, oldConsAddr, newConsAddr, valAddr); err != nil {
+		panic(err)
+	}
+}

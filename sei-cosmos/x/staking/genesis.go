@@ -127,6 +127,13 @@ func InitGenesis(
 	if !notBondedBalance.IsEqual(notBondedCoins) {
 		panic(fmt.Sprintf("not bonded pool balance is different from not bonded coins: %s <-> %s", notBondedBalance, notBondedCoins))
 	}
+	if err := validateConsKeyGenesis(data); err != nil {
+		panic(err)
+	}
+	if err := keeper.InitConsKeyGenesis(ctx, data); err != nil {
+		panic(err)
+	}
+
 	// don't need to run Tendermint updates if we exported
 	if data.Exported {
 		for _, lv := range data.LastValidatorPowers {
@@ -171,8 +178,79 @@ func ValidateGenesis(data *types.GenesisState) error {
 	if err := validateGenesisStateValidators(data.Validators); err != nil {
 		return err
 	}
+	if err := validateConsKeyGenesis(data); err != nil {
+		return err
+	}
 
 	return data.Params.Validate()
+}
+
+// validateConsKeyGenesis checks data's key commit cutoff height and key
+// commitments.
+func validateConsKeyGenesis(data *types.GenesisState) error {
+	if data.KeyCommitCutoffHeight < 0 {
+		return fmt.Errorf("negative key commit cutoff height %d", data.KeyCommitCutoffHeight)
+	}
+	return validateGenesisCommitments(data.Validators, data.ConsPubKeyCommitments)
+}
+
+// validateGenesisCommitments checks the invariants CommitConsPubKey keeps: each
+// entry names a genesis validator once, holds at most MaxConsPubKeyCommitments
+// keys at non-negative heights, commits only to its active key or a committable
+// scheme, and no consensus address is committed twice or used by another
+// validator's active key.
+func validateGenesisCommitments(validators []types.Validator, commitments []types.ValidatorConsPubKeyCommitments) error {
+	active := make(map[string]string, len(validators))
+	for _, val := range validators {
+		consAddr, err := val.GetConsAddr()
+		if err != nil {
+			return err
+		}
+		active[val.OperatorAddress] = consAddr.String()
+	}
+	owner := make(map[string]string, len(validators))
+	for operator, consAddr := range active {
+		owner[consAddr] = operator
+	}
+	seen := make(map[string]bool, len(commitments))
+	for _, vc := range commitments {
+		activeAddr, ok := active[vc.ValidatorAddress]
+		if !ok {
+			return fmt.Errorf("key commitments for %s, which is not a genesis validator", vc.ValidatorAddress)
+		}
+		if seen[vc.ValidatorAddress] {
+			return fmt.Errorf("duplicate key commitments for %s", vc.ValidatorAddress)
+		}
+		seen[vc.ValidatorAddress] = true
+		listed := make(map[string]bool, len(vc.Commitments)+1)
+		for _, c := range vc.Commitments {
+			pk, err := c.PubKey()
+			if err != nil {
+				return err
+			}
+			if c.Height < 0 {
+				return fmt.Errorf("%s has a key committed at negative height %d", vc.ValidatorAddress, c.Height)
+			}
+			consAddr := sdk.ConsAddress(pk.Address()).String()
+			if listed[consAddr] {
+				return fmt.Errorf("%s commits to %s twice", vc.ValidatorAddress, consAddr)
+			}
+			listed[consAddr] = true
+			if consAddr != activeAddr && !types.IsConsPubKeyCommittable(pk.Type()) {
+				return fmt.Errorf("%s has a committed %s key, which is not committable", vc.ValidatorAddress, pk.Type())
+			}
+			if other, ok := owner[consAddr]; ok && other != vc.ValidatorAddress {
+				return fmt.Errorf("consensus address %s is committed by %s and used by %s", consAddr, vc.ValidatorAddress, other)
+			}
+			owner[consAddr] = vc.ValidatorAddress
+		}
+		// The active key counts as committed whether or not it is listed.
+		listed[activeAddr] = true
+		if len(listed) > types.MaxConsPubKeyCommitments {
+			return fmt.Errorf("%s has %d key commitments, more than %d", vc.ValidatorAddress, len(listed), types.MaxConsPubKeyCommitments)
+		}
+	}
+	return nil
 }
 
 func validateGenesisStateValidators(validators []types.Validator) error {

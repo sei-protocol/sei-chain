@@ -337,6 +337,35 @@ message Params {
   ];
 }
 
+// ConsPubKeyCommitment is a consensus key a validator has committed to, and the
+// height it was committed at.
+message ConsPubKeyCommitment {
+  google.protobuf.Any pubkey = 1 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+  int64 height = 2;
+}
+
+// ValidatorConsPubKeyCommitments is a validator's committed consensus keys and
+// the sequence its next key operation signs.
+message ValidatorConsPubKeyCommitments {
+  string validator_address = 1;
+  repeated ConsPubKeyCommitment commitments = 2 [(gogoproto.nullable) = false];
+  uint64 sequence = 3;
+}
+
+// ConsPubKeyRotationHistory maps a rotated-away consensus address to its
+// validator until evidence against that address can no longer be submitted.
+message ConsPubKeyRotationHistory {
+  string validator_address = 1;
+  // expiry_time and expiry_height both have to pass before the entry is pruned.
+  google.protobuf.Timestamp expiry_time = 2 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdtime) = true
+  ];
+  int64 expiry_height = 3;
+  // pub_key_type is the scheme of the rotated-away key.
+  string pub_key_type = 4;
+}
+
 // DelegationResponse is equivalent to Delegation except that it contains a
 // balance in addition to shares which is more suitable for client responses.
 message DelegationResponse {

@@ -33,6 +33,14 @@ func (k Keeper) Unjail(ctx sdk.Context, validatorAddr sdk.ValAddress) error {
 		return types.ErrValidatorNotJailed
 	}
 
+	eligible, err := k.sk.IsActiveConsPubKeyEligible(ctx, validatorAddr)
+	if err != nil {
+		return err
+	}
+	if !eligible {
+		return sdkerrors.Wrap(types.ErrValidatorJailed, "active consensus key is not eligible; activate an eligible committed key first")
+	}
+
 	consAddr, err := validator.GetConsAddr()
 	if err != nil {
 		return err

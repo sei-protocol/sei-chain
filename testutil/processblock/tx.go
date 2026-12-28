@@ -15,23 +15,31 @@ var InterfaceReg = types.NewInterfaceRegistry()
 var Marshaler = codec.NewProtoCodec(InterfaceReg)
 var TxConfig = tx.NewTxConfig(Marshaler, tx.DefaultSignModes)
 
+// defaultGasLimit is the gas limit of transactions signed with Sign.
+const defaultGasLimit = 1000000
+
 func (a *App) Sign(account sdk.AccAddress, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
-	return a.sign(account, nil, fee, msgs...)
+	return a.sign(account, nil, defaultGasLimit, fee, msgs...)
+}
+
+// SignWithGasLimit signs a transaction with gas limit gasLimit.
+func (a *App) SignWithGasLimit(account sdk.AccAddress, gasLimit uint64, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
+	return a.sign(account, nil, gasLimit, fee, msgs...)
 }
 
 // SignWithFeeGranter signs a transaction that nominates feeGranter to pay its
 // fee. Passing a feeGranter other than account produces the wire shape a
 // feegrant-using client sent before the module was removed.
 func (a *App) SignWithFeeGranter(account, feeGranter sdk.AccAddress, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
-	return a.sign(account, feeGranter, fee, msgs...)
+	return a.sign(account, feeGranter, defaultGasLimit, fee, msgs...)
 }
 
-func (a *App) sign(account, feeGranter sdk.AccAddress, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
+func (a *App) sign(account, feeGranter sdk.AccAddress, gasLimit uint64, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
 	txBuilder := TxConfig.NewTxBuilder()
 	if err := txBuilder.SetMsgs(msgs...); err != nil {
 		panic(err)
 	}
-	txBuilder.SetGasLimit(1000000)
+	txBuilder.SetGasLimit(gasLimit)
 	txBuilder.SetFeeAmount([]sdk.Coin{
 		sdk.NewCoin("usei", sdk.NewInt(fee)),
 	})

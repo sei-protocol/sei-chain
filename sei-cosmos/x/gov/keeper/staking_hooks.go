@@ -69,3 +69,6 @@ func (hooks StakingHooks) AfterDelegationModified(
 }
 
 func (StakingHooks) BeforeValidatorSlashed(sdk.Context, sdk.ValAddress, sdk.Dec) {}
+
+func (StakingHooks) AfterValidatorConsKeyUpdated(sdk.Context, sdk.ConsAddress, sdk.ConsAddress, sdk.ValAddress) {
+}

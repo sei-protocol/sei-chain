@@ -42,6 +42,13 @@ message GenesisState {
   repeated Redelegation redelegations = 7 [(gogoproto.nullable) = false];
 
   bool exported = 8;
+
+  // cons_pub_key_commitments are the validators' committed consensus keys.
+  repeated ValidatorConsPubKeyCommitments cons_pub_key_commitments = 9 [(gogoproto.nullable) = false];
+
+  // key_commit_cutoff_height, when nonzero, makes keys committed at or after it
+  // ineligible for activation.
+  int64 key_commit_cutoff_height = 10;
 }
 
 // LastValidatorPower required for validator set update logic.
