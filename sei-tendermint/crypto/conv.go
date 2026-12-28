@@ -22,9 +22,12 @@ var PubKeyConv = utils.ProtoConv[PubKey, *pb.PublicKey]{
 	Decode: func(x *pb.PublicKey) (PubKey, error) { return PubKeyFromProto(*x) },
 }
 
-// PubKeyToProto takes crypto.PubKey and transforms it to a protobuf Pubkey
+// PubKeyToProto takes crypto.PubKey and transforms it to a protobuf Pubkey.
+// It panics on a key type it has no field for.
 func PubKeyToProto(k PubKey) pb.PublicKey {
 	switch k.Type() {
+	case KeyTypeEd25519:
+		return pb.PublicKey{Sum: &pb.PublicKey_Ed25519{Ed25519: k.Bytes()}}
 	case KeyTypeMLDSA44:
 		return pb.PublicKey{Sum: &pb.PublicKey_MlDsa_44{MlDsa_44: k.Bytes()}}
 	case KeyTypeMLDSA65:
@@ -34,7 +37,7 @@ func PubKeyToProto(k PubKey) pb.PublicKey {
 	case KeyTypeSLHDSASHA2128s:
 		return pb.PublicKey{Sum: &pb.PublicKey_SlhDsaSha2_128S{SlhDsaSha2_128S: k.Bytes()}}
 	default:
-		return pb.PublicKey{Sum: &pb.PublicKey_Ed25519{Ed25519: k.Bytes()}}
+		panic(fmt.Sprintf("toproto: key type %q is not supported", k.Type()))
 	}
 }
 

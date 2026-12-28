@@ -1,9 +1,11 @@
 package crypto
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
+	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
@@ -18,13 +20,13 @@ func testKeys() []PrivKey {
 func TestSignVerify(t *testing.T) {
 	msg := []byte("vote sign bytes")
 	for _, sk := range testKeys() {
-		t.Run(sk.Type(), func(t *testing.T) {
+		t.Run(string(sk.Type()), func(t *testing.T) {
 			pk := sk.Public()
 			require.Equal(t, sk.Type(), pk.Type())
 			sig := sk.Sign(msg)
 			require.Equal(t, SignatureSize(pk.Type()), len(sig.Bytes()))
 			require.NoError(t, pk.Verify(msg, sig))
-			require.Error(t, pk.Verify([]byte("other"), sig))
+			require.True(t, errors.As(pk.Verify([]byte("other"), sig), new(ErrBadSig)))
 
 			parsed, err := SigFromBytes(sig.Bytes())
 			require.NoError(t, err)
@@ -43,7 +45,7 @@ func TestVerifyRejectsOtherScheme(t *testing.T) {
 			if verifier.Type() == signer.Type() {
 				continue
 			}
-			require.Error(t, verifier.Public().Verify(msg, sig), "%s sig, %s key", signer.Type(), verifier.Type())
+			require.True(t, errors.As(verifier.Public().Verify(msg, sig), new(ErrBadSig)), "%s sig, %s key", signer.Type(), verifier.Type())
 		}
 	}
 }
@@ -56,6 +58,24 @@ func TestProtoRoundTrip(t *testing.T) {
 		require.Equal(t, pk, got)
 		require.Equal(t, pk.Address(), got.Address())
 	}
+}
+
+type unknownPubKey struct{}
+
+func (unknownPubKey) Bytes() []byte             { return []byte{1} }
+func (unknownPubKey) Address() tmbytes.HexBytes { return nil }
+func (unknownPubKey) Type() string              { return "unknown" }
+func (unknownPubKey) TypeTag() string           { return "unknown" }
+func (unknownPubKey) String() string            { return "unknown" }
+
+func TestPubKeyToProtoRejectsUnknownType(t *testing.T) {
+	require.Panics(t, func() { PubKeyToProto(PubKey{k: unknownPubKey{}}) })
+}
+
+func TestZeroPubKeyProtoRoundTrip(t *testing.T) {
+	got, err := PubKeyFromProto(PubKeyToProto(PubKey{}))
+	require.NoError(t, err)
+	require.Equal(t, PubKey{}, got)
 }
 
 func TestTaggedJSONRoundTrip(t *testing.T) {
@@ -100,7 +120,8 @@ func TestBatchVerifierMixed(t *testing.T) {
 			bv.Add(keys[i%len(keys)].Public(), m, sigs[i])
 		}
 		err := bv.Verify()
-		badSig, ok := err.(ErrBadSig)
+		var badSig ErrBadSig
+		ok := errors.As(err, &badSig)
 		require.True(t, ok, "error %T", err)
 		require.Equal(t, bad, badSig.Idx)
 	}

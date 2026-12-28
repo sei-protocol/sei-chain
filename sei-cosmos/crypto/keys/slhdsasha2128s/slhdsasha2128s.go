@@ -17,7 +17,7 @@ const (
 	// PubKeyName is the amino route of the public key.
 	PubKeyName = "sei-tendermint/PubKeySlhDsaSha2128s"
 	// KeyType is the consensus parameter name of the scheme.
-	KeyType = tmcrypto.KeyTypeSLHDSASHA2128s
+	KeyType = string(tmcrypto.KeyTypeSLHDSASHA2128s)
 )
 
 var _ cryptotypes.PubKey = &PubKey{}
@@ -25,7 +25,7 @@ var _ codec.AminoMarshaler = &PubKey{}
 var _ codectypes.UnpackInterfacesMessage = &PubKey{}
 
 func (pubKey *PubKey) tm() (tmcrypto.PubKey, error) {
-	return tmcrypto.PubKeyFromBytes(KeyType, pubKey.Key)
+	return tmcrypto.PubKeyFromBytes(tmcrypto.KeyTypeSLHDSASHA2128s, pubKey.Key)
 }
 
 // Address is the SHA256-20 of the raw public key bytes, as Tendermint computes it.
@@ -77,7 +77,7 @@ func (pubKey PubKey) MarshalAmino() ([]byte, error) { return pubKey.Key, nil }
 
 // UnmarshalAmino overrides Amino binary marshalling.
 func (pubKey *PubKey) UnmarshalAmino(bz []byte) error {
-	if _, err := tmcrypto.PubKeyFromBytes(KeyType, bz); err != nil {
+	if _, err := tmcrypto.PubKeyFromBytes(tmcrypto.KeyTypeSLHDSASHA2128s, bz); err != nil {
 		return errors.Wrap(errors.ErrInvalidPubKey, err.Error())
 	}
 	pubKey.Key = bz

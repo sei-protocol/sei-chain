@@ -22,7 +22,7 @@ import (
 func saveKeyFile(t *testing.T, dir, name, keyType string) string {
 	t.Helper()
 	path := filepath.Join(dir, name+".json")
-	pv, err := pvm.GenFilePV(path, filepath.Join(dir, name+"-state.json"), keyType)
+	pv, err := pvm.GenFilePV(path, filepath.Join(dir, name+"-state.json"), tmcrypto.KeyType(keyType))
 	require.NoError(t, err)
 	require.NoError(t, pv.Key.Save())
 	return path
@@ -42,9 +42,9 @@ func pubKeyJSON(t *testing.T, keyFile string) string {
 
 func TestConsKeyCmdErrors(t *testing.T) {
 	dir := t.TempDir()
-	keyFile := saveKeyFile(t, dir, "next", tmcrypto.KeyTypeMLDSA65)
-	activeFile := saveKeyFile(t, dir, "active", tmcrypto.KeyTypeEd25519)
-	otherFile := saveKeyFile(t, dir, "other", tmcrypto.KeyTypeMLDSA65)
+	keyFile := saveKeyFile(t, dir, "next", string(tmcrypto.KeyTypeMLDSA65))
+	activeFile := saveKeyFile(t, dir, "active", string(tmcrypto.KeyTypeEd25519))
+	otherFile := saveKeyFile(t, dir, "other", string(tmcrypto.KeyTypeMLDSA65))
 	missing := filepath.Join(dir, "missing.json")
 	consAddr := sdk.ConsAddress(bytes.Repeat([]byte{3}, 20)).String()
 	createArgs := []string{

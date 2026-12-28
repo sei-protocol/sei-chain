@@ -10,6 +10,7 @@ import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
 // SetConsensusParamsStore sets the store a key transition writes the allowed
@@ -80,7 +81,11 @@ func (k Keeper) checkKeyTransition(ctx sdk.Context, keyTypes []string, switchTim
 	if !types.KeepsActivatableConsPubKeyType(keyTypes) {
 		return sdkerrors.Wrap(types.ErrInvalidKeyTransition, "no committable consensus key type")
 	}
-	current := k.consensus.GetConsensusParams(ctx).Validator.PubKeyTypes
+	cp, ok := k.validatorParams(ctx)
+	if !ok {
+		return sdkerrors.Wrap(types.ErrInvalidKeyTransition, "consensus parameters have no validator parameters")
+	}
+	current := cp.Validator.PubKeyTypes
 	for _, t := range keyTypes {
 		if slices.Contains(current, t) {
 			continue
@@ -204,17 +209,22 @@ func (k Keeper) applyKeyTransition(ctx sdk.Context) {
 	if !found || ctx.BlockTime().Before(t.SwitchTime) {
 		return
 	}
-	if k.cancelUnreadyKeyTransition(ctx, t) {
+	cp, ok := k.validatorParams(ctx)
+	if !ok {
+		logger.Error("key transition not applied: consensus parameters have no validator parameters")
+		return
+	}
+	if k.cancelUnreadyKeyTransition(ctx, t, cp.Validator.PubKeyTypes) {
 		return
 	}
 	if !t.Widened {
-		k.widenForKeyTransition(ctx, t)
+		k.widenForKeyTransition(ctx, cp, t)
 		return
 	}
 	k.deleteKeyTransition(ctx)
-	removed := difference(k.consensus.GetConsensusParams(ctx).Validator.PubKeyTypes, t.PubKeyTypes)
+	removed := difference(cp.Validator.PubKeyTypes, t.PubKeyTypes)
 	k.switchKeys(ctx, t.PubKeyTypes, k.KeyCommitCutoffHeight(ctx))
-	k.setAllowedPubKeyTypes(ctx, t.PubKeyTypes)
+	k.setAllowedPubKeyTypes(ctx, cp, t.PubKeyTypes)
 	// Validator set changes made in this block sign from two blocks on.
 	height := ctx.BlockHeight() + 2
 	for _, keyType := range removed {
@@ -227,15 +237,16 @@ func (k Keeper) applyKeyTransition(ctx sdk.Context) {
 
 // cancelUnreadyKeyTransition cancels t and reports true when the bonded
 // validators that would have an eligible key under it hold no more than two
-// thirds of the bonded tokens.
-func (k Keeper) cancelUnreadyKeyTransition(ctx sdk.Context, t types.KeyTransition) bool {
+// thirds of the bonded tokens. allowed is the schemes the cancellation leaves
+// allowed.
+func (k Keeper) cancelUnreadyKeyTransition(ctx sdk.Context, t types.KeyTransition, allowed []string) bool {
 	eligible, total := k.eligibleTokens(ctx, t.PubKeyTypes, k.KeyCommitCutoffHeight(ctx)), k.TotalBondedTokens(ctx)
 	if moreThanTwoThirds(eligible, total) {
 		return false
 	}
 	k.deleteKeyTransition(ctx)
 	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeKeyTransitionCancelled,
-		strings.Join(t.PubKeyTypes, ","), eligible.String(), total.String(),
+		strings.Join(t.PubKeyTypes, ","), eligible.String(), total.String(), strings.Join(allowed, ","),
 	))
 	return true
 }
@@ -286,10 +297,9 @@ func (k Keeper) consPubKeyType(ctx sdk.Context, consAddr sdk.ConsAddress) (strin
 	return pk.Type(), true
 }
 
-// widenForKeyTransition allows both the current and t's schemes.
-func (k Keeper) widenForKeyTransition(ctx sdk.Context, t types.KeyTransition) {
-	cp := k.consensus.GetConsensusParams(ctx)
-	k.setAllowedPubKeyTypes(ctx, union(cp.Validator.PubKeyTypes, t.PubKeyTypes))
+// widenForKeyTransition allows both cp's and t's schemes.
+func (k Keeper) widenForKeyTransition(ctx sdk.Context, cp *tmproto.ConsensusParams, t types.KeyTransition) {
+	k.setAllowedPubKeyTypes(ctx, cp, union(cp.Validator.PubKeyTypes, t.PubKeyTypes))
 	t.Widened = true
 	k.setKeyTransition(ctx, t)
 }
@@ -345,11 +355,17 @@ func (k Keeper) switchKeys(ctx sdk.Context, allowed []string, cutoff int64) {
 	}
 }
 
-// setAllowedPubKeyTypes sets the consensus parameters' validator key types.
-func (k Keeper) setAllowedPubKeyTypes(ctx sdk.Context, keyTypes []string) {
-	cp := k.consensus.GetConsensusParams(ctx)
+// setAllowedPubKeyTypes stores cp with keyTypes as its validator key types.
+func (k Keeper) setAllowedPubKeyTypes(ctx sdk.Context, cp *tmproto.ConsensusParams, keyTypes []string) {
 	cp.Validator.PubKeyTypes = slices.Clone(keyTypes)
 	k.consensus.StoreConsensusParams(ctx, cp)
+}
+
+// validatorParams returns the stored consensus parameters, and false when they
+// have no validator parameters.
+func (k Keeper) validatorParams(ctx sdk.Context) (*tmproto.ConsensusParams, bool) {
+	cp := k.consensus.GetConsensusParams(ctx)
+	return cp, cp != nil && cp.Validator != nil
 }
 
 // union returns a followed by the members of b not in a.

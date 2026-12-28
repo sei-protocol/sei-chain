@@ -317,15 +317,6 @@ func validateKeyTransitionNotice(i interface{}) error {
 	return nil
 }
 
-// MinKeyTransitionNotice returns min when it is nonzero, and otherwise
-// DefaultMinKeyTransitionNotice.
-func MinKeyTransitionNotice(min time.Duration) time.Duration {
-	if min != 0 {
-		return min
-	}
-	return DefaultMinKeyTransitionNotice
-}
-
 // KeyTransitionNotice returns notice when it is nonzero, and otherwise twice
 // unbondingTime, bounded to between 7 and 22 days.
 func KeyTransitionNotice(notice, unbondingTime time.Duration) time.Duration {

@@ -373,8 +373,9 @@ func (msg MsgUndelegate) ValidateBasic() error {
 }
 
 // NewMsgCommitConsPubKey creates a MsgCommitConsPubKey, submitted by submitter,
-// committing valAddr to pubKey, with proof pubKey's and activeSignature the
-// active key's signature over CommitConsPubKeySignBytes.
+// committing valAddr to pubKey, with proof pubKey's signature over the
+// KeyOpMessage of kind pop and activeSignature the active key's signature over
+// the KeyOpMessage of kind rotate.
 func NewMsgCommitConsPubKey(submitter sdk.AccAddress, valAddr sdk.ValAddress, pubKey cryptotypes.PubKey, proof, activeSignature []byte) (*MsgCommitConsPubKey, error) {
 	pkAny, err := codectypes.NewAnyWithValue(pubKey)
 	if err != nil {
@@ -424,7 +425,7 @@ func (msg MsgCommitConsPubKey) UnpackInterfaces(unpacker codectypes.AnyUnpacker)
 
 // NewMsgDecommitConsPubKey creates a MsgDecommitConsPubKey, submitted by
 // submitter, removing valAddr's commitment to pubKey, with activeSig the
-// validator's active key's signature over DecommitConsPubKeySignBytes.
+// validator's active key's signature over the KeyOpMessage of kind decommit.
 func NewMsgDecommitConsPubKey(submitter sdk.AccAddress, valAddr sdk.ValAddress, pubKey cryptotypes.PubKey, activeSig []byte) (*MsgDecommitConsPubKey, error) {
 	pkAny, err := codectypes.NewAnyWithValue(pubKey)
 	if err != nil {
@@ -462,7 +463,7 @@ func (msg MsgDecommitConsPubKey) UnpackInterfaces(unpacker codectypes.AnyUnpacke
 
 // NewMsgActivateConsPubKey creates a MsgActivateConsPubKey, submitted by
 // submitter, making pubKey valAddr's active key, with proof pubKey's signature
-// over ActivateConsPubKeySignBytes.
+// over the KeyOpMessage of kind activate.
 func NewMsgActivateConsPubKey(submitter sdk.AccAddress, valAddr sdk.ValAddress, pubKey cryptotypes.PubKey, proof []byte) (*MsgActivateConsPubKey, error) {
 	pkAny, err := codectypes.NewAnyWithValue(pubKey)
 	if err != nil {

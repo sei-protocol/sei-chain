@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
-
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/test/factory"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -19,7 +18,7 @@ func TestReactorMixedSchemes(t *testing.T) {
 	ctx := t.Context()
 	cfg := configSetup(t)
 
-	keyTypes := []string{crypto.KeyTypeEd25519, crypto.KeyTypeEd25519, crypto.KeyTypeMLDSA65, crypto.KeyTypeSLHDSASHA2128s}
+	keyTypes := []crypto.KeyType{crypto.KeyTypeEd25519, crypto.KeyTypeEd25519, crypto.KeyTypeMLDSA65, crypto.KeyTypeSLHDSASHA2128s}
 	privVals := make([]types.PrivValidator, len(keyTypes))
 	vals := make([]*types.Validator, len(keyTypes))
 	for i, kt := range keyTypes {
@@ -30,7 +29,10 @@ func TestReactorMixedSchemes(t *testing.T) {
 	sort.Sort(types.PrivValidatorsByAddress(privVals))
 
 	params := factory.ConsensusParams()
-	params.Validator.PubKeyTypes = crypto.KeyTypes
+	params.Validator.PubKeyTypes = nil
+	for _, kt := range crypto.KeyTypes {
+		params.Validator.PubKeyTypes = append(params.Validator.PubKeyTypes, string(kt))
+	}
 	// SLH-DSA-SHA2-128s takes hundreds of milliseconds to sign a precommit.
 	params.Timeout.Vote = 2 * time.Second
 	params.Timeout.Propose = 2 * time.Second
@@ -43,12 +45,13 @@ func TestReactorMixedSchemes(t *testing.T) {
 		reactor.SwitchToConsensus(reactor.state.GetState(), false)
 	}
 
+	// Every node commits blocks whose commits verify and hold each scheme's
+	// signatures.
 	valSet := types.NewValidatorSet(vals)
 	for _, sub := range rts.subs {
 		for {
-			msg, err := sub.Next(ctx)
+			block, err := nextBlock(ctx, sub, valSet)
 			require.NoError(t, err)
-			block := msg.Data().(types.EventDataNewBlock).Block
 			if block.Height < 3 {
 				continue
 			}
@@ -64,6 +67,5 @@ func TestReactorMixedSchemes(t *testing.T) {
 			require.LessOrEqual(t, int64(block.LastCommit.ToProto().Size()), types.MaxCommitBytesForValidators(valSet))
 			break
 		}
-		break
 	}
 }

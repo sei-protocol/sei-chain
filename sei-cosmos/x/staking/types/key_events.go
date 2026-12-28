@@ -50,7 +50,7 @@ var KeyEventLayouts = map[string]KeyEventLayout{
 	},
 	EventTypeKeyTransitionCancelled: {
 		Indexed: []string{AttributeKeyPubKeyTypes},
-		Data:    []string{AttributeKeyEligibleTokens, AttributeKeyBondedTokens},
+		Data:    []string{AttributeKeyEligibleTokens, AttributeKeyBondedTokens, AttributeKeyAllowedKeyTypes},
 	},
 	EventTypeKeyTransitionWithdrawn: {
 		Indexed: []string{AttributeKeySwitchTime},

@@ -20,10 +20,4 @@ message PublicKey {
   }
   reserved 2, 3;
   reserved "secp256k1", "sr25519";
-  // Reserved for the other SLH-DSA parameter sets.
-  reserved 10 to 15, 17 to 21;
-  reserved "slh_dsa_shake_128f", "slh_dsa_shake_192f", "slh_dsa_shake_256f", "slh_dsa_shake_128s", "slh_dsa_shake_192s", "slh_dsa_sha2_128f", "slh_dsa_sha2_192f", "slh_dsa_sha2_192s", "slh_dsa_sha2_256f", "slh_dsa_sha2_256s", "slh_dsa_shake_256s";
-  // Reserved, unlikely to be implemented.
-  reserved 4 to 6;
-  reserved "ed448", "ecdsa_p384", "ecdsa_p521";
 }

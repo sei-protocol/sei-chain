@@ -504,3 +504,20 @@ func TestOnlyValidatorIsUs(t *testing.T) {
 	require.False(t, onlyValidatorIsUs(stateWith(next, other), held))
 	require.False(t, onlyValidatorIsUs(stateWith(current), nil), "not a validator node")
 }
+
+func TestKeyInValidatorSet(t *testing.T) {
+	current := crypto.TestEd25519PrivKey([]byte("held-current")).Public()
+	next := crypto.TestEd25519PrivKey([]byte("held-next")).Public()
+	other := crypto.TestEd25519PrivKey([]byte("held-other")).Public()
+	held := []crypto.PubKey{current, next}
+
+	got, ok := keyInValidatorSet(types.NewValidatorSet([]*types.Validator{types.NewValidator(next, 10)}), held).Get()
+	require.True(t, ok)
+	require.Equal(t, next, got, "a node signing with its next key")
+
+	got, ok = keyInValidatorSet(types.NewValidatorSet([]*types.Validator{types.NewValidator(current, 10)}), held).Get()
+	require.True(t, ok)
+	require.Equal(t, current, got)
+
+	require.False(t, keyInValidatorSet(types.NewValidatorSet([]*types.Validator{types.NewValidator(other, 10)}), held).IsPresent())
+}

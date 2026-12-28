@@ -35,6 +35,7 @@ const (
 	AttributeKeyAutomatic         = "automatic"
 	AttributeKeyPubKeyTypes       = "pub_key_types"
 	AttributeKeyRemovedKeyTypes   = "removed_key_types"
+	AttributeKeyAllowedKeyTypes   = "allowed_key_types"
 	AttributeKeyRemovalHeight     = "removal_height"
 	AttributeKeySwitchTime        = "switch_time"
 	AttributeKeyCommissionRate    = "commission_rate"

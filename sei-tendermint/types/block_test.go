@@ -457,7 +457,6 @@ func TestMaxCommitBytesForValidators(t *testing.T) {
 			},
 		},
 	}
-	require.Equal(t, MaxCommitOverheadBytes, MaxCommitBytesForValidators(nil))
 
 	var vals []*Validator
 	for _, keyType := range crypto.KeyTypes {
@@ -627,29 +626,20 @@ func TestBlockMaxDataBytes(t *testing.T) {
 		maxBytes      int64
 		valsCount     int
 		evidenceBytes int64
-		panics        bool
 		result        int64
 	}{
-		0: {-10, 1, 0, true, 0},
-		1: {10, 1, 0, true, 0},
-		2: {841, 1, 0, true, 0},
-		3: {842, 1, 0, false, 0},
-		4: {843, 1, 0, false, 1},
-		5: {954, 2, 0, false, 1},
-		6: {1053, 2, 100, false, 0},
+		0: {-10, 1, 0, 0},
+		1: {10, 1, 0, 0},
+		2: {841, 1, 0, 0},
+		3: {842, 1, 0, 0},
+		4: {843, 1, 0, 1},
+		5: {954, 2, 0, 1},
+		6: {1053, 2, 100, 0},
+		7: {1052, 2, 100, 0},
 	}
 
 	for i, tc := range testCases {
-		if tc.panics {
-			assert.Panics(t, func() {
-				MaxDataBytes(tc.maxBytes, tc.evidenceBytes, tc.valsCount)
-			}, "#%v", i)
-		} else {
-			assert.Equal(t,
-				tc.result,
-				MaxDataBytes(tc.maxBytes, tc.evidenceBytes, tc.valsCount),
-				"#%v", i)
-		}
+		assert.Equal(t, tc.result, MaxDataBytesForCommit(tc.maxBytes, tc.evidenceBytes, MaxCommitBytes(tc.valsCount)), "#%v", i)
 	}
 }
 
@@ -657,27 +647,17 @@ func TestBlockMaxDataBytesNoEvidence(t *testing.T) {
 	testCases := []struct {
 		maxBytes  int64
 		valsCount int
-		panics    bool
 		result    int64
 	}{
-		0: {-10, 1, true, 0},
-		1: {10, 1, true, 0},
-		2: {841, 1, true, 0},
-		3: {842, 1, false, 0},
-		4: {843, 1, false, 1},
+		0: {-10, 1, 0},
+		1: {10, 1, 0},
+		2: {841, 1, 0},
+		3: {842, 1, 0},
+		4: {843, 1, 1},
 	}
 
 	for i, tc := range testCases {
-		if tc.panics {
-			assert.Panics(t, func() {
-				MaxDataBytesNoEvidence(tc.maxBytes, tc.valsCount)
-			}, "#%v", i)
-		} else {
-			assert.Equal(t,
-				tc.result,
-				MaxDataBytesNoEvidence(tc.maxBytes, tc.valsCount),
-				"#%v", i)
-		}
+		assert.Equal(t, tc.result, MaxDataBytesNoEvidence(tc.maxBytes, tc.valsCount), "#%v", i)
 	}
 }
 

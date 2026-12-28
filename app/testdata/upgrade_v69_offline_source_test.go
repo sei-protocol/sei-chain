@@ -24,6 +24,8 @@ import (
 const (
 	v69OfflineUpgradeName = "v6.9"
 	// v69OfflineStakingVersionBefore is the staking consensus version v6.8 records.
+	// v6.9 keeps it: the new KeyTransitionNotice param is read with GetIfExists,
+	// so staking needs no migration.
 	v69OfflineStakingVersionBefore uint64 = 2
 )
 

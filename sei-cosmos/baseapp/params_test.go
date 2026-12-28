@@ -75,6 +75,6 @@ func TestValidateValidatorParams(t *testing.T) {
 
 func TestValidateValidatorParamsAcceptsEachKeyType(t *testing.T) {
 	for _, kt := range tmcrypto.KeyTypes {
-		require.NoError(t, baseapp.ValidateValidatorParams(tmproto.ValidatorParams{PubKeyTypes: []string{kt}}), kt)
+		require.NoError(t, baseapp.ValidateValidatorParams(tmproto.ValidatorParams{PubKeyTypes: []string{string(kt)}}), kt)
 	}
 }

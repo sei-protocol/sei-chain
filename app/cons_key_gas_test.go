@@ -20,15 +20,18 @@ import (
 func TestConsKeyTxsFitCLIDefaultGas(t *testing.T) {
 	for _, from := range tmcrypto.KeyTypes {
 		for _, to := range stakingtypes.CommittableConsPubKeyTypes {
-			t.Run(from+"_to_"+to, func(t *testing.T) {
+			t.Run(string(from)+"_to_"+to, func(t *testing.T) {
 				a := processblock.NewTestApp(t)
 				processblock.CommonPreset(a)
-				activePriv, activePk := newConsKey(t, from)
+				activePriv, activePk := newConsKey(t, string(from))
 				val := a.NewSignableValidator("operator", activePk)
 				a.FundAccount(sdk.AccAddress(val), 100_000_000_000)
 				a.NewDelegation(sdk.AccAddress(val), val, 7_000_000)
 				cp := a.GetConsensusParams(a.Ctx())
-				cp.Validator.PubKeyTypes = tmcrypto.KeyTypes
+				cp.Validator.PubKeyTypes = nil
+				for _, kt := range tmcrypto.KeyTypes {
+					cp.Validator.PubKeyTypes = append(cp.Validator.PubKeyTypes, string(kt))
+				}
 				a.StoreConsensusParams(a.Ctx(), cp)
 				a.RunBlock(nil)
 				validator, found := a.StakingKeeper.GetValidator(a.Ctx(), val)
@@ -64,7 +67,7 @@ func TestConsKeyTxsFitCLIDefaultGas(t *testing.T) {
 
 func newConsKey(t *testing.T, keyType string) (tmcrypto.PrivKey, cryptotypes.PubKey) {
 	t.Helper()
-	priv, err := tmcrypto.GeneratePrivKey(keyType)
+	priv, err := tmcrypto.GeneratePrivKey(tmcrypto.KeyType(keyType))
 	require.NoError(t, err)
 	pk, err := cryptocodec.FromTmPubKeyInterface(priv.Public())
 	require.NoError(t, err)

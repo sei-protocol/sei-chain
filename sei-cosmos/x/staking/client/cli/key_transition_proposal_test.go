@@ -41,9 +41,9 @@ func submittedKeyTransition(t *testing.T, args ...string) map[string]any {
 }
 
 func TestSubmitKeyTransitionProposalCmd(t *testing.T) {
-	content := submittedKeyTransition(t, "--pub-key-types", tmcrypto.KeyTypeEd25519+","+tmcrypto.KeyTypeMLDSA44,
+	content := submittedKeyTransition(t, "--pub-key-types", string(tmcrypto.KeyTypeEd25519)+","+string(tmcrypto.KeyTypeMLDSA44),
 		"--switch-time", "2027-03-01T00:00:00Z")
-	require.Equal(t, []any{tmcrypto.KeyTypeEd25519, tmcrypto.KeyTypeMLDSA44}, content["pub_key_types"])
+	require.Equal(t, []any{string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44)}, content["pub_key_types"])
 	require.Equal(t, "2027-03-01T00:00:00Z", content["switch_time"])
 
 	withdrawal := submittedKeyTransition(t, "--withdraw")
@@ -56,8 +56,8 @@ func TestSubmitKeyTransitionProposalCmdErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		"bad switch time":       {[]string{"--pub-key-types", tmcrypto.KeyTypeMLDSA44, "--switch-time", "tomorrow"}, "--switch-time"},
-		"withdraw with types":   {[]string{"--withdraw", "--pub-key-types", tmcrypto.KeyTypeMLDSA44}, "--withdraw takes no --pub-key-types"},
+		"bad switch time":       {[]string{"--pub-key-types", string(tmcrypto.KeyTypeMLDSA44), "--switch-time", "tomorrow"}, "--switch-time"},
+		"withdraw with types":   {[]string{"--withdraw", "--pub-key-types", string(tmcrypto.KeyTypeMLDSA44)}, "--withdraw takes no --pub-key-types"},
 		"bad deposit":           {[]string{"--withdraw", "--deposit", "ten"}, "ten"},
 		"invalid key type list": {[]string{"--pub-key-types", "rsa", "--switch-time", "2027-03-01T00:00:00Z"}, "rsa"},
 	} {

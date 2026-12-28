@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmjson "github.com/sei-protocol/sei-chain/sei-tendermint/libs/json"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/privval"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -18,7 +19,7 @@ func MakeGenValidatorCommand() *cobra.Command {
 		Use:   "gen-validator",
 		Short: "Generate new validator keypair",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			pv, err := privval.GenFilePV("", "", keyType)
+			pv, err := privval.GenFilePV("", "", crypto.KeyType(keyType))
 			if err != nil {
 				return err
 			}

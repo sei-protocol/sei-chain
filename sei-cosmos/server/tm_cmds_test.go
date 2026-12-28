@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,6 +42,9 @@ func TestPromoteNextValidatorKeyKeepsTheReplacedKey(t *testing.T) {
 	require.Equal(t, pv.Key.Address, prev.Address)
 	_, err = os.Stat(pvm.NextKeyFilePath(keyFile))
 	require.ErrorIs(t, err, os.ErrNotExist)
+	pubKey, err := os.ReadFile(filepath.Join(filepath.Dir(keyFile), "validator_pubkey.txt"))
+	require.NoError(t, err)
+	require.Equal(t, fmt.Sprintf("validator:%s", next.PubKey), string(pubKey))
 }
 
 func TestPromoteNextValidatorKeyKeepsAnEarlierReplacedKey(t *testing.T) {
@@ -116,7 +120,7 @@ func TestGenNextValidatorKeyAndShowValidator(t *testing.T) {
 	_, err := runCmd(ctx, ShowValidatorCmd(), "--next")
 	require.ErrorContains(t, err, "no next validator key")
 
-	out, err := runCmd(ctx, GenNextValidatorKeyCmd(), "--key", tmcrypto.KeyTypeMLDSA65)
+	out, err := runCmd(ctx, GenNextValidatorKeyCmd(), "--key", string(tmcrypto.KeyTypeMLDSA65))
 	require.NoError(t, err)
 	next, err := pvm.LoadFilePVKey(pvm.NextKeyFilePath(cfg.PrivValidator.KeyFile()))
 	require.NoError(t, err)

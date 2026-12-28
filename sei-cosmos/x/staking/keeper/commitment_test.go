@@ -40,14 +40,14 @@ func (f *rotationFixture) createValidator(msg *types.MsgCreateValidator) error {
 func TestCreateValidatorWithACommittableKey(t *testing.T) {
 	f := newRotationFixture(t)
 	val := f.newOperator()
-	_, pk := f.key(t, tmcrypto.KeyTypeMLDSA44, "created")
+	_, pk := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "created")
 
 	require.ErrorIs(t, f.createValidator(f.createValidatorMsg(t, val, pk, 1)), types.ErrInvalidConsPubKeyProof,
 		"a proof at another nonce")
 	badProof := f.createValidatorMsg(t, val, pk, 0)
 	badProof.PubkeyProof[0] ^= 1
 	require.ErrorIs(t, f.createValidator(badProof), types.ErrInvalidConsPubKeyProof)
-	_, notAllowed := f.key(t, tmcrypto.KeyTypeMLDSA65, "not allowed")
+	_, notAllowed := f.key(t, string(tmcrypto.KeyTypeMLDSA65), "not allowed")
 	require.ErrorIs(t, f.createValidator(f.createValidatorMsg(t, val, notAllowed, 0)), types.ErrValidatorPubKeyTypeNotSupported)
 
 	require.NoError(t, f.createValidator(f.createValidatorMsg(t, val, pk, 0)))
@@ -64,7 +64,7 @@ func TestKeyCommitCutoffFreezesStake(t *testing.T) {
 	f := newRotationFixture(t)
 	k := f.app.StakingKeeper
 	val := f.newOperator()
-	_, pk := f.key(t, tmcrypto.KeyTypeMLDSA44, "after cutoff")
+	_, pk := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "after cutoff")
 	msg := f.createValidatorMsg(t, val, pk, 0)
 	require.NoError(t, k.InitConsKeyGenesis(f.sh.Ctx, &types.GenesisState{KeyCommitCutoffHeight: f.sh.Ctx.BlockHeight()}))
 	require.Equal(t, f.sh.Ctx.BlockHeight(), k.KeyCommitCutoffHeight(f.sh.Ctx))
@@ -89,7 +89,7 @@ func TestInitConsKeyGenesis(t *testing.T) {
 	f := newRotationFixture(t)
 	k := f.app.StakingKeeper
 	val := f.vals[0]
-	_, pk := f.key(t, tmcrypto.KeyTypeMLDSA44, "genesis")
+	_, pk := f.key(t, string(tmcrypto.KeyTypeMLDSA44), "genesis")
 	pkAny, err := codectypes.NewAnyWithValue(pk)
 	require.NoError(t, err)
 	genesis := func(valAddr string, c types.ConsPubKeyCommitment) *types.GenesisState {

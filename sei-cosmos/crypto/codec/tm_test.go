@@ -16,8 +16,8 @@ import (
 
 // consensusKeys returns a valid SDK public key of each consensus scheme, and a
 // copy whose encoding is one byte short.
-func consensusKeys(t *testing.T) map[string][2]cryptotypes.PubKey {
-	keys := map[string][2]cryptotypes.PubKey{}
+func consensusKeys(t *testing.T) map[tmcrypto.KeyType][2]cryptotypes.PubKey {
+	keys := map[tmcrypto.KeyType][2]cryptotypes.PubKey{}
 	for _, kt := range tmcrypto.KeyTypes {
 		tmPk := tmcrypto.TestPrivKey(kt, []byte("codec")).Public()
 		good, err := codec.FromTmPubKeyInterface(tmPk)

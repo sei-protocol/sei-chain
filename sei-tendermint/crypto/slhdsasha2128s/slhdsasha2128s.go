@@ -42,7 +42,7 @@ type PublicKey struct {
 // Signature is an SLH-DSA-SHA2-128s signature.
 type Signature struct {
 	utils.ReadOnly
-	sig string
+	sig [SignatureSize]byte
 }
 
 // SecretKey is an SLH-DSA-SHA2-128s secret key. It is not comparable; compare public keys instead.
@@ -65,7 +65,7 @@ func SignatureFromBytes(b []byte) (Signature, error) {
 	if got, want := len(b), SignatureSize; got != want {
 		return Signature{}, fmt.Errorf("slh_dsa_sha2_128s: bad signature length: got %d, want %d", got, want)
 	}
-	return Signature{sig: string(b)}, nil
+	return Signature{sig: [SignatureSize]byte(b)}, nil
 }
 
 // SecretKeyFromSecretBytes constructs a secret key from its FIPS 205 encoding.
@@ -118,7 +118,7 @@ func (k SecretKey) Public() PublicKey {
 func (k SecretKey) Sign(msg []byte) Signature {
 	// SignRandomized only fails when the random source does, and crypto/rand does not.
 	sig := utils.OrPanic1(slhdsa.SignRandomized(k.key(), rand.Reader, slhdsa.NewMessage(msg), nil))
-	return Signature{sig: string(sig)}
+	return Signature{sig: [SignatureSize]byte(sig)}
 }
 
 // Verify reports whether sig is k's signature over msg.
@@ -127,7 +127,7 @@ func (k PublicKey) Verify(msg []byte, sig Signature) error {
 	if err := pk.UnmarshalBinary(k.key[:]); err != nil {
 		return fmt.Errorf("slh_dsa_sha2_128s: %w", err)
 	}
-	if !slhdsa.Verify(&pk, slhdsa.NewMessage(msg), []byte(sig.sig), nil) {
+	if !slhdsa.Verify(&pk, slhdsa.NewMessage(msg), sig.sig[:], nil) {
 		return fmt.Errorf("slh_dsa_sha2_128s: invalid signature")
 	}
 	return nil
@@ -137,7 +137,7 @@ func (k PublicKey) Verify(msg []byte, sig Signature) error {
 func (k PublicKey) Bytes() []byte { return k.key[:] }
 
 // Bytes returns the signature bytes.
-func (s Signature) Bytes() []byte { return []byte(s.sig) }
+func (s Signature) Bytes() []byte { return s.sig[:] }
 
 // Address is the SHA256-20 of the raw public key bytes.
 func (k PublicKey) Address() tmbytes.HexBytes {
@@ -155,7 +155,7 @@ func (k PublicKey) String() string {
 }
 func (k PublicKey) GoString() string { return k.String() }
 func (s Signature) String() string {
-	return "slh_dsa_sha2_128s:sig:" + hex.EncodeToString([]byte(s.sig))
+	return "slh_dsa_sha2_128s:sig:" + hex.EncodeToString(s.sig[:])
 }
 func (s Signature) GoString() string { return s.String() }
 

@@ -232,7 +232,7 @@ func TestValidateGenesis(t *testing.T) {
 	genValidators1[0] = teststaking.NewValidator(t, sdk.ValAddress(pk.Address()), pk)
 	genValidators1[0].Tokens = sdk.OneInt()
 	genValidators1[0].DelegatorShares = sdk.OneDec()
-	mldsa44 := pqPubKey(t, tmcrypto.KeyTypeMLDSA44, "a")
+	mldsa44 := pqPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "a")
 	// genValidators returns a fresh copy of one bonded-capable genesis validator.
 	genValidators := func() []types.Validator {
 		v := teststaking.NewValidator(t, sdk.ValAddress(pk.Address()), pk)
@@ -284,17 +284,17 @@ func TestValidateGenesis(t *testing.T) {
 		{"too many key commitments", func(data *types.GenesisState) {
 			data.Validators = genValidators()
 			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, pk, mldsa44,
-				pqPubKey(t, tmcrypto.KeyTypeMLDSA65, "b"), pqPubKey(t, tmcrypto.KeyTypeMLDSA87, "c"), pqPubKey(t, tmcrypto.KeyTypeMLDSA44, "d"))
+				pqPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "b"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA87), "c"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "d"))
 		}, true},
 		{"too many key commitments with the active key implied", func(data *types.GenesisState) {
 			data.Validators = genValidators()
 			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, mldsa44,
-				pqPubKey(t, tmcrypto.KeyTypeMLDSA65, "b"), pqPubKey(t, tmcrypto.KeyTypeMLDSA87, "c"), pqPubKey(t, tmcrypto.KeyTypeMLDSA44, "d"))
+				pqPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "b"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA87), "c"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA44), "d"))
 		}, true},
 		{"four key commitments with the active key implied", func(data *types.GenesisState) {
 			data.Validators = genValidators()
 			data.ConsPubKeyCommitments = commitments(t, valAddr, 0, mldsa44,
-				pqPubKey(t, tmcrypto.KeyTypeMLDSA65, "b"), pqPubKey(t, tmcrypto.KeyTypeMLDSA87, "c"))
+				pqPubKey(t, string(tmcrypto.KeyTypeMLDSA65), "b"), pqPubKey(t, string(tmcrypto.KeyTypeMLDSA87), "c"))
 		}, false},
 		{"key committed twice", func(data *types.GenesisState) {
 			data.Validators = genValidators()
@@ -339,7 +339,7 @@ func TestValidateGenesis(t *testing.T) {
 
 func pqPubKey(t *testing.T, keyType, seed string) cryptotypes.PubKey {
 	t.Helper()
-	pk, err := cryptocodec.FromTmPubKeyInterface(tmcrypto.TestPrivKey(keyType, []byte(seed)).Public())
+	pk, err := cryptocodec.FromTmPubKeyInterface(tmcrypto.TestPrivKey(tmcrypto.KeyType(keyType), []byte(seed)).Public())
 	require.NoError(t, err)
 	return pk
 }
@@ -362,8 +362,8 @@ func TestValidateKeyTransitionGenesis(t *testing.T) {
 	switchTime := time.Unix(1_000_000, 0).UTC()
 	valid := func() *types.GenesisState {
 		data := types.DefaultGenesisState()
-		data.KeyTransition = &types.KeyTransition{PubKeyTypes: []string{tmcrypto.KeyTypeMLDSA44}, SwitchTime: switchTime}
-		data.ConsPubKeyTypeRemovals = []types.ConsPubKeyTypeRemoval{{PubKeyType: tmcrypto.KeyTypeEd25519, Height: 10}}
+		data.KeyTransition = &types.KeyTransition{PubKeyTypes: []string{string(tmcrypto.KeyTypeMLDSA44)}, SwitchTime: switchTime}
+		data.ConsPubKeyTypeRemovals = []types.ConsPubKeyTypeRemoval{{PubKeyType: string(tmcrypto.KeyTypeEd25519), Height: 10}}
 		data.MinKeyTransitionNotice = time.Hour
 		data.KeyTransitionNoticeFloor = types.KeyTransitionNoticeFloor{Last: time.Hour, Floor: time.Hour}
 		return data
@@ -373,7 +373,7 @@ func TestValidateKeyTransitionGenesis(t *testing.T) {
 	for name, mutate := range map[string]func(*types.GenesisState){
 		"negative key commit cutoff":      func(d *types.GenesisState) { d.KeyCommitCutoffHeight = -1 },
 		"unknown key type":                func(d *types.GenesisState) { d.KeyTransition.PubKeyTypes = []string{"rsa"} },
-		"no committable scheme":           func(d *types.GenesisState) { d.KeyTransition.PubKeyTypes = []string{tmcrypto.KeyTypeEd25519} },
+		"no committable scheme":           func(d *types.GenesisState) { d.KeyTransition.PubKeyTypes = []string{string(tmcrypto.KeyTypeEd25519)} },
 		"no switch time":                  func(d *types.GenesisState) { d.KeyTransition.SwitchTime = time.Time{} },
 		"widened":                         func(d *types.GenesisState) { d.KeyTransition.Widened = true },
 		"negative minimum notice":         func(d *types.GenesisState) { d.MinKeyTransitionNotice = -time.Hour },
