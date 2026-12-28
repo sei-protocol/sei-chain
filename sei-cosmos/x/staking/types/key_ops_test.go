@@ -162,3 +162,9 @@ func TestKeyRotationStoreKeys(t *testing.T) {
 	require.Equal(t, join(types.CommittedConsAddrKey, lpCons), types.GetCommittedConsAddrKey(cons))
 	require.Equal(t, join(types.ConsKeySequenceKey, lpVal), types.GetConsKeySequenceKey(val))
 }
+
+func TestConsKeyVerifyGasCoversEveryKeyType(t *testing.T) {
+	for _, keyType := range tmcrypto.KeyTypes {
+		require.NotZero(t, types.ConsKeyVerifyGas[string(keyType)], keyType)
+	}
+}

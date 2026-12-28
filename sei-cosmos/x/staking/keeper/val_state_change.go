@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"sort"
+	"strings"
 
 	gogotypes "github.com/gogo/protobuf/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
@@ -126,7 +127,7 @@ func (k Keeper) ApplyAndReturnValidatorSetUpdates(ctx sdk.Context) (updates []ab
 		return nil, err
 	}
 
-	k.switchIneligibleKeys(ctx, maxValidators)
+	k.switchIneligibleKeys(ctx, maxValidators, last)
 
 	// Iterate over validators, highest power to lowest.
 	iterator := k.ValidatorsPowerStoreIterator(ctx)
@@ -421,13 +422,24 @@ func sortNoLongerBonded(last validatorsByAddr) ([][]byte, error) {
 // the power index whose active key is not eligible under the allowed schemes
 // and the key commit cutoff its earliest eligible committed key, and jails,
 // without slashing, those that have none, so that no update for an ineligible
-// key reaches Tendermint.
-func (k Keeper) switchIneligibleKeys(ctx sdk.Context, maxValidators uint32) {
+// key reaches Tendermint. Validators in last are skipped while the eligibility
+// rules are those it last checked under.
+func (k Keeper) switchIneligibleKeys(ctx sdk.Context, maxValidators uint32, last validatorsByAddr) {
+	rules, known := k.keyEligibilityRules(ctx)
+	store := ctx.KVStore(k.storeKey)
+	checked := last
+	recorded := store.Get(types.LastKeyEligibilityRulesKey)
+	if !known || !bytes.Equal(recorded, rules) {
+		// A validator's active key changes only through a key operation, which
+		// checks it, so under unchanged rules only validators entering the set
+		// can be ineligible.
+		checked = nil
+	}
 	handled := map[string]bool{}
 	for {
-		ineligible := k.ineligibleBondable(ctx, maxValidators)
+		ineligible := k.ineligibleBondable(ctx, maxValidators, checked)
 		if len(ineligible) == 0 {
-			return
+			break
 		}
 		for _, validator := range ineligible {
 			// Each pass switches a validator to an eligible key or jails it, so one
@@ -443,16 +455,39 @@ func (k Keeper) switchIneligibleKeys(ctx sdk.Context, maxValidators uint32) {
 			k.switchOrJail(ctx, validator, allowedPubKeyTypes(ctx, pk), k.KeyCommitCutoffHeight(ctx))
 		}
 	}
+	if known && !bytes.Equal(recorded, rules) {
+		store.Set(types.LastKeyEligibilityRulesKey, rules)
+	}
+}
+
+// keyEligibilityRules returns the allowed schemes and the key commit cutoff
+// height, encoded for comparison, and false when the context has no validator
+// parameters.
+func (k Keeper) keyEligibilityRules(ctx sdk.Context) ([]byte, bool) {
+	cp := ctx.ConsensusParams()
+	if cp == nil || cp.Validator == nil {
+		return nil, false
+	}
+	rules := sdk.Uint64ToBigEndian(uint64(k.KeyCommitCutoffHeight(ctx))) //nolint:gosec // cutoff heights are nonnegative
+	return append(rules, strings.Join(cp.Validator.PubKeyTypes, ",")...), true
 }
 
 // ineligibleBondable returns the validators among the first maxValidators of
-// the power index whose active key is not eligible.
-func (k Keeper) ineligibleBondable(ctx sdk.Context, maxValidators uint32) []types.Validator {
+// the power index, other than those in checked, whose active key is not
+// eligible.
+func (k Keeper) ineligibleBondable(ctx sdk.Context, maxValidators uint32, checked validatorsByAddr) []types.Validator {
 	var ineligible []types.Validator
 	iterator := k.ValidatorsPowerStoreIterator(ctx)
 	defer func() { _ = iterator.Close() }()
 	for count := uint32(0); iterator.Valid() && count < maxValidators; iterator.Next() {
-		validator := k.mustGetValidator(ctx, sdk.ValAddress(iterator.Value()))
+		valAddr := sdk.ValAddress(iterator.Value())
+		if _, skip := checked[valAddr.String()]; skip {
+			// The power index is in descending order, so a validator after one
+			// with zero power also has none and ends the walk below.
+			count++
+			continue
+		}
+		validator := k.mustGetValidator(ctx, valAddr)
 		if validator.PotentialConsensusPower(k.PowerReduction(ctx)) == 0 {
 			break
 		}
