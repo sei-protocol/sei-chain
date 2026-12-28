@@ -3,14 +3,19 @@
 package app_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/signing"
+	paramstypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/params/types"
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
+	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/sei-protocol/sei-chain/testutil/processblock"
 	"github.com/sei-protocol/sei-chain/testutil/processblock/msgs"
 	"github.com/sei-protocol/sei-chain/upgradetest"
@@ -46,6 +51,17 @@ func applyV69(t *testing.T, app *processblock.App) {
 	})
 }
 
+func v69StoreEntries(t *testing.T, store sdk.KVStore) map[string][]byte {
+	t.Helper()
+	iterator := store.Iterator(nil, nil)
+	defer func() { require.NoError(t, iterator.Close()) }()
+	entries := map[string][]byte{}
+	for ; iterator.Valid(); iterator.Next() {
+		entries[string(iterator.Key())] = append([]byte(nil), iterator.Value()...)
+	}
+	return entries
+}
+
 func TestV69Upgrade(t *testing.T) {
 	a := newV69Chain(t)
 	sender := a.NewSignableAccount("v69/sender")
@@ -69,34 +85,118 @@ func TestV69Upgrade(t *testing.T) {
 	require.Equal(t, sendAmount, a.BankKeeper.GetBalance(a.Ctx(), recipient, "usei").Amount.Int64())
 }
 
-func TestV69CrossVersion(t *testing.T) {
-	upgradetest.RunCrossVersion(t,
-		func(t *testing.T, chain *upgradetest.CrossVersion) {
-			versions := v69ModuleVersions(t, chain)
-			require.NotEmpty(t, versions)
-		},
-		func(t *testing.T, chain *upgradetest.CrossVersion) {
-			require.Positive(t, v69AppliedHeight(t, chain))
-			require.NotEmpty(t, v69ModuleVersions(t, chain))
+func TestV69UnupgradedBinaryHaltsAtPlanHeight(t *testing.T) {
+	t.Setenv("UPGRADE_VERSION_LIST", "v6.8")
+	a := processblock.NewTestApp(t)
+	processblock.CommonPreset(a)
+	a.RegisterUpgradeHandlers()
+	require.False(t, a.UpgradeKeeper.HasHandler(v69UpgradeName))
+	require.NoError(t, a.UpgradeKeeper.ScheduleUpgrade(a.Ctx(), upgradetypes.Plan{
+		Name: v69UpgradeName, Height: 3,
+	}))
+	a.RunBlock(nil)
+	a.RunBlock(nil)
+	// FinalizeBlock directly: RunBlock's deferred commit would replace the halt panic.
+	var panicked any
+	func() {
+		defer func() { panicked = recover() }()
+		_, err := a.FinalizeBlock(context.Background(), &abci.RequestFinalizeBlock{
+			Hash:   []byte("v69-unupgraded-halt"),
+			Header: &tmproto.Header{ChainID: a.ChainID, Height: a.LastBlockHeight() + 1},
+		})
+		require.NoError(t, err, "FinalizeBlock returned without panicking")
+	}()
+	require.NotNil(t, panicked, "the binary produced the v6.9 plan height")
+	require.Contains(t, fmt.Sprint(panicked), `UPGRADE "v6.9" NEEDED`)
+	require.Contains(t, fmt.Sprint(panicked), "height: 3")
+}
 
-			receiverBefore := v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String())
-			chain.RequireDeliverTxSuccess(t, "v6.9 bank send", chain.Seid(v69KeyringPassword,
-				"tx", "bank", "send", "admin", v69PostUpgradeBankReceiver.String(), v69PostUpgradeSendAmount,
-				"--from", "admin",
-				"--chain-id", "sei",
-				"--fees", "200000usei",
-				"--gas", "2000000",
-				"--broadcast-mode", "sync",
-				"--yes",
-				"--output", "json",
-			))
-			sent, err := sdk.ParseCoinNormalized(v69PostUpgradeSendAmount)
-			require.NoError(t, err)
-			require.Equal(t, receiverBefore.Add(sent.Amount).String(),
-				v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String()).String(),
-				"the bank send after v6.9 did not credit the receiver")
-		},
-	)
+// TestV69KeepsParams applies v6.9 to a chain and requires the params store,
+// and with it the allowed consensus key types, to be unchanged.
+func TestV69KeepsParams(t *testing.T) {
+	a := newV69Chain(t)
+	store := a.Ctx().KVStore(a.GetKey(paramstypes.StoreKey))
+	before := v69StoreEntries(t, store)
+
+	applyV69(t, a)
+
+	require.Equal(t, before, v69StoreEntries(t, store), "v6.9 changed the params store")
+	require.Equal(t, []string{"ed25519"}, a.GetConsensusParams(a.Ctx()).Validator.PubKeyTypes)
+}
+
+func TestV69CrossVersion(t *testing.T) {
+	upgradetest.RunCrossVersion(t, seedV68State, verifyV69State)
+}
+
+// seedV68State records the v6.8 version map and validator parameters.
+func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
+	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
+
+	chain.Record(t, "module_versions", v69ModuleVersions(t, chain))
+	chain.Record(t, "validator_params", v69ValidatorParams(t, chain))
+}
+
+// verifyV69State requires the upgrade to have applied at the planned height on
+// every validator, the version map and the allowed consensus key types to be
+// unchanged, the staking params to report the default key transition notice,
+// and a bank send to succeed.
+func verifyV69State(t *testing.T, chain *upgradetest.CrossVersion) {
+	require.Equal(t, v69UpgradeName, chain.UpgradeName(t))
+
+	appliedHeight := v69AppliedHeight(t, chain)
+	require.Equal(t, chain.TargetHeight(t), appliedHeight)
+	chain.Record(t, "applied_height", appliedHeight)
+	// A header carries the application hash of the state its parent produced, so
+	// the upgrade block's own result appears one height above the applied height.
+	chain.RequireBlockAgreement(t, appliedHeight, appliedHeight+1, appliedHeight+2, appliedHeight+3)
+
+	var before map[string]uint64
+	chain.Replay(t, "module_versions", &before)
+	after := v69ModuleVersions(t, chain)
+	chain.Record(t, "module_versions_after", after)
+	require.Equal(t, before, after, "v6.9 changed the version map")
+
+	output := chain.MustSeid(t, "", "q", "staking", "params", "--output", "json")
+	var params struct {
+		KeyTransitionNotice string `json:"key_transition_notice"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output), &params), output)
+	require.Equal(t, "0s", params.KeyTransitionNotice, output)
+
+	var validatorParams string
+	chain.Replay(t, "validator_params", &validatorParams)
+	require.Equal(t, validatorParams, v69ValidatorParams(t, chain),
+		"v6.9 changed the allowed consensus key types")
+
+	receiverBefore := v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String())
+	chain.RequireDeliverTxSuccess(t, "v6.9 bank send", chain.Seid(v69KeyringPassword,
+		"tx", "bank", "send", "admin", v69PostUpgradeBankReceiver.String(), v69PostUpgradeSendAmount,
+		"--from", "admin",
+		"--chain-id", "sei",
+		"--fees", "200000usei",
+		"--gas", "2000000",
+		"--broadcast-mode", "sync",
+		"--yes",
+		"--output", "json",
+	))
+	sent, err := sdk.ParseCoinNormalized(v69PostUpgradeSendAmount)
+	require.NoError(t, err)
+	require.Equal(t, receiverBefore.Add(sent.Amount).String(),
+		v69UseiBalance(t, chain, v69PostUpgradeBankReceiver.String()).String(),
+		"the bank send after v6.9 did not credit the receiver")
+}
+
+// v69ValidatorParams returns the baseapp validator parameters, which hold the
+// allowed consensus key types.
+func v69ValidatorParams(t *testing.T, chain *upgradetest.CrossVersion) string {
+	t.Helper()
+	output := chain.MustSeid(t, "", "q", "params", "subspace", "baseapp", "ValidatorParams", "--output", "json")
+	var param struct {
+		Value string `json:"value"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output), &param), output)
+	require.Contains(t, param.Value, `"ed25519"`, output)
+	return param.Value
 }
 
 func v69ModuleVersions(t *testing.T, chain *upgradetest.CrossVersion) map[string]uint64 {
