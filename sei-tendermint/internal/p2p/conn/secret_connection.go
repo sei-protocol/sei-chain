@@ -36,7 +36,7 @@ const (
 	dataSizeMax  = 1024
 	frameSize    = dataSizeLen + dataSizeMax
 	aeadOverhead = chacha20poly1305.Overhead
-	// maxPrefaceSize holds an X25519 key and an ML-KEM-768 key or ciphertext.
+	// maxPrefaceSize holds an X25519 key and an ML-KEM-1024 key or ciphertext.
 	maxPrefaceSize = 2048
 	aeadNonceSize  = chacha20poly1305.NonceSize
 
@@ -180,9 +180,9 @@ func MakeSecretConnection(ctx context.Context, conn Conn) (*SecretConnection, er
 	sc, err := func() (*SecretConnection, error) {
 		// Generate ephemeral keys for perfect forward secrecy.
 		loc := genEphKey()
-		locKEM, err := mlkem.GenerateKey768()
+		locKEM, err := mlkem.GenerateKey1024()
 		if err != nil {
-			return nil, fmt.Errorf("mlkem.GenerateKey768(): %w", err)
+			return nil, fmt.Errorf("mlkem.GenerateKey1024(): %w", err)
 		}
 		locKEMKey := locKEM.EncapsulationKey().Bytes()
 		prefaceMsg, err := exchangePlain(ctx, conn, &pb.Preface{StsPublicKey: loc.public[:], MlKemKey: locKEMKey})
@@ -192,7 +192,7 @@ func MakeSecretConnection(ctx context.Context, conn Conn) (*SecretConnection, er
 		if len(prefaceMsg.StsPublicKey) != len(ephPublic{}) {
 			return nil, errors.New("bad ephemeral key size")
 		}
-		remKEM, err := mlkem.NewEncapsulationKey768(prefaceMsg.MlKemKey)
+		remKEM, err := mlkem.NewEncapsulationKey1024(prefaceMsg.MlKemKey)
 		if err != nil {
 			return nil, fmt.Errorf("peer's ML-KEM key: %w", err)
 		}
