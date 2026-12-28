@@ -102,6 +102,9 @@ func ValidateChanges(changes []ParamChange) error {
 		}
 		if pc.Subspace == "baseapp" {
 			hasBaseapp = true
+			if pc.Key == "ValidatorParams" {
+				return ErrValidatorParamsChange
+			}
 		}
 	}
 

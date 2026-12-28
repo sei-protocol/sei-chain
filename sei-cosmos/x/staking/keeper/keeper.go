@@ -24,6 +24,8 @@ type Keeper struct {
 	hooks      types.StakingHooks
 	paramstore paramtypes.Subspace
 	tombstones types.TombstoneChecker
+	consensus  types.ConsensusParamsStore
+	local      *localConsKeys
 }
 
 // NewKeeper creates a new staking Keeper instance

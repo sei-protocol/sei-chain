@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"testing"
+	"time"
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
@@ -353,4 +354,37 @@ func commitments(t *testing.T, valAddr string, height int64, pks ...cryptotypes.
 		vc.Commitments = append(vc.Commitments, types.ConsPubKeyCommitment{Pubkey: pkAny, Height: height})
 	}
 	return []types.ValidatorConsPubKeyCommitments{vc}
+}
+
+// TestValidateKeyTransitionGenesis rejects a key transition genesis state that
+// the key transition rules could not reach.
+func TestValidateKeyTransitionGenesis(t *testing.T) {
+	switchTime := time.Unix(1_000_000, 0).UTC()
+	valid := func() *types.GenesisState {
+		data := types.DefaultGenesisState()
+		data.KeyTransition = &types.KeyTransition{PubKeyTypes: []string{string(tmcrypto.KeyTypeMLDSA44)}, SwitchTime: switchTime}
+		data.ConsPubKeyTypeRemovals = []types.ConsPubKeyTypeRemoval{{PubKeyType: string(tmcrypto.KeyTypeEd25519), Height: 10}}
+		data.MinKeyTransitionNotice = time.Hour
+		data.KeyTransitionNoticeFloor = types.KeyTransitionNoticeFloor{Last: time.Hour, Floor: time.Hour}
+		return data
+	}
+	require.NoError(t, staking.ValidateGenesis(valid()))
+
+	for name, mutate := range map[string]func(*types.GenesisState){
+		"negative key commit cutoff":      func(d *types.GenesisState) { d.KeyCommitCutoffHeight = -1 },
+		"unknown key type":                func(d *types.GenesisState) { d.KeyTransition.PubKeyTypes = []string{"rsa"} },
+		"no committable scheme":           func(d *types.GenesisState) { d.KeyTransition.PubKeyTypes = []string{string(tmcrypto.KeyTypeEd25519)} },
+		"no switch time":                  func(d *types.GenesisState) { d.KeyTransition.SwitchTime = time.Time{} },
+		"widened":                         func(d *types.GenesisState) { d.KeyTransition.Widened = true },
+		"negative minimum notice":         func(d *types.GenesisState) { d.MinKeyTransitionNotice = -time.Hour },
+		"negative notice floor":           func(d *types.GenesisState) { d.KeyTransitionNoticeFloor.Floor = -time.Hour },
+		"negative last notice":            func(d *types.GenesisState) { d.KeyTransitionNoticeFloor.Last = -time.Hour },
+		"removal of an unknown key type":  func(d *types.GenesisState) { d.ConsPubKeyTypeRemovals[0].PubKeyType = "rsa" },
+		"removal at a nonpositive height": func(d *types.GenesisState) { d.ConsPubKeyTypeRemovals[0].Height = 0 },
+		"negative key transition notice":  func(d *types.GenesisState) { d.Params.KeyTransitionNotice = -time.Hour },
+	} {
+		data := valid()
+		mutate(data)
+		require.Error(t, staking.ValidateGenesis(data), name)
+	}
 }

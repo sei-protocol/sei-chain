@@ -25,6 +25,10 @@ func NewParamChangeProposalHandler(k keeper.Keeper) govtypes.Handler {
 }
 
 func handleParameterChangeProposal(ctx sdk.Context, k keeper.Keeper, p *proposal.ParameterChangeProposal) error {
+	// A proposal submitted under older rules may hold a change they no longer allow.
+	if err := proposal.ValidateChanges(p.Changes); err != nil {
+		return err
+	}
 	for _, c := range p.Changes {
 		ss, ok := k.GetSubspace(c.Subspace)
 		if !ok {

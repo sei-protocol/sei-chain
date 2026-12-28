@@ -20,6 +20,7 @@ import (
 	cryptocodec "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/codec"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/module/testutil"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/x/gov"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/client/cli"
 )
@@ -28,7 +29,7 @@ import (
 // and returns what it prints.
 func executeGenerateOnly(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
 	t.Helper()
-	encCfg := testutil.MakeTestEncodingConfig(staking.AppModuleBasic{})
+	encCfg := testutil.MakeTestEncodingConfig(staking.AppModuleBasic{}, gov.NewAppModuleBasic())
 	var out bytes.Buffer
 	clientCtx := client.Context{}.
 		WithCodec(encCfg.Codec).

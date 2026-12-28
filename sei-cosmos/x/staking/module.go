@@ -16,6 +16,7 @@ import (
 	cdctypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/module"
+	govtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/gov/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/client/cli"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/client/rest"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/keeper"
@@ -47,6 +48,7 @@ func (AppModuleBasic) RegisterLegacyAminoCodec(cdc *codec.LegacyAmino) {
 // RegisterInterfaces registers the module's interface types
 func (b AppModuleBasic) RegisterInterfaces(registry cdctypes.InterfaceRegistry) {
 	types.RegisterInterfaces(registry)
+	registry.RegisterImplementations((*govtypes.Content)(nil), &types.KeyTransitionProposal{})
 }
 
 // DefaultGenesis returns default genesis state as raw bytes for the staking

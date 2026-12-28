@@ -83,6 +83,7 @@ import (
 	slashingkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/slashing/keeper"
 	slashingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/slashing/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/staking"
+	stakingclient "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/client"
 	stakingkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/keeper"
 	stakingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade"
@@ -167,6 +168,7 @@ func getGovProposalHandlers() []govclient.ProposalHandler {
 		upgradeclient.ProposalHandler,
 		upgradeclient.CancelProposalHandler,
 		mintclient.UpdateMinterHandler,
+		stakingclient.KeyTransitionProposalHandler,
 		// this line is used by starport scaffolding # stargate/app/govProposalHandler
 	)
 
@@ -553,8 +555,12 @@ func New(
 	// register the staking hooks
 	// NOTE: stakingKeeper above is passed by reference, so that it will contain these hooks
 	stakingHooks := stakingtypes.NewMultiStakingHooks(app.DistrKeeper.Hooks(), app.SlashingKeeper.Hooks())
+	stakingKeeper.SetTombstoneChecker(app.SlashingKeeper)
+	stakingKeeper.SetConsensusParamsStore(app.BaseApp)
+	if tmConfig != nil && tmConfig.Mode == tmcfg.ModeValidator {
+		stakingKeeper.SetLocalConsPubKeys(localConsPubKeys(tmConfig))
+	}
 	app.StakingKeeper = *stakingKeeper.SetHooks(&stakingHooks)
-	app.StakingKeeper.SetTombstoneChecker(app.SlashingKeeper)
 
 	// ... other modules keepers
 
@@ -758,7 +764,8 @@ func New(
 		AddRoute(distrtypes.RouterKey, distr.NewCommunityPoolSpendProposalHandler(app.DistrKeeper)).
 		AddRoute(upgradetypes.RouterKey, upgrade.NewSoftwareUpgradeProposalHandler(app.UpgradeKeeper)).
 		AddRoute(minttypes.RouterKey, mint.NewProposalHandler(app.MintKeeper)).
-		AddRoute(evmtypes.RouterKey, evm.ProposalHandler)
+		AddRoute(evmtypes.RouterKey, evm.ProposalHandler).
+		AddRoute(stakingtypes.RouterKey, staking.NewKeyTransitionProposalHandler(app.StakingKeeper))
 	if len(enabledProposals) != 0 {
 		govRouter.AddRoute(wasm.RouterKey, wasm.NewWasmProposalHandler(app.WasmKeeper, enabledProposals))
 	}

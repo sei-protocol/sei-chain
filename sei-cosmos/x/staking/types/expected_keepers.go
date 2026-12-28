@@ -3,6 +3,7 @@ package types
 import (
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	authtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/auth/types"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 )
 
 // DistributionKeeper expected distribution keeper (noalias)
@@ -107,4 +108,10 @@ type StakingHooks interface {
 // TombstoneChecker reports whether a validator's consensus address has been tombstoned.
 type TombstoneChecker interface {
 	IsTombstoned(ctx sdk.Context, consAddr sdk.ConsAddress) bool
+}
+
+// ConsensusParamsStore reads and writes the consensus parameters.
+type ConsensusParamsStore interface {
+	GetConsensusParams(ctx sdk.Context) *tmproto.ConsensusParams
+	StoreConsensusParams(ctx sdk.Context, cp *tmproto.ConsensusParams)
 }

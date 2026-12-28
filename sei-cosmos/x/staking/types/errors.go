@@ -60,4 +60,5 @@ var (
 	ErrConsPubKeyNotEligible           = sdkerrors.Register(ModuleName, 48, "consensus key is not eligible")
 	ErrStakeFrozen                     = sdkerrors.Register(ModuleName, 49, "stake cannot move while a key commit cutoff is in force")
 	ErrNotValidatorOperator            = sdkerrors.Register(ModuleName, 50, "signer is not the validator operator")
+	ErrInvalidKeyTransition            = sdkerrors.Register(ModuleName, 51, "invalid key transition")
 )

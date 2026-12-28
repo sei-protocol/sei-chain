@@ -12,4 +12,6 @@ var (
 	ErrEmptySubspace    = sdkerrors.Register(ModuleName, 5, "parameter subspace is empty")
 	ErrEmptyKey         = sdkerrors.Register(ModuleName, 6, "parameter key is empty")
 	ErrEmptyValue       = sdkerrors.Register(ModuleName, 7, "parameter value is empty")
+	// ErrValidatorParamsChange is returned for a change to the consensus key types, which only a key transition proposal makes.
+	ErrValidatorParamsChange = sdkerrors.Register(ModuleName, 8, "validator params change only through a key transition proposal")
 )

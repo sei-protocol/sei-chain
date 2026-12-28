@@ -13,6 +13,7 @@ type (
 	// evidence module.
 	StakingKeeper interface {
 		ValidatorByConsAddr(sdk.Context, sdk.ConsAddress) stakingtypes.ValidatorI
+		IsEvidenceSlashable(ctx sdk.Context, consAddr sdk.ConsAddress, infractionHeight int64) bool
 	}
 
 	// SlashingKeeper defines the slashing module interface contract needed by the

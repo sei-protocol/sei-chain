@@ -40,6 +40,22 @@ var KeyEventLayouts = map[string]KeyEventLayout{
 	EventTypeNoEligibleConsPubKey: {
 		Indexed: []string{AttributeKeyValidator, AttributeKeyKeyType},
 	},
+	EventTypeKeyTransitionScheduled: {
+		Indexed: []string{AttributeKeySwitchTime},
+		Data:    []string{AttributeKeyPubKeyTypes},
+	},
+	EventTypeKeyTransitionApplied: {
+		Indexed: []string{AttributeKeyRemovalHeight},
+		Data:    []string{AttributeKeyPubKeyTypes, AttributeKeyRemovedKeyTypes},
+	},
+	EventTypeKeyTransitionCancelled: {
+		Indexed: []string{AttributeKeyPubKeyTypes},
+		Data:    []string{AttributeKeyEligibleTokens, AttributeKeyBondedTokens, AttributeKeyAllowedKeyTypes},
+	},
+	EventTypeKeyTransitionWithdrawn: {
+		Indexed: []string{AttributeKeySwitchTime},
+		Data:    []string{AttributeKeyPubKeyTypes},
+	},
 }
 
 // NewKeyEvent returns the consensus key event of eventType whose attributes
