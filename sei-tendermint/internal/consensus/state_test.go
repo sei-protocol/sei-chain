@@ -16,6 +16,7 @@ import (
 	abcimocks "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types/mocks"
 	tmconfig "github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	cstypes "github.com/sei-protocol/sei-chain/sei-tendermint/internal/consensus/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/proxy"
@@ -2572,7 +2573,7 @@ func TestSetProposal_InvalidHeaderProposer(t *testing.T) {
 
 	proposal, _ := cs.decideProposal(ctx, t, proposer, height, round)
 
-	proposal.Header.ProposerAddress = crypto.GenerateEd25519PrivKey().Public().Address()
+	proposal.Header.ProposerAddress = ed25519.GenerateSecretKey().Public().Address()
 
 	p := proposal.ToProto()
 	require.NoError(t, proposer.SignProposal(ctx, chainID, p))

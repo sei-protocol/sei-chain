@@ -137,3 +137,22 @@ func TestStatusReportsTheValidatorKeyInTheSet(t *testing.T) {
 	require.Equal(t, inSet.PubKey, got)
 	require.Equal(t, inSet.VotingPower, status.ValidatorInfo.VotingPower)
 }
+
+type noValidatorLoadStore struct {
+	sm.Store
+	t *testing.T
+}
+
+func (s noValidatorLoadStore) LoadValidators(int64) (*types.ValidatorSet, error) {
+	s.t.Fatal("a node without validator keys loaded a validator set")
+	return nil, nil
+}
+
+func TestStatusOfAFullNodeSkipsTheValidatorSet(t *testing.T) {
+	env := newStatusEnv(t, statusEnvCase{initialHeight: 1})
+	env.StateStore = noValidatorLoadStore{Store: env.StateStore, t: t}
+
+	status, err := env.Status(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, status.ValidatorInfo.VotingPower)
+}

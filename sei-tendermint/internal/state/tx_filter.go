@@ -63,11 +63,7 @@ func TxConstraintsForState(state State) mempool.TxConstraints {
 }
 
 // maxLastCommitBytes returns the maximum size of the last commit of the next
-// block: signed by the last validators, or by the current ones at the first height.
+// block: the larger of the bounds for the current and the last validators.
 func maxLastCommitBytes(state State) int64 {
-	n := types.MaxCommitBytesForValidators(state.Validators)
-	if state.LastValidators != nil {
-		n = max(n, types.MaxCommitBytesForValidators(state.LastValidators))
-	}
-	return n
+	return max(types.MaxCommitBytesForValidators(state.Validators), types.MaxCommitBytesForValidators(state.LastValidators))
 }

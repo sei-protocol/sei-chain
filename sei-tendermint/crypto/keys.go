@@ -71,6 +71,7 @@ type Sig struct {
 
 // PrivKey is a consensus secret key of any supported scheme.
 type PrivKey struct {
+	_ utils.NoCompare
 	k interface {
 		Type() string
 		TypeTag() string
