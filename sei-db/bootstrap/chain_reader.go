@@ -19,6 +19,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockhash"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -28,6 +29,8 @@ import (
 // ChainReader serves the blocks, transactions, receipts and logs of the blocks this node has executed: from its
 // block and receipt stores, and from the archive what those no longer hold.
 type ChainReader struct {
+	// chainID is the EVM chain ID the synthetic block hashes encode.
+	chainID  uint64
 	blocks   *blockstore.Store
 	receipts receiptdb.GigaReceiptStore
 	// archive is nil when no archive is configured.
@@ -35,9 +38,15 @@ type ChainReader struct {
 }
 
 // NewChainReader returns a reader of blocks, from blocks, and of their receipts and logs, from receipts, that reads
-// from archiveReader what those no longer hold. archiveReader is nil when no archive is configured.
-func NewChainReader(blocks *blockstore.Store, receipts receiptdb.GigaReceiptStore, archiveReader archive.ArchivalReader) *ChainReader {
-	return &ChainReader{blocks: blocks, receipts: receipts, archive: archiveReader}
+// from archiveReader what those no longer hold. archiveReader is nil when no archive is configured. Block hashes are
+// the synthetic hashes of the EVM chain chainID.
+func NewChainReader(
+	chainID uint64,
+	blocks *blockstore.Store,
+	receipts receiptdb.GigaReceiptStore,
+	archiveReader archive.ArchivalReader,
+) *ChainReader {
+	return &ChainReader{chainID: chainID, blocks: blocks, receipts: receipts, archive: archiveReader}
 }
 
 // GetBlockReceipts returns the receipts of an executed block in execution order. A block that executed no
@@ -310,15 +319,18 @@ func (r *ChainReader) BlockByNumber(ctx context.Context, height tmutils.Option[i
 	return r.orArchived(ctx, found, err, archived, archiveErr)
 }
 
-// BlockByHash returns the executed block with hash, or None when neither this node nor the archive holds it.
+// BlockByHash returns the executed block with hash. It returns an error when hash is not the synthetic hash of a
+// block on this chain, None when that block is above the head, and otherwise answers as BlockByNumber() does for the
+// block's height.
 func (r *ChainReader) BlockByHash(ctx context.Context, hash common.Hash) (tmutils.Option[*abevm.EvmBlock], error) {
-	found, err := r.storedBlockByHash(hash)
-	// This node answers an unknown or pruned block with None, and a block whose receipts it pruned with ErrPruned.
-	if r.archive == nil || found.IsPresent() || (err != nil && !errors.Is(err, abevm.ErrPruned)) {
-		return found, err
+	height, err := blockhash.ParseBlockHeight(r.chainID, hash)
+	if err != nil {
+		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("look up block by hash: %w", err)
 	}
-	archived, archiveErr := r.archive.BlockByHash(ctx, hash)
-	return r.orArchived(ctx, found, err, archived, archiveErr)
+	if height > r.head() {
+		return tmutils.None[*abevm.EvmBlock](), nil
+	}
+	return r.BlockByNumber(ctx, tmutils.Some(tmutils.Clamp[int64](height)))
 }
 
 // EvmWaitForBlock waits until the block at height is executed and returns it. A negative height fails with
@@ -364,19 +376,6 @@ func (r *ChainReader) storedBlock(height int64) (tmutils.Option[*abevm.EvmBlock]
 	return r.evmBlock(block)
 }
 
-// storedBlockByHash returns the block with hash from the block store, or None when it holds none.
-func (r *ChainReader) storedBlockByHash(hash common.Hash) (tmutils.Option[*abevm.EvmBlock], error) {
-	found, err := r.blocks.ReadBlockByHash(types.RoadBlockHeaderHash(hash))
-	if err != nil {
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %s: %w", hash, err)
-	}
-	block, ok := found.Get()
-	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), nil
-	}
-	return r.evmBlock(block)
-}
-
 // evmBlock returns block with the transactions it executed, in execution order, or None when it is above the head.
 // It fails with abevm.ErrPruned when the receipt store no longer holds the block.
 func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.EvmBlock], error) {
@@ -412,8 +411,8 @@ func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.Ev
 		txs[i] = raw
 	}
 	return tmutils.Some(&abevm.EvmBlock{
-		Hash:       common.Hash(header.Hash()),
-		ParentHash: common.Hash(header.ParentHash().Or(types.RoadBlockHeaderHash{})),
+		Hash:       blockhash.SyntheticBlockHash(r.chainID, uint64(header.Height())),
+		ParentHash: blockhash.SyntheticParentHash(r.chainID, uint64(header.Height())),
 		Height:     header.Height(),
 		Time:       header.Timestamp(),
 		Txs:        txs,

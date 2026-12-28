@@ -13,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockhash"
+
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
+
 	"github.com/ethereum/go-ethereum/common"
 	ethcore "github.com/ethereum/go-ethereum/core"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -42,6 +46,11 @@ import (
 )
 
 const evmOnlyTestChainID uint64 = 713700
+
+// evmOnlyTestBlockHash is the block hash the test chain reports for the block at height.
+func evmOnlyTestBlockHash(height uint64) common.Hash {
+	return blockhash.SyntheticBlockHash(evmOnlyTestChainID, height)
+}
 
 // evmOnlyMinGasPrice is the admission price the default execution config runs at.
 const evmOnlyMinGasPrice = 1_000_000_000
@@ -125,11 +134,10 @@ func evmOnlyTestBlockTime(height int64) time.Time {
 	return time.Unix(1_700_000_000+height, 0)
 }
 
-func finalizeEVMOnlyTestBlock(t *testing.T, app abevm.Application, req abevm.FinalizeBlockReq) []byte {
+func finalizeEVMOnlyTestBlock(t *testing.T, app abevm.Application, req abevm.FinalizeBlockReq) {
 	t.Helper()
 	_, err := app.FinalizeBlock(t.Context(), req)
 	require.NoError(t, err)
-	return app.Info().LastBlockAppHash
 }
 
 // evmOnlyTestInitCode deploys a contract whose runtime code is the single
@@ -571,8 +579,6 @@ func TestEVMOnlyApplicationExecutesRawEthereumBlock(t *testing.T) {
 		Height: 1,
 		Time:   time.Unix(1_700_000_001, 0)})
 	require.NoError(t, err)
-	finalizedHash := applicationHash(t, app)
-	require.Len(t, finalizedHash, common.HashLength)
 	require.Positive(t, response.GasUsed)
 	require.Equal(t, int64(1), app.LastBlockHeight())
 	require.Equal(t, uint64(1), app.EvmNonce(sender))
@@ -582,7 +588,6 @@ func TestEVMOnlyApplicationExecutesRawEthereumBlock(t *testing.T) {
 	)
 	gotBalance := app.EvmBalance(sender)
 	require.Equal(t, wantBalance, gotBalance.ToBig())
-	require.Equal(t, finalizedHash, app.Info().LastBlockAppHash)
 	receiptDB := app.(*evmOnlyApplication).storage.ReceiptDB()
 	waitForReceiptVersion(t, receiptDB, 1)
 	receiptCtx := sdk.NewContext(nil, tmproto.Header{Height: 1}, false).WithContext(t.Context())
@@ -773,7 +778,7 @@ func TestEVMOnlyApplicationProducesDeterministicRoot(t *testing.T) {
 	_, err = second.FinalizeBlock(t.Context(), request)
 	require.NoError(t, err)
 
-	require.Equal(t, applicationHash(t, first), applicationHash(t, second))
+	require.Equal(t, committedStateHash(t, first), committedStateHash(t, second))
 }
 
 func TestEVMOnlyApplicationExecutesCheckedTxLikeUncheckedTx(t *testing.T) {
@@ -795,7 +800,7 @@ func TestEVMOnlyApplicationExecutesCheckedTxLikeUncheckedTx(t *testing.T) {
 	uncheckedResponse, err := unchecked.FinalizeBlock(t.Context(), request)
 	require.NoError(t, err)
 
-	require.Equal(t, applicationHash(t, unchecked), applicationHash(t, checked))
+	require.Equal(t, committedStateHash(t, unchecked), committedStateHash(t, checked))
 	require.Equal(t, uncheckedResponse.GasUsed, checkedResponse.GasUsed)
 	require.Equal(t, uint64(1), checked.EvmNonce(sender))
 }
@@ -893,7 +898,8 @@ func TestEVMOnlyApplicationResumesFromStorageAfterRestart(t *testing.T) {
 	reference := newInitializedEVMOnlyTestApp(t)
 	wantHashes := make([][]byte, 0, blocks+1)
 	for height := range int64(blocks + 1) {
-		wantHashes = append(wantHashes, finalizeEVMOnlyTestBlock(t, reference, block(reference, height+1)))
+		finalizeEVMOnlyTestBlock(t, reference, block(reference, height+1))
+		wantHashes = append(wantHashes, committedStateHash(t, reference))
 	}
 
 	home := t.TempDir()
@@ -910,7 +916,8 @@ func TestEVMOnlyApplicationResumesFromStorageAfterRestart(t *testing.T) {
 	err = app.InitChain(evmOnlyTestInitChain())
 	require.NoError(t, err)
 	for height := range int64(blocks) {
-		require.Equal(t, wantHashes[height], finalizeEVMOnlyTestBlock(t, app, block(app, height+1)))
+		finalizeEVMOnlyTestBlock(t, app, block(app, height+1))
+		require.Equal(t, wantHashes[height], committedStateHash(t, app))
 	}
 
 	app, storage = reopenEVMOnlyTestApp(t, app, storage, home)
@@ -918,11 +925,12 @@ func TestEVMOnlyApplicationResumesFromStorageAfterRestart(t *testing.T) {
 
 	info := app.Info()
 	require.Equal(t, int64(blocks), info.LastBlockHeight)
-	require.Equal(t, wantHashes[blocks-1], info.LastBlockAppHash)
+	require.Equal(t, wantHashes[blocks-1], committedStateHash(t, app))
 	require.Equal(t, uint64(blocks), app.EvmNonce(sender))
 	err = app.InitChain(evmOnlyTestInitChain())
 	require.Error(t, err)
-	require.Equal(t, wantHashes[blocks], finalizeEVMOnlyTestBlock(t, app, block(app, blocks+1)))
+	finalizeEVMOnlyTestBlock(t, app, block(app, blocks+1))
+	require.Equal(t, wantHashes[blocks], committedStateHash(t, app))
 	require.Equal(t, int64(blocks+1), app.LastBlockHeight())
 }
 
@@ -982,13 +990,13 @@ func TestEVMOnlyApplicationResumesFromFinalizedBlock(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, int64(2), app.LastBlockHeight())
-	finalizedHash := app.Info().LastBlockAppHash
+	finalizedHash := committedStateHash(t, app)
 	app, storage = reopenEVMOnlyTestApp(t, app, storage, home)
 	t.Cleanup(func() { closeEVMOnlyTestApp(t, app, storage) })
 
 	info := app.Info()
 	require.Equal(t, int64(2), info.LastBlockHeight)
-	require.Equal(t, finalizedHash, info.LastBlockAppHash)
+	require.Equal(t, finalizedHash, committedStateHash(t, app))
 	finalizeEVMOnlyTestBlock(t, app, block(app, 3))
 	require.Equal(t, int64(3), app.LastBlockHeight())
 }
@@ -1172,7 +1180,7 @@ func TestEVMOnlyApplicationMinGasPriceIsAdmissionOnly(t *testing.T) {
 	require.Error(t, admissionError(strict, raw))
 	_, err = strict.FinalizeBlock(t.Context(), block)
 	require.NoError(t, err)
-	require.Equal(t, applicationHash(t, proposer), applicationHash(t, strict))
+	require.Equal(t, committedStateHash(t, proposer), committedStateHash(t, strict))
 
 	lowered := gigaconfig.DefaultConfig.Execution
 	lowered.MinGasPrice = 1
@@ -2002,18 +2010,19 @@ func TestEVMOnlyApplicationRefusesTxsExecutionRejectsBeforeChargingGas(t *testin
 	}
 }
 
-func applicationHash(t *testing.T, app abevm.Application) []byte {
+// committedStateHash waits until every block app has finalized is committed, and returns the live state DB's
+// lattice hash after the latest.
+func committedStateHash(t *testing.T, app abevm.Application) []byte {
 	t.Helper()
 	concrete, ok := app.(*evmOnlyApplication)
 	require.True(t, ok)
-	for state := range concrete.cursor.Lock() {
-		cursor := state.committed
-		if pending, ok := state.pending.Get(); ok {
-			cursor = pending
-		}
-		return append([]byte(nil), cursor.appHash[:]...)
-	}
-	panic("unreachable")
+	require.NoError(t, concrete.AwaitCommits())
+	store, ok := concrete.storage.StateDB().LiveStateDB().(*flatkv.CommitStore)
+	require.True(t, ok)
+	hash, err := store.CommittedHash()
+	require.NoError(t, err)
+	checksum := hash.Global.Checksum()
+	return checksum[:]
 }
 
 func admissionError(app abevm.Application, raw []byte) error {
@@ -2075,7 +2084,8 @@ func TestEVMOnlyApplicationFinalizesTheNextBlockWhileTheCurrentOneRuns(t *testin
 		return err
 	}))
 	finalizeEVMOnlyTestBlock(t, sequential, evmOnlyTestBlock(sequential, 1, tx0))
-	require.Equal(t, finalizeEVMOnlyTestBlock(t, sequential, evmOnlyTestBlock(sequential, 2, tx1)), pipelined.Info().LastBlockAppHash)
+	finalizeEVMOnlyTestBlock(t, sequential, evmOnlyTestBlock(sequential, 2, tx1))
+	require.Equal(t, committedStateHash(t, sequential), committedStateHash(t, pipelined))
 }
 
 // A cancel does not abort a block whose turn has come.

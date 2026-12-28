@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -53,11 +52,10 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	})
 }
 
-// traceBlockContext returns the context block executed at, at its base fee. The block hash, which
-// only stamps receipts, is left zero.
+// traceBlockContext returns the context block executed at, at its base fee.
 func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockRef) evmonly.BlockContext {
 	// The gas limit is fixed at InitChain, so the committed one is every block's.
-	return a.blockContext(number, block.UnixNano, a.EvmGasLimit(), block.BaseFee, block.PrevRandao, block.ParentHash, common.Hash{})
+	return a.blockContext(number, block.UnixNano, a.EvmGasLimit(), block.BaseFee, block.PrevRandao)
 }
 
 // openTraceState returns the state build makes of the committed EVM state that open opens. A read

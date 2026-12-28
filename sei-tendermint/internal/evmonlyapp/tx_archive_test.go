@@ -256,7 +256,7 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, pruned.IsPresent(), "the node no longer holds block 1")
 	}
-	withoutArchive := bootstrap.NewChainReader(app.storage.BlockStore(), local, nil)
+	withoutArchive := bootstrap.NewChainReader(app.chainID.Uint64(), app.storage.BlockStore(), local, nil)
 	_, err = withoutArchive.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block 1")
 
