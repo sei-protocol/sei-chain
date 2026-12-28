@@ -297,8 +297,22 @@ func TestEncodeBlockHashOnlyListMatchesGetTransactionByHash(t *testing.T) {
 	require.Equal(t, tx2.Hash(), byHash2.Hash)
 }
 
-// A block's size is the length of the RLP encoding a go-ethereum client computes from the served
-// header and transactions.
+// A block that holds no road block size, such as one read from the archive, reports the length of the
+// A block that holds its road block size reports it, whatever the served header and transactions add up to.
+func TestEncodeBlockSizeIsTheRoadBlockSize(t *testing.T) {
+	block, _, _, store := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block.Size = utils.Some[uint64](12_345)
+	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		return block, nil
+	})
+	for _, fullTx := range []bool{false, true} {
+		got, err := (&blockAPI{backend: withStore(backend, store)}).GetBlockByNumber(t.Context(), ethrpc.BlockNumber(9), fullTx)
+		require.NoError(t, err)
+		require.Equal(t, hexutil.Uint64(12_345), got["size"], "fullTx %v", fullTx)
+	}
+}
+
+// RLP encoding a go-ethereum client computes from the served header and transactions.
 func TestEncodeBlockSizeIsTheServedBlocksRLPLength(t *testing.T) {
 	block, tx1, tx2, store := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
 	empty := &abevm.EvmBlock{Hash: common.HexToHash("0xabce"), Height: 9, Time: time.Unix(1_700_000_000, 0)}

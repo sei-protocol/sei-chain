@@ -150,7 +150,10 @@ type EvmBlock struct {
 	Height     types.RoadHeight
 	Time       time.Time
 	Txs        []RawTx
-	Execution  utils.Option[BlockExecution]
+	// Size is the encoded size in bytes of the road block's header and lane blocks, or None when
+	// the block was read from a source that does not hold them.
+	Size      utils.Option[uint64]
+	Execution utils.Option[BlockExecution]
 }
 
 // BlockExecution holds the execution results available with a finalized block.

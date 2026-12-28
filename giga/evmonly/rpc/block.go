@@ -311,7 +311,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	}
 
 	result := headerFields(block, header, gasUsed, logsBloom)
-	result["size"] = hexutil.Uint64(blockSize(header, gasUsed, logsBloom, txs))
+	result["size"] = hexutil.Uint64(blockSize(block, header, gasUsed, logsBloom, txs))
 	result["uncles"] = []common.Hash{} // inapplicable to Sei
 	result["transactions"] = transactions
 	if fullTx {
@@ -320,9 +320,13 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	return result, nil
 }
 
-// blockSize returns the length of the RLP encoding of the block eth_getBlockBy* serves: header,
-// with gasUsed and logsBloom, txs, and an empty uncle list.
-func blockSize(header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom, txs []*ethtypes.Transaction) uint64 {
+// blockSize returns the size of block in bytes: the encoded size of its road block header and lane
+// blocks when block holds it, and otherwise the length of the RLP encoding of the block
+// eth_getBlockBy* serves (header, with gasUsed and logsBloom, txs, and an empty uncle list).
+func blockSize(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom, txs []*ethtypes.Transaction) uint64 {
+	if size, ok := block.Size.Get(); ok {
+		return size
+	}
 	served := *header
 	served.UncleHash = ethtypes.EmptyUncleHash
 	served.GasUsed = gasUsed
