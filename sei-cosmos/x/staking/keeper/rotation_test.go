@@ -453,6 +453,42 @@ func TestOldConsAddrAfterRotation(t *testing.T) {
 	f.sh.CheckValidator(val, -1, true)
 }
 
+// TestActivationDropsAClassicalKey removes the replaced ed25519 key's
+// commitment, freeing its slot.
+func TestActivationDropsAClassicalKey(t *testing.T) {
+	f := newRotationFixture(t)
+	k := f.app.StakingKeeper
+	val := f.vals[0]
+	newPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
+	require.NoError(t, err)
+
+	commitments, err := k.GetConsPubKeyCommitments(f.sh.Ctx, val)
+	require.NoError(t, err)
+	require.Len(t, commitments, 1)
+	pk, err := commitments[0].PubKey()
+	require.NoError(t, err)
+	require.True(t, newPk.Equals(pk))
+	for i := 1; i < types.MaxConsPubKeyCommitments; i++ {
+		_, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), fmt.Sprintf("standby-%d", i))
+		require.NoError(t, err)
+	}
+}
+
+// TestDecommitNeedsAnEligibleActiveKey refuses a decommitment signed by an
+// active key whose scheme is no longer allowed.
+func TestDecommitNeedsAnEligibleActiveKey(t *testing.T) {
+	f := newRotationFixture(t)
+	val := f.vals[0]
+	standby, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "standby")
+	require.NoError(t, err)
+
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeMLDSA44))
+	require.ErrorIs(t, f.decommit(t, val, standby), types.ErrConsPubKeyNotEligible)
+
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44))
+	require.NoError(t, f.decommit(t, val, standby))
+}
+
 // TestDecommitLostKey covers a validator that lost a committed key's private key.
 func TestDecommitLostKey(t *testing.T) {
 	f := newRotationFixture(t)
@@ -565,4 +601,35 @@ func TestRemovedValidatorLeavesNoRotationState(t *testing.T) {
 	require.False(t, f.resolves(oldAddr, val))
 	_, err = f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "recreated-rotated")
 	require.NoError(t, err, "the removed validator's last activation does not limit the new one")
+}
+
+func TestJailInTheActivationBlockRemovesTheOldKey(t *testing.T) {
+	f := newRotationFixture(t)
+	k := f.app.StakingKeeper
+	val := f.vals[0]
+	newPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
+	require.NoError(t, err)
+
+	k.Jail(f.sh.Ctx, sdk.GetConsAddress(newPk))
+	require.Equal(t, map[string]int64{tmPk(t, f.oldPks[0]): 0}, updatesByKey(t, k.BlockValidatorUpdates(f.sh.Ctx)),
+		"Tendermint knows the validator only by its key before the rotation")
+}
+
+func TestSwitchAfterActivationInOneBlockReplacesTheOldKey(t *testing.T) {
+	f := newRotationFixture(t)
+	k := f.app.StakingKeeper
+	val := f.vals[0]
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44), string(tmcrypto.KeyTypeMLDSA65))
+	standby, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "standby")
+	require.NoError(t, err)
+	_, err = f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA65), "rotated")
+	require.NoError(t, err)
+
+	// ML-DSA-65 is no longer allowed, so the validator switches again in the same block.
+	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44))
+	v := f.sh.CheckValidator(val, types.Bonded, false)
+	require.Equal(t, map[string]int64{
+		tmPk(t, f.oldPks[0]): 0,
+		tmPk(t, standby):     v.ConsensusPower(k.PowerReduction(f.sh.Ctx)),
+	}, updatesByKey(t, k.BlockValidatorUpdates(f.sh.Ctx)), "Tendermint swaps the key it knows for the final one")
 }

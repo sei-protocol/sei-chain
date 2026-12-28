@@ -105,7 +105,7 @@ func initDBs(
 	return blockStore, stateDB, makeCloser(closers), nil
 }
 
-func logNodeStartupInfo(state sm.State, pubKey utils.Option[crypto.PubKey], mode string) {
+func logNodeStartupInfo(state sm.State, keys []crypto.PubKey, mode string) {
 	// Log the version info.
 	logger.Info("Version info",
 		"tmVersion", version.TMVersion,
@@ -126,21 +126,29 @@ func logNodeStartupInfo(state sm.State, pubKey utils.Option[crypto.PubKey], mode
 	case config.ModeFull:
 		logger.Info("This node is a fullnode")
 	case config.ModeValidator:
-		k := pubKey.OrPanic("validator node is missing key")
-		addr := k.Address()
-		// Log whether this node is a validator or an observer
-		if state.Validators.HasAddress(addr) {
+		if k, ok := keyInValidatorSet(state.Validators, keys).Get(); ok {
 			logger.Info("This node is a validator",
-				"addr", addr,
+				"addr", k.Address(),
 				"pubKey", k.Bytes(),
 			)
 		} else {
+			k := keys[0]
 			logger.Info("This node is a validator (NOT in the active validator set)",
-				"addr", addr,
+				"addr", k.Address(),
 				"pubKey", k.Bytes(),
 			)
 		}
 	}
+}
+
+// keyInValidatorSet returns the first of keys whose address is in vals.
+func keyInValidatorSet(vals *types.ValidatorSet, keys []crypto.PubKey) utils.Option[crypto.PubKey] {
+	for _, k := range keys {
+		if vals.HasAddress(k.Address()) {
+			return utils.Some(k)
+		}
+	}
+	return utils.None[crypto.PubKey]()
 }
 
 // onlyValidatorIsUs reports whether the sole validator of state signs with one of keys.

@@ -598,7 +598,7 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 		n.rpcEnv.App.InitLastHeader(meta.Header.ToProto())
 	}
 
-	logNodeStartupInfo(state, n.rpcEnv.PubKey, n.config.Mode)
+	logNodeStartupInfo(state, n.rpcEnv.ValidatorKeys, n.config.Mode)
 
 	// TODO: Fetch and provide real options and do proper p2p bootstrapping.
 	// TODO: Use a persistent peer database.

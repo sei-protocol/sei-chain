@@ -56,25 +56,30 @@ func TestEd25519SignsRawMessage(t *testing.T) {
 }
 
 // Expected digests computed with Foundry's cast to-rlp and cast keccak, for
-// operator 0x02 x20, old address 0x01 x20 (empty on creation) and the
-// ML-DSA-44 key of seed "vector" on chain pacific-1.
+// operator 0x02 x20, old address 0x01 x20 (empty on creation) and the key of
+// seed "vector" on chain pacific-1. The proof of possession rows pin each
+// scheme's algorithm identifier.
 func TestValidatorKeyMessageVectors(t *testing.T) {
-	pk := TestPrivKey(KeyTypeMLDSA44, []byte("vector")).Public()
 	operator, old := bytes.Repeat([]byte{2}, 20), bytes.Repeat([]byte{1}, 20)
 	for _, tc := range []struct {
-		kind   byte
-		old    []byte
-		nonce  uint64
-		digest string
+		keyType KeyType
+		kind    byte
+		old     []byte
+		nonce   uint64
+		digest  string
 	}{
-		{AuthKindValPop, nil, 0, "b96fb5905d31f4dda6492412ddf0d44d9fe95e9a890f788b7302cfbcb5a3a780"},
-		{AuthKindValRotate, old, 1, "601fec5a04005a20843db6f0834e57a15f529e43677d044cc81676dfc9718f55"},
-		{AuthKindValDecommit, old, 300, "7bd9bbe42f9f82291f9e6fad2f4200dddbc6124d45f0ae94f241bf82520a9978"},
-		{AuthKindValActivate, old, 2, "66905d95b980fde495a58f6916efdd761b5e7b0a4d806e13f5a7ab0fddbdf04b"},
+		{KeyTypeMLDSA44, AuthKindValPop, nil, 0, "b96fb5905d31f4dda6492412ddf0d44d9fe95e9a890f788b7302cfbcb5a3a780"},
+		{KeyTypeMLDSA44, AuthKindValRotate, old, 1, "601fec5a04005a20843db6f0834e57a15f529e43677d044cc81676dfc9718f55"},
+		{KeyTypeMLDSA44, AuthKindValDecommit, old, 300, "7bd9bbe42f9f82291f9e6fad2f4200dddbc6124d45f0ae94f241bf82520a9978"},
+		{KeyTypeMLDSA44, AuthKindValActivate, old, 2, "66905d95b980fde495a58f6916efdd761b5e7b0a4d806e13f5a7ab0fddbdf04b"},
+		{KeyTypeMLDSA65, AuthKindValPop, nil, 0, "991c66a3ead4535a772ff696cb07e012e4471eba638f0904e39c3622bd5a061f"},
+		{KeyTypeMLDSA87, AuthKindValPop, nil, 0, "7932af5397843fffe8270202036b953818244eb9d23a681db3cc928bf5348564"},
+		{KeyTypeSLHDSASHA2128s, AuthKindValPop, nil, 0, "97911d0470ade460fa5c579c3e1af5063af734bbbf1ea90e68bc44d79ccf512b"},
 	} {
+		pk := TestPrivKey(tc.keyType, []byte("vector")).Public()
 		msg, err := ValidatorKeyMessage(tc.kind, "pacific-1", operator, tc.old, tc.nonce, pk)
 		require.NoError(t, err)
-		require.Equal(t, tc.digest, hex.EncodeToString(msg), "kind %#x", tc.kind)
+		require.Equal(t, tc.digest, hex.EncodeToString(msg), "%s kind %#x", tc.keyType, tc.kind)
 	}
 	_, err := ValidatorKeyMessage(AuthKindValPop, "pacific-1", operator, nil, 0, GenerateEd25519PrivKey().Public())
 	require.Error(t, err, "ed25519 has no algorithm identifier")

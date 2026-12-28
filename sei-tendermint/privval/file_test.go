@@ -101,6 +101,88 @@ func TestLoadOrGenFilePVWithKeyTypeChecksAnExistingKey(t *testing.T) {
 	require.Contains(t, err.Error(), "holds a ml_dsa_44 key, not ed25519")
 }
 
+// promotionHome saves an ed25519 key and an ML-DSA-44 next key under a fresh
+// directory and returns the key file's path and both keys.
+func promotionHome(t *testing.T) (string, FilePVKey, FilePVKey) {
+	t.Helper()
+	dir := t.TempDir()
+	keyFile := dir + "/key.json"
+	pv, err := GenFilePV(keyFile, dir+"/state.json", crypto.KeyTypeEd25519)
+	require.NoError(t, err)
+	require.NoError(t, pv.Save())
+	next, err := GenNextFilePVKey(keyFile, crypto.KeyTypeMLDSA44)
+	require.NoError(t, err)
+	return keyFile, pv.Key, next
+}
+
+func TestPromoteNextFilePVKeyFinishesAnInterruptedPromotion(t *testing.T) {
+	keyFile, key, next := promotionHome(t)
+	// The promotion stopped after keeping the key file.
+	current, err := os.ReadFile(keyFile)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(PrevKeyFilePath(keyFile), current, 0600))
+
+	promoted, err := PromoteNextFilePVKey(keyFile)
+	require.NoError(t, err)
+	require.Equal(t, next.Address, promoted.Address)
+	loaded, err := LoadFilePVKey(keyFile)
+	require.NoError(t, err)
+	require.Equal(t, next.Address, loaded.Address)
+	prev, err := LoadFilePVKey(PrevKeyFilePath(keyFile))
+	require.NoError(t, err)
+	require.Equal(t, key.Address, prev.Address)
+}
+
+func TestPromoteNextFilePVKeyRefusesAnotherPrevKey(t *testing.T) {
+	keyFile, key, _ := promotionHome(t)
+	other, err := GenFilePV(PrevKeyFilePath(keyFile), "", crypto.KeyTypeEd25519)
+	require.NoError(t, err)
+	require.NoError(t, other.Key.Save())
+
+	_, err = PromoteNextFilePVKey(keyFile)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "already exists, move it aside first")
+	loaded, err := LoadFilePVKey(keyFile)
+	require.NoError(t, err)
+	require.Equal(t, key.Address, loaded.Address)
+}
+
+func TestPromoteNextFilePVKeyRefusesAnUnreadableNextKey(t *testing.T) {
+	keyFile, key, _ := promotionHome(t)
+	require.NoError(t, os.WriteFile(NextKeyFilePath(keyFile), []byte("{"), 0600))
+
+	_, err := PromoteNextFilePVKey(keyFile)
+	require.Error(t, err)
+	loaded, err := LoadFilePVKey(keyFile)
+	require.NoError(t, err)
+	require.Equal(t, key.Address, loaded.Address)
+	_, err = os.Stat(PrevKeyFilePath(keyFile))
+	require.True(t, os.IsNotExist(err))
+}
+
+func TestLoadOrGenFilePVRefusesAnOrphanedKeyFile(t *testing.T) {
+	for name, orphan := range map[string]func(t *testing.T, keyFile string){
+		"next": func(t *testing.T, keyFile string) {
+			require.NoError(t, os.Remove(keyFile))
+		},
+		"prev": func(t *testing.T, keyFile string) {
+			require.NoError(t, os.Rename(keyFile, PrevKeyFilePath(keyFile)))
+			require.NoError(t, os.Remove(NextKeyFilePath(keyFile)))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keyFile, _, _ := promotionHome(t)
+			orphan(t, keyFile)
+
+			_, err := LoadOrGenFilePV(keyFile, keyFile+".state")
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "restore the validator key file before starting")
+			_, err = os.Stat(keyFile)
+			require.True(t, os.IsNotExist(err), "no key is generated")
+		})
+	}
+}
+
 func TestUnmarshalValidatorState(t *testing.T) {
 	// create some fixed values
 	serialized := `{

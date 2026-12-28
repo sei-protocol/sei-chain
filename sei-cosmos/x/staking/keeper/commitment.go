@@ -91,22 +91,37 @@ func (k Keeper) DecommitConsKey(ctx sdk.Context, operator sdk.AccAddress, valAdd
 	if !found {
 		return types.ErrConsPubKeyNotCommitted
 	}
-	activePk, err := validator.ConsPubKey()
+	activeKey, err := k.activeKey(ctx, validator)
 	if err != nil {
 		return err
 	}
-	if err := k.checkKeyOpSignature(ctx, tmcrypto.AuthKindValDecommit, valAddr, active, pk, activePk, activeSig); err != nil {
+	if !k.mayDecommitWith(ctx, activeKey) {
+		return sdkerrors.Wrapf(types.ErrConsPubKeyNotEligible, "the active %s key cannot remove committed keys", activeKey.pk.Type())
+	}
+	if err := k.checkKeyOpSignature(ctx, tmcrypto.AuthKindValDecommit, valAddr, active, pk, activeKey.pk, activeSig); err != nil {
 		return sdkerrors.Wrap(err, "active key signature")
 	}
-	store := ctx.KVStore(k.storeKey)
-	store.Delete(types.GetConsPubKeyCommitmentKey(valAddr, consAddr))
-	store.Delete(types.GetCommittedConsAddrKey(consAddr))
+	k.removeCommitment(ctx, valAddr, key)
 	k.incrementConsKeySequence(ctx, valAddr)
-	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeDecommitConsPubKey,
-		valAddr.String(), consAddr.String(), pk.Type(),
-		strconv.FormatInt(key.height, 10), pubKeyAttribute(pk),
-	))
 	return nil
+}
+
+// mayDecommitWith reports whether active, a validator's active key, may
+// remove the validator's other committed keys: only an eligible key may.
+func (k Keeper) mayDecommitWith(ctx sdk.Context, active committedKey) bool {
+	return k.isEligible(ctx, active)
+}
+
+// removeCommitment removes the validator at valAddr's commitment to key and
+// emits the removal.
+func (k Keeper) removeCommitment(ctx sdk.Context, valAddr sdk.ValAddress, key committedKey) {
+	store := ctx.KVStore(k.storeKey)
+	store.Delete(types.GetConsPubKeyCommitmentKey(valAddr, key.consAddr))
+	store.Delete(types.GetCommittedConsAddrKey(key.consAddr))
+	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeDecommitConsPubKey,
+		valAddr.String(), key.consAddr.String(), key.pk.Type(),
+		strconv.FormatInt(key.height, 10), pubKeyAttribute(key.pk),
+	))
 }
 
 // ActivateConsKey makes pk, a key the validator at valAddr has committed to
@@ -153,13 +168,12 @@ func (k Keeper) ActivateConsKey(ctx sdk.Context, operator sdk.AccAddress, valAdd
 // validator, and, for a bonded validator, queues the key swap for Tendermint.
 func (k Keeper) activate(ctx sdk.Context, validator types.Validator, key committedKey, automatic bool) error {
 	valAddr := validator.GetOperator()
-	oldPk, err := validator.ConsPubKey()
+	old, err := k.activeKey(ctx, validator)
 	if err != nil {
 		return err
 	}
-	oldConsAddr := sdk.GetConsAddress(oldPk)
-	// The active key's commitment height is implicit for validators that predate commitments.
-	if err := k.ensureCommitment(ctx, valAddr, oldPk); err != nil {
+	oldPk, oldConsAddr := old.pk, old.consAddr
+	if err := k.keepReplacedKey(ctx, valAddr, old); err != nil {
 		return err
 	}
 
@@ -181,13 +195,25 @@ func (k Keeper) activate(ctx sdk.Context, validator types.Validator, key committ
 		k.setPendingConsPubKeyRotation(ctx, valAddr, oldPk)
 	}
 
-	if k.hooks != nil {
-		k.hooks.AfterValidatorConsKeyUpdated(ctx, oldConsAddr, key.consAddr, valAddr)
-	}
+	k.AfterValidatorConsKeyUpdated(ctx, oldConsAddr, key.consAddr, valAddr)
 	ctx.EventManager().EmitEvent(types.NewKeyEvent(types.EventTypeActivateConsPubKey,
 		valAddr.String(), oldConsAddr.String(), key.consAddr.String(),
 		oldPk.Type(), key.pk.Type(), strconv.FormatBool(automatic), pubKeyAttribute(oldPk), pubKeyAttribute(key.pk),
 	))
+	return nil
+}
+
+// keepReplacedKey keeps old, the key an activation replaces, as a committed
+// key when its scheme is committable, and otherwise removes its commitment,
+// since such a key can be neither activated nor decommitted again.
+func (k Keeper) keepReplacedKey(ctx sdk.Context, valAddr sdk.ValAddress, old committedKey) error {
+	if types.IsConsPubKeyCommittable(old.pk.Type()) {
+		// The active key's commitment height is implicit for validators that predate commitments.
+		return k.ensureCommitment(ctx, valAddr, old.pk)
+	}
+	if ctx.KVStore(k.storeKey).Has(types.GetConsPubKeyCommitmentKey(valAddr, old.consAddr)) {
+		k.removeCommitment(ctx, valAddr, old)
+	}
 	return nil
 }
 
