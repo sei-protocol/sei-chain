@@ -3,6 +3,7 @@ package baseapp_test
 import (
 	"testing"
 
+	tmcrypto "github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/stretchr/testify/require"
 
@@ -56,10 +57,24 @@ func TestValidateValidatorParams(t *testing.T) {
 		{&tmproto.ValidatorParams{}, true},
 		{tmproto.ValidatorParams{}, true},
 		{tmproto.ValidatorParams{PubKeyTypes: []string{}}, true},
-		{tmproto.ValidatorParams{PubKeyTypes: []string{"secp256k1"}}, false},
+		// Tendermint knows no secp256k1 consensus key, and would halt on it.
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"secp256k1"}}, true},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519"}}, false},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519", "ml_dsa_65", "slh_dsa_sha2_128s"}}, false},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ml_dsa_65"}}, false},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519", "ml_dsa_33"}}, true},
+		// Reserved key types are not supported.
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519", "slh_dsa_shake_128f"}}, true},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519", "ed448"}}, true},
 	}
 
 	for _, tc := range testCases {
 		require.Equal(t, tc.expectErr, baseapp.ValidateValidatorParams(tc.arg) != nil)
+	}
+}
+
+func TestValidateValidatorParamsAcceptsEachKeyType(t *testing.T) {
+	for _, kt := range tmcrypto.KeyTypes {
+		require.NoError(t, baseapp.ValidateValidatorParams(tmproto.ValidatorParams{PubKeyTypes: []string{string(kt)}}), kt)
 	}
 }

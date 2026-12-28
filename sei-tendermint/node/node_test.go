@@ -453,13 +453,25 @@ func TestMaxTxsProposalBlockSize(t *testing.T) {
 }
 
 func TestMaxProposalBlockSize(t *testing.T) {
+	testMaxProposalBlockSize(t, crypto.KeyTypeEd25519, types.MaxVotesCount)
+}
+
+// TestMaxProposalBlockSizePQ checks that a proposal's data leaves room for a
+// last commit of ML-DSA-44 signatures, which are larger than ed25519 ones.
+func TestMaxProposalBlockSizePQ(t *testing.T) {
+	testMaxProposalBlockSize(t, crypto.KeyTypeMLDSA44, 500)
+}
+
+// testMaxProposalBlockSize creates the largest proposal block nVals keyType
+// validators can make and checks that it stays within the block's max bytes.
+func testMaxProposalBlockSize(t *testing.T, keyType crypto.KeyType, nVals int) {
 	ctx := t.Context()
 
 	cfg, err := config.ResetTestRoot(t.TempDir(), "node_create_proposal")
 	require.NoError(t, err)
 	defer os.RemoveAll(cfg.RootDir)
 
-	state, stateDB, privVals := state(t, types.MaxVotesCount, int64(1))
+	state, stateDB, privVals := stateWithKeyType(t, keyType, nVals, int64(1))
 
 	stateStore := sm.NewStore(stateDB)
 	blockStore := store.NewBlockStore(dbm.NewMemDB())
@@ -477,7 +489,7 @@ func TestMaxProposalBlockSize(t *testing.T) {
 	)
 
 	// fill the mempool with one txs just below the maximum size
-	txLength := int(types.MaxDataBytesNoEvidence(maxBytes, types.MaxVotesCount))
+	txLength := int(types.MaxDataBytesNoEvidenceForCommit(maxBytes, types.MaxCommitBytesForValidators(state.Validators)))
 	tx := tmrand.Bytes(txLength - 6) // to account for the varint
 	_, err = mp.CheckTx(ctx, tx)
 	assert.NoError(t, err)
@@ -534,7 +546,7 @@ func TestMaxProposalBlockSize(t *testing.T) {
 	voteSet := types.NewVoteSet(state.ChainID, math.MaxInt64-1, math.MaxInt32, tmproto.PrecommitType, state.Validators)
 
 	// add maximum amount of signatures to a single commit
-	for i := 0; i < types.MaxVotesCount; i++ {
+	for i := range nVals {
 		pubKey, err := privVals[i].GetPubKey(ctx)
 		require.NoError(t, err)
 		valIdx, val, ok := state.Validators.GetByAddress(pubKey.Address())
@@ -577,7 +589,7 @@ func TestMaxProposalBlockSize(t *testing.T) {
 
 	// The encoded header must stay within the documented maximum.
 	require.LessOrEqual(t, int64(pb.Header.Size()), types.MaxHeaderBytes)
-	require.LessOrEqual(t, int64(pb.LastCommit.Size()), types.MaxCommitBytes(types.MaxVotesCount))
+	require.LessOrEqual(t, int64(pb.LastCommit.Size()), types.MaxCommitBytesForValidators(state.Validators))
 	// make sure that the block is less than the max possible size
 	assert.LessOrEqual(t, int64(pb.Size()), maxBytes)
 	// because of the proto overhead we expect the part set bytes to be equal or
@@ -839,10 +851,17 @@ func TestNodeSetEventSink(t *testing.T) {
 
 func state(t *testing.T, nVals int, height int64) (sm.State, dbm.DB, []types.PrivValidator) {
 	t.Helper()
+	return stateWithKeyType(t, crypto.KeyTypeEd25519, nVals, height)
+}
+
+// stateWithKeyType returns a state of nVals keyType validators saved for height
+// heights, and their private validators.
+func stateWithKeyType(t *testing.T, keyType crypto.KeyType, nVals int, height int64) (sm.State, dbm.DB, []types.PrivValidator) {
+	t.Helper()
 	privVals := make([]types.PrivValidator, nVals)
 	vals := make([]types.GenesisValidator, nVals)
 	for i := range nVals {
-		privVal := types.NewMockPV()
+		privVal := types.NewMockPVWithParams(crypto.TestPrivKey(keyType, fmt.Appendf(nil, "validator-%d", i)), false, false)
 		privVals[i] = privVal
 		vals[i] = types.GenesisValidator{
 			Address: privVal.PrivKey.Public().Address(),
@@ -851,11 +870,14 @@ func state(t *testing.T, nVals int, height int64) (sm.State, dbm.DB, []types.Pri
 			Name:    fmt.Sprintf("test%d", i),
 		}
 	}
-	s, _ := sm.MakeGenesisState(&types.GenesisDoc{
-		ChainID:    "test-chain",
-		Validators: vals,
-		AppHash:    nil,
+	params := types.DefaultConsensusParams()
+	params.Validator.PubKeyTypes = []string{string(keyType)}
+	s, err := sm.MakeGenesisState(&types.GenesisDoc{
+		ChainID:         "test-chain",
+		Validators:      vals,
+		ConsensusParams: params,
 	})
+	require.NoError(t, err)
 
 	// save validators to db for 2 heights
 	stateDB := dbm.NewMemDB()

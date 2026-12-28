@@ -971,10 +971,25 @@ func makeConsensusState(
 	configOpts ...func(*config.Config),
 ) ([]*testState, cleanupFunc) {
 	t.Helper()
-	tempDir := t.TempDir()
-
 	valSet, privVals := factory.ValidatorSet(ctx, nValidators, 30)
 	genDoc := factory.GenesisDoc(cfg, time.Now(), valSet.Validators, factory.ConsensusParams())
+	return makeConsensusStateForGenesis(t, cfg, genDoc, privVals, testName, tickerFunc, configOpts...)
+}
+
+// makeConsensusStateForGenesis returns one consensus state per validator of
+// genDoc, each signing with the matching entry of privVals.
+func makeConsensusStateForGenesis(
+	t *testing.T,
+	cfg *config.Config,
+	genDoc *types.GenesisDoc,
+	privVals []types.PrivValidator,
+	testName string,
+	tickerFunc func() TimeoutTicker,
+	configOpts ...func(*config.Config),
+) ([]*testState, cleanupFunc) {
+	t.Helper()
+	tempDir := t.TempDir()
+	nValidators := len(privVals)
 	css := make([]*testState, nValidators)
 
 	closeFuncs := make([]func() error, 0, nValidators)

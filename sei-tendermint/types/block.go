@@ -11,6 +11,7 @@ import (
 
 	"github.com/gogo/protobuf/proto"
 	gogotypes "github.com/gogo/protobuf/types"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
@@ -323,47 +324,24 @@ func BlockFromProto(bp *tmproto.Block) (*Block, error) {
 
 //-----------------------------------------------------------------------------
 
-// MaxDataBytes returns the maximum size of block's data.
-//
-// XXX: Panics on negative result.
-func MaxDataBytes(maxBytes, evidenceBytes int64, valsCount int) int64 {
-	maxDataBytes := maxBytes -
-		MaxOverheadForBlock -
-		MaxHeaderBytes -
-		MaxCommitBytes(valsCount) -
-		evidenceBytes
-
-	if maxDataBytes < 0 {
-		panic(fmt.Sprintf(
-			"Negative MaxDataBytes. Block.MaxBytes=%d is too small to accommodate header&lastCommit&evidence=%d",
-			maxBytes,
-			-(maxDataBytes - maxBytes),
-		))
-	}
-
-	return maxDataBytes
+// MaxDataBytesForCommit returns the maximum size of block's data, given the
+// maximum size of its last commit, or 0 when nothing is left for it.
+func MaxDataBytesForCommit(maxBytes, evidenceBytes, commitBytes int64) int64 {
+	return max(0, maxBytes-MaxOverheadForBlock-MaxHeaderBytes-commitBytes-evidenceBytes)
 }
 
 // MaxDataBytesNoEvidence returns the maximum size of block's data when
-// evidence count is unknown. MaxEvidencePerBlock will be used for the size
-// of evidence.
-//
-// XXX: Panics on negative result.
+// evidence count is unknown, reserving no space for evidence, with a last
+// commit by valsCount ed25519 validators, or 0 when nothing is left for it.
 func MaxDataBytesNoEvidence(maxBytes int64, valsCount int) int64 {
-	maxDataBytes := maxBytes -
-		MaxOverheadForBlock -
-		MaxHeaderBytes -
-		MaxCommitBytes(valsCount)
+	return MaxDataBytesNoEvidenceForCommit(maxBytes, MaxCommitBytes(valsCount))
+}
 
-	if maxDataBytes < 0 {
-		panic(fmt.Sprintf(
-			"Negative MaxDataBytesUnknownEvidence. Block.MaxBytes=%d is too small to accommodate header&lastCommit&evidence=%d",
-			maxBytes,
-			-(maxDataBytes - maxBytes),
-		))
-	}
-
-	return maxDataBytes
+// MaxDataBytesNoEvidenceForCommit returns the maximum size of block's data
+// when evidence count is unknown, given the maximum size of its last commit,
+// or 0 when nothing is left for it.
+func MaxDataBytesNoEvidenceForCommit(maxBytes, commitBytes int64) int64 {
+	return MaxDataBytesForCommit(maxBytes, 0, commitBytes)
 }
 
 // MakeBlock returns a new block with an empty header, except what can be
@@ -658,9 +636,11 @@ const (
 const (
 	// Max size of commit without any commitSigs -> 82 for BlockID, 8 for Height, 4 for Round.
 	MaxCommitOverheadBytes int64 = 94
-	// Commit sig size is made up of 64 bytes for the signature, 20 bytes for the address,
-	// 1 byte for the flag and 14 bytes for the timestamp
+	// Max size of an ed25519 commit sig: 64 bytes for the signature, 20 bytes for the
+	// address, 1 byte for the flag and 14 bytes for the timestamp, with their tags.
 	MaxCommitSigBytes int64 = 109
+	// commitSignaturesField is the field number of Commit.signatures.
+	commitSignaturesField protowire.Number = 4
 )
 
 // CommitSig is a part of the Vote included in a Commit.
@@ -672,10 +652,30 @@ type CommitSig struct {
 	Signature        utils.Option[crypto.Sig] `json:"signature"`
 }
 
+// MaxCommitBytes returns the maximum size of a commit by valCount ed25519 validators.
 func MaxCommitBytes(valCount int) int64 {
-	// From the repeated commit sig field
-	var protoEncodingOverhead int64 = 2
-	return MaxCommitOverheadBytes + ((MaxCommitSigBytes + protoEncodingOverhead) * int64(valCount))
+	return MaxCommitOverheadBytes + maxEncodedCommitSigBytes(crypto.KeyTypeEd25519)*int64(valCount)
+}
+
+// MaxCommitBytesForValidators returns the maximum size of a commit by vals,
+// summing each validator's own signature size.
+func MaxCommitBytesForValidators(vals *ValidatorSet) int64 {
+	n := MaxCommitOverheadBytes
+	for _, v := range vals.Validators {
+		n += maxEncodedCommitSigBytes(v.PubKey.Type())
+	}
+	return n
+}
+
+// maxEncodedCommitSigBytes returns the maximum size of one commit sig by a
+// keyType validator, including its tag and length prefix in the commit.
+func maxEncodedCommitSigBytes(keyType crypto.KeyType) int64 {
+	// MaxCommitSigBytes holds an ed25519 signature; replace it, with its length
+	// prefix, by a keyType one.
+	sigBytes := int(MaxCommitSigBytes) -
+		protowire.SizeBytes(crypto.SignatureSize(crypto.KeyTypeEd25519)) +
+		protowire.SizeBytes(crypto.SignatureSize(keyType))
+	return int64(protowire.SizeTag(commitSignaturesField) + protowire.SizeBytes(sigBytes))
 }
 
 // NewCommitSigAbsent returns new CommitSig with BlockIDFlagAbsent. Other

@@ -10,6 +10,10 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/mldsa44"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/mldsa65"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/mldsa87"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/slhdsasha2128s"
 	tmstrings "github.com/sei-protocol/sei-chain/sei-tendermint/libs/strings"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -29,11 +33,21 @@ const (
 	// this also the maximum number of bits in the bit array
 	MaxBlockPartsCount = (MaxBlockSizeBytes / BlockPartSizeBytes) + 1
 
-	ABCIPubKeyTypeEd25519 = ed25519.KeyType
+	ABCIPubKeyTypeEd25519        = ed25519.KeyType
+	ABCIPubKeyTypeMLDSA44        = mldsa44.KeyType
+	ABCIPubKeyTypeMLDSA65        = mldsa65.KeyType
+	ABCIPubKeyTypeMLDSA87        = mldsa87.KeyType
+	ABCIPubKeyTypeSLHDSASHA2128s = slhdsasha2128s.KeyType
 )
 
+// ABCIPubKeyTypesToNames maps each consensus key type that ValidatorParams may
+// list to the JSON type tag of its public key.
 var ABCIPubKeyTypesToNames = map[string]string{
-	ABCIPubKeyTypeEd25519: ed25519.PublicKeyName,
+	ABCIPubKeyTypeEd25519:        ed25519.PublicKeyName,
+	ABCIPubKeyTypeMLDSA44:        mldsa44.PublicKeyName,
+	ABCIPubKeyTypeMLDSA65:        mldsa65.PublicKeyName,
+	ABCIPubKeyTypeMLDSA87:        mldsa87.PublicKeyName,
+	ABCIPubKeyTypeSLHDSASHA2128s: slhdsasha2128s.PublicKeyName,
 }
 
 // ConsensusParams contains consensus critical parameters that determine the
