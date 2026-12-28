@@ -23,8 +23,8 @@ const (
 	// SecretKeyName is the JSON type tag of a secret key.
 	SecretKeyName = "sei-tendermint/PrivKeyMlDsa44" //nolint:gosec
 
-	PublicKeySize = 1312
-	SignatureSize = 2420
+	PublicKeySize = mldsa.MLDSA44PublicKeySize
+	SignatureSize = mldsa.MLDSA44SignatureSize
 	// SeedSize is the size of the secret material: the FIPS 204 key generation seed.
 	SeedSize = mldsa.PrivateKeySize
 )

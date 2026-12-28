@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
-
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/test/factory"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
 
@@ -46,12 +45,13 @@ func TestReactorMixedSchemes(t *testing.T) {
 		reactor.SwitchToConsensus(reactor.state.GetState(), false)
 	}
 
+	// Every node commits blocks whose commits verify and hold each scheme's
+	// signatures.
 	valSet := types.NewValidatorSet(vals)
 	for _, sub := range rts.subs {
 		for {
-			msg, err := sub.Next(ctx)
+			block, err := nextBlock(ctx, sub, valSet)
 			require.NoError(t, err)
-			block := msg.Data().(types.EventDataNewBlock).Block
 			if block.Height < 3 {
 				continue
 			}
@@ -67,6 +67,5 @@ func TestReactorMixedSchemes(t *testing.T) {
 			require.LessOrEqual(t, int64(block.LastCommit.ToProto().Size()), types.MaxCommitBytesForValidators(valSet))
 			break
 		}
-		break
 	}
 }

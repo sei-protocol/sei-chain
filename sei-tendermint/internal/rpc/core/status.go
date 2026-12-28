@@ -190,6 +190,9 @@ func nextHeightToExecute(state sm.State) int64 {
 // the node's validator keys.
 func (env *Environment) validatorAtHeight(h int64) utils.Option[*types.Validator] {
 	none := utils.None[*types.Validator]()
+	if len(env.ValidatorKeys) == 0 {
+		return none
+	}
 	valsWithH, err := env.StateStore.LoadValidators(h)
 	if err != nil {
 		return none
