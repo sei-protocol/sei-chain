@@ -240,7 +240,9 @@ func (a *account) tx(i int, to common.Address, value *big.Int, data []byte, gas 
 // sign returns the submission of txs, how many there are and the hash of the last one.
 func (a *account) sign(txs []*abevm.PQTx) (hexutil.Bytes, int, common.Hash) {
 	// The first transaction pays for the signature and one leaf per member.
-	txs[0].Gas += 95_000 + 600*uint64(len(txs))
+	scheme := pqScheme()
+	signatureGas := scheme.VerifyGas + 16*uint64(scheme.SignatureSize()) //nolint:gosec // positive.
+	txs[0].Gas += signatureGas + 6_500 + 600*uint64(len(txs))
 	if len(txs) == 1 {
 		raw := must(abevm.SignPQTx(txs[0], a.pqKey))
 		return hexutil.Bytes(raw), 1, raw.Hash()
