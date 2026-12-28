@@ -2,6 +2,7 @@ package seqlake
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
+	"gocloud.dev/blob/memblob"
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
@@ -26,21 +28,41 @@ func newTestDecoder(t *testing.T, config DataLakeConfig) *zstd.Decoder {
 
 // encodeTestBatch returns a batch object holding values, as a store with config writes it.
 func encodeTestBatch(t *testing.T, config DataLakeConfig, values [][]byte) []byte {
+	bucket := memblob.OpenBucket(nil)
+	t.Cleanup(func() { require.NoError(t, bucket.Close()) })
+	storeBucket := newStoreBucket(bucket, "store")
+	batch := BatchDescriptor{First: 0, Last: uint64(max(len(values), 1) - 1)}
+	size := writeTestBatchObject(t, config, storeBucket, batch, values)
+	object, err := bucket.ReadAll(context.Background(), storeBucket.batchObjectKey(batch))
+	require.NoError(t, err)
+	require.Equal(t, uint64(len(object)), size)
+	return object
+}
+
+// writeTestBatchObject writes the object of batch, holding values, into storeBucket as a store with config writes it,
+// and returns the object's size.
+func writeTestBatchObject(
+	t *testing.T,
+	config DataLakeConfig,
+	storeBucket *storeBucket,
+	batch BatchDescriptor,
+	values [][]byte,
+) uint64 {
 	compressor, err := zstd.NewWriter(nil, config.Zstd.EncoderOptions()...)
 	require.NoError(t, err)
-	var object bytes.Buffer
-	encoder, err := newBatchObjectEncoder(&object, batchObjectHeader{compression: config.Compression})
-	require.NoError(t, err)
+	header := batchObjectHeader{compression: config.Compression}
+	result := lakecommon.NewWriteResult(batch.End())
+	writer := openBatchObjectWriter(context.Background(), storeBucket, batch, header, result)
 	for _, value := range values {
 		stored := value
 		if config.Compression == lakecommon.CompressionZstd {
 			stored = compressor.EncodeAll(value, nil)
 		}
-		require.NoError(t, encoder.Add(stored))
+		writer.WriteNextValue(stored)
 	}
-	require.NoError(t, encoder.Finish())
-	require.Equal(t, int64(object.Len()), encoder.Written())
-	return object.Bytes()
+	size, err := writer.Close()
+	require.NoError(t, err)
+	return size
 }
 
 // decodeTestValue returns the value of the record at the provided position of a batch object, found through the
@@ -103,14 +125,14 @@ func requireSameValues(t *testing.T, expected [][]byte, actual [][]byte, descrip
 }
 
 func TestBatchObjectNames(t *testing.T) {
-	single := batchRange{First: 7, Last: 7}
+	single := BatchDescriptor{First: 7, Last: 7}
 	require.Equal(t, "00000000000000000007", single.ObjectName())
-	ranged := batchRange{First: 100, Last: 199}
+	ranged := BatchDescriptor{First: 100, Last: 199}
 	require.Equal(t, "00000000000000000100-00000000000000000199", ranged.ObjectName())
 	require.Equal(t, uint64(100), ranged.Len())
 	require.Equal(t, uint64(200), ranged.End())
 
-	for _, batch := range []batchRange{single, ranged, {First: 0, Last: math.MaxUint64 - 1}} {
+	for _, batch := range []BatchDescriptor{single, ranged, {First: 0, Last: math.MaxUint64 - 1}} {
 		parsed, err := parseBatchObjectName(batch.ObjectName())
 		require.NoError(t, err)
 		require.Equal(t, batch, parsed)
@@ -129,13 +151,13 @@ func TestPrefixesAtOrAboveCoverExactlyTheNamesAtOrAbove(t *testing.T) {
 	for range 2000 {
 		first := uint64(random.Int63n(100_000))
 		if random.Intn(2) == 0 {
-			names = append(names, batchRange{First: first, Last: first}.ObjectName())
+			names = append(names, BatchDescriptor{First: first, Last: first}.ObjectName())
 		} else {
 			last := first + uint64(random.Intn(50)) + 1
-			names = append(names, batchRange{First: first, Last: last}.ObjectName())
+			names = append(names, BatchDescriptor{First: first, Last: last}.ObjectName())
 		}
 	}
-	names = append(names, batchRange{First: math.MaxUint64 - 1, Last: math.MaxUint64 - 1}.ObjectName())
+	names = append(names, BatchDescriptor{First: math.MaxUint64 - 1, Last: math.MaxUint64 - 1}.ObjectName())
 	sort.Strings(names)
 
 	for _, key := range []uint64{0, 1, 9, 10, 4567, 49_999, 99_999, 100_000, math.MaxUint64 - 1} {
@@ -160,11 +182,11 @@ func TestPrefixesAtOrAboveCoverExactlyTheNamesAtOrAbove(t *testing.T) {
 }
 
 func TestBatchHistory(t *testing.T) {
-	history := newBatchHistory(nil).WithEntry(10, 4).WithEntry(18, 3)
+	history := newBatchHistory(nil).WithBatchSizeFrom(10, 4).WithBatchSizeFrom(18, 3)
 	batch, ok := history.BatchOf(9)
 	require.False(t, ok)
-	require.Equal(t, batchRange{}, batch)
-	for key, expected := range map[uint64]batchRange{
+	require.Equal(t, BatchDescriptor{}, batch)
+	for key, expected := range map[uint64]BatchDescriptor{
 		10: {First: 10, Last: 13},
 		13: {First: 10, Last: 13},
 		17: {First: 14, Last: 17},
@@ -179,20 +201,20 @@ func TestBatchHistory(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, uint64(3), size)
 
-	replaced := history.WithEntry(18, 5)
-	require.Equal(t, []historyEntry{{start: 10, batchSize: 4}, {start: 18, batchSize: 5}}, replaced.Entries())
-	require.Equal(t, []historyEntry{{start: 10, batchSize: 4}, {start: 18, batchSize: 3}}, history.Entries(),
+	replaced := history.WithBatchSizeFrom(18, 5)
+	require.Equal(t, []BatchSizeChange{{start: 10, batchSize: 4}, {start: 18, batchSize: 5}}, replaced.Changes())
+	require.Equal(t, []BatchSizeChange{{start: 10, batchSize: 4}, {start: 18, batchSize: 3}}, history.Changes(),
 		"a derived history leaves the original alone")
-	require.Equal(t, []historyEntry{{start: 10, batchSize: 4}}, history.Before(18).Entries())
 
-	require.Equal(t, []historyEntry{{start: 10, batchSize: 4}}, history.Recorded(18, 0),
-		"an entry no committed batch has reached is not recorded")
-	require.Equal(t, history.Entries(), history.Recorded(21, 17))
-	require.Equal(t, []historyEntry{{start: 18, batchSize: 3}}, history.Recorded(21, 18),
-		"an entry whose every batch is deleted is dropped")
-	require.NoError(t, validateHistoryEntries(history.Entries()))
-	require.Error(t, validateHistoryEntries([]historyEntry{{start: 5, batchSize: 1}, {start: 5, batchSize: 2}}))
-	require.Error(t, validateHistoryEntries([]historyEntry{{start: 5, batchSize: 0}}))
+	require.Equal(t, []BatchSizeChange{{start: 10, batchSize: 4}}, history.TrimmedTo(0, 18).Changes(),
+		"a change starting at or above the end of the range is dropped")
+	require.Equal(t, history.Changes(), history.TrimmedTo(17, 21).Changes())
+	require.Equal(t, []BatchSizeChange{{start: 18, batchSize: 3}}, history.TrimmedTo(18, 21).Changes(),
+		"a change covering no key of the range is dropped")
+	require.NoError(t, validateBatchSizeChanges(history.Changes()))
+	require.Error(t, validateBatchSizeChanges(
+		[]BatchSizeChange{{start: 5, batchSize: 1}, {start: 5, batchSize: 2}}))
+	require.Error(t, validateBatchSizeChanges([]BatchSizeChange{{start: 5, batchSize: 0}}))
 }
 
 func TestStoreMetadataRoundTrips(t *testing.T) {
@@ -202,7 +224,7 @@ func TestStoreMetadataRoundTrips(t *testing.T) {
 		deletionWatermark:          10,
 		durableWatermark:           24,
 		history: newBatchHistory(
-			[]historyEntry{{start: 10, batchSize: 4}, {start: 18, batchSize: 3}}),
+			[]BatchSizeChange{{start: 10, batchSize: 4}, {start: 18, batchSize: 3}}),
 	}
 	parsed, err := deserializeStoreMetadata(metadata.Serialize())
 	require.NoError(t, err)
@@ -226,7 +248,7 @@ func TestStoreMetadataRejectsBadData(t *testing.T) {
 		scheduledDeletionWatermark: 4,
 		deletionWatermark:          4,
 		durableWatermark:           8,
-		history:                    newBatchHistory([]historyEntry{{start: 4, batchSize: 4}}),
+		history:                    newBatchHistory([]BatchSizeChange{{start: 4, batchSize: 4}}),
 	}
 	data := metadata.Serialize()
 	corrupt := func(mutate func([]byte)) []byte {
@@ -249,7 +271,7 @@ func TestStoreMetadataRejectsBadData(t *testing.T) {
 		"unordered histories": nil,
 	}
 	unordered := metadata
-	unordered.history = newBatchHistory([]historyEntry{{start: 4, batchSize: 4}, {start: 4, batchSize: 2}})
+	unordered.history = newBatchHistory([]BatchSizeChange{{start: 4, batchSize: 4}, {start: 4, batchSize: 2}})
 	bad["unordered histories"] = unordered.Serialize()
 	for name, data := range bad {
 		_, err := deserializeStoreMetadata(data)

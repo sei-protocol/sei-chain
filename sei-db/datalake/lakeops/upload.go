@@ -66,7 +66,7 @@ func PlanStoreUpload(
 	if err != nil {
 		return UploadPlan{}, fmt.Errorf("read the batch history of store %q: %w", storeName, err)
 	}
-	if batchSize, ok := history.BatchSize(); ok {
+	if batchSize, ok := history.LastBatchSize(); ok {
 		// An upload leaves the store's batch size as it is.
 		plan.BatchSize = batchSize
 	}

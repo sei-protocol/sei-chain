@@ -24,7 +24,7 @@ type batchObjectReader struct {
 	config DataLakeConfig
 
 	// The batch the object holds.
-	batch batchRange
+	batch BatchDescriptor
 
 	// The key of the next value Next() or NextStored() returns.
 	nextKey uint64
@@ -64,7 +64,7 @@ func openBatchObjectReader(
 	reader *bucketReader,
 	decoder *zstd.Decoder,
 	config DataLakeConfig,
-	batch batchRange,
+	batch BatchDescriptor,
 	startKey uint64,
 ) (*batchObjectReader, bool, error) {
 	r := &batchObjectReader{
@@ -136,11 +136,6 @@ func (r *batchObjectReader) readHeader(ctx context.Context) (
 		return false, false, err
 	}
 	return true, false, nil
-}
-
-// Batch returns the batch the object holds.
-func (r *batchObjectReader) Batch() batchRange {
-	return r.batch
 }
 
 // NextKey returns the key of the value Next() or NextStored() returns next.
@@ -346,7 +341,7 @@ func locateRecord(
 	ctx context.Context,
 	reader *bucketReader,
 	config DataLakeConfig,
-	batch batchRange,
+	batch BatchDescriptor,
 	key uint64,
 ) (recordLocation, bool, error) {
 	position := key - batch.First

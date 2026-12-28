@@ -14,7 +14,7 @@ type readView struct {
 	config DataLakeConfig
 
 	// The batch size history covering every key the read may visit.
-	history batchHistory
+	history BatchHistory
 
 	// One above the highest key the read may visit.
 	end uint64

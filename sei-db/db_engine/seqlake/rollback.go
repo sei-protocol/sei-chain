@@ -65,7 +65,7 @@ func RollBackDataLake(
 }
 
 // Returns the provided metadata with every key from the start of the batch holding rollbackWatermark up removed: the
-// watermarks lowered to that key if they are above it, and the history entries starting at or above it dropped.
+// watermarks lowered to that key if they are above it, and the history trimmed to the keys that remain.
 // Metadata with no key at or above rollbackWatermark is returned unchanged.
 func rolledBackMetadata(metadata storeMetadata, rollbackWatermark uint64) storeMetadata {
 	if rollbackWatermark >= metadata.DurableWatermark() {
@@ -75,12 +75,13 @@ func rolledBackMetadata(metadata storeMetadata, rollbackWatermark uint64) storeM
 	if batch, ok := metadata.History().BatchOf(rollbackWatermark); ok {
 		newEnd = batch.First
 	}
+	deletionWatermark := min(metadata.DeletionWatermark(), newEnd)
 	// newEnd starts a batch or lies below every batch, so no batch below it is partial.
 	return newStoreMetadata(
 		min(metadata.ScheduledDeletionWatermark(), newEnd),
-		min(metadata.DeletionWatermark(), newEnd),
+		deletionWatermark,
 		newEnd,
 		0,
-		metadata.History().Before(newEnd),
+		metadata.History().TrimmedTo(deletionWatermark, newEnd),
 	).WithSequenceNumber(metadata.SequenceNumber())
 }

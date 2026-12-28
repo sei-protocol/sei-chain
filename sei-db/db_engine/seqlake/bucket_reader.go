@@ -36,7 +36,7 @@ type bucketReader struct {
 // openRead opens a reader over a batch object. Its fields other than batch and offset are valid once done is closed.
 type openRead struct {
 	// The batch whose object is opened.
-	batch batchRange
+	batch BatchDescriptor
 
 	// The offset in the object at which reading starts.
 	offset uint64
@@ -61,7 +61,7 @@ type openRead struct {
 // is closed.
 type rangeRead struct {
 	// The batch whose object is read.
-	batch batchRange
+	batch BatchDescriptor
 
 	// The offset in the object of the first byte read.
 	offset uint64
@@ -88,7 +88,7 @@ type rangeRead struct {
 // hasRead checks whether a batch object exists. Its fields other than batch are valid once done is closed.
 type hasRead struct {
 	// The batch whose object is checked.
-	batch batchRange
+	batch BatchDescriptor
 
 	// True if the object exists.
 	found bool
@@ -166,7 +166,7 @@ func newBucketReader(
 // close it.
 func (r *bucketReader) OpenBatch(
 	ctx context.Context,
-	batch batchRange,
+	batch BatchDescriptor,
 	offset uint64,
 ) (
 	object io.ReadCloser,
@@ -198,7 +198,7 @@ func closeOrphanedObject(read *openRead) {
 // Reads the provided range of the object holding the provided batch whole.
 func (r *bucketReader) ReadBatchRange(
 	ctx context.Context,
-	batch batchRange,
+	batch BatchDescriptor,
 	// The offset in the object of the first byte read.
 	offset uint64,
 	// The number of bytes read.
@@ -223,7 +223,7 @@ func (r *bucketReader) ReadBatchRange(
 }
 
 // Reports whether the object holding the provided batch exists.
-func (r *bucketReader) HasBatch(ctx context.Context, batch batchRange) (bool, error) {
+func (r *bucketReader) HasBatch(ctx context.Context, batch BatchDescriptor) (bool, error) {
 	read := &hasRead{batch: batch, done: make(chan struct{})}
 	if err := r.submit(ctx, read); err != nil {
 		return false, fmt.Errorf("existence check of batch %s abandoned: %w", batch.ObjectName(), err)

@@ -58,11 +58,11 @@ func batchStart(ctx context.Context, config seqlake.DataLakeConfig, storeName st
 	if !found {
 		return 0, fmt.Errorf("the bucket holds no store named %q", storeName)
 	}
-	first, _, ok := history.BatchOf(key)
+	batch, ok := history.BatchOf(key)
 	if !ok {
 		return key, nil
 	}
-	return first, nil
+	return batch.First, nil
 }
 
 // CommonRange returns the keys every one of ranges holds.

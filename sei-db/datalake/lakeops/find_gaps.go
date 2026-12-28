@@ -80,11 +80,11 @@ func FindStoreGaps(
 		// The next runs of keys, each the part of one batch that lies in the range.
 		spans = spans[:0]
 		for len(spans) < config.ReaderCount && next <= high {
-			_, last, ok := history.BatchOf(next)
+			batch, ok := history.BatchOf(next)
 			if !ok {
 				return GapReport{}, fmt.Errorf("no batch of store %q holds key %d", storeName, next)
 			}
-			span := KeyRun{First: next, Last: min(last, high)}
+			span := KeyRun{First: next, Last: min(batch.Last, high)}
 			spans = append(spans, span)
 			next = span.Last + 1
 		}

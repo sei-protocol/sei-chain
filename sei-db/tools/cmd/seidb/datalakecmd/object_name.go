@@ -68,11 +68,11 @@ func runKeyToObjectName(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		first, last, ok := history.BatchOf(key)
+		batch, ok := history.BatchOf(key)
 		if !ok {
 			return fmt.Errorf("store %q has recorded no batch holding key %d", storeName, key)
 		}
-		printf(cmd.OutOrStdout(), "%s\n", seqlake.BatchObjectName(first, last))
+		printf(cmd.OutOrStdout(), "%s\n", batch.ObjectName())
 	}
 	return nil
 }

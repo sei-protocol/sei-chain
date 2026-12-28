@@ -8,16 +8,26 @@ import (
 )
 
 // catchUpComparator compares, on a goroutine of its own, the values put again below the durable watermark with the
-// stored ones, in the order they were put. It records the first mismatch or failed read. Not goroutine safe.
+// stored ones, in the order they were put, which must be ascending. It records the first mismatch or failed read. Not
+// goroutine safe.
 type catchUpComparator struct {
-	// Reads the stored values.
-	cursor *batchCursor
+	// Reads the stored values, from the first key put again. Used only by the comparator's goroutine.
+	iterator *storeIterator
 
 	// Values to compare and barriers, in the order they were put.
 	items chan catchUpItem
 
 	// Receives the comparator's failure, once.
 	failure chan error
+
+	// Holds one above the highest key compared, replaced after each comparison.
+	progress chan uint64
+
+	// No queued key below it is waiting to be compared. Used only by the caller's goroutine.
+	uncompared uint64
+
+	// One above the highest key queued. Used only by the caller's goroutine.
+	queuedEnd uint64
 
 	// Ends the comparisons when the comparator closes.
 	ctx context.Context
@@ -43,14 +53,22 @@ type catchUpItem struct {
 
 // Returns a comparator reading stored values through the provided view, with room for bufferSize items waiting for its
 // goroutine.
-func newCatchUpComparator(view readView, bufferSize int) *catchUpComparator {
+func newCatchUpComparator(
+	view readView,
+	// The first key that will be queued.
+	startKey uint64,
+	bufferSize int,
+) *catchUpComparator {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &catchUpComparator{
-		cursor:  newBatchCursor(view),
-		items:   make(chan catchUpItem, bufferSize),
-		failure: make(chan error, 1),
-		ctx:     ctx,
-		cancel:  cancel,
+		iterator:   newStoreIterator(view, startKey),
+		items:      make(chan catchUpItem, bufferSize),
+		failure:    make(chan error, 1),
+		progress:   make(chan uint64, 1),
+		uncompared: startKey,
+		queuedEnd:  startKey,
+		ctx:        ctx,
+		cancel:     cancel,
 	}
 	c.goroutineCount.Add(1)
 	go func() {
@@ -63,7 +81,19 @@ func newCatchUpComparator(view readView, bufferSize int) *catchUpComparator {
 // Queues the provided value, put again for the provided key, for comparison with the stored value, waiting while the
 // queue is full.
 func (c *catchUpComparator) Compare(key uint64, value []byte) {
+	c.queuedEnd = max(c.queuedEnd, key+1)
 	c.items <- catchUpItem{key: key, value: value}
+}
+
+// LowestUncompared returns a key no higher than any queued key still waiting to be compared, and false if every queued
+// key has been compared.
+func (c *catchUpComparator) LowestUncompared() (uint64, bool) {
+	select {
+	case next := <-c.progress:
+		c.uncompared = next
+	default:
+	}
+	return c.uncompared, c.uncompared < c.queuedEnd
 }
 
 // Barrier returns a channel closed once every value queued before the call has been compared, or abandoned.
@@ -83,7 +113,7 @@ func (c *catchUpComparator) Close() {
 	c.cancel()
 	close(c.items)
 	c.goroutineCount.Wait()
-	_ = c.cursor.Close()
+	_ = c.iterator.Close()
 }
 
 // compareGoroutine handles queued items until the comparator closes, stopping its comparisons at the first failure.
@@ -100,20 +130,41 @@ func (c *catchUpComparator) compareGoroutine() {
 		if err := c.compare(item); err != nil {
 			failed = true
 			c.failure <- err
+			continue
 		}
+		// This goroutine is the only sender, so once any progress not yet received is taken, the send cannot
+		// block.
+		select {
+		case <-c.progress:
+		default:
+		}
+		c.progress <- item.key + 1
 	}
 }
 
-// compare compares the value of item with the stored value at its key. A key pruned since it was put is not compared.
+// compare compares the value of item with the stored value at its key, moving the iterator past any keys before it.
 func (c *catchUpComparator) compare(item catchUpItem) error {
-	stored, pruned, err := c.cursor.ValueAt(c.ctx, item.key)
-	if pruned {
-		return nil
-	}
-	if err != nil {
-		if c.ctx.Err() != nil {
-			return fmt.Errorf("comparison of key %d abandoned: %w", item.key, c.ctx.Err())
+	for {
+		ok, err := c.iterator.Next(c.ctx)
+		if err != nil {
+			if c.ctx.Err() != nil {
+				return fmt.Errorf("comparison of key %d abandoned: %w", item.key, c.ctx.Err())
+			}
+			return fmt.Errorf("read the stored value of key %d to compare the value put again: %w",
+				item.key, err)
 		}
+		if !ok {
+			return fmt.Errorf("key %d was put again, but no stored value remains at or above it", item.key)
+		}
+		if c.iterator.Key() >= item.key {
+			break
+		}
+	}
+	if c.iterator.Key() > item.key {
+		return fmt.Errorf("key %d was put again after a higher key, but keys put again must ascend", item.key)
+	}
+	stored, err := c.iterator.Value(c.ctx)
+	if err != nil {
 		return fmt.Errorf("read the stored value of key %d to compare the value put again: %w", item.key, err)
 	}
 	if !bytes.Equal(stored, item.value) {

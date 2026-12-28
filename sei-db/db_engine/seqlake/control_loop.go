@@ -27,7 +27,7 @@ func (s *dataLakeWriter) run() {
 			s.failure = fmt.Errorf("write metadata: %w", err)
 			return
 		}
-		s.deleter.DoBackgroundWork(s.layout, s.deletionBound(), s.config.DeletesPerCycle)
+		s.deleter.DoBackgroundWork(s.history, s.deletionBound(), s.config.DeletesPerCycle)
 
 		select {
 		case <-ticker.C:
@@ -90,11 +90,17 @@ func (s *dataLakeWriter) durableWatermark() uint64 {
 	return s.metadataManager.DurableMetadata().DurableWatermark()
 }
 
-// deletionBound returns the key below which an object may be deleted: its keys are pruned in durable metadata, and
-// it is committed.
+// deletionBound returns the key below which an object may be deleted: its keys are pruned in durable metadata, it is
+// committed, and no value put again is waiting to be compared with it.
 func (s *dataLakeWriter) deletionBound() uint64 {
 	durable := s.metadataManager.DurableMetadata()
-	return min(durable.ScheduledDeletionWatermark(), durable.DurableWatermark())
+	bound := min(durable.ScheduledDeletionWatermark(), durable.DurableWatermark())
+	if s.comparator != nil {
+		if uncompared, ok := s.comparator.LowestUncompared(); ok {
+			bound = min(bound, uncompared)
+		}
+	}
+	return bound
 }
 
 // currentMetadata returns the store's metadata as of now, without its sequence number.
@@ -105,7 +111,7 @@ func (s *dataLakeWriter) currentMetadata() storeMetadata {
 		deletionWatermark,
 		s.committedWatermark,
 		s.partialBatchLength,
-		newBatchHistory(s.layout.Recorded(s.committedWatermark, deletionWatermark)),
+		s.history.TrimmedTo(deletionWatermark, s.committedWatermark),
 	)
 }
 
@@ -157,12 +163,12 @@ func (s *dataLakeWriter) handlePut(request *putRequest) {
 	}
 }
 
-// Makes the provided key the first key of the empty store, starting a batch size history entry there.
+// Makes the provided key the first key of the empty store, starting a batch size change there.
 func (s *dataLakeWriter) startStoreAt(key uint64) {
 	s.scheduledDeletionWatermark = key
 	s.nextKey = key
 	s.committedWatermark = key
-	s.layout = s.layout.WithEntry(key, s.config.BatchSize)
+	s.history = s.history.WithBatchSizeFrom(key, s.config.BatchSize)
 	s.deleter.SetFirstKey(key)
 }
 
@@ -174,8 +180,8 @@ func (s *dataLakeWriter) appendValue(
 	// The nonce of the object of the batch the key starts. Unused for a key that starts no batch.
 	nonce uint32,
 ) {
-	// Every key from the first key up is covered, since the history gains an entry where the store starts.
-	batch, _ := s.layout.BatchOf(key)
+	// Every key from the first key up is covered, since the history gains a change where the store starts.
+	batch, _ := s.history.BatchOf(key)
 	if key == batch.First {
 		s.pendingBatches.PushBack(s.uploader.StartBatch(batch, nonce, value))
 	} else {
@@ -196,11 +202,11 @@ func (s *dataLakeWriter) compareValue(key uint64, value []byte) {
 			reader:            s.reader,
 			decoder:           s.decoder,
 			config:            s.config,
-			history:           s.layout,
+			history:           s.history,
 			end:               durable.DurableWatermark(),
 			minSequenceNumber: durable.SequenceNumber(),
 		}
-		s.comparator = newCatchUpComparator(view, s.config.WorkBufferSize)
+		s.comparator = newCatchUpComparator(view, key, s.config.WorkBufferSize)
 	}
 	s.comparator.Compare(key, value)
 }
@@ -259,7 +265,7 @@ func (s *dataLakeWriter) flush() error {
 	if err := s.metadataManager.Write(s.currentMetadata(), true, true); err != nil {
 		return fmt.Errorf("write metadata: %w", err)
 	}
-	s.deleter.DoBackgroundWork(s.layout, s.deletionBound(), math.MaxInt)
+	s.deleter.DoBackgroundWork(s.history, s.deletionBound(), math.MaxInt)
 	if err := s.writer.Flush(); err != nil {
 		return fmt.Errorf("finish deletes: %w", err)
 	}

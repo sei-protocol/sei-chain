@@ -69,9 +69,9 @@ type dataLakeWriter struct {
 	// Set before done is closed, and read only after.
 	closeErr error
 
-	// The batch size history the store writes and reads by: the recorded history, followed by entries no durable
+	// The batch size history the store writes and reads by: the recorded history, followed by changes no durable
 	// metadata records yet. Used only by the control loop.
-	layout batchHistory
+	history BatchHistory
 
 	// One above the highest key the store has accepted. Used only by the control loop.
 	nextKey uint64
@@ -180,7 +180,7 @@ func NewDataLakeWriter(
 		config:                     config,
 		requests:                   make(chan any, config.RequestBufferSize),
 		done:                       make(chan struct{}),
-		layout:                     openingLayout(metadata, config.BatchSize),
+		history:                    openingHistory(metadata, config.BatchSize),
 		nextKey:                    metadata.DurableWatermark(),
 		scheduledDeletionWatermark: metadata.ScheduledDeletionWatermark(),
 		committedWatermark:         metadata.DurableWatermark(),
@@ -214,7 +214,7 @@ func NewDataLakeWriter(
 // of a new upload of the batch. The new object stores them with the configured compression, whatever the partial
 // object used, and its nonce is one above the partial object's.
 func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
-	batch, _ := s.layout.BatchOf(s.committedWatermark - 1)
+	batch, _ := s.history.BatchOf(s.committedWatermark - 1)
 	reader, found, err := openBatchObjectReader(ctx, s.reader, s.decoder, s.config, batch, batch.First)
 	if err != nil {
 		return fmt.Errorf("open the partial batch %s: %w", batch.ObjectName(), err)
@@ -239,11 +239,11 @@ func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	return nil
 }
 
-// openingLayout returns the batch size history an opened store writes and reads by: the recorded history, followed,
-// when batchSize differs from the last recorded size, by an entry starting batchSize at the first batch boundary at
+// openingHistory returns the batch size history an opened store writes and reads by: the recorded history, followed,
+// when batchSize differs from the last recorded size, by a change to batchSize at the first batch boundary at
 // or above the durable watermark, which ends a partial batch at its recorded size. An empty store starts its history
 // at its first put instead.
-func openingLayout(metadata storeMetadata, batchSize uint64) batchHistory {
+func openingHistory(metadata storeMetadata, batchSize uint64) BatchHistory {
 	lastSize, ok := metadata.History().LastBatchSize()
 	if metadata.IsEmpty() || !ok || lastSize == batchSize {
 		return metadata.History()
@@ -253,7 +253,7 @@ func openingLayout(metadata storeMetadata, batchSize uint64) batchHistory {
 		partial, _ := metadata.History().BatchOf(start - 1)
 		start = partial.End()
 	}
-	return metadata.History().WithEntry(start, batchSize)
+	return metadata.History().WithBatchSizeFrom(start, batchSize)
 }
 
 // Deletes every object of the store whose first key is at or above the provided key.

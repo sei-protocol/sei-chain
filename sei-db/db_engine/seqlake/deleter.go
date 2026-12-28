@@ -49,7 +49,7 @@ func (d *batchDeleter) DeletionWatermark() uint64 {
 // writer's queue is full.
 func (d *batchDeleter) DoBackgroundWork(
 	// Names the objects deleted.
-	history batchHistory,
+	history BatchHistory,
 	// Only objects whose every key is below it are deleted.
 	bound uint64,
 	// The maximum number of deletes to start.
@@ -58,12 +58,12 @@ func (d *batchDeleter) DoBackgroundWork(
 	for range maxDeletes {
 		batch, ok := history.BatchOf(d.nextKey)
 		if !ok {
-			entries := history.Entries()
-			if len(entries) == 0 || entries[0].start <= d.nextKey {
+			changes := history.Changes()
+			if len(changes) == 0 || changes[0].start <= d.nextKey {
 				return
 			}
-			// No object exists below the history's first entry.
-			d.nextKey = entries[0].start
+			// No object exists below the history's first change.
+			d.nextKey = changes[0].start
 			continue
 		}
 		if batch.Last >= bound {

@@ -30,13 +30,13 @@ func newStoreBucket(bucket *blob.Bucket, storeName string) *storeBucket {
 }
 
 // Returns the bucket key of the object holding the provided batch.
-func (o *storeBucket) batchObjectKey(batch batchRange) string {
+func (o *storeBucket) batchObjectKey(batch BatchDescriptor) string {
 	return o.prefix + batch.ObjectName()
 }
 
 // Opens a writer of the object holding the provided batch. The object exists only once the writer closes without
 // error; cancelling ctx aborts the write.
-func (o *storeBucket) NewBatchWriter(ctx context.Context, batch batchRange) (*blob.Writer, error) {
+func (o *storeBucket) NewBatchWriter(ctx context.Context, batch BatchDescriptor) (*blob.Writer, error) {
 	options := &blob.WriterOptions{ContentType: lakecommon.ObjectContentType}
 	writer, err := o.bucket.NewWriter(ctx, o.batchObjectKey(batch), options)
 	if err != nil {
@@ -48,7 +48,7 @@ func (o *storeBucket) NewBatchWriter(ctx context.Context, batch batchRange) (*bl
 // Opens a reader over the object holding the provided batch, from the provided offset to its end.
 func (o *storeBucket) OpenBatch(
 	ctx context.Context,
-	batch batchRange,
+	batch BatchDescriptor,
 	offset uint64,
 ) (
 	object io.ReadCloser,
@@ -73,7 +73,7 @@ func (o *storeBucket) OpenBatch(
 // Reads the provided range of the object holding the provided batch whole.
 func (o *storeBucket) ReadBatchRange(
 	ctx context.Context,
-	batch batchRange,
+	batch BatchDescriptor,
 	// The offset in the object of the first byte read.
 	offset uint64,
 	// The number of bytes read.
@@ -113,7 +113,7 @@ func (o *storeBucket) ReadBatchRange(
 }
 
 // Reports whether the object holding the provided batch exists.
-func (o *storeBucket) HasBatch(ctx context.Context, batch batchRange) (bool, error) {
+func (o *storeBucket) HasBatch(ctx context.Context, batch BatchDescriptor) (bool, error) {
 	exists, err := o.bucket.Exists(ctx, o.batchObjectKey(batch))
 	if err != nil {
 		return false, fmt.Errorf("check batch %s: %w", batch.ObjectName(), err)

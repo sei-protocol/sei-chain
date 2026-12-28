@@ -14,12 +14,12 @@ const storeMetadataVersion uint32 = 2
 // data lake store, which shares the metadata object's name and leading version field.
 const sequentialStoreKind uint32 = 1
 
-// storeMetadataFixedSize is the length of a serialized storeMetadata without its history entries: the version, the
-// store kind, the sequence number, three watermarks, the partial batch length and the entry count.
+// storeMetadataFixedSize is the length of a serialized storeMetadata without its batch size changes: the version,
+// the store kind, the sequence number, three watermarks, the partial batch length and the change count.
 const storeMetadataFixedSize = 4 + 4 + 8 + 3*8 + 8 + 4
 
-// historyEntrySize is the length of a serialized history entry: its start and its batch size.
-const historyEntrySize = 8 + 8
+// batchSizeChangeSize is the length of a serialized batch size change: its start and its batch size.
+const batchSizeChangeSize = 8 + 8
 
 // storeMetadata is the content of a store's metadata object.
 type storeMetadata struct {
@@ -43,7 +43,7 @@ type storeMetadata struct {
 	partialBatchLength uint64
 
 	// The store's batch size history, covering every key from the deletion watermark up to the durable watermark.
-	history batchHistory
+	history BatchHistory
 }
 
 // newStoreMetadata returns metadata recording the given watermarks and history, with no sequence number.
@@ -58,7 +58,7 @@ func newStoreMetadata(
 	// is not partial.
 	partialBatchLength uint64,
 	// The batch size history covering every key from the deletion watermark up to the durable watermark.
-	history batchHistory,
+	history BatchHistory,
 ) storeMetadata {
 	return storeMetadata{
 		scheduledDeletionWatermark: scheduledDeletionWatermark,
@@ -127,7 +127,7 @@ func (m storeMetadata) PartialBatchLength() uint64 {
 }
 
 // History returns the store's batch size history.
-func (m storeMetadata) History() batchHistory {
+func (m storeMetadata) History() BatchHistory {
 	return m.history
 }
 
@@ -147,7 +147,7 @@ func (m storeMetadata) SameContent(other storeMetadata) bool {
 		m.deletionWatermark == other.deletionWatermark &&
 		m.durableWatermark == other.durableWatermark &&
 		m.partialBatchLength == other.partialBatchLength &&
-		slices.Equal(m.history.Entries(), other.history.Entries())
+		slices.Equal(m.history.Changes(), other.history.Changes())
 }
 
 // IsMidBatch reports whether the durable watermark lies inside a batch, which is then partial.
@@ -169,7 +169,7 @@ func (m storeMetadata) Validate() error {
 		return fmt.Errorf("deletion watermark %d exceeds the durable watermark %d",
 			m.deletionWatermark, m.durableWatermark)
 	}
-	if err := validateHistoryEntries(m.history.Entries()); err != nil {
+	if err := validateBatchSizeChanges(m.history.Changes()); err != nil {
 		return fmt.Errorf("invalid history: %w", err)
 	}
 	midBatch := m.IsMidBatch()
@@ -186,8 +186,8 @@ func (m storeMetadata) Validate() error {
 
 // Serialize returns the metadata's binary form.
 func (m storeMetadata) Serialize() []byte {
-	entries := m.history.Entries()
-	data := make([]byte, storeMetadataFixedSize, storeMetadataFixedSize+len(entries)*historyEntrySize)
+	changes := m.history.Changes()
+	data := make([]byte, storeMetadataFixedSize, storeMetadataFixedSize+len(changes)*batchSizeChangeSize)
 	binary.BigEndian.PutUint32(data[0:4], storeMetadataVersion)
 	binary.BigEndian.PutUint32(data[4:8], sequentialStoreKind)
 	binary.BigEndian.PutUint64(data[8:16], m.sequenceNumber)
@@ -195,11 +195,11 @@ func (m storeMetadata) Serialize() []byte {
 	binary.BigEndian.PutUint64(data[24:32], m.deletionWatermark)
 	binary.BigEndian.PutUint64(data[32:40], m.durableWatermark)
 	binary.BigEndian.PutUint64(data[40:48], m.partialBatchLength)
-	//nolint:gosec // a history never nears 2^32 entries
-	binary.BigEndian.PutUint32(data[48:52], uint32(len(entries)))
-	for _, entry := range entries {
-		data = binary.BigEndian.AppendUint64(data, entry.start)
-		data = binary.BigEndian.AppendUint64(data, entry.batchSize)
+	//nolint:gosec // a history never nears 2^32 changes
+	binary.BigEndian.PutUint32(data[48:52], uint32(len(changes)))
+	for _, change := range changes {
+		data = binary.BigEndian.AppendUint64(data, change.start)
+		data = binary.BigEndian.AppendUint64(data, change.batchSize)
 	}
 	return data
 }
@@ -223,15 +223,15 @@ func deserializeStoreMetadata(data []byte) (storeMetadata, error) {
 		return storeMetadata{}, fmt.Errorf("metadata is %d bytes, too short to hold its %d byte fixed part",
 			len(data), storeMetadataFixedSize)
 	}
-	entryCount := uint64(binary.BigEndian.Uint32(data[48:52]))
-	expectedSize := uint64(storeMetadataFixedSize) + entryCount*historyEntrySize
+	changeCount := uint64(binary.BigEndian.Uint32(data[48:52]))
+	expectedSize := uint64(storeMetadataFixedSize) + changeCount*batchSizeChangeSize
 	if uint64(len(data)) != expectedSize {
-		return storeMetadata{}, fmt.Errorf("metadata with %d history entries is %d bytes, expected %d",
-			entryCount, len(data), expectedSize)
+		return storeMetadata{}, fmt.Errorf("metadata with %d batch size changes is %d bytes, expected %d",
+			changeCount, len(data), expectedSize)
 	}
-	entries := make([]historyEntry, 0, entryCount)
-	for offset := storeMetadataFixedSize; offset < len(data); offset += historyEntrySize {
-		entries = append(entries, historyEntry{
+	changes := make([]BatchSizeChange, 0, changeCount)
+	for offset := storeMetadataFixedSize; offset < len(data); offset += batchSizeChangeSize {
+		changes = append(changes, BatchSizeChange{
 			start:     binary.BigEndian.Uint64(data[offset : offset+8]),
 			batchSize: binary.BigEndian.Uint64(data[offset+8 : offset+16]),
 		})
@@ -242,7 +242,7 @@ func deserializeStoreMetadata(data []byte) (storeMetadata, error) {
 		deletionWatermark:          binary.BigEndian.Uint64(data[24:32]),
 		durableWatermark:           binary.BigEndian.Uint64(data[32:40]),
 		partialBatchLength:         binary.BigEndian.Uint64(data[40:48]),
-		history:                    newBatchHistory(entries),
+		history:                    newBatchHistory(changes),
 	}
 	if metadata.sequenceNumber == 0 {
 		return storeMetadata{}, fmt.Errorf("metadata has sequence number 0, which no write records")
