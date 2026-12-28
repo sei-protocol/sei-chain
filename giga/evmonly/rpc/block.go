@@ -16,6 +16,7 @@ import (
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/ethereum/go-ethereum/trie"
 
+	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
 	"github.com/sei-protocol/sei-chain/giga/evmonly/rpc/rpcerr"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
@@ -296,12 +297,12 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 			transactions[i] = ethtx.Hash()
 		}
 	}
-	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
+	totals, err := blockTotals(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
 
-	result := headerFields(block, header, gasUsed, logsBloom)
+	result := headerFields(block, header, totals)
 	var size uint64
 	for _, raw := range txs {
 		size += uint64(len(raw)) //nolint:gosec // G115: transaction lengths are non-negative.
@@ -343,16 +344,16 @@ func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, 
 
 // encodeHeader renders block's header in the shape go-ethereum's types.Header
 // decodes.
-func encodeHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock, gasUsed uint64, logsBloom ethtypes.Bloom) (map[string]any, error) {
+func encodeHeader(ctx context.Context, backend Backend, block *abevm.EvmBlock, totals receiptTotals) (map[string]any, error) {
 	header, err := executionHeader(ctx, backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return headerFields(block, header, gasUsed, logsBloom), nil
+	return headerFields(block, header, totals), nil
 }
 
 // headerFields returns the Ethereum JSON header fields of block.
-func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom) map[string]any {
+func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, totals receiptTotals) map[string]any {
 	return map[string]any{
 		"number":           (*hexutil.Big)(new(big.Int).SetUint64(uint64(block.Height))),
 		"hash":             block.Hash,
@@ -360,17 +361,17 @@ func headerFields(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64
 		"nonce":            ethtypes.BlockNonce{}, // inapplicable to Sei
 		"mixHash":          header.MixDigest,
 		"sha3Uncles":       ethtypes.EmptyUncleHash, // inapplicable to Sei
-		"logsBloom":        logsBloom,
+		"logsBloom":        totals.logsBloom,
 		"stateRoot":        common.Hash{},
 		"miner":            common.Address{},
 		"difficulty":       (*hexutil.Big)(big.NewInt(0)), // inapplicable to Sei
 		"extraData":        hexutil.Bytes{},               // inapplicable to Sei
 		"gasLimit":         hexutil.Uint64(header.GasLimit),
-		"gasUsed":          hexutil.Uint64(gasUsed),
+		"gasUsed":          hexutil.Uint64(totals.gasUsed),
 		"timestamp":        hexutil.Uint64(header.Time),
 		"milliTimestamp":   hexutil.Uint64(block.Time.UnixMilli()), //nolint:gosec // G115: block timestamps are positive.
 		"transactionsRoot": transactionsRoot(block),
-		"receiptsRoot":     common.Hash{},
+		"receiptsRoot":     totals.receiptHash,
 		"baseFeePerGas":    (*hexutil.Big)(header.BaseFee),
 	}
 }
@@ -393,40 +394,71 @@ func (txs rawTxList) EncodeIndex(i int, w *bytes.Buffer) {
 	w.Write(txs[i])
 }
 
-// blockTotals returns block's gas total and the union of its receipts' logs blooms, taking the gas
-// total from the block's stats when they are recorded. Both are zero when block's receipts are not held.
-func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (uint64, ethtypes.Bloom, error) {
+// receiptTotals is what a block header reports about the block's receipts.
+type receiptTotals struct {
+	// The gas the block's transactions used.
+	gasUsed uint64
+
+	// The union of the logs blooms of the block's receipts.
+	logsBloom ethtypes.Bloom
+
+	// The receipt hash that the block's app hash commits to, reported as receiptsRoot. It is not the root of an
+	// Ethereum receipt trie, and no RPC serves a proof against it.
+	receiptHash common.Hash
+}
+
+// blockTotals returns the totals of block's receipts, reading them once. All of them are zero when block's receipts
+// are not held.
+func blockTotals(ctx context.Context, backend Backend, block *abevm.EvmBlock) (receiptTotals, error) {
 	// The totals cover this lane's block; superblocks merging lanes would need
 	// combined totals instead.
 	number := uint64(block.Height)
 	if number > backend.LatestReceiptVersion() {
-		return 0, ethtypes.Bloom{}, nil
+		return receiptTotals{}, nil
 	}
-	execution, ok := block.Execution.Get()
-	if !ok {
-		stats, err := backend.GetBlockStats(ctx, number)
-		switch {
-		case errors.Is(err, receiptdb.ErrNotFound):
-			return 0, ethtypes.Bloom{}, nil
-		case errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
-			// A single receipt read supplies both totals when the block has no recorded gas.
-			found, err := backend.GetBlockReceipts(ctx, number)
-			if err != nil {
-				return 0, ethtypes.Bloom{}, fmt.Errorf("read receipts for block %d: %w", number, err)
-			}
-			receipts := found.Or(nil)
-			gasUsed := receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed
-			return gasUsed, receiptmetrics.LogsBloom(receipts), nil
-		case err != nil:
-			return 0, ethtypes.Bloom{}, fmt.Errorf("read block stats for block %d: %w", number, err)
-		}
-		execution.GasUsed = stats.TotalGasUsed
-	}
-	bloom, err := backend.BlockBloom(ctx, number)
+	found, err := backend.GetBlockReceipts(ctx, number)
 	if err != nil {
-		return 0, ethtypes.Bloom{}, fmt.Errorf("read logs bloom for block %d: %w", number, err)
+		return receiptTotals{}, fmt.Errorf("read receipts for block %d: %w", number, err)
 	}
-	return execution.GasUsed, bloom, nil
+	receipts, held := found.Get()
+	if !held {
+		return receiptTotals{}, nil
+	}
+	gasUsed, err := blockGasUsed(ctx, backend, block, receipts)
+	if err != nil {
+		return receiptTotals{}, err
+	}
+	return receiptTotals{
+		gasUsed:     gasUsed,
+		logsBloom:   receiptmetrics.LogsBloom(receipts),
+		receiptHash: receiptHash(receipts),
+	}, nil
+}
+
+// blockGasUsed returns the gas block's transactions used: from the block's execution or stats when they are recorded,
+// otherwise summed from receipts, the block's receipts.
+func blockGasUsed(ctx context.Context, backend Backend, block *abevm.EvmBlock, receipts []receipthash.IndexedReceipt) (uint64, error) {
+	if execution, ok := block.Execution.Get(); ok {
+		return execution.GasUsed, nil
+	}
+	number := uint64(block.Height)
+	stats, err := backend.GetBlockStats(ctx, number)
+	switch {
+	case errors.Is(err, receiptdb.ErrNotFound), errors.Is(err, receiptdb.ErrBlockStatsNotSupported):
+		return receiptmetrics.ComputeIndexedBlockStats(receipts, nil, nil).TotalGasUsed, nil
+	case err != nil:
+		return 0, fmt.Errorf("read block stats for block %d: %w", number, err)
+	}
+	return stats.TotalGasUsed, nil
+}
+
+// receiptHash returns the receipt hash of a block's receipts, as the block's app hash commits to it.
+func receiptHash(receipts []receipthash.IndexedReceipt) common.Hash {
+	hashable := make([]receipthash.HashableReceipt, len(receipts))
+	for i := range receipts {
+		hashable[i] = receipts[i].Receipt
+	}
+	return common.Hash(receipthash.ComputeReceiptHash(hashable))
 }
 
 // loadBackendBlock returns a block or an error identifying an invalid, future, or pruned height.

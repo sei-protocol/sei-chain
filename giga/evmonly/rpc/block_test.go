@@ -120,7 +120,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 
-	fields := headerFields(block, &ethtypes.Header{Time: 1}, 0, ethtypes.Bloom{})
+	fields := headerFields(block, &ethtypes.Header{Time: 1}, receiptTotals{})
 	require.Equal(t, (*hexutil.Big)(new(big.Int).SetUint64(math.MaxInt64+1)), fields["number"])
 }
 
@@ -339,6 +339,45 @@ func TestEncodeBlockDocumentedHeaderGaps(t *testing.T) {
 	require.Equal(t, common.Hash{}, got["stateRoot"])
 	require.Equal(t, common.Hash{}, got["receiptsRoot"])
 	require.Equal(t, common.Address{}, got["miner"])
+}
+
+// TestBlockReceiptsRootIsReceiptHash checks that receiptsRoot is the receipt hash of the block's held receipts: of
+// each receipt for a block with transactions, of none for an empty block, and zero when no receipts are held.
+func TestBlockReceiptsRootIsReceiptHash(t *testing.T) {
+	tx1, raw1 := testSignedTransaction(t)
+	sender1, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx1)
+	require.NoError(t, err)
+	tx2, raw2 := secondSignedTransaction(t)
+	sender2, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(big.NewInt(713700)), tx2)
+	require.NoError(t, err)
+	receipts := []receipthash.HashableReceipt{txReceipt(t, tx1, sender1, 21_000), txReceipt(t, tx2, sender2, 22_500)}
+	store := evmonly.NewMemoryReceiptStore()
+	storeReceipts(t, store, 4)
+	storeReceipts(t, store, 5, receipts...)
+	blocks := map[int64]*abevm.EvmBlock{
+		4: {Hash: common.HexToHash("0x04"), Height: 4, Time: time.Unix(1_700_000_000, 0)},
+		5: {Hash: common.HexToHash("0x05"), Height: 5, Time: time.Unix(1_700_000_001, 0), Txs: []abevm.RawTx{raw1, raw2}},
+		6: {Hash: common.HexToHash("0x06"), Height: 6, Time: time.Unix(1_700_000_002, 0)},
+	}
+	backend := fixedGasLimitBackend(t, 35_000_000, func(_ context.Context, req *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		require.NotNil(t, req.Height)
+		return blocks[int64(*req.Height)], nil
+	})
+	api := &blockAPI{backend: withStore(backend, store)}
+
+	for _, tc := range []struct {
+		height int64
+		want   common.Hash
+	}{
+		{4, common.Hash(receipthash.ComputeReceiptHash(nil))},
+		{5, common.Hash(receipthash.ComputeReceiptHash(receipts))},
+		{6, common.Hash{}},
+	} {
+		got, err := api.GetBlockByNumber(t.Context(), ethrpc.BlockNumber(tc.height), false)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got["receiptsRoot"], "block %d", tc.height)
+	}
+	require.NotEqual(t, common.Hash{}, common.Hash(receipthash.ComputeReceiptHash(nil)))
 }
 
 // TestBlockTransactionsRootThroughEthclient fetches an empty block and a block mixing legacy and

@@ -52,8 +52,7 @@
   {
     "method": "eth_getBlockByNumber",
     "path": "result.receiptsRoot",
-    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
-    "reason": "Autobahn does not supply a receipt root for EvmBlock; EVM-only block responses report the zero hash."
+    "reason": "v2 reports the Tendermint results hash of the previous block, where the EVM-only RPC reports the Giga receipt hash of the block's own receipts. Neither is an Ethereum receipt trie root."
   },
   {
     "method": "eth_getBlockByHash",
@@ -75,7 +74,6 @@
   {
     "method": "eth_getBlockByHash",
     "path": "result.receiptsRoot",
-    "evmOnly": "\"0x0000000000000000000000000000000000000000000000000000000000000000\"",
-    "reason": "Autobahn does not supply a receipt root for EvmBlock; EVM-only block responses report the zero hash."
+    "reason": "Same as eth_getBlockByNumber result.receiptsRoot."
   }
 ]
