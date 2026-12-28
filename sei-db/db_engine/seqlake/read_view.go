@@ -4,10 +4,10 @@ import "github.com/klauspost/compress/zstd"
 
 // readView is what a read of a store's values needs, fixed when the read starts.
 type readView struct {
-	// Opens the store's objects.
+	// Opens the store's batch files.
 	reader *bucketReader
 
-	// Decompresses the objects' zstd values.
+	// Decompresses the batch files' zstd values.
 	decoder *zstd.Decoder
 
 	// The store's configuration.

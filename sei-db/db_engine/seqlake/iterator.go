@@ -13,7 +13,7 @@ import (
 var _ datalaketypes.DataLakeIterator = (*storeIterator)(nil)
 
 // storeIterator visits a store's keys in ascending order, from a start key up to the end of its view. Two goroutines
-// of its own read ahead of it: one reads the batch objects one after another, and one decompresses their values into a
+// of its own read ahead of it: one reads the batch files one after another, and one decompresses their values into a
 // queue of config.IteratorQueueSize values.
 type storeIterator struct {
 	// What the iterator reads.
@@ -46,16 +46,16 @@ type storeIterator struct {
 	positioned bool
 }
 
-// storedRecord is one value the fetch goroutine read, still stored with its object's compression, or the failure
+// storedValue is one value the fetch goroutine read, still stored with its batch file's compression, or the failure
 // that ended the fetch.
-type storedRecord struct {
+type storedValue struct {
 	// The value's key.
 	key uint64
 
 	// The value as stored.
 	stored []byte
 
-	// The compression of the object the value was read from.
+	// The compression of the batch file the value was read from.
 	compression lakecommon.CompressionSchema
 
 	// The failure that ended the fetch, in which case the other fields are unset.
@@ -87,15 +87,15 @@ func newStoreIterator(
 		ctx:    ctx,
 		cancel: cancel,
 	}
-	records := make(chan storedRecord, 1)
+	storedValues := make(chan storedValue, 1)
 	it.goroutines.Add(2)
 	go func() {
 		defer it.goroutines.Done()
-		it.fetchGoroutine(startKey, records)
+		it.fetchGoroutine(startKey, storedValues)
 	}()
 	go func() {
 		defer it.goroutines.Done()
-		it.decodeGoroutine(records)
+		it.decodeGoroutine(storedValues)
 	}()
 	return it
 }
@@ -149,15 +149,15 @@ func (it *storeIterator) Close() error {
 	return nil
 }
 
-// fetchGoroutine reads the stored values of the view's keys from startKey, one batch object after another, into
-// records, followed by the failure that ends the read if one does. It closes records when it exits.
-func (it *storeIterator) fetchGoroutine(startKey uint64, records chan<- storedRecord) {
-	defer close(records)
+// fetchGoroutine reads the stored values of the view's keys from startKey, one batch file after another, into
+// storedValues, followed by the failure that ends the read if one does. It closes storedValues when it exits.
+func (it *storeIterator) fetchGoroutine(startKey uint64, storedValues chan<- storedValue) {
+	defer close(storedValues)
 	for key := startKey; key < it.view.end; {
-		next, err := it.fetchBatch(key, records)
+		next, err := it.fetchBatch(key, storedValues)
 		if err != nil {
 			select {
-			case records <- storedRecord{err: err}:
+			case storedValues <- storedValue{err: err}:
 			case <-it.ctx.Done():
 			}
 			return
@@ -166,24 +166,24 @@ func (it *storeIterator) fetchGoroutine(startKey uint64, records chan<- storedRe
 	}
 }
 
-// fetchBatch reads the stored values of the batch holding the provided key into records, from that key to the
+// fetchBatch reads the stored values of the batch holding the provided key into storedValues, from that key to the
 // batch's last key in the view, and returns the key after the last one read.
-func (it *storeIterator) fetchBatch(first uint64, records chan<- storedRecord) (uint64, error) {
+func (it *storeIterator) fetchBatch(first uint64, storedValues chan<- storedValue) (uint64, error) {
 	batch, ok := it.view.history.BatchOf(first)
 	if !ok {
 		return 0, fmt.Errorf("no batch holds key %d", first)
 	}
 	last := min(batch.Last, it.view.end-1)
-	reader, found, err := openBatchObjectReader(
+	reader, found, err := openBatchFileReader(
 		it.ctx, it.view.reader, it.view.decoder, it.view.config, batch, first)
 	if err != nil {
 		return 0, fmt.Errorf("read key %d: %w", first, err)
 	}
 	if !found {
-		_, err := explainMissingObject(it.ctx, it.view.reader, first, it.view.minSequenceNumber)
+		_, err := explainMissingBatchFile(it.ctx, it.view.reader, first, it.view.minSequenceNumber)
 		return 0, fmt.Errorf("read key %d: %w", first, err)
 	}
-	// The object is only read, so closing it cannot lose anything.
+	// The batch file is only read, so closing it cannot lose anything.
 	defer func() { _ = reader.Close() }()
 	for {
 		key, stored, ok, err := reader.NextStored(it.ctx)
@@ -191,10 +191,10 @@ func (it *storeIterator) fetchBatch(first uint64, records chan<- storedRecord) (
 			return 0, fmt.Errorf("read key %d: %w", reader.NextKey(), err)
 		}
 		if !ok {
-			return 0, fmt.Errorf("batch %s ends before key %d", batch.ObjectName(), last)
+			return 0, fmt.Errorf("batch %s ends before key %d", batch.FileName(), last)
 		}
 		select {
-		case records <- storedRecord{key: key, stored: stored, compression: reader.Compression()}:
+		case storedValues <- storedValue{key: key, stored: stored, compression: reader.Compression()}:
 		case <-it.ctx.Done():
 			return 0, fmt.Errorf("read key %d: %w", key, it.ctx.Err())
 		}
@@ -204,16 +204,16 @@ func (it *storeIterator) fetchBatch(first uint64, records chan<- storedRecord) (
 	}
 }
 
-// decodeGoroutine decompresses each value in records into values, in order, stopping after the first failure. It
+// decodeGoroutine decompresses each value in storedValues into values, in order, stopping after the first failure. It
 // closes values when it exits.
-func (it *storeIterator) decodeGoroutine(records <-chan storedRecord) {
+func (it *storeIterator) decodeGoroutine(storedValues <-chan storedValue) {
 	defer close(it.values)
-	for record := range records {
-		fetched := fetchedValue{key: record.key, err: record.err}
-		if record.err == nil {
-			value, err := decompressValue(it.view.decoder, record.compression, record.stored)
+	for next := range storedValues {
+		fetched := fetchedValue{key: next.key, err: next.err}
+		if next.err == nil {
+			value, err := decompressValue(it.view.decoder, next.compression, next.stored)
 			if err != nil {
-				fetched = fetchedValue{err: fmt.Errorf("decode key %d: %w", record.key, err)}
+				fetched = fetchedValue{err: fmt.Errorf("decode key %d: %w", next.key, err)}
 			} else {
 				fetched.value = value
 			}

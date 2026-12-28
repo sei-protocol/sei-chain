@@ -10,8 +10,8 @@ import (
 // storeMetadataVersion is the serialization version of storeMetadata.
 const storeMetadataVersion uint32 = 2
 
-// sequentialStoreKind identifies, in its metadata object, a store written by this package rather than by a sparse
-// data lake store, which shares the metadata object's name and leading version field.
+// sequentialStoreKind identifies, in its metadata file, a store written by this package rather than by a sparse
+// data lake store, which shares the metadata file's name and leading version field.
 const sequentialStoreKind uint32 = 1
 
 // storeMetadataFixedSize is the length of a serialized storeMetadata without its batch size changes: the version,
@@ -21,25 +21,25 @@ const storeMetadataFixedSize = 4 + 4 + 8 + 3*8 + 8 + 4
 // batchSizeChangeSize is the length of a serialized batch size change: its start and its batch size.
 const batchSizeChangeSize = 8 + 8
 
-// storeMetadata is the content of a store's metadata object.
+// storeMetadata is the content of a store's metadata file.
 type storeMetadata struct {
 	// The number of metadata writes made before this one was written, plus one. 0 for a store with no metadata
-	// object.
+	// file.
 	sequenceNumber uint64
 
 	// Every key strictly less than this watermark has been scheduled for deletion.
 	scheduledDeletionWatermark uint64
 
-	// The lowest key whose object may still exist.
+	// The lowest key whose batch file may still exist.
 	deletionWatermark uint64
 
 	// Every key strictly less than this watermark is crash durable. It is the first key of a batch unless the batch
 	// holding the key below it is partial.
 	durableWatermark uint64
 
-	// The size of the object of the batch holding the key below the durable watermark when that batch is partial:
-	// its object holds the batch's keys up to that key only. 0 when the durable watermark is the first key of a
-	// batch.
+	// The size of the batch file of the batch holding the key below the durable watermark when that batch is
+	// partial: its batch file holds the batch's keys up to that key only. 0 when the durable watermark is the first
+	// key of a batch.
 	partialBatchLength uint64
 
 	// The store's batch size history, covering every key from the deletion watermark up to the durable watermark.
@@ -50,12 +50,12 @@ type storeMetadata struct {
 func newStoreMetadata(
 	// Every key strictly less than it has been scheduled for deletion.
 	scheduledDeletionWatermark uint64,
-	// The lowest key whose object may still exist.
+	// The lowest key whose batch file may still exist.
 	deletionWatermark uint64,
 	// Every key strictly less than it is crash durable.
 	durableWatermark uint64,
-	// The size of the object of the partial batch holding the key below the durable watermark, or 0 if that batch
-	// is not partial.
+	// The size of the batch file of the partial batch holding the key below the durable watermark, or 0 if that
+	// batch is not partial.
 	partialBatchLength uint64,
 	// The batch size history covering every key from the deletion watermark up to the durable watermark.
 	history BatchHistory,
@@ -69,19 +69,19 @@ func newStoreMetadata(
 	}
 }
 
-// loadStoreMetadata reads a store's metadata object.
+// loadStoreMetadata reads a store's metadata file.
 func loadStoreMetadata(
 	ctx context.Context,
 	reader *bucketReader,
 ) (
 	metadata storeMetadata,
-	// False if the store has no metadata object.
+	// False if the store has no metadata file.
 	found bool,
 	err error,
 ) {
 	data, found, err := reader.ReadMetadata(ctx)
 	if err != nil {
-		return storeMetadata{}, false, fmt.Errorf("read metadata object: %w", err)
+		return storeMetadata{}, false, fmt.Errorf("read metadata file: %w", err)
 	}
 	if !found {
 		return storeMetadata{}, false, nil
@@ -94,7 +94,7 @@ func loadStoreMetadata(
 }
 
 // SequenceNumber returns the number of metadata writes made before this metadata was written, plus one, or 0 for a
-// store with no metadata object.
+// store with no metadata file.
 func (m storeMetadata) SequenceNumber() uint64 {
 	return m.sequenceNumber
 }
@@ -110,7 +110,7 @@ func (m storeMetadata) ScheduledDeletionWatermark() uint64 {
 	return m.scheduledDeletionWatermark
 }
 
-// DeletionWatermark returns the lowest key whose object may still exist.
+// DeletionWatermark returns the lowest key whose batch file may still exist.
 func (m storeMetadata) DeletionWatermark() uint64 {
 	return m.deletionWatermark
 }
@@ -120,7 +120,7 @@ func (m storeMetadata) DurableWatermark() uint64 {
 	return m.durableWatermark
 }
 
-// PartialBatchLength returns the size of the object of the partial batch holding the key below the durable
+// PartialBatchLength returns the size of the batch file of the partial batch holding the key below the durable
 // watermark, or 0 if that batch is not partial.
 func (m storeMetadata) PartialBatchLength() uint64 {
 	return m.partialBatchLength
@@ -131,7 +131,7 @@ func (m storeMetadata) History() BatchHistory {
 	return m.history
 }
 
-// IsNewStore reports whether this is the metadata of a store that has no metadata object.
+// IsNewStore reports whether this is the metadata of a store that has no metadata file.
 func (m storeMetadata) IsNewStore() bool {
 	return m.sequenceNumber == 0
 }
@@ -173,8 +173,9 @@ func (m storeMetadata) Validate() error {
 		return fmt.Errorf("invalid history: %w", err)
 	}
 	midBatch := m.IsMidBatch()
-	if midBatch && m.partialBatchLength < batchObjectHeaderSize {
-		return fmt.Errorf("durable watermark %d is inside a batch, whose partial object length %d is too short",
+	if midBatch && m.partialBatchLength < batchHeaderSize {
+		return fmt.Errorf(
+			"durable watermark %d is inside a batch, whose partial batch file length %d is too short",
 			m.durableWatermark, m.partialBatchLength)
 	}
 	if !midBatch && m.partialBatchLength != 0 {

@@ -26,22 +26,23 @@ func newTestDecoder(t *testing.T, config DataLakeConfig) *zstd.Decoder {
 	return decoder
 }
 
-// encodeTestBatch returns a batch object holding values, as a store with config writes it.
-func encodeTestBatch(t *testing.T, config DataLakeConfig, values [][]byte) []byte {
+// encodeTestBatch returns the batch file of a batch of keyCount keys holding values for its first keys, as a store with
+// config writes it.
+func encodeTestBatch(t *testing.T, config DataLakeConfig, keyCount uint64, values [][]byte) []byte {
 	bucket := memblob.OpenBucket(nil)
 	t.Cleanup(func() { require.NoError(t, bucket.Close()) })
 	storeBucket := newStoreBucket(bucket, "store")
-	batch := BatchDescriptor{First: 0, Last: uint64(max(len(values), 1) - 1)}
-	size := writeTestBatchObject(t, config, storeBucket, batch, values)
-	object, err := bucket.ReadAll(context.Background(), storeBucket.batchObjectKey(batch))
+	batch := BatchDescriptor{First: 0, Last: keyCount - 1}
+	size := writeTestBatchFileWithValues(t, config, storeBucket, batch, values)
+	file, err := bucket.ReadAll(context.Background(), storeBucket.batchFileKey(batch))
 	require.NoError(t, err)
-	require.Equal(t, uint64(len(object)), size)
-	return object
+	require.Equal(t, uint64(len(file)), size)
+	return file
 }
 
-// writeTestBatchObject writes the object of batch, holding values, into storeBucket as a store with config writes it,
-// and returns the object's size.
-func writeTestBatchObject(
+// writeTestBatchFileWithValues writes the batch file of batch, holding values, into storeBucket as a store with config
+// writes it, and returns the batch file's size.
+func writeTestBatchFileWithValues(
 	t *testing.T,
 	config DataLakeConfig,
 	storeBucket *storeBucket,
@@ -50,9 +51,9 @@ func writeTestBatchObject(
 ) uint64 {
 	compressor, err := zstd.NewWriter(nil, config.Zstd.EncoderOptions()...)
 	require.NoError(t, err)
-	header := batchObjectHeader{compression: config.Compression}
+	header := batchHeader{compression: config.Compression}
 	result := lakecommon.NewWriteResult(batch.End())
-	writer := openBatchObjectWriter(context.Background(), storeBucket, batch, header, result)
+	writer := openBatchFileWriter(context.Background(), storeBucket, batch, header, result)
 	for _, value := range values {
 		stored := value
 		if config.Compression == lakecommon.CompressionZstd {
@@ -65,30 +66,32 @@ func writeTestBatchObject(
 	return size
 }
 
-// decodeTestValue returns the value of the record at the provided position of a batch object, found through the
-// object's index.
+// decodeTestValue returns the value at the provided position of a batch file, found through the
+// batch file's index.
 func decodeTestValue(
 	decoder *zstd.Decoder,
 	config DataLakeConfig,
-	object []byte,
+	file []byte,
+	// The number of keys in the batch file's batch.
+	keyCount uint64,
 	position uint64,
 ) ([]byte, error) {
-	header, err := parseBatchObjectHeader(object[:batchObjectHeaderSize])
+	header, err := parseBatchHeader(file[:batchHeaderSize])
 	if err != nil {
 		return nil, fmt.Errorf("parse header: %w", err)
 	}
-	size := uint64(len(object))
-	offset, length, err := recordBoundsRange(size, position)
+	size := uint64(len(file))
+	offset, length, err := locateIndexEntries(size, keyCount, position)
 	if err != nil {
 		return nil, fmt.Errorf("locate entries: %w", err)
 	}
-	start, end, err := parseRecordBounds(object[offset:offset+length], size, position)
+	start, end, err := parseValueBounds(file[offset:offset+length], size, keyCount, position)
 	if err != nil {
 		return nil, fmt.Errorf("parse entries: %w", err)
 	}
-	stored, err := parseRecord(object[start:end], lakecommon.MaxStoredValueSize(config.MaxValueSize))
+	stored, err := parseValue(file[start:end], lakecommon.MaxStoredValueSize(config.MaxValueSize))
 	if err != nil {
-		return nil, fmt.Errorf("parse record: %w", err)
+		return nil, fmt.Errorf("parse value: %w", err)
 	}
 	value, err := decompressValue(decoder, header.compression, stored)
 	if err != nil {
@@ -97,22 +100,27 @@ func decodeTestValue(
 	return value, nil
 }
 
-// decodeTestRecords returns the values of the first count records of a batch object, read in order from its first
-// record, and checks that the object's index follows them.
-func decodeTestRecords(t *testing.T, decoder *zstd.Decoder, object []byte, count int) [][]byte {
-	header, err := parseBatchObjectHeader(object[:batchObjectHeaderSize])
+// decodeTestValues returns the values of the first count values of the batch file of a batch of keyCount keys, read in
+// order from its first value, and checks that the batch file's index follows them, zero past the last value.
+func decodeTestValues(t *testing.T, decoder *zstd.Decoder, file []byte, keyCount uint64, count int) [][]byte {
+	header, err := parseBatchHeader(file[:batchHeaderSize])
 	require.NoError(t, err)
 	var values [][]byte
-	offset := uint64(batchObjectHeaderSize)
+	offset := uint64(batchHeaderSize)
 	for range count {
-		length := binary.BigEndian.Uint64(object[offset : offset+recordLengthSize])
-		offset += recordLengthSize
-		value, err := decompressValue(decoder, header.compression, object[offset:offset+length])
+		length := binary.BigEndian.Uint64(file[offset : offset+lengthPrefixSize])
+		offset += lengthPrefixSize
+		value, err := decompressValue(decoder, header.compression, file[offset:offset+length])
 		require.NoError(t, err)
 		values = append(values, value)
 		offset += length
 	}
-	require.Equal(t, uint64(len(object))-offset, uint64(count)*indexEntrySize, "the index follows the records")
+	require.Equal(t, uint64(len(file))-offset, keyCount*indexEntrySize, "the index follows the values")
+	for position := uint64(count); position < keyCount; position++ {
+		entry := offset + position*indexEntrySize
+		require.Zero(t, binary.BigEndian.Uint64(file[entry:entry+indexEntrySize]),
+			"the entry of key %d", position)
+	}
 	return values
 }
 
@@ -124,23 +132,23 @@ func requireSameValues(t *testing.T, expected [][]byte, actual [][]byte, descrip
 	}
 }
 
-func TestBatchObjectNames(t *testing.T) {
+func TestBatchFileNames(t *testing.T) {
 	single := BatchDescriptor{First: 7, Last: 7}
-	require.Equal(t, "00000000000000000007", single.ObjectName())
+	require.Equal(t, "00000000000000000007", single.FileName())
 	ranged := BatchDescriptor{First: 100, Last: 199}
-	require.Equal(t, "00000000000000000100-00000000000000000199", ranged.ObjectName())
+	require.Equal(t, "00000000000000000100-00000000000000000199", ranged.FileName())
 	require.Equal(t, uint64(100), ranged.Len())
 	require.Equal(t, uint64(200), ranged.End())
 
 	for _, batch := range []BatchDescriptor{single, ranged, {First: 0, Last: math.MaxUint64 - 1}} {
-		parsed, err := parseBatchObjectName(batch.ObjectName())
+		parsed, err := parseBatchFileName(batch.FileName())
 		require.NoError(t, err)
 		require.Equal(t, batch, parsed)
 	}
 	malformed := []string{"", "7", "metadata", "00000000000000000009-00000000000000000003",
 		"00000000000000000009-00000000000000000009", "00000000000000000001-", "0000000000000000000x"}
 	for _, name := range malformed {
-		_, err := parseBatchObjectName(name)
+		_, err := parseBatchFileName(name)
 		require.Error(t, err, name)
 	}
 }
@@ -151,19 +159,19 @@ func TestPrefixesAtOrAboveCoverExactlyTheNamesAtOrAbove(t *testing.T) {
 	for range 2000 {
 		first := uint64(random.Int63n(100_000))
 		if random.Intn(2) == 0 {
-			names = append(names, BatchDescriptor{First: first, Last: first}.ObjectName())
+			names = append(names, BatchDescriptor{First: first, Last: first}.FileName())
 		} else {
 			last := first + uint64(random.Intn(50)) + 1
-			names = append(names, BatchDescriptor{First: first, Last: last}.ObjectName())
+			names = append(names, BatchDescriptor{First: first, Last: last}.FileName())
 		}
 	}
-	names = append(names, BatchDescriptor{First: math.MaxUint64 - 1, Last: math.MaxUint64 - 1}.ObjectName())
+	names = append(names, BatchDescriptor{First: math.MaxUint64 - 1, Last: math.MaxUint64 - 1}.FileName())
 	sort.Strings(names)
 
 	for _, key := range []uint64{0, 1, 9, 10, 4567, 49_999, 99_999, 100_000, math.MaxUint64 - 1} {
 		var expected []string
 		for _, name := range names {
-			batch, err := parseBatchObjectName(name)
+			batch, err := parseBatchFileName(name)
 			require.NoError(t, err)
 			if batch.First >= key {
 				expected = append(expected, name)
@@ -281,7 +289,7 @@ func TestStoreMetadataRejectsBadData(t *testing.T) {
 	require.ErrorContains(t, err, "not of a sequential store")
 }
 
-func TestBatchObjectRoundTrips(t *testing.T) {
+func TestBatchFileRoundTrips(t *testing.T) {
 	random := rand.New(rand.NewSource(2))
 	incompressible := make([]byte, 300)
 	random.Read(incompressible)
@@ -291,88 +299,95 @@ func TestBatchObjectRoundTrips(t *testing.T) {
 		config := newTestConfig(t)
 		config.Compression = compression
 		decoder := newTestDecoder(t, config)
-		// Each prefix of the values is the object of a partial batch.
+		keyCount := uint64(len(values))
+		// Each prefix of the values is the batch file of a partial batch.
 		for count := 1; count <= len(values); count++ {
 			description := fmt.Sprintf("compression %d, %d values", compression, count)
-			object := encodeTestBatch(t, config, values[:count])
+			file := encodeTestBatch(t, config, keyCount, values[:count])
 			var indexed [][]byte
 			for position := range count {
-				value, err := decodeTestValue(decoder, config, object, uint64(position))
+				value, err := decodeTestValue(decoder, config, file, keyCount, uint64(position))
 				require.NoError(t, err, description)
 				indexed = append(indexed, value)
 			}
 			requireSameValues(t, values[:count], indexed, description+", read through the index")
-			requireSameValues(t, values[:count], decodeTestRecords(t, decoder, object, count),
+			if count < len(values) {
+				_, err := decodeTestValue(decoder, config, file, keyCount, uint64(count))
+				require.ErrorContains(t, err, "holds no value", description+", past the last value")
+			}
+			requireSameValues(t, values[:count], decodeTestValues(t, decoder, file, keyCount, count),
 				description+", read in order")
 		}
 	}
 }
 
-func TestBatchObjectHeaderRoundTrips(t *testing.T) {
-	for _, header := range []batchObjectHeader{
+func TestBatchFileHeaderRoundTrips(t *testing.T) {
+	for _, header := range []batchHeader{
 		{nonce: 0, compression: lakecommon.CompressionNone},
 		{nonce: 7, compression: lakecommon.CompressionZstd},
 		{nonce: math.MaxUint32, compression: lakecommon.CompressionZstd},
 	} {
-		data := serializeBatchObjectHeader(header)
-		require.Len(t, data, batchObjectHeaderSize)
-		parsed, err := parseBatchObjectHeader(data)
+		data := serializeBatchHeader(header)
+		require.Len(t, data, batchHeaderSize)
+		parsed, err := parseBatchHeader(data)
 		require.NoError(t, err)
 		require.Equal(t, header, parsed)
 	}
 
-	data := serializeBatchObjectHeader(batchObjectHeader{nonce: 1, compression: lakecommon.CompressionZstd})
-	binary.BigEndian.PutUint32(data[0:4], batchObjectVersion+1)
-	_, err := parseBatchObjectHeader(data)
-	require.ErrorContains(t, err, "unsupported batch object version")
-	data = serializeBatchObjectHeader(batchObjectHeader{nonce: 1, compression: lakecommon.CompressionZstd})
+	data := serializeBatchHeader(batchHeader{nonce: 1, compression: lakecommon.CompressionZstd})
+	binary.BigEndian.PutUint32(data[0:4], batchFormatVersion+1)
+	_, err := parseBatchHeader(data)
+	require.ErrorContains(t, err, "unsupported batch file version")
+	data = serializeBatchHeader(batchHeader{nonce: 1, compression: lakecommon.CompressionZstd})
 	binary.BigEndian.PutUint32(data[8:12], 99)
-	_, err = parseBatchObjectHeader(data)
+	_, err = parseBatchHeader(data)
 	require.ErrorContains(t, err, "invalid compression")
 }
 
-func TestBatchObjectCompressesEachValue(t *testing.T) {
+func TestBatchFileCompressesEachValue(t *testing.T) {
 	config := newTestConfig(t)
 	values := [][]byte{bytes.Repeat([]byte("a receipt that repeats itself "), 100)}
-	compressed := encodeTestBatch(t, config, values)
+	compressed := encodeTestBatch(t, config, 1, values)
 	config.Compression = lakecommon.CompressionNone
-	uncompressed := encodeTestBatch(t, config, values)
+	uncompressed := encodeTestBatch(t, config, 1, values)
 	require.Less(t, len(compressed), len(uncompressed)/4)
 }
 
-func TestBatchObjectIndexRejectsCorruption(t *testing.T) {
+func TestBatchFileIndexRejectsCorruption(t *testing.T) {
 	config := newTestConfig(t)
-	object := encodeTestBatch(t, config, [][]byte{[]byte("a"), []byte("bb"), []byte("ccc")})
-	size := uint64(len(object))
+	file := encodeTestBatch(t, config, 3, [][]byte{[]byte("a"), []byte("bb"), []byte("ccc")})
+	size := uint64(len(file))
 
-	_, _, err := recordBoundsRange(batchObjectHeaderSize+3*indexEntrySize, 3)
-	require.ErrorContains(t, err, "too few to hold an index entry")
-	_, _, err = recordBoundsRange(batchObjectHeaderSize-1, 0)
-	require.ErrorContains(t, err, "too few to hold an index entry")
+	_, _, err := locateIndexEntries(batchHeaderSize+2*indexEntrySize, 3, 0)
+	require.ErrorContains(t, err, "too few to hold the header and an index")
+	_, _, err = locateIndexEntries(batchHeaderSize-1, 1, 0)
+	require.ErrorContains(t, err, "too few to hold the header and an index")
 
-	offset, length, err := recordBoundsRange(size, 1)
+	offset, length, err := locateIndexEntries(size, 3, 1)
 	require.NoError(t, err)
-	start, end, err := parseRecordBounds(object[offset:offset+length], size, 1)
+	start, end, err := parseValueBounds(file[offset:offset+length], size, 3, 1)
 	require.NoError(t, err)
-	entries := object[offset : offset+length]
-	_, _, err = parseRecordBounds(withIndexEntry(entries, 0, start), size, 1)
-	require.ErrorContains(t, err, "do not fit", "a record too short to hold its stored length")
-	_, _, err = parseRecordBounds(withIndexEntry(entries, 0, size), size, 1)
-	require.ErrorContains(t, err, "do not fit", "a record overlapping the index")
-	_, _, err = parseRecordBounds(withIndexEntry(entries, 1, 0), size, 1)
-	require.ErrorContains(t, err, "do not fit", "a record overlapping the header")
-	_, _, err = parseRecordBounds(withIndexEntry(entries, 1, end+1), size, 1)
-	require.ErrorContains(t, err, "do not fit", "a record ending before it starts")
+	entries := file[offset : offset+length]
+	_, _, err = parseValueBounds(withIndexEntry(entries, 1, start), size, 3, 1)
+	require.ErrorContains(t, err, "do not fit", "a value too short to hold its stored length")
+	_, _, err = parseValueBounds(withIndexEntry(entries, 1, size), size, 3, 1)
+	require.ErrorContains(t, err, "do not fit", "a value overlapping the index")
+	_, _, err = parseValueBounds(withIndexEntry(entries, 0, 1), size, 3, 1)
+	require.ErrorContains(t, err, "do not fit", "a value overlapping the header")
+	_, _, err = parseValueBounds(withIndexEntry(entries, 0, end+1), size, 3, 1)
+	require.ErrorContains(t, err, "do not fit", "a value ending before it starts")
+	_, _, err = parseValueBounds(withIndexEntry(entries, 1, 0), size, 3, 1)
+	require.ErrorContains(t, err, "holds no value", "a key with no value")
 
-	record := slices.Clone(object[start:end])
-	stored, err := parseRecord(record, lakecommon.MaxStoredValueSize(config.MaxValueSize))
+	lengthAndValue := slices.Clone(file[start:end])
+	stored, err := parseValue(lengthAndValue, lakecommon.MaxStoredValueSize(config.MaxValueSize))
 	require.NoError(t, err)
-	_, err = parseRecord(record, uint64(len(stored))-1)
+	_, err = parseValue(lengthAndValue, uint64(len(stored))-1)
 	require.ErrorContains(t, err, "larger than the limit")
-	_, err = parseRecord(record[:recordLengthSize-1], 0)
-	require.ErrorContains(t, err, "too few to hold its stored length")
-	binary.BigEndian.PutUint64(record, uint64(len(stored))+1)
-	_, err = parseRecord(record, 0)
+	_, err = parseValue(lengthAndValue[:lengthPrefixSize-1], 0)
+	require.ErrorContains(t, err, "too few to hold a value's stored length")
+	binary.BigEndian.PutUint64(lengthAndValue, uint64(len(stored))+1)
+	_, err = parseValue(lengthAndValue, 0)
 	require.ErrorContains(t, err, "but the index gives it")
 }
 

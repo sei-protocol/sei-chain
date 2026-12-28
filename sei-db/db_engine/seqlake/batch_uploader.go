@@ -11,10 +11,10 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchUploader writes each batch's values into one object as they arrive, compressing them on one goroutine while
-// another streams the compressed values into the object. An object exists only once every value of its batch has been
-// written to it, or once CommitPartial() commits the values written so far; a batch interrupted by Close() or a
-// failure leaves no object. Batches commit in the order they start. Not goroutine safe, but the results it returns
+// batchUploader writes each batch's values into one batch file as they arrive, compressing them on one goroutine while
+// another streams the compressed values into the batch file. A batch file exists only once every value of its batch has
+// been written to it, or once CommitPartial() commits the values written so far; a batch interrupted by Close() or a
+// failure leaves no batch file. Batches commit in the order they start. Not goroutine safe, but the results it returns
 // are.
 type batchUploader struct {
 	// The store's part of the bucket.
@@ -58,7 +58,7 @@ type uploadValue struct {
 	// The value's key.
 	key uint64
 
-	// The nonce of the batch's object. Set only on the batch's first value.
+	// The nonce of the batch file. Set only on the batch's first value.
 	nonce uint32
 
 	// The value. Cleared once the compression goroutine sets stored.
@@ -76,7 +76,7 @@ type uploadValue struct {
 
 // partialCommitOutcome is the outcome of committing a batch with only the values written so far.
 type partialCommitOutcome struct {
-	// The size of the committed object.
+	// The size of the committed batch file.
 	length uint64
 
 	// The commit's failure, if any.
@@ -119,10 +119,10 @@ func newBatchUploader(
 }
 
 // StartBatch hands the uploader the first value of batch, waiting while the uploader's queue is full. The returned
-// result completes once the batch's object exists, or fails.
+// result completes once the batch file exists, or fails.
 func (u *batchUploader) StartBatch(
 	batch BatchDescriptor,
-	// The nonce of the batch's object.
+	// The nonce of the batch file.
 	nonce uint32,
 	value []byte,
 ) *lakecommon.WriteResult {
@@ -131,8 +131,8 @@ func (u *batchUploader) StartBatch(
 	return result
 }
 
-// CommitPartial commits the object of the batch being written, holding the values handed to the uploader so far, and
-// returns its size. The batch's result completes too.
+// CommitPartial commits the batch file of the batch being written, holding the values handed to the uploader so far,
+// and returns its size. The batch's result completes too.
 func (u *batchUploader) CommitPartial() (uint64, error) {
 	reply := make(chan partialCommitOutcome, 1)
 	u.values <- uploadValue{partialCommit: reply}
@@ -182,7 +182,7 @@ func (u *batchUploader) compressionGoroutine() {
 // uploadGoroutine writes values until the uploader is closed.
 func (u *batchUploader) uploadGoroutine() {
 	// The writer of the batch being written, or nil between batches.
-	var writer *batchObjectWriter
+	var writer *batchFileWriter
 	for value := range u.compressed {
 		if value.partialCommit != nil {
 			value.partialCommit <- u.commitPartial(writer)
@@ -194,8 +194,8 @@ func (u *batchUploader) uploadGoroutine() {
 				// The previous batch is incomplete, which happens only when the uploader is closing.
 				writer.Abort(errors.New("a new batch started before this one was complete"))
 			}
-			header := batchObjectHeader{nonce: value.nonce, compression: u.compression}
-			writer = openBatchObjectWriter(u.ctx, u.storeBucket, value.batch, header, value.result)
+			header := batchHeader{nonce: value.nonce, compression: u.compression}
+			writer = openBatchFileWriter(u.ctx, u.storeBucket, value.batch, header, value.result)
 		}
 		if writer == nil {
 			// The batch's first value was never received, which happens only when the uploader is closing.
@@ -214,20 +214,20 @@ func (u *batchUploader) uploadGoroutine() {
 	}
 }
 
-// commit commits the object writer is writing, and returns the object's size, or the failure the batch's result
+// commit commits the batch file writer is writing, and returns the batch file's size, or the failure the batch's result
 // completes with.
-func (u *batchUploader) commit(writer *batchObjectWriter) (uint64, error) {
+func (u *batchUploader) commit(writer *batchFileWriter) (uint64, error) {
 	defer u.signalFinished()
 	size, err := writer.Close()
 	if err != nil {
-		return 0, fmt.Errorf("close the batch object: %w", err)
+		return 0, fmt.Errorf("close the batch file: %w", err)
 	}
-	u.metrics.RecordBytesWritten(int64(size)) //nolint:gosec // an object never nears 2^63 bytes
+	u.metrics.RecordBytesWritten(int64(size)) //nolint:gosec // a batch file never nears 2^63 bytes
 	return size, nil
 }
 
-// commitPartial commits the object writer is writing, with the values written so far.
-func (u *batchUploader) commitPartial(writer *batchObjectWriter) partialCommitOutcome {
+// commitPartial commits the batch file writer is writing, with the values written so far.
+func (u *batchUploader) commitPartial(writer *batchFileWriter) partialCommitOutcome {
 	if writer == nil {
 		return partialCommitOutcome{err: errors.New("no batch is being written")}
 	}

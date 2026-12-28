@@ -9,7 +9,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// bucketWriter deletes objects and writes the metadata object of a store's part of the bucket, retrying transient
+// bucketWriter deletes batch files and writes the metadata file of a store's part of the bucket, retrying transient
 // failures. It is not goroutine safe, but the results it returns are.
 type bucketWriter struct {
 	// The store's part of the bucket.
@@ -43,18 +43,18 @@ type bucketWriter struct {
 	queueMeter *commonmetrics.QueueMeter
 }
 
-// deleteWrite deletes an object.
+// deleteWrite deletes a batch file.
 type deleteWrite struct {
-	// The name of the object deleted, under the store's prefix.
+	// The name of the batch file deleted, under the store's prefix.
 	name string
 
 	// Receives the outcome.
 	result *lakecommon.WriteResult
 }
 
-// metadataWrite replaces the content of the store's metadata object.
+// metadataWrite replaces the content of the store's metadata file.
 type metadataWrite struct {
-	// The new content of the metadata object.
+	// The new content of the metadata file.
 	data []byte
 
 	// Receives the outcome.
@@ -93,8 +93,8 @@ func newBucketWriter(
 	return w
 }
 
-// Deletes the object with the provided name under the store's prefix. Deleting an absent object succeeds.
-func (w *bucketWriter) DeleteObject(
+// Deletes the batch file with the provided name under the store's prefix. Deleting an absent batch file succeeds.
+func (w *bucketWriter) DeleteFile(
 	name string,
 	// Recorded as the result's key.
 	key uint64,
@@ -104,7 +104,7 @@ func (w *bucketWriter) DeleteObject(
 	return result
 }
 
-// Replaces the content of the store's metadata object with the provided bytes.
+// Replaces the content of the store's metadata file with the provided bytes.
 func (w *bucketWriter) WriteMetadata(data []byte) *lakecommon.WriteResult {
 	result := lakecommon.NewWriteResult(0)
 	w.submit(&metadataWrite{data: data, result: result})
@@ -159,11 +159,11 @@ func (w *bucketWriter) writerGoroutine() {
 	}
 }
 
-// performDelete deletes the object named write.name.
+// performDelete deletes the batch file named write.name.
 func (w *bucketWriter) performDelete(write *deleteWrite) error {
-	description := fmt.Sprintf("delete of object %s", write.name)
+	description := fmt.Sprintf("delete of batch file %s", write.name)
 	for retries := 0; ; retries++ {
-		err := w.storeBucket.DeleteObject(w.ctx, write.name)
+		err := w.storeBucket.DeleteFile(w.ctx, write.name)
 		retry, failure := w.retryAfter(description, err, retries)
 		if !retry {
 			return failure
@@ -171,7 +171,7 @@ func (w *bucketWriter) performDelete(write *deleteWrite) error {
 	}
 }
 
-// performMetadata replaces the content of the store's metadata object with write.data.
+// performMetadata replaces the content of the store's metadata file with write.data.
 func (w *bucketWriter) performMetadata(write *metadataWrite) error {
 	for retries := 0; ; retries++ {
 		err := w.storeBucket.WriteMetadata(w.ctx, write.data)

@@ -17,11 +17,11 @@ type DataLakeConfig struct {
 	// listing its bucket or rolling it back fails.
 	Enabled bool
 
-	// The Go CDK URL of the bucket holding the store's objects, such as s3://my-bucket. Several stores may share a
-	// bucket, each keeping its objects under its own name.
+	// The Go CDK URL of the bucket holding the store's batch files, such as s3://my-bucket. Several stores may
+	// share a bucket, each keeping its batch files under its own name.
 	BucketURL string
 
-	// The number of keys each object holds. A store records every change of it, and starts a new value at the
+	// The number of keys each batch file holds. A store records every change of it, and starts a new value at the
 	// first batch after the store opens.
 	BatchSize uint64
 
@@ -29,14 +29,14 @@ type DataLakeConfig struct {
 	// metadata writes that Close() requires do not wait for it.
 	MetadataWriteInterval time.Duration
 
-	// The number of goroutines deleting objects and writing metadata.
+	// The number of goroutines deleting batch files and writing metadata.
 	WriterCount int
 
-	// The number of goroutines opening objects for reading.
+	// The number of goroutines opening batch files for reading.
 	ReaderCount int
 
 	// The maximum number of deletes and metadata writes waiting for a writer goroutine, and of values waiting to be
-	// written into an object. Callers block while it is reached.
+	// written into a batch file. Callers block while it is reached.
 	WorkBufferSize int
 
 	// The maximum number of requests waiting for the control loop. Callers block while it is reached.
@@ -58,7 +58,7 @@ type DataLakeConfig struct {
 	// The number of decoded values an iterator holds ready ahead of its position.
 	IteratorQueueSize int
 
-	// The compression of the objects the store writes. The store reads an object whatever its compression.
+	// The compression of the batch files the store writes. The store reads a batch file whatever its compression.
 	Compression lakecommon.CompressionSchema
 
 	// The largest value, in bytes, the store writes or reads. 0 disables the limit.
@@ -90,7 +90,7 @@ func DefaultDataLakeConfig() DataLakeConfig {
 	}
 }
 
-// Returns a configuration for tests that keeps the store's objects in the provided directory.
+// Returns a configuration for tests that keeps the store's batch files in the provided directory.
 func DefaultTestDataLakeConfig(dir string) DataLakeConfig {
 	config := DefaultDataLakeConfig()
 	config.BucketURL = (&url.URL{Scheme: fileblob.Scheme, Path: filepath.ToSlash(dir)}).String()

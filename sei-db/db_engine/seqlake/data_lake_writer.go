@@ -1,5 +1,5 @@
 // Package seqlake implements datalaketypes.DataLakeWriter and datalaketypes.DataLakeReader over a Go CDK blob bucket,
-// holding each batch of consecutive keys in one object.
+// holding each batch of consecutive keys in one batch file.
 package seqlake
 
 import (
@@ -41,13 +41,13 @@ type dataLakeWriter struct {
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
 
-	// Deletes objects and writes metadata. Used only by the control loop, which stops it when it exits.
+	// Deletes batch files and writes metadata. Used only by the control loop, which stops it when it exits.
 	writer *bucketWriter
 
-	// Writes batch objects. Used only by the control loop, which stops it when it exits.
+	// Writes batch files. Used only by the control loop, which stops it when it exits.
 	uploader *batchUploader
 
-	// Opens objects and reads metadata. The control loop stops it when it exits.
+	// Opens batch files and reads metadata. The control loop stops it when it exits.
 	reader *bucketReader
 
 	// Decompresses the zstd values the store reads back.
@@ -80,19 +80,19 @@ type dataLakeWriter struct {
 	// loop.
 	scheduledDeletionWatermark uint64
 
-	// One above the highest key whose object exists, every earlier key's object existing too. It lies inside a
-	// batch only when that batch's object is partial. Used only by the control loop.
+	// One above the highest key whose batch file exists, every earlier key's batch file existing too. It lies
+	// inside a batch only when that batch file is partial. Used only by the control loop.
 	committedWatermark uint64
 
-	// The size of the partial object of the batch holding the key below committedWatermark, or 0 if that batch is
-	// not partial. Used only by the control loop.
+	// The size of the partial batch file of the batch holding the key below committedWatermark, or 0 if that batch
+	// is not partial. Used only by the control loop.
 	partialBatchLength uint64
 
 	// The uploads of the batches started and not yet committed, in key order, each keyed by one above its batch's
 	// last key. Used only by the control loop.
 	pendingBatches *structures.Deque[*lakecommon.WriteResult]
 
-	// Deletes the objects of pruned batches. Used only by the control loop.
+	// Deletes the batch files of pruned batches. Used only by the control loop.
 	deleter *batchDeleter
 
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
@@ -113,7 +113,7 @@ type dataLakeWriter struct {
 }
 
 // Opens the store named storeName in the bucket the provided config names, for writing. Before returning, it deletes
-// every object at or above the durable watermark, which no reader of the store reads.
+// every batch file at or above the durable watermark, which no reader of the store reads.
 func NewDataLakeWriter(
 	ctx context.Context,
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
@@ -158,7 +158,7 @@ func NewDataLakeWriter(
 	}
 	// The sweep's deletes run under ctx, so that ending ctx stops them.
 	sweepWriter := newBucketWriter(ctx, storeBucket, config, metrics)
-	err = sweepObjectsFrom(ctx, reader, sweepWriter, metadata.DurableWatermark())
+	err = sweepFilesFrom(ctx, reader, sweepWriter, metadata.DurableWatermark())
 	sweepWriter.Close()
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
@@ -210,29 +210,29 @@ func NewDataLakeWriter(
 	return lake, nil
 }
 
-// restartPartialBatch hands the uploader the values the partial batch's object holds, read back from it, as the start
-// of a new upload of the batch. The new object stores them with the configured compression, whatever the partial
-// object used, and its nonce is one above the partial object's.
+// restartPartialBatch hands the uploader the values the partial batch file holds, read back from it, as the start
+// of a new upload of the batch. The new batch file stores them with the configured compression, whatever the partial
+// batch file used, and its nonce is one above the partial batch file's.
 func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	batch, _ := s.history.BatchOf(s.committedWatermark - 1)
-	reader, found, err := openBatchObjectReader(ctx, s.reader, s.decoder, s.config, batch, batch.First)
+	reader, found, err := openBatchFileReader(ctx, s.reader, s.decoder, s.config, batch, batch.First)
 	if err != nil {
-		return fmt.Errorf("open the partial batch %s: %w", batch.ObjectName(), err)
+		return fmt.Errorf("open the partial batch %s: %w", batch.FileName(), err)
 	}
 	if !found {
-		return fmt.Errorf("the object of the partial batch %s is missing", batch.ObjectName())
+		return fmt.Errorf("the batch file of the partial batch %s is missing", batch.FileName())
 	}
-	// The object is only read, so closing it cannot lose anything.
+	// The batch file is only read, so closing it cannot lose anything.
 	defer func() { _ = reader.Close() }()
 	if reader.Nonce() == math.MaxUint32 {
-		return fmt.Errorf("the object of the partial batch %s has no nonce left to write it again with",
-			batch.ObjectName())
+		return fmt.Errorf("the batch file of the partial batch %s has no nonce left to write it again with",
+			batch.FileName())
 	}
 	nonce := reader.Nonce() + 1
 	for reader.NextKey() < s.committedWatermark {
 		key, value, _, err := reader.Next(ctx)
 		if err != nil {
-			return fmt.Errorf("read the partial batch %s: %w", batch.ObjectName(), err)
+			return fmt.Errorf("read the partial batch %s: %w", batch.FileName(), err)
 		}
 		s.appendValue(key, value, nonce)
 	}
@@ -256,20 +256,20 @@ func openingHistory(metadata storeMetadata, batchSize uint64) BatchHistory {
 	return metadata.History().WithBatchSizeFrom(start, batchSize)
 }
 
-// Deletes every object of the store whose first key is at or above the provided key.
-func sweepObjectsFrom(ctx context.Context, reader *bucketReader, writer *bucketWriter, key uint64) error {
-	names, err := reader.ListObjectsFrom(ctx, key)
+// Deletes every batch file of the store whose first key is at or above the provided key.
+func sweepFilesFrom(ctx context.Context, reader *bucketReader, writer *bucketWriter, key uint64) error {
+	names, err := reader.ListFilesFrom(ctx, key)
 	if err != nil {
-		return fmt.Errorf("list the objects at or above key %d: %w", key, err)
+		return fmt.Errorf("list the batch files at or above key %d: %w", key, err)
 	}
 	for _, name := range names {
-		if _, err := parseBatchObjectName(name); err != nil {
-			return fmt.Errorf("refuse to delete an object this package did not write: %w", err)
+		if _, err := parseBatchFileName(name); err != nil {
+			return fmt.Errorf("refuse to delete a batch file this package did not write: %w", err)
 		}
-		writer.DeleteObject(name, 0)
+		writer.DeleteFile(name, 0)
 	}
 	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("delete the objects at or above key %d: %w", key, err)
+		return fmt.Errorf("delete the batch files at or above key %d: %w", key, err)
 	}
 	return nil
 }
@@ -333,7 +333,7 @@ func (s *dataLakeWriter) GetDurableWatermark() uint64 {
 	return s.bounds().watermark
 }
 
-// GetDeletionWatermark returns the lowest key whose object may still exist. See datalaketypes.DataLakeWriter.
+// GetDeletionWatermark returns the lowest key whose batch file may still exist. See datalaketypes.DataLakeWriter.
 func (s *dataLakeWriter) GetDeletionWatermark() uint64 {
 	return s.bounds().deletionWatermark
 }
@@ -344,7 +344,7 @@ func (s *dataLakeWriter) GetFirstKey() (uint64, bool) {
 	return bounds.firstKey, bounds.firstKeyOK
 }
 
-// Close makes every accepted put crash durable, committing the batch not yet complete as a partial object, then
+// Close makes every accepted put crash durable, committing the batch not yet complete as a partial batch file, then
 // stops the store's goroutines and closes its bucket. A store that has failed is not flushed, and Close reports its
 // failure. Close may be called more than once, including concurrently; every call waits for the store to close and
 // returns the same outcome. See datalaketypes.DataLakeWriter.

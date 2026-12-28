@@ -58,7 +58,7 @@ func RollBackDataLake(
 		}
 		metadata = rolledBack
 	}
-	if err := sweepObjectsFrom(ctx, reader, writer, metadata.DurableWatermark()); err != nil {
+	if err := sweepFilesFrom(ctx, reader, writer, metadata.DurableWatermark()); err != nil {
 		return fmt.Errorf("roll back store %q: %w", storeName, err)
 	}
 	return nil

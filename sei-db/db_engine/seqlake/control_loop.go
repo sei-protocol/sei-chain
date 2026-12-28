@@ -85,12 +85,12 @@ func (s *dataLakeWriter) isEmpty() bool {
 }
 
 // durableWatermark returns the durable watermark recorded in the durable metadata: every key below it is in a batch
-// whose object every reader of the store reads.
+// whose batch file every reader of the store reads.
 func (s *dataLakeWriter) durableWatermark() uint64 {
 	return s.metadataManager.DurableMetadata().DurableWatermark()
 }
 
-// deletionBound returns the key below which an object may be deleted: its keys are pruned in durable metadata, it is
+// deletionBound returns the key below which a batch file may be deleted: its keys are pruned in durable metadata, it is
 // committed, and no value put again is waiting to be compared with it.
 func (s *dataLakeWriter) deletionBound() uint64 {
 	durable := s.metadataManager.DurableMetadata()
@@ -149,8 +149,8 @@ func (s *dataLakeWriter) handlePut(request *putRequest) {
 	switch {
 	case key == s.nextKey:
 		request.reply <- nil
-		// No reader has seen an object of a batch the store starts, since opening deleted every object past the
-		// durable watermark.
+		// No reader has seen a batch file of a batch the store starts, since opening deleted every batch file
+		// past the durable watermark.
 		s.appendValue(key, request.value, 0)
 	case key < s.durableWatermark():
 		request.reply <- nil
@@ -177,7 +177,7 @@ func (s *dataLakeWriter) startStoreAt(key uint64) {
 func (s *dataLakeWriter) appendValue(
 	key uint64,
 	value []byte,
-	// The nonce of the object of the batch the key starts. Unused for a key that starts no batch.
+	// The nonce of the batch file of the batch the key starts. Unused for a key that starts no batch.
 	nonce uint32,
 ) {
 	// Every key from the first key up is covered, since the history gains a change where the store starts.
@@ -241,7 +241,7 @@ func (s *dataLakeWriter) handleClose() {
 }
 
 // flush makes every accepted put durable. It waits for every completed batch to commit, commits the batch not yet
-// complete as a partial object, waits for every comparison queued to finish, makes the metadata durable, performs
+// complete as a partial batch file, waits for every comparison queued to finish, makes the metadata durable, performs
 // every delete the prunes allow, and makes the metadata durable again.
 func (s *dataLakeWriter) flush() error {
 	if err := s.waitForCompletedBatches(); err != nil {
@@ -297,7 +297,7 @@ func (s *dataLakeWriter) waitForCompletedBatches() error {
 	return nil
 }
 
-// commitOpenBatch commits the batch not yet complete, if any, as a partial object holding the keys put so far, and
+// commitOpenBatch commits the batch not yet complete, if any, as a partial batch file holding the keys put so far, and
 // records it as committed up to the store's highest key.
 func (s *dataLakeWriter) commitOpenBatch() error {
 	if s.pendingBatches.IsEmpty() {

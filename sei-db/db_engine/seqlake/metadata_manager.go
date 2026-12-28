@@ -7,7 +7,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// metadataManager writes a store's metadata object and tracks which metadata is crash durable. At most one metadata
+// metadataManager writes a store's metadata file and tracks which metadata is crash durable. At most one metadata
 // write is in flight at a time, and each write records a sequence number one above the last. Not thread safe.
 type metadataManager struct {
 	// Performs the metadata writes.
@@ -34,7 +34,7 @@ func newMetadataManager(
 	writer *bucketWriter,
 	// The minimum time between the starts of unforced metadata writes.
 	writeInterval time.Duration,
-	// The store's metadata as loaded, or the zero metadata of a store without a metadata object.
+	// The store's metadata as loaded, or the zero metadata of a store without a metadata file.
 	durableMetadata storeMetadata,
 ) *metadataManager {
 	return &metadataManager{

@@ -27,7 +27,7 @@ type BatchSizeChange struct {
 	batchSize uint64
 }
 
-// BatchDescriptor describes one batch of a store, which one object holds.
+// BatchDescriptor describes one batch of a store, which one batch file holds.
 type BatchDescriptor struct {
 	// The lowest key of the batch.
 	First uint64
@@ -44,7 +44,7 @@ func ReadBatchHistory(
 	config DataLakeConfig,
 ) (
 	history BatchHistory,
-	// False if the store has no metadata object.
+	// False if the store has no metadata file.
 	found bool,
 	err error,
 ) {
@@ -155,13 +155,13 @@ func (b BatchDescriptor) Len() uint64 {
 	return b.Last - b.First + 1
 }
 
-// ObjectName returns the name, within its store, of the object holding the batch: its key alone for a batch of one
+// FileName returns the name, within its store, of the batch file holding the batch: its key alone for a batch of one
 // key, and otherwise its first and last keys joined by a hyphen.
-func (b BatchDescriptor) ObjectName() string {
+func (b BatchDescriptor) FileName() string {
 	if b.First == b.Last {
-		return formatObjectNameKey(b.First)
+		return formatFileNameKey(b.First)
 	}
-	return formatObjectNameKey(b.First) + "-" + formatObjectNameKey(b.Last)
+	return formatFileNameKey(b.First) + "-" + formatFileNameKey(b.Last)
 }
 
 // Returns the last key of a batch of the provided size starting at the provided first key, capped below

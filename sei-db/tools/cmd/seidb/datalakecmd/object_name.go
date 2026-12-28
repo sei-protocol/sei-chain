@@ -27,7 +27,7 @@ func newObjectNameToKeyCmd() *cobra.Command {
 func runObjectNameToKey(cmd *cobra.Command, args []string) error {
 	for _, arg := range args {
 		name := arg[strings.LastIndex(arg, "/")+1:]
-		first, last, err := seqlake.ParseObjectName(name)
+		first, last, err := seqlake.ParseFileName(name)
 		if err != nil {
 			return fmt.Errorf("%q is not the name of an object holding keys: %w", arg, err)
 		}
@@ -72,7 +72,7 @@ func runKeyToObjectName(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return fmt.Errorf("store %q has recorded no batch holding key %d", storeName, key)
 		}
-		printf(cmd.OutOrStdout(), "%s\n", batch.ObjectName())
+		printf(cmd.OutOrStdout(), "%s\n", batch.FileName())
 	}
 	return nil
 }

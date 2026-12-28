@@ -7,13 +7,13 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchDeleter deletes, in key order, the objects of batches every key of which has been pruned, finding them by the
-// names the batch size history gives them. Not thread safe.
+// batchDeleter deletes, in key order, the batch files of batches every key of which has been pruned, finding them by
+// the names the batch size history gives them. Not thread safe.
 type batchDeleter struct {
 	// Performs the deletes.
 	writer *bucketWriter
 
-	// The first key of the next batch whose delete has not started. Every object below it is deleted or being
+	// The first key of the next batch whose delete has not started. Every batch file below it is deleted or being
 	// deleted.
 	nextKey uint64
 
@@ -21,7 +21,7 @@ type batchDeleter struct {
 	inFlight *structures.Deque[*lakecommon.WriteResult]
 }
 
-// newBatchDeleter returns a deleter of a store whose objects below deletionWatermark are all deleted.
+// newBatchDeleter returns a deleter of a store whose batch files below deletionWatermark are all deleted.
 func newBatchDeleter(writer *bucketWriter, deletionWatermark uint64) *batchDeleter {
 	return &batchDeleter{
 		writer:   writer,
@@ -30,14 +30,14 @@ func newBatchDeleter(writer *bucketWriter, deletionWatermark uint64) *batchDelet
 	}
 }
 
-// SetFirstKey records the first key put into an empty store, below which no object needs deleting.
+// SetFirstKey records the first key put into an empty store, below which no batch file needs deleting.
 func (d *batchDeleter) SetFirstKey(firstKey uint64) {
 	if d.inFlight.IsEmpty() {
 		d.nextKey = max(d.nextKey, firstKey)
 	}
 }
 
-// DeletionWatermark returns the lowest key whose object may still exist.
+// DeletionWatermark returns the lowest key whose batch file may still exist.
 func (d *batchDeleter) DeletionWatermark() uint64 {
 	if result, ok := d.inFlight.TryPeekFront(); ok {
 		return result.Key()
@@ -45,12 +45,12 @@ func (d *batchDeleter) DeletionWatermark() uint64 {
 	return d.nextKey
 }
 
-// Starts up to maxDeletes deletes of the next objects whose every key is below the provided bound, waiting while the
-// writer's queue is full.
+// Starts up to maxDeletes deletes of the next batch files whose every key is below the provided bound, waiting while
+// the writer's queue is full.
 func (d *batchDeleter) DoBackgroundWork(
-	// Names the objects deleted.
+	// Names the batch files deleted.
 	history BatchHistory,
-	// Only objects whose every key is below it are deleted.
+	// Only batch files whose every key is below it are deleted.
 	bound uint64,
 	// The maximum number of deletes to start.
 	maxDeletes int,
@@ -62,14 +62,14 @@ func (d *batchDeleter) DoBackgroundWork(
 			if len(changes) == 0 || changes[0].start <= d.nextKey {
 				return
 			}
-			// No object exists below the history's first change.
+			// No batch file exists below the history's first change.
 			d.nextKey = changes[0].start
 			continue
 		}
 		if batch.Last >= bound {
 			return
 		}
-		d.inFlight.PushBack(d.writer.DeleteObject(batch.ObjectName(), batch.First))
+		d.inFlight.PushBack(d.writer.DeleteFile(batch.FileName(), batch.First))
 		d.nextKey = batch.End()
 	}
 }

@@ -41,7 +41,7 @@ type dataLakeMetrics struct {
 	// The number of keys in the store.
 	keyCount metric.Int64Gauge
 
-	// The bytes of batch objects committed written.
+	// The bytes of the batch files committed.
 	bytesWritten metric.Int64Counter
 }
 
@@ -85,7 +85,7 @@ func newDataLakeMetrics(storeName string) (*dataLakeMetrics, error) {
 	}
 	bytesWritten, err := meter.Int64Counter(
 		"datalake_bytes_written",
-		metric.WithDescription("Bytes of batch objects committed since the process started"),
+		metric.WithDescription("Bytes of batch files committed since the process started"),
 		metric.WithUnit("By"),
 	)
 	if err != nil {
@@ -130,7 +130,7 @@ func (m *dataLakeMetrics) ReportKeyCount(keyCount uint64) {
 	m.keyCount.Record(context.Background(), int64(keyCount), m.store)
 }
 
-// RecordBytesWritten records the size of a batch object committed.
+// RecordBytesWritten records the size of a batch file committed.
 func (m *dataLakeMetrics) RecordBytesWritten(bytes int64) {
 	m.bytesWritten.Add(context.Background(), bytes, m.store)
 }

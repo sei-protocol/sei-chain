@@ -19,18 +19,18 @@ var _ datalaketypes.DataLakeReader = (*dataLakeReader)(nil)
 // dataLakeReader is a datalaketypes.DataLakeReader over one store's part of a bucket, whose view of the store is the
 // metadata read when it was opened.
 //
-// A read is not safe against the writer rewriting the object of the partial batch (the batch holding the view's last
-// key, when the view ends inside it), and may fail or return wrong bytes if the rewrite lands mid-read. Making reads
-// thread safe is out of scope here and planned for a future PR. A read of the partial batch will take these steps; a
-// read of any other batch skips every nonce check:
-//   - Read the object's header, noting its nonce.
-//   - Read the index entries bounding the record. If they are short or give an address that cannot hold a record,
-//     read the nonce again: a changed nonce restarts the read, an unchanged one means the object is corrupt.
-//   - Open a stream at the record, reading nothing from it yet.
+// A read is not safe against the writer rewriting the batch file of the partial batch (the batch holding the view's
+// last key, when the view ends inside it), and may fail or return wrong bytes if the rewrite lands mid-read. Making
+// reads thread safe is out of scope here and planned for a future PR. A read of the partial batch will take these
+// steps; a read of any other batch skips every nonce check:
+//   - Read the batch file's header, noting its nonce.
+//   - Read the index entries bounding the value. If they are short or give an address that cannot hold a value,
+//     read the nonce again: a changed nonce restarts the read, an unchanged one means the batch file is corrupt.
+//   - Open a stream at the value, reading nothing from it yet.
 //   - Read the nonce again. A changed nonce restarts the read.
-//   - Read and parse the record from the stream.
+//   - Read and parse the value from the stream.
 //
-// A read of an object never sees an older version than an earlier read saw, and a stream reads the version it
+// A read of a batch file never sees an older version than an earlier read saw, and a stream reads the version it
 // opened on. The index read and the stream's open fall between the two header reads, so their versions lie between
 // those reads' versions, and since the nonce grows with every rewrite, equal nonces mean every step read the same
 // version. A stream that fails and resumes repeats the last three steps against the first nonce.
@@ -38,7 +38,7 @@ type dataLakeReader struct {
 	// The bucket named by the config.
 	bucket *blob.Bucket
 
-	// Opens objects and reads metadata, retrying transient failures.
+	// Opens batch files and reads metadata, retrying transient failures.
 	reader *bucketReader
 
 	// Decompresses zstd values.
@@ -59,7 +59,7 @@ func OpenDataLakeReader(
 	config DataLakeConfig,
 ) (
 	lake datalaketypes.DataLakeReader,
-	// False if the store has no metadata object, in which case no reader is returned.
+	// False if the store has no metadata file, in which case no reader is returned.
 	found bool,
 	err error,
 ) {
@@ -118,7 +118,7 @@ func (l *dataLakeReader) GetHighestKey() (uint64, bool) {
 	return l.metadata.DurableWatermark() - 1, true
 }
 
-// Returns the value for the provided key, reading only its record and the parts of the object that locate it. See
+// Returns the value for the provided key, reading only its value and the parts of the batch file that locate it. See
 // datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok bool, err error) {
 	if key < l.metadata.ScheduledDeletionWatermark() || key >= l.metadata.DurableWatermark() {
@@ -138,7 +138,7 @@ func (l *dataLakeReader) Iterator(_ context.Context, startKey uint64) (datalaket
 	return newStoreIterator(l.view(), startKey), nil
 }
 
-// Reports whether the object holding the provided key exists in the bucket. See datalaketypes.DataLakeReader.
+// Reports whether the batch file holding the provided key exists in the bucket. See datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Has(ctx context.Context, key uint64) (bool, error) {
 	if key < l.metadata.ScheduledDeletionWatermark() || key >= l.metadata.DurableWatermark() {
 		return false, nil
@@ -176,7 +176,7 @@ func (l *dataLakeReader) view() readView {
 }
 
 // Returns the names of the stores in the bucket the provided config names, in ascending order. A store without a
-// metadata object is not listed.
+// metadata file is not listed.
 func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, err error) {
 	bucket, err := openBucket(ctx, config)
 	if err != nil {
@@ -191,10 +191,10 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 	// A delimiter listing of the bucket root returns each top-level prefix once, as a directory.
 	options := &blob.ListOptions{Delimiter: "/"}
 	for pageToken := blob.FirstPageToken; len(pageToken) > 0; {
-		var objects []*blob.ListObject
+		var listing []*blob.ListObject
 		var nextPageToken []byte
 		for retries := 0; ; retries++ {
-			objects, nextPageToken, err = bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
+			listing, nextPageToken, err = bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 			if err == nil || !mayRetryBucketRead(ctx, config, err, retries) {
 				break
 			}
@@ -202,9 +202,9 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 		if err != nil {
 			return nil, fmt.Errorf("list the bucket: %w", err)
 		}
-		for _, object := range objects {
-			name := strings.TrimSuffix(object.Key, "/")
-			if !object.IsDir || !lakecommon.StoreNameRegex.MatchString(name) {
+		for _, listed := range listing {
+			name := strings.TrimSuffix(listed.Key, "/")
+			if !listed.IsDir || !lakecommon.StoreNameRegex.MatchString(name) {
 				continue
 			}
 			var found bool

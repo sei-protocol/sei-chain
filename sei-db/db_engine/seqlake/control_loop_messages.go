@@ -35,7 +35,7 @@ type storeBounds struct {
 	// Every key strictly less than this watermark is durable.
 	watermark uint64
 
-	// The lowest key whose object may still exist in the backing store.
+	// The lowest key whose batch file may still exist in the backing store.
 	deletionWatermark uint64
 
 	// The lowest key in the store.
