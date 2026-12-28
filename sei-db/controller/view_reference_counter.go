@@ -172,10 +172,52 @@ func (c *ViewReferenceCounter) RequestPrune(
 
 	c.pruneIntent = max(c.pruneIntent, blockHeight)
 	// No new view can start below pruneIntent, so a block passed here with no open views stays free for good.
-	for c.firstRequiredBlock < blockHeight && c.reservationsByBlock[c.firstRequiredBlock] == 0 {
-		c.firstRequiredBlock++
-	}
+	c.firstRequiredBlock = c.findFirstRequiredBlock(blockHeight)
 	return min(c.firstRequiredBlock, blockHeight)
+}
+
+// findFirstRequiredBlock returns the lowest height at or above firstRequiredBlock that has an open view, or limit
+// when no such height is below limit. It returns firstRequiredBlock unchanged when limit is not above it.
+func (c *ViewReferenceCounter) findFirstRequiredBlock(
+	// The height at which the search stops.
+	limit uint64,
+) uint64 {
+	if limit <= c.firstRequiredBlock {
+		return c.firstRequiredBlock
+	}
+	if limit-c.firstRequiredBlock <= uint64(len(c.reservationsByBlock)) {
+		// Scanning block numbers is faster than scanning reservations.
+		return c.scanBlockNumbersForReservation(limit)
+	}
+	// Scanning reservations is faster than scanning block numbers.
+	return c.scanReservationsForLowestBlock(limit)
+}
+
+// scanBlockNumbersForReservation checks each block number from firstRequiredBlock up to limit in turn, and returns
+// the first one with an open view, or limit when none below it has one.
+func (c *ViewReferenceCounter) scanBlockNumbersForReservation(
+	// The block number at which the search stops.
+	limit uint64,
+) uint64 {
+	height := c.firstRequiredBlock
+	for height < limit && c.reservationsByBlock[height] == 0 {
+		height++
+	}
+	return height
+}
+
+// scanReservationsForLowestBlock checks every reservation, and returns the lowest block number with an open view,
+// or limit when no open view starts below limit.
+func (c *ViewReferenceCounter) scanReservationsForLowestBlock(
+	// The largest block number this returns.
+	limit uint64,
+) uint64 {
+	// Every open view starts at or above firstRequiredBlock, so the result never drops below it.
+	lowest := limit
+	for height := range c.reservationsByBlock {
+		lowest = min(lowest, height)
+	}
+	return lowest
 }
 
 // GetStaleViews returns the open views held longer than the stale threshold as of now, oldest first.

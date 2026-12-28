@@ -102,6 +102,36 @@ func TestViewReferenceCounterTwoViewsOnOneBlockNeedTwoReleases(t *testing.T) {
 	require.Equal(t, uint64(10), counter.RequestPrune(10))
 }
 
+func TestViewReferenceCounterSmallAdvancePastManyOpenHeightsStopsAtLowest(t *testing.T) {
+	counter := NewViewReferenceCounter(testStaleThreshold, 0)
+	serials := map[uint64]uint64{}
+	for height := uint64(10); height < 20; height++ {
+		serial, ok := counter.Reserve("view", height, testStart)
+		require.True(t, ok)
+		serials[height] = serial
+	}
+	require.Equal(t, uint64(10), counter.RequestPrune(10))
+
+	counter.Release(serials[10])
+	require.Equal(t, uint64(11), counter.RequestPrune(12))
+
+	counter.Release(serials[11])
+	require.Equal(t, uint64(12), counter.RequestPrune(12))
+}
+
+func TestViewReferenceCounterLargeJumpStopsAtLowestOpenHeight(t *testing.T) {
+	counter := NewViewReferenceCounter(testStaleThreshold, 0)
+	serial, ok := counter.Reserve("view", 500_000_000_000, testStart)
+	require.True(t, ok)
+	_, ok = counter.Reserve("above", 2_000_000_000_000, testStart)
+	require.True(t, ok)
+
+	require.Equal(t, uint64(500_000_000_000), counter.RequestPrune(1_000_000_000_000))
+
+	counter.Release(serial)
+	require.Equal(t, uint64(1_000_000_000_000), counter.RequestPrune(1_000_000_000_000))
+}
+
 func TestViewReferenceCounterStartingHeightIsAlreadyPrunable(t *testing.T) {
 	counter := NewViewReferenceCounter(testStaleThreshold, 200_000_000)
 
