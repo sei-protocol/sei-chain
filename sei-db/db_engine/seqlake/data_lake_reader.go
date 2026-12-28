@@ -124,9 +124,36 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	if key < l.metadata.ScheduledDeletionWatermark() || key >= l.metadata.DurableWatermark() {
 		return nil, false, nil
 	}
-	value, _, err = readBatchValue(ctx, l.view(), key)
+	batch, ok := l.metadata.History().BatchOf(key)
+	if !ok {
+		return nil, false, fmt.Errorf("get key %d: no batch holds it", key)
+	}
+	location, found, err := locateValue(ctx, l.reader, l.config, batch, key)
 	if err != nil {
+		return nil, false, fmt.Errorf("get key %d: locate it in batch %s: %w", key, batch.FileName(), err)
+	}
+	var lengthAndValue []byte
+	if found {
+		// A continuation that replaced the batch file since keeps the value where it was.
+		length := location.end - location.start
+		lengthAndValue, _, found, err = l.reader.ReadBatchRange(ctx, batch, location.start, length)
+		if err != nil {
+			return nil, false, fmt.Errorf("get key %d: read its value: %w", key, err)
+		}
+	}
+	if !found {
+		_, err := explainMissingBatchFile(ctx, l.reader, key, l.metadata.SequenceNumber())
 		return nil, false, fmt.Errorf("get key %d: %w", key, err)
+	}
+	stored, err := parseValue(lengthAndValue, lakecommon.MaxStoredValueSize(l.config.MaxValueSize))
+	if err != nil {
+		return nil, false, fmt.Errorf("get key %d: parse its value at offset %d of batch %s: %w",
+			key, location.start, batch.FileName(), err)
+	}
+	value, err = decompressValue(l.decoder, location.header.compression, stored)
+	if err != nil {
+		return nil, false, fmt.Errorf("get key %d: decode its value at offset %d of batch %s: %w",
+			key, location.start, batch.FileName(), err)
 	}
 	return value, true, nil
 }

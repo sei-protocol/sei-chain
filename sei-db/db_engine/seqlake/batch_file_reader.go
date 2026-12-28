@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
@@ -17,16 +16,13 @@ type batchFileReader struct {
 	// Opens the batch file.
 	reader *bucketReader
 
-	// Decompresses the batch file's zstd values.
-	decoder *zstd.Decoder
-
 	// The store's configuration.
 	config DataLakeConfig
 
 	// The batch the batch file holds.
 	batch BatchDescriptor
 
-	// The key of the next value Next() or NextStored() returns.
+	// The key of the next value Next() returns.
 	nextKey uint64
 
 	// The open read of the batch file, positioned at valueOffset, or nil when none is open.
@@ -62,14 +58,12 @@ type valueLocation struct {
 func openBatchFileReader(
 	ctx context.Context,
 	reader *bucketReader,
-	decoder *zstd.Decoder,
 	config DataLakeConfig,
 	batch BatchDescriptor,
 	startKey uint64,
 ) (*batchFileReader, bool, error) {
 	r := &batchFileReader{
 		reader:      reader,
-		decoder:     decoder,
 		config:      config,
 		batch:       batch,
 		nextKey:     startKey,
@@ -138,7 +132,7 @@ func (r *batchFileReader) readHeader(ctx context.Context) (
 	return true, false, nil
 }
 
-// NextKey returns the key of the value Next() or NextStored() returns next.
+// NextKey returns the key of the value Next() returns next.
 func (r *batchFileReader) NextKey() uint64 {
 	return r.nextKey
 }
@@ -153,28 +147,9 @@ func (r *batchFileReader) Nonce() uint32 {
 	return r.header.nonce
 }
 
-// Next returns the next value, and false once every value of the batch from the starting key has been returned.
+// Next returns the next value, still compressed with Compression(), and false once every value of the batch from the
+// starting key has been returned.
 func (r *batchFileReader) Next(ctx context.Context) (
-	key uint64,
-	value []byte,
-	ok bool,
-	err error,
-) {
-	key, stored, ok, err := r.NextStored(ctx)
-	if err != nil || !ok {
-		return 0, nil, ok, err
-	}
-	value, err = decompressValue(r.decoder, r.header.compression, stored)
-	if err != nil {
-		return 0, nil, false, fmt.Errorf("decode the value of key %d of batch %s: %w",
-			key, r.batch.FileName(), err)
-	}
-	return key, value, true, nil
-}
-
-// NextStored returns the next value as stored with the batch file's compression, and false once every value of the
-// batch from the starting key has been returned.
-func (r *batchFileReader) NextStored(ctx context.Context) (
 	key uint64,
 	stored []byte,
 	ok bool,
@@ -183,9 +158,23 @@ func (r *batchFileReader) NextStored(ctx context.Context) (
 	if r.nextKey > r.batch.Last {
 		return 0, nil, false, nil
 	}
-	stored, err = r.readNextStored(ctx)
-	if err != nil {
-		return 0, nil, false, fmt.Errorf("read batch %s: %w", r.batch.FileName(), err)
+	for retries := 0; ; retries++ {
+		var resumable bool
+		stored, resumable, err = r.readNextValue(ctx)
+		if err == nil {
+			break
+		}
+		_ = r.Close()
+		if !resumable || !r.mayResume(ctx, err, retries) {
+			return 0, nil, false, fmt.Errorf("read batch %s: %w", r.batch.FileName(), err)
+		}
+	}
+	r.valueOffset += lengthPrefixSize + uint64(len(stored))
+	indexSize := r.batch.Len() * indexEntrySize
+	if r.nextKey == r.batch.Last && r.fileSize-r.valueOffset != indexSize {
+		// Only the index may follow the batch's last value; anything else means the batch file is corrupt.
+		return 0, nil, false, fmt.Errorf("read batch %s: the batch file holds %d bytes after its last value, "+
+			"not the %d of its index", r.batch.FileName(), r.fileSize-r.valueOffset, indexSize)
 	}
 	key = r.nextKey
 	r.nextKey++
@@ -205,24 +194,9 @@ func (r *batchFileReader) Close() error {
 	return nil
 }
 
-// readNextStored reads the value of nextKey, moves past it, and returns its stored value, retrying a read that fails
-// partway from the value's start.
-func (r *batchFileReader) readNextStored(ctx context.Context) ([]byte, error) {
-	for retries := 0; ; retries++ {
-		stored, resumable, err := r.readStoredValue(ctx)
-		if err == nil {
-			return r.passValue(stored)
-		}
-		_ = r.Close()
-		if !resumable || !r.mayResume(ctx, err, retries) {
-			return nil, err
-		}
-	}
-}
-
-// readStoredValue reads the stored value of nextKey, opening a read of the batch file at the value if none
-// is open.
-func (r *batchFileReader) readStoredValue(ctx context.Context) (
+// readNextValue makes one attempt to read the value at valueOffset, still compressed, opening a read of the batch file
+// there if none is open. It does not move past the value.
+func (r *batchFileReader) readNextValue(ctx context.Context) (
 	stored []byte,
 	// True if the read may succeed when attempted again, false if the batch file is corrupt.
 	resumable bool,
@@ -271,17 +245,6 @@ func (r *batchFileReader) readStoredValue(ctx context.Context) (
 	return stored, false, nil
 }
 
-// passValue moves past the value of nextKey, whose stored value was read whole, and returns the stored value.
-func (r *batchFileReader) passValue(stored []byte) ([]byte, error) {
-	r.valueOffset += lengthPrefixSize + uint64(len(stored))
-	indexSize := r.batch.Len() * indexEntrySize
-	if r.nextKey == r.batch.Last && r.fileSize-r.valueOffset != indexSize {
-		return nil, fmt.Errorf("the batch file holds %d bytes after its last value, not the %d of its index",
-			r.fileSize-r.valueOffset, indexSize)
-	}
-	return stored, nil
-}
-
 // mayResume reports whether a read that failed partway with err may be attempted again, sleeping the backoff first if
 // so.
 func (r *batchFileReader) mayResume(ctx context.Context, err error, retries int) bool {
@@ -291,48 +254,6 @@ func (r *batchFileReader) mayResume(ctx context.Context, err error, retries int)
 	logger.Warn("resuming a failed read of a batch file",
 		"batch", r.batch.FileName(), "offset", r.valueOffset, "retry", retries+1, "err", err)
 	return lakecommon.SleepBackoff(ctx, r.config.RetryBackoff)
-}
-
-// Returns the value for the provided key, reading only the header of the batch file holding it, the index entries that
-// bound its value, and the value.
-func readBatchValue(ctx context.Context, view readView, key uint64) (
-	value []byte,
-	// True if the key's batch file is missing because the key has been pruned, in which case err describes it.
-	pruned bool,
-	err error,
-) {
-	batch, ok := view.history.BatchOf(key)
-	if !ok {
-		return nil, false, fmt.Errorf("no batch holds key %d", key)
-	}
-	location, found, err := locateValue(ctx, view.reader, view.config, batch, key)
-	if err != nil {
-		return nil, false, fmt.Errorf("locate key %d in batch %s: %w", key, batch.FileName(), err)
-	}
-	var lengthAndValue []byte
-	if found {
-		// A continuation that replaced the batch file since keeps the value where it was.
-		length := location.end - location.start
-		lengthAndValue, _, found, err = view.reader.ReadBatchRange(ctx, batch, location.start, length)
-		if err != nil {
-			return nil, false, fmt.Errorf("read the value of key %d: %w", key, err)
-		}
-	}
-	if !found {
-		pruned, err := explainMissingBatchFile(ctx, view.reader, key, view.minSequenceNumber)
-		return nil, pruned, fmt.Errorf("read key %d: %w", key, err)
-	}
-	stored, err := parseValue(lengthAndValue, lakecommon.MaxStoredValueSize(view.config.MaxValueSize))
-	if err != nil {
-		return nil, false, fmt.Errorf("parse the value of key %d at offset %d of batch %s: %w",
-			key, location.start, batch.FileName(), err)
-	}
-	value, err = decompressValue(view.decoder, location.header.compression, stored)
-	if err != nil {
-		return nil, false, fmt.Errorf("decode the value of key %d at offset %d of batch %s: %w",
-			key, location.start, batch.FileName(), err)
-	}
-	return value, false, nil
 }
 
 // Reads the header of the batch file holding the provided batch and the index entries that bound the value of the

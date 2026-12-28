@@ -10,8 +10,8 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// batchFileWriter writes one batch file into the bucket, one value at a time, and reports the outcome on the
-// batch's result. The batch file exists only once Close() succeeds. Not goroutine safe.
+// batchFileWriter writes one batch file into the bucket, one value at a time. The batch file exists only once Close()
+// succeeds. Not goroutine safe.
 type batchFileWriter struct {
 	// The batch the batch file holds.
 	batch BatchDescriptor

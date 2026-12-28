@@ -32,7 +32,7 @@ func (s *dataLakeWriter) run() {
 		select {
 		case <-ticker.C:
 		case <-s.writer.Finished():
-		case <-s.uploader.Finished():
+		case <-s.pipeline.Finished():
 		case err := <-s.comparisonFailure():
 			s.failure = fmt.Errorf("compare a value put again: %w", err)
 			return
@@ -49,13 +49,13 @@ func (s *dataLakeWriter) run() {
 	}
 }
 
-// releaseResources stops the comparator, the uploader, which abandons the batch not yet complete, the writer and the
+// releaseResources stops the comparator, the pipeline, which abandons the batch not yet complete, the writer and the
 // reader, and closes the bucket, recording a failure to close the bucket in closeErr.
 func (s *dataLakeWriter) releaseResources() {
 	if s.comparator != nil {
 		s.comparator.Close()
 	}
-	s.uploader.Close()
+	s.pipeline.Close()
 	s.writer.Close()
 	s.reader.Close()
 	if err := s.bucket.Close(); err != nil {
@@ -130,7 +130,7 @@ func (s *dataLakeWriter) currentBounds() storeBounds {
 	return bounds
 }
 
-// handlePut accepts or rejects a put. It hands an accepted put above the store's keys to the uploader, and a put
+// handlePut accepts or rejects a put. It hands an accepted put above the store's keys to the pipeline, and a put
 // below the durable watermark to the comparator, waiting while either's queue is full.
 func (s *dataLakeWriter) handlePut(request *putRequest) {
 	key := request.key
@@ -172,7 +172,7 @@ func (s *dataLakeWriter) startStoreAt(key uint64) {
 	s.deleter.SetFirstKey(key)
 }
 
-// Hands the uploader the value for the provided key, one above the store's highest key, starting a batch at the batch's
+// Hands the pipeline the value for the provided key, one above the store's highest key, starting a batch at the batch's
 // first key.
 func (s *dataLakeWriter) appendValue(
 	key uint64,
@@ -183,9 +183,9 @@ func (s *dataLakeWriter) appendValue(
 	// Every key from the first key up is covered, since the history gains a change where the store starts.
 	batch, _ := s.history.BatchOf(key)
 	if key == batch.First {
-		s.pendingBatches.PushBack(s.uploader.StartBatch(batch, nonce, value))
+		s.pendingBatches.PushBack(s.pipeline.StartBatch(batch, nonce, value))
 	} else {
-		s.uploader.Add(batch, key, value)
+		s.pipeline.Add(batch, key, value)
 	}
 	s.nextKey = key + 1
 }
@@ -278,7 +278,7 @@ func (s *dataLakeWriter) flush() error {
 	return nil
 }
 
-// waitForCompletedBatches waits for the upload of every batch whose every key has been put, and records each as
+// waitForCompletedBatches waits for the write of every batch whose every key has been put, and records each as
 // committed.
 func (s *dataLakeWriter) waitForCompletedBatches() error {
 	for !s.pendingBatches.IsEmpty() {
@@ -288,7 +288,7 @@ func (s *dataLakeWriter) waitForCompletedBatches() error {
 			return nil
 		}
 		if err := result.Wait(); err != nil {
-			return fmt.Errorf("upload the batch ending at key %d: %w", result.Key(), err)
+			return fmt.Errorf("write the batch ending at key %d: %w", result.Key(), err)
 		}
 		s.pendingBatches.PopFront()
 		s.committedWatermark = result.Key()
@@ -306,7 +306,7 @@ func (s *dataLakeWriter) commitOpenBatch() error {
 	// waitForCompletedBatches() leaves only the batch still waiting for keys. Its result is dropped, since the
 	// partial commit completes it as though the batch were whole.
 	s.pendingBatches.PopFront()
-	length, err := s.uploader.CommitPartial()
+	length, err := s.pipeline.CommitPartial()
 	if err != nil {
 		return fmt.Errorf("commit the keys below %d: %w", s.nextKey, err)
 	}
@@ -315,7 +315,7 @@ func (s *dataLakeWriter) commitOpenBatch() error {
 	return nil
 }
 
-// finalizeOperations applies the outcomes of finished metadata writes, batch uploads and deletes. Each queue is
+// finalizeOperations applies the outcomes of finished metadata writes, batch writes and deletes. Each queue is
 // finalized in order, stopping at its first operation still in flight.
 func (s *dataLakeWriter) finalizeOperations() error {
 	if err := s.metadataManager.FinalizeWrite(); err != nil {
@@ -328,7 +328,7 @@ func (s *dataLakeWriter) finalizeOperations() error {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("upload the batch ending at key %d: %w", result.Key(), err)
+			return fmt.Errorf("write the batch ending at key %d: %w", result.Key(), err)
 		}
 		s.pendingBatches.PopFront()
 		s.committedWatermark = result.Key()

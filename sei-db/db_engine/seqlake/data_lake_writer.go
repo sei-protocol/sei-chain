@@ -45,7 +45,7 @@ type dataLakeWriter struct {
 	writer *bucketWriter
 
 	// Writes batch files. Used only by the control loop, which stops it when it exits.
-	uploader *batchUploader
+	pipeline *batchPipeline
 
 	// Opens batch files and reads metadata. The control loop stops it when it exits.
 	reader *bucketReader
@@ -88,7 +88,7 @@ type dataLakeWriter struct {
 	// is not partial. Used only by the control loop.
 	partialBatchLength uint64
 
-	// The uploads of the batches started and not yet committed, in key order, each keyed by one above its batch's
+	// The writes of the batches started and not yet committed, in key order, each keyed by one above its batch's
 	// last key. Used only by the control loop.
 	pendingBatches *structures.Deque[*lakecommon.WriteResult]
 
@@ -164,9 +164,9 @@ func NewDataLakeWriter(
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
 
-	uploader, err := newBatchUploader(storeBucket, config, metrics)
+	pipeline, err := newBatchPipeline(storeBucket, config, metrics)
 	if err != nil {
-		return nil, fmt.Errorf("create the uploader of store %q: %w", storeName, err)
+		return nil, fmt.Errorf("create the pipeline of store %q: %w", storeName, err)
 	}
 	writer := newBucketWriter(context.Background(), storeBucket, config, metrics)
 	requestQueue := metrics.NewQueueMeter("datalake_request")
@@ -174,7 +174,7 @@ func NewDataLakeWriter(
 	lake := &dataLakeWriter{
 		bucket:                     bucket,
 		writer:                     writer,
-		uploader:                   uploader,
+		pipeline:                   pipeline,
 		reader:                     reader,
 		decoder:                    decoder,
 		config:                     config,
@@ -195,7 +195,7 @@ func NewDataLakeWriter(
 	if metadata.IsMidBatch() {
 		if err := lake.restartPartialBatch(ctx); err != nil {
 			metricsCancel()
-			uploader.Close()
+			pipeline.Close()
 			writer.Close()
 			return nil, fmt.Errorf("open store %q: %w", storeName, err)
 		}
@@ -210,12 +210,12 @@ func NewDataLakeWriter(
 	return lake, nil
 }
 
-// restartPartialBatch hands the uploader the values the partial batch file holds, read back from it, as the start
-// of a new upload of the batch. The new batch file stores them with the configured compression, whatever the partial
+// restartPartialBatch hands the pipeline the values the partial batch file holds, read back from it, as the start
+// of a new write of the batch. The new batch file stores them with the configured compression, whatever the partial
 // batch file used, and its nonce is one above the partial batch file's.
 func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	batch, _ := s.history.BatchOf(s.committedWatermark - 1)
-	reader, found, err := openBatchFileReader(ctx, s.reader, s.decoder, s.config, batch, batch.First)
+	reader, found, err := openBatchFileReader(ctx, s.reader, s.config, batch, batch.First)
 	if err != nil {
 		return fmt.Errorf("open the partial batch %s: %w", batch.FileName(), err)
 	}
@@ -230,9 +230,13 @@ func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	}
 	nonce := reader.Nonce() + 1
 	for reader.NextKey() < s.committedWatermark {
-		key, value, _, err := reader.Next(ctx)
+		key, stored, _, err := reader.Next(ctx)
 		if err != nil {
 			return fmt.Errorf("read the partial batch %s: %w", batch.FileName(), err)
+		}
+		value, err := decompressValue(s.decoder, reader.Compression(), stored)
+		if err != nil {
+			return fmt.Errorf("decode key %d of the partial batch %s: %w", key, batch.FileName(), err)
 		}
 		s.appendValue(key, value, nonce)
 	}

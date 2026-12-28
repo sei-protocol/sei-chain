@@ -634,7 +634,7 @@ func TestDataLakeForkRollbackBelowTheFirstKeyEmptiesTheStore(t *testing.T) {
 	require.NoError(t, RollBackDataLake(ctx, "missing", config, 3), "a store never written is left alone")
 }
 
-func TestDataLakeUploadFailureFailsTheStore(t *testing.T) {
+func TestDataLakeBatchWriteFailureFailsTheStore(t *testing.T) {
 	ctx := context.Background()
 	faulty, config := newFaultyBucket(t)
 	lake := openTestDataLake(t, config)

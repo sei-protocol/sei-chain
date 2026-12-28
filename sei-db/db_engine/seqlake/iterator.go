@@ -174,8 +174,7 @@ func (it *storeIterator) fetchBatch(first uint64, storedValues chan<- storedValu
 		return 0, fmt.Errorf("no batch holds key %d", first)
 	}
 	last := min(batch.Last, it.view.end-1)
-	reader, found, err := openBatchFileReader(
-		it.ctx, it.view.reader, it.view.decoder, it.view.config, batch, first)
+	reader, found, err := openBatchFileReader(it.ctx, it.view.reader, it.view.config, batch, first)
 	if err != nil {
 		return 0, fmt.Errorf("read key %d: %w", first, err)
 	}
@@ -186,7 +185,7 @@ func (it *storeIterator) fetchBatch(first uint64, storedValues chan<- storedValu
 	// The batch file is only read, so closing it cannot lose anything.
 	defer func() { _ = reader.Close() }()
 	for {
-		key, stored, ok, err := reader.NextStored(it.ctx)
+		key, stored, ok, err := reader.Next(it.ctx)
 		if err != nil {
 			return 0, fmt.Errorf("read key %d: %w", reader.NextKey(), err)
 		}
