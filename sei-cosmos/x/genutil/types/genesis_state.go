@@ -54,6 +54,19 @@ func GetGenesisStateFromAppState(cdc codec.JSONCodec, appState map[string]json.R
 	return &genesisState
 }
 
+// ValidateGenTxsWithStaking returns an error when appState has genesis
+// transactions and a staking key commit cutoff height, which refuses the
+// validators they create.
+func ValidateGenTxsWithStaking(cdc codec.JSONCodec, appState map[string]json.RawMessage) error {
+	if len(GetGenesisStateFromAppState(cdc, appState).GenTxs) == 0 {
+		return nil
+	}
+	if cutoff := stakingtypes.GetGenesisStateFromAppState(cdc, appState).KeyCommitCutoffHeight; cutoff != 0 {
+		return fmt.Errorf("genesis transactions cannot create validators while the staking key commit cutoff height %d freezes stake", cutoff)
+	}
+	return nil
+}
+
 // SetGenesisStateInAppState sets the genutil genesis state within the expected app state
 func SetGenesisStateInAppState(
 	cdc codec.JSONCodec, appState map[string]json.RawMessage, genesisState *GenesisState,

@@ -93,3 +93,20 @@ func TestGenesisStateFromGenFile(t *testing.T) {
 	require.Equal(t, uint32(3), bankGenesis.DenomMetadata[0].GetDenomUnits()[1].GetExponent())
 
 }
+
+func TestValidateGenTxsWithStaking(t *testing.T) {
+	cdc := seiapp.MakeEncodingConfig().Marshaler
+	appState := map[string]json.RawMessage{}
+	stakingState := stakingtypes.DefaultGenesisState()
+	stakingState.KeyCommitCutoffHeight = 5
+	appState[stakingtypes.ModuleName] = cdc.MustMarshalJSON(stakingState)
+	require.NoError(t, types.ValidateGenTxsWithStaking(cdc, appState), "a cutoff without genesis transactions")
+
+	appState[types.ModuleName] = cdc.MustMarshalJSON(types.NewGenesisState([]json.RawMessage{[]byte(`{}`)}))
+	err := types.ValidateGenTxsWithStaking(cdc, appState)
+	require.ErrorContains(t, err, "key commit cutoff height 5")
+
+	stakingState.KeyCommitCutoffHeight = 0
+	appState[stakingtypes.ModuleName] = cdc.MustMarshalJSON(stakingState)
+	require.NoError(t, types.ValidateGenTxsWithStaking(cdc, appState), "genesis transactions without a cutoff")
+}

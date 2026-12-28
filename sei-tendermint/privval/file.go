@@ -312,6 +312,53 @@ func GenNextFilePVKey(keyFilePath string, keyType crypto.KeyType) (FilePVKey, er
 	return key, nil
 }
 
+// PromoteNextFilePVKey makes the next key of the key file at keyFilePath its
+// key, keeping the replaced key file at PrevKeyFilePath, and returns the
+// promoted key. An interrupted promotion leaves one of the two keys at
+// keyFilePath, and running it again finishes it.
+func PromoteNextFilePVKey(keyFilePath string) (FilePVKey, error) {
+	nextPath := NextKeyFilePath(keyFilePath)
+	next, err := loadFilePVKey(nextPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return FilePVKey{}, fmt.Errorf("no next validator key: %w", err)
+	}
+	if err != nil {
+		return FilePVKey{}, err
+	}
+	current, err := os.ReadFile(filepath.Clean(keyFilePath))
+	if err != nil {
+		return FilePVKey{}, err
+	}
+	if err := keepPrevKeyFile(keyFilePath, current); err != nil {
+		return FilePVKey{}, err
+	}
+	// A rename replaces the key file in one step, so it is never missing.
+	if err := os.Rename(nextPath, keyFilePath); err != nil {
+		return FilePVKey{}, err
+	}
+	next.filePath = keyFilePath
+	return next, next.Save()
+}
+
+// keepPrevKeyFile writes current, the contents of the key file at keyFilePath,
+// to its prev key file. It accepts a prev key file that already holds current,
+// as an interrupted promotion leaves it.
+func keepPrevKeyFile(keyFilePath string, current []byte) error {
+	prevPath := PrevKeyFilePath(keyFilePath)
+	err := writeNewFile(prevPath, current, 0600)
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	kept, err := os.ReadFile(filepath.Clean(prevPath))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(kept, current) {
+		return fmt.Errorf("%s already exists, move it aside first", prevPath)
+	}
+	return nil
+}
+
 // writeNewFile writes data to a new file at path, failing with fs.ErrExist
 // when path already exists. The file appears complete or not at all.
 func writeNewFile(path string, data []byte, perm os.FileMode) error {
@@ -429,6 +476,9 @@ func LoadOrGenFilePVWithKeyType(keyFilePath, stateFilePath string, keyType crypt
 		}
 		return pv, nil
 	}
+	if err := checkNoOrphanedKeyFile(keyFilePath); err != nil {
+		return nil, err
+	}
 	pv, err := GenFilePV(keyFilePath, stateFilePath, keyType)
 	if err != nil {
 		return nil, err
@@ -439,6 +489,18 @@ func LoadOrGenFilePVWithKeyType(keyFilePath, stateFilePath string, keyType crypt
 	}
 
 	return pv, nil
+}
+
+// checkNoOrphanedKeyFile returns an error when the next or prev key file of
+// the missing key file at keyFilePath exists, since generating a new key there
+// would replace the validator's key.
+func checkNoOrphanedKeyFile(keyFilePath string) error {
+	for _, path := range []string{NextKeyFilePath(keyFilePath), PrevKeyFilePath(keyFilePath)} {
+		if tmos.FileExists(path) {
+			return fmt.Errorf("%s exists but %s does not; restore the validator key file before starting", path, keyFilePath)
+		}
+	}
+	return nil
 }
 
 // GetAddress returns the address of the validator.
