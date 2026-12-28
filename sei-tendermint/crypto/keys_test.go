@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
@@ -25,7 +26,7 @@ func TestSignVerify(t *testing.T) {
 			sig := sk.Sign(msg)
 			require.Equal(t, SignatureSize(pk.Type()), len(sig.Bytes()))
 			require.NoError(t, pk.Verify(msg, sig))
-			require.Error(t, pk.Verify([]byte("other"), sig))
+			require.True(t, errors.As(pk.Verify([]byte("other"), sig), new(ErrBadSig)))
 
 			parsed, err := SigFromBytes(sig.Bytes())
 			require.NoError(t, err)
@@ -44,7 +45,7 @@ func TestVerifyRejectsOtherScheme(t *testing.T) {
 			if verifier.Type() == signer.Type() {
 				continue
 			}
-			require.Error(t, verifier.Public().Verify(msg, sig), "%s sig, %s key", signer.Type(), verifier.Type())
+			require.True(t, errors.As(verifier.Public().Verify(msg, sig), new(ErrBadSig)), "%s sig, %s key", signer.Type(), verifier.Type())
 		}
 	}
 }
@@ -119,7 +120,8 @@ func TestBatchVerifierMixed(t *testing.T) {
 			bv.Add(keys[i%len(keys)].Public(), m, sigs[i])
 		}
 		err := bv.Verify()
-		badSig, ok := err.(ErrBadSig)
+		var badSig ErrBadSig
+		ok := errors.As(err, &badSig)
 		require.True(t, ok, "error %T", err)
 		require.Equal(t, bad, badSig.Idx)
 	}

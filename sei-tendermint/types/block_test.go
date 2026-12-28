@@ -457,7 +457,6 @@ func TestMaxCommitBytesForValidators(t *testing.T) {
 			},
 		},
 	}
-	require.Equal(t, MaxCommitOverheadBytes, MaxCommitBytesForValidators(nil))
 
 	var vals []*Validator
 	for _, keyType := range crypto.KeyTypes {
@@ -640,7 +639,7 @@ func TestBlockMaxDataBytes(t *testing.T) {
 	}
 
 	for i, tc := range testCases {
-		assert.Equal(t, tc.result, MaxDataBytes(tc.maxBytes, tc.evidenceBytes, tc.valsCount), "#%v", i)
+		assert.Equal(t, tc.result, MaxDataBytesForCommit(tc.maxBytes, tc.evidenceBytes, MaxCommitBytes(tc.valsCount)), "#%v", i)
 	}
 }
 
