@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/ethclient"
@@ -27,6 +30,58 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 )
+
+// gatedBlockReceipts is a receipt store that holds every head render open until it is released, and counts the
+// renders that reached it.
+type gatedBlockReceipts struct {
+	receiptdb.GigaReceiptStore
+	reads   atomic.Int64
+	release chan struct{}
+}
+
+func (s *gatedBlockReceipts) GetBlockReceipts(blockNumber uint64) (utils.Option[[]receipthash.IndexedReceipt], error) {
+	s.reads.Add(1)
+	<-s.release
+	return s.GigaReceiptStore.GetBlockReceipts(blockNumber)
+}
+
+// Rendering a head reads the block's receipts and hashes every transaction it executed, so subscribers that
+// reach one height together render it once and are handed the same result.
+func TestNewHeadsRendersOneHeightOnceForEverySubscriber(t *testing.T) {
+	const subscribers = 8
+	block, _, _, store := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	gated := &gatedBlockReceipts{GigaReceiptStore: store, release: make(chan struct{})}
+	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		return block, nil
+	})
+	backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) { return block, nil }
+	api := &subscribeAPI{backend: withStore(backend, gated)}
+
+	var started, finished sync.WaitGroup
+	started.Add(subscribers)
+	finished.Add(subscribers)
+	heads := make([]map[string]any, subscribers)
+	errs := make([]error, subscribers)
+	for i := range subscribers {
+		go func() {
+			defer finished.Done()
+			started.Done()
+			heads[i], errs[i] = api.header(t.Context(), 7)
+		}()
+	}
+	// Every subscriber has reached its call, and the one holding the render cannot return until released, so
+	// the rest are waiting on it.
+	started.Wait()
+	close(gated.release)
+	finished.Wait()
+
+	require.Less(t, gated.reads.Load(), int64(subscribers), "subscribers that each rendered the head")
+	for i := range subscribers {
+		require.NoError(t, errs[i])
+		require.Equal(t, heads[0], heads[i])
+	}
+	require.Equal(t, hexutil.Uint64(43_500), heads[0]["gasUsed"])
+}
 
 func subscribeTestHeads(t *testing.T, backend *testBackend, store receiptdb.GigaReceiptStore) (<-chan *ethtypes.Header, ethereum.Subscription, *ethclient.Client) {
 	t.Helper()
