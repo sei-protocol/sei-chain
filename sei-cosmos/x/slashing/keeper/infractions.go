@@ -24,13 +24,17 @@ func (k Keeper) HandleValidatorSignatureConcurrent(ctx sdk.Context, addr cryptot
 
 	height := ctx.BlockHeight()
 
-	// Tendermint reports a rotated validator by its old address for two heights.
-	consAddr = k.currentConsAddr(ctx, sdk.ConsAddress(addr))
-	addr = cryptotypes.Address(consAddr)
+	consAddr = sdk.ConsAddress(addr)
 
 	// fetch the validator public key
 	if _, err := k.GetPubkey(ctx, addr); err != nil {
-		panic(fmt.Sprintf("Validator consensus-address %s not found", consAddr))
+		// Tendermint reports a rotated validator by its old address for two
+		// heights, and rotation removes the old address's public key.
+		consAddr = k.currentConsAddr(ctx, consAddr)
+		addr = cryptotypes.Address(consAddr)
+		if _, err := k.GetPubkey(ctx, addr); err != nil {
+			panic(fmt.Sprintf("Validator consensus-address %s not found", consAddr))
+		}
 	}
 
 	// fetch signing info
