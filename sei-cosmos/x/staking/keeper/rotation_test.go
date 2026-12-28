@@ -702,6 +702,7 @@ func TestSwitchAfterActivationInOneBlockReplacesTheOldKey(t *testing.T) {
 	k := f.app.StakingKeeper
 	val := f.vals[0]
 	f.sh.Ctx = withKeyTypes(f.sh.Ctx, string(tmcrypto.KeyTypeEd25519), string(tmcrypto.KeyTypeMLDSA44), string(tmcrypto.KeyTypeMLDSA65))
+	require.Empty(t, k.BlockValidatorUpdates(f.sh.Ctx), "the block that allows ML-DSA-65 ends")
 	standby, err := f.commit(t, val, string(tmcrypto.KeyTypeMLDSA44), "standby")
 	require.NoError(t, err)
 	_, err = f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA65), "rotated")
