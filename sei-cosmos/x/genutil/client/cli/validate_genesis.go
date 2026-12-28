@@ -11,6 +11,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/server"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/module"
+	genutiltypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/genutil/types"
 )
 
 const (
@@ -59,6 +60,9 @@ func ValidateGenesisCmd(mbm module.BasicManager) *cobra.Command {
 
 			if err = mbm.ValidateGenesis(cdc, clientCtx.TxConfig, genState); err != nil {
 				return fmt.Errorf("error validating genesis file %s: %s", genesis, err.Error())
+			}
+			if err = genutiltypes.ValidateGenTxsWithStaking(cdc, genState); err != nil {
+				return fmt.Errorf("error validating genesis file %s: %w", genesis, err)
 			}
 
 			fmt.Printf("File at %s is a valid genesis file\n", genesis)

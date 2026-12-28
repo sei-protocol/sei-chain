@@ -125,10 +125,14 @@ func TestKeyEventsRebuildCommittedKeys(t *testing.T) {
 		require.Equal(t, string(tmcrypto.KeyTypeEd25519), a[types.AttributeKeyKeyType])
 	}
 
+	// Each activation also removes the replaced ed25519 key, which cannot be
+	// activated again.
 	decommits := eventsOfType(events, types.EventTypeDecommitConsPubKey)
-	require.Len(t, decommits, 1)
-	require.Equal(t, b64(dropped), decommits[0][types.AttributeKeyConsPubKey])
-	require.Equal(t, string(tmcrypto.KeyTypeMLDSA44), decommits[0][types.AttributeKeyKeyType])
+	require.Len(t, decommits, 3)
+	for i, want := range []cryptotypes.PubKey{dropped, f.oldPks[0], f.oldPks[1]} {
+		require.Equal(t, b64(want), decommits[i][types.AttributeKeyConsPubKey])
+		require.Equal(t, want.Type(), decommits[i][types.AttributeKeyKeyType])
+	}
 
 	activations := eventsOfType(events, types.EventTypeActivateConsPubKey)
 	require.Len(t, activations, 2)
@@ -179,7 +183,7 @@ func requireKeyEventLayouts(t *testing.T, events sdk.Events) {
 	}
 }
 
-func TestKeyEventsRecordPredatingCommitment(t *testing.T) {
+func TestKeyEventsSkipAPredatingClassicalKey(t *testing.T) {
 	f := newRotationFixture(t)
 	val, oldPk := f.vals[0], f.oldPks[0]
 
@@ -192,11 +196,10 @@ func TestKeyEventsRecordPredatingCommitment(t *testing.T) {
 	newPk, err := f.rotate(t, val, string(tmcrypto.KeyTypeMLDSA44), "rotated")
 	require.NoError(t, err)
 
-	commits := eventsOfType(f.sh.Ctx.EventManager().Events(), types.EventTypeCommitConsPubKey)
-	require.Len(t, commits, 2)
+	// The replaced ed25519 key is neither recorded nor removed.
+	events := f.sh.Ctx.EventManager().Events()
+	commits := eventsOfType(events, types.EventTypeCommitConsPubKey)
+	require.Len(t, commits, 1)
 	require.Equal(t, b64(newPk), commits[0][types.AttributeKeyConsPubKey])
-	require.Equal(t, strconv.FormatInt(f.sh.Ctx.BlockHeight(), 10), commits[0][types.AttributeKeyCommitHeight])
-	require.Equal(t, b64(oldPk), commits[1][types.AttributeKeyConsPubKey], "activation records the predating key")
-	require.Equal(t, "0", commits[1][types.AttributeKeyCommitHeight])
-	require.Equal(t, string(tmcrypto.KeyTypeEd25519), commits[1][types.AttributeKeyKeyType])
+	require.Empty(t, eventsOfType(events, types.EventTypeDecommitConsPubKey))
 }
