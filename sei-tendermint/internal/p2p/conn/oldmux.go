@@ -44,6 +44,10 @@ type ChannelDescriptorT[T gogoproto.Message] struct {
 	// given p2p Channel queue.
 	RecvBufferCapacity int
 
+	// RecvQueueBytes is the total message size the channel's receive queue
+	// holds; zero means RecvBufferCapacity messages of RecvMessageCapacity.
+	RecvQueueBytes int
+
 	// Human readable name of the channel, used in logging and
 	// diagnostics.
 	Name string
@@ -58,6 +62,7 @@ func (chDesc ChannelDescriptorT[T]) ToGeneric() ChannelDescriptor {
 		RecvMessageCapacity: chDesc.RecvMessageCapacity,
 		DiscardOversized:    chDesc.DiscardOversized,
 		RecvBufferCapacity:  chDesc.RecvBufferCapacity,
+		RecvQueueBytes:      chDesc.RecvQueueBytes,
 		Name:                chDesc.Name,
 	}
 }

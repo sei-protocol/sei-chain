@@ -57,6 +57,10 @@ func wrap[T *pb.BlockRequest | *pb.NoBlockResponse | *pb.BlockResponse | *pb.Sta
 	}
 }
 
+// RecvQueueBytes is the blocksync channel's receive queue budget: a block of
+// the largest size for each request the pool may have pending.
+const RecvQueueBytes = maxPendingRequests * MaxMsgSize
+
 func GetChannelDescriptor() p2p.ChannelDescriptor[*pb.Message] {
 	return p2p.ChannelDescriptor[*pb.Message]{
 		ID:                  BlockSyncChannel,
@@ -65,6 +69,7 @@ func GetChannelDescriptor() p2p.ChannelDescriptor[*pb.Message] {
 		SendQueueCapacity:   1000,
 		RecvBufferCapacity:  1024,
 		RecvMessageCapacity: MaxMsgSize,
+		RecvQueueBytes:      RecvQueueBytes,
 		Name:                "blockSync",
 	}
 }

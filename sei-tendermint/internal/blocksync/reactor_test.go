@@ -588,3 +588,10 @@ func TestQueryResponder_ServesStatusRequestsWhenBlockSyncDisabled(t *testing.T) 
 	require.Equal(t, server.store.Height(), statusResponse.StatusResponse.GetHeight())
 	require.Equal(t, nodeIDs[0], msg.From)
 }
+
+func TestRecvQueueHoldsEveryPendingBlock(t *testing.T) {
+	desc := GetChannelDescriptor()
+	require.Equal(t, RecvQueueBytes, desc.ToGeneric().RecvQueueBytes)
+	require.GreaterOrEqual(t, desc.RecvQueueBytes, maxPendingRequests*MaxMsgSize, "a full-size response to every pending request fits")
+	require.Less(t, desc.RecvQueueBytes, desc.RecvBufferCapacity*desc.RecvMessageCapacity)
+}

@@ -63,12 +63,17 @@ func newChannel(desc conn.ChannelDescriptor) *channel {
 		desc: desc,
 		// TODO(gprusak): get rid of this random cap*cap value once we understand
 		// what the sizes per channel really should be.
-		recvQueue: NewByteQueue[RecvMsg[proto.Message]](
-			desc.RecvBufferCapacity*desc.RecvBufferCapacity,
-			// RecvBufferCapacity messages of the largest size the channel accepts.
-			desc.RecvBufferCapacity*desc.RecvMessageCapacity,
-		),
+		recvQueue: NewByteQueue[RecvMsg[proto.Message]](desc.RecvBufferCapacity*desc.RecvBufferCapacity, recvQueueBytes(desc)),
 	}
+}
+
+// recvQueueBytes returns the total message size desc's receive queue holds.
+func recvQueueBytes(desc conn.ChannelDescriptor) int {
+	if desc.RecvQueueBytes > 0 {
+		return desc.RecvQueueBytes
+	}
+	// RecvBufferCapacity messages of the largest size the channel accepts.
+	return desc.RecvBufferCapacity * desc.RecvMessageCapacity
 }
 
 func (ch *Channel[T]) send(msg T, queues ...*Queue[sendMsg]) {

@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/p2p/conn"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/scope"
 )
 
@@ -129,4 +131,19 @@ func TestQueueByteLimitTracksRecv(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestChannelRecvQueueBytes(t *testing.T) {
+	budget := func(desc conn.ChannelDescriptor) int {
+		for inner := range newChannel(desc).recvQueue.inner.Lock() {
+			return inner.maxBytes
+		}
+		panic("unreachable")
+	}
+	desc := conn.ChannelDescriptor{RecvBufferCapacity: 4, RecvMessageCapacity: 100}
+	require.Equal(t, 400, budget(desc), "RecvBufferCapacity messages of RecvMessageCapacity")
+
+	desc.RecvQueueBytes = 1000
+	require.Equal(t, 1000, budget(desc), "an explicit budget wins")
+	require.Equal(t, 1000, budget(conn.ChannelDescriptor{RecvQueueBytes: 1000}.ToGeneric()), "ToGeneric keeps the budget")
 }
