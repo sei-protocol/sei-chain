@@ -427,8 +427,10 @@ func TestChainReaderSharesABlockReadInFlight(t *testing.T) {
 					found[i], errs[i] = tc.read(reader, want.Hash)
 				}()
 			}
-			// Every reader has reached its call, and the one holding the rebuild cannot return until released,
-			// so the rest are waiting on it.
+			// Every reader has reached its call, and the one holding the rebuild cannot return until the gate
+			// opens, so a reader that reaches the rebuild before then joins it rather than starting its own.
+			// A reader still on its way when the gate opens starts its own, which is why the count below
+			// allows stragglers rather than demanding exactly one rebuild.
 			started.Wait()
 			close(gated.release)
 			finished.Wait()
