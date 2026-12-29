@@ -8,13 +8,11 @@ import (
 	"testing"
 	"time"
 
-	gethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	"github.com/ethereum/go-ethereum/eth/tracers"
-	"github.com/ethereum/go-ethereum/eth/tracers/tracersutils"
+	"github.com/ethereum/go-ethereum/rpc"
 	cosmoclient "github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 
@@ -155,30 +153,24 @@ func MatchesCriteriaForTest(log *ethtypes.Log, crit filters.FilterCriteria) bool
 	return MatchesCriteria(log, crit)
 }
 
-func ProfiledTraceBlockParallelForTest(
-	api *DebugAPI,
-	ctx context.Context,
-	block *ethtypes.Block,
-	metadata []tracersutils.TraceBlockMetadata,
-	config *tracers.TraceConfig,
-	statedb vm.SeiStateDB,
-	signer ethtypes.Signer,
-	blockHash gethcommon.Hash,
-	results []*tracers.TxTraceResult,
-	threads int,
-) ([]*tracers.TxTraceResult, error) {
-	return api.profiledTraceBlockParallel(ctx, block, metadata, config, statedb, signer, blockHash, results, threads)
+// InitializeBlockForTest exposes initializeBlock, the state the transactions of a block are replayed on.
+func (b *Backend) InitializeBlockForTest(ctx context.Context, height int64) (sdk.Context, func(), error) {
+	sdkCtx, _, release, err := b.initializeBlock(ctx, height, b.traceCtxProvider)
+	return sdkCtx, release, err
 }
 
-func NewTraceBackendForTest(keeper *keeper.Keeper, ctxProvider func(int64) sdk.Context) *Backend {
-	return &Backend{
-		keeper:      keeper,
-		ctxProvider: ctxProvider,
+// BlockToReplayForTest exposes how many EVM and how many replayed transactions a block has.
+func (b *Backend) BlockToReplayForTest(ctx context.Context, number rpc.BlockNumber) (evmTxs, replayedTxs int, err error) {
+	block, txs, err := b.blockToReplay(ctx, number)
+	if err != nil {
+		return 0, 0, err
 	}
+	return len(block.Transactions()), len(txs), nil
 }
 
-func NewDebugAPIForTest(backend *Backend) *DebugAPI {
-	return &DebugAPI{backend: backend}
+// TraceBlockForTest traces a block by replaying it on backend's executor.
+func TraceBlockForTest(ctx context.Context, backend *Backend, number rpc.BlockNumber) ([]*tracers.TxTraceResult, error) {
+	return replayTracer{backend: backend}.TraceBlockByNumber(ctx, number, nil)
 }
 
 // GasPriceHelperForTest exposes gasPriceHelper for integration tests in evmrpc_test.

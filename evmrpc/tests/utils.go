@@ -190,19 +190,22 @@ func setupTestServer(
 	a *app.App,
 	ctxProvider func(int64) sdk.Context,
 	mockClient *MockClient,
+	configure ...func(*evmrpcconfig.Config),
 ) TestServer {
 	port := int(portProvider.Add(1))
 	cfg := evmrpcconfig.DefaultConfig
 	cfg.HTTPEnabled = true
 	cfg.HTTPPort = port
 	cfg.EnabledLegacySeiApis = evmrpc.SeiLegacyAllGatedMethodNames()
+	for _, c := range configure {
+		c(&cfg)
+	}
 	s, err := evmrpc.NewEVMHTTPServer(
 		cfg,
 		mockClient,
 		&a.EvmKeeper,
 		a.BeginBlockKeepers,
-		a.BaseApp,
-		a.TracerAnteHandler,
+		a,
 		ctxProvider,
 		func(height int64) sdk.Context { return ctxProvider(height).WithConsensusParams(nil) },
 		func(int64) client.TxConfig { return a.GetTxConfig() },

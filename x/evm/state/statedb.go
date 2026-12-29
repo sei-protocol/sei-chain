@@ -52,9 +52,6 @@ type DBImpl struct {
 	k          EVMKeeper
 	simulation bool
 
-	// finalised is whether Finalise completed for the current transaction. Only tracing reads it.
-	finalised bool
-
 	// for cases like bank.send_native, we want to suppress transfer events
 	eventsSuppressed bool
 
@@ -119,39 +116,6 @@ func (s *DBImpl) CleanupForTracer() {
 	if len(s.snapshottedCtxs) > 0 {
 		s.ctx = s.snapshottedCtxs[0].WithTxIndex(txIdx)
 	}
-	s.beginTracedTx()
-}
-
-// ResetForTracer resets in-memory state for a new transaction without flushing
-// the CacheMultiStore hierarchy. This is safe for concurrent use when copies of
-// this statedb are being read from other goroutines, since it never calls
-// CacheMultiStore.Write() on any shared store layer.
-func (s *DBImpl) ResetForTracer() {
-	// Freeze the superseded layer before clearing snapshottedCtxs, because
-	// Snapshot() skips freezing when snapshottedCtxs is empty.
-	if f, ok := s.ctx.MultiStore().(interface{ Freeze() }); ok {
-		f.Freeze()
-	}
-	s.beginTracedTx()
-}
-
-// DiscardUnfinalisedForTracer drops the current transaction's changes unless Finalise completed
-// and they are still in place. It reports whether the state is back to where the transaction began.
-func (s *DBImpl) DiscardUnfinalisedForTracer() bool {
-	// Reverting to the base snapshot removes it, so none left means the changes are already gone.
-	if len(s.snapshottedCtxs) > 0 {
-		if s.finalised {
-			return false
-		}
-		s.ctx = s.snapshottedCtxs[0]
-	}
-	// This branches a new layer, because copies of this statedb may be reading the base.
-	s.beginTracedTx()
-	return true
-}
-
-// beginTracedTx clears the per-transaction state and takes the base snapshot of a new transaction.
-func (s *DBImpl) beginTracedTx() {
 	feeCollector, _ := s.k.GetFeeCollectorAddress(s.Ctx())
 	s.coinbaseEvmAddress = feeCollector
 	s.tempState = NewTemporaryState()
@@ -159,7 +123,6 @@ func (s *DBImpl) beginTracedTx() {
 	s.snapshottedCtxs = []sdk.Context{}
 	s.err = nil
 	s.precompileErr = nil
-	s.finalised = false
 	clear(s.codeCache)
 	s.Snapshot()
 }
@@ -236,7 +199,6 @@ func (s *DBImpl) Copy() vm.SeiStateDB {
 		simulation:         s.simulation,
 		err:                s.err,
 		precompileErr:      s.precompileErr,
-		finalised:          s.finalised,
 		logger:             s.logger,
 	}
 	// Deliver copies start with an empty cache (reload on demand). If the parent
@@ -256,7 +218,6 @@ func (s *DBImpl) Finalise(params.Rules) *bal.ConstructionBlockAccessList {
 	s.handleResidualFundsInDestructedAccounts(s.tempState)
 	s.clearAccountStateIfDestructed(s.tempState)
 	clear(s.tempState.transientAccounts)
-	s.finalised = true
 	return nil
 }
 

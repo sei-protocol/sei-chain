@@ -2,7 +2,6 @@ package evmrpc
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -30,19 +29,16 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/sei-protocol/sei-chain/app/legacyabci"
 	"github.com/sei-protocol/sei-chain/precompiles/wasmd"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	govkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/gov/keeper"
 	receiptdb "github.com/sei-protocol/sei-chain/sei-db/receipt_db"
-	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/sei-protocol/sei-chain/utils"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	"github.com/sei-protocol/sei-chain/x/evm/state"
 	"github.com/sei-protocol/sei-chain/x/evm/types"
-	"github.com/sei-protocol/sei-chain/x/evm/types/ethtx"
 )
 
 type CtxIsWasmdPrecompileCallKeyType string
@@ -62,15 +58,14 @@ func NewSimulationAPI(
 	txConfigProvider func(int64) client.TxConfig,
 	tmClient client.LocalClient,
 	config *SimulateConfig,
-	app *baseapp.BaseApp,
-	antehandler sdk.AnteHandler,
+	app TxExecutor,
 	connectionType ConnectionType,
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
 	watermarks *WatermarkManager,
 ) *SimulationAPI {
 	api := &SimulationAPI{
-		backend:        NewBackend(ctxProvider, keeper, beginBlockKeepers, txConfigProvider, tmClient, config, app, antehandler, globalBlockCache, cacheCreationMutex, watermarks),
+		backend:        NewBackend(ctxProvider, keeper, beginBlockKeepers, txConfigProvider, tmClient, config, app, globalBlockCache, cacheCreationMutex, watermarks),
 		connectionType: connectionType,
 	}
 	if config.MaxConcurrentSimulationCalls > 0 {
@@ -253,7 +248,7 @@ type SimulateConfig struct {
 	MaxStateOverrideSlots        int
 }
 
-var _ tracers.Backend = (*Backend)(nil)
+var _ tracers.Backend = traceCallBackend{}
 
 type Backend struct {
 	*eth.EthAPIBackend
@@ -263,9 +258,8 @@ type Backend struct {
 	keeper             *keeper.Keeper
 	tmClient           client.LocalClient
 	config             *SimulateConfig
-	app                *baseapp.BaseApp
+	app                TxExecutor
 	beginBlockKeepers  legacyabci.BeginBlockKeepers
-	antehandler        sdk.AnteHandler
 	globalBlockCache   BlockCache
 	cacheCreationMutex *sync.Mutex
 	watermarks         *WatermarkManager
@@ -280,8 +274,7 @@ func NewBackend(
 	txConfigProvider func(int64) client.TxConfig,
 	tmClient client.LocalClient,
 	config *SimulateConfig,
-	app *baseapp.BaseApp,
-	antehandler sdk.AnteHandler,
+	app TxExecutor,
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
 	watermarks *WatermarkManager,
@@ -295,7 +288,6 @@ func NewBackend(
 		tmClient:           tmClient,
 		config:             config,
 		app:                app,
-		antehandler:        antehandler,
 		globalBlockCache:   globalBlockCache,
 		cacheCreationMutex: cacheCreationMutex,
 		watermarks:         watermarks,
@@ -428,11 +420,7 @@ func (b *Backend) GetTransaction(ctx context.Context, txHash common.Hash) (found
 	}
 	txIndex := hexutil.Uint(receipt.TransactionIndex)
 	tmTx := block.Block.Txs[txIndex]
-	tx = getEthTxForTxBz(tmTx, traceCompatTxDecoder(
-		b.txConfigProvider(block.Block.Height),
-		b.isV65ActiveAtHeight(block.Block.Height),
-		b.isV67ActiveAtHeight(block.Block.Height),
-	))
+	tx = getEthTxForTxBz(tmTx, b.traceTxDecoder(block.Block.Height))
 	// Use BlockID.Hash rather than Header.Hash(): under CometBFT they
 	// are equal, but under Autobahn the Block.Header returned by /block
 	// is sparse (the GigaRouter's translateGlobalBlock only populates
@@ -467,16 +455,17 @@ func (b *Backend) ChainDb() ethdb.Database {
 }
 
 func (b Backend) BlockByNumber(ctx context.Context, bn rpc.BlockNumber) (*ethtypes.Block, error) {
-	block, _, err := b.BlockWithTraceMetadataByNumber(ctx, bn)
+	block, _, err := b.blockToReplay(ctx, bn)
 	return block, err
 }
 
 func (b Backend) BlockByHash(ctx context.Context, hash common.Hash) (*ethtypes.Block, error) {
-	block, _, err := b.BlockWithTraceMetadataByHash(ctx, hash)
+	block, _, err := b.blockToReplayByHash(ctx, hash)
 	return block, err
 }
 
-func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.BlockNumber) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
+// blockToReplay returns the EVM view of a block together with the transactions to replay it with.
+func (b Backend) blockToReplay(ctx context.Context, bn rpc.BlockNumber) (*ethtypes.Block, []replayedTx, error) {
 	heightPtr, err := getBlockNumber(ctx, b.tmClient, bn)
 	if err != nil {
 		return nil, nil, err
@@ -488,7 +477,7 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 	ctxProvider := withRequestContext(ctx, b.ctxProvider)
 	sdkCtx := ctxProvider(LatestCtxHeight)
 	var txs []*ethtypes.Transaction
-	var metadata []tracersutils.TraceBlockMetadata
+	var replay []replayedTx
 	traceTxConfigProvider := traceCompatTxConfigProvider(b.txConfigProvider, b.isV65ActiveAtHeight, b.isV67ActiveAtHeight)
 	msgs, err := filterTransactions(b.keeper, ctxProvider, traceTxConfigProvider, tmBlock, false, b.cacheCreationMutex, b.globalBlockCache)
 	if err != nil {
@@ -499,62 +488,26 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 		idxToMsgs[msg.index] = msg.msg
 	}
 	height := tmBlock.Block.Height
-	decoder := traceCompatTxDecoder(
-		b.txConfigProvider(height),
-		b.isV65ActiveAtHeight(height),
-		b.isV67ActiveAtHeight(height),
-	)
+	decoder := b.traceTxDecoder(height)
 	for i := range tmBlock.Block.Txs {
 		decoded, err := decoder(tmBlock.Block.Txs[i])
 		if err != nil {
 			return nil, nil, err
 		}
-		isPrioritized := utils.IsTxPrioritized(decoded)
-		if isPrioritized {
+		if utils.IsTxPrioritized(decoded) {
 			continue
 		}
-		shouldTrace := false
-		if msg, ok := idxToMsgs[i]; ok {
-			switch m := msg.(type) {
-			case *types.MsgEVMTransaction:
-				if m.IsAssociateTx() {
-					continue
+		tx := replayedTx{index: i, bytes: tmBlock.Block.Txs[i], decoded: decoded}
+		if m, ok := idxToMsgs[i].(*types.MsgEVMTransaction); ok {
+			if ethtx, _ := m.AsTransaction(); ethtx != nil {
+				if receipt, found := getOrSetCachedReceipt(b.cacheCreationMutex, b.globalBlockCache, sdkCtx, b.keeper, tmBlock, ethtx.Hash()); found {
+					TraceReceiptIfApplicable(ctx, receipt)
+					tx.eth = ethtx
+					txs = append(txs, ethtx)
 				}
-				ethtx, _ := m.AsTransaction()
-				if ethtx == nil {
-					// AsTransaction may return nil if it fails to unpack the tx data.
-					continue
-				}
-				receipt, found := getOrSetCachedReceipt(b.cacheCreationMutex, b.globalBlockCache, sdkCtx, b.keeper, tmBlock, ethtx.Hash())
-				if !found {
-					continue
-				}
-				TraceReceiptIfApplicable(ctx, receipt)
-				shouldTrace = true
-				metadata = append(metadata,
-					tracersutils.TraceBlockMetadata{
-						ShouldIncludeInTraceResult: true,
-						IdxInEthBlock:              len(txs),
-					},
-					tracersutils.TraceBlockMetadata{
-						IdxInEthBlock: -1,
-						TraceRunnable: b.settleTracedTx(i, tmBlock.Block.Txs[i], decoded),
-					},
-				)
-				txs = append(txs, ethtx)
 			}
 		}
-		if !shouldTrace {
-			txIdx := i
-			txBytes := tmBlock.Block.Txs[i]
-			metadata = append(metadata, tracersutils.TraceBlockMetadata{
-				ShouldIncludeInTraceResult: false,
-				IdxInEthBlock:              -1,
-				TraceRunnable: func(sd vm.StateDB) {
-					b.replayTx(state.GetDBImpl(sd).Ctx(), txIdx, txBytes, decoded)
-				},
-			})
-		}
+		replay = append(replay, tx)
 	}
 	header, err := b.getHeader(tmBlock)
 	if err != nil {
@@ -565,32 +518,16 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, ctxErr
 	}
-	return block, metadata, nil
+	return block, replay, nil
 }
 
-// settleTracedTx returns the step that follows the trace of the EVM transaction at index. It
-// executes the transaction with DeliverTx when the trace left none of its effects behind.
-func (b *Backend) settleTracedTx(index int, txBytes tmtypes.Tx, decoded sdk.Tx) func(vm.StateDB) {
-	return func(sd vm.StateDB) {
-		if statedb := state.GetDBImpl(sd); statedb.DiscardUnfinalisedForTracer() {
-			b.replayTx(statedb.Ctx(), index, txBytes, decoded)
-		}
-	}
-}
-
-// replayTx executes the block's transaction at index on ctx, writing its effects to ctx's store.
-func (b *Backend) replayTx(ctx sdk.Context, index int, txBytes tmtypes.Tx, decoded sdk.Tx) {
-	ctx = ctx.WithTxIndex(index).WithIsEVM(false).WithEVMEntryViaWasmdPrecompile(false)
-	_ = b.app.DeliverTx(ctx, abci.RequestDeliverTxV2{Tx: txBytes}, decoded, sha256.Sum256(txBytes))
-}
-
-func (b Backend) BlockWithTraceMetadataByHash(ctx context.Context, hash common.Hash) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
+func (b Backend) blockToReplayByHash(ctx context.Context, hash common.Hash) (*ethtypes.Block, []replayedTx, error) {
 	tmBlock, err := blockByHashRespectingWatermarks(ctx, b.tmClient, b.watermarks, hash.Bytes(), 1)
 	if err != nil {
 		return nil, nil, err
 	}
 	blockNumber := rpc.BlockNumber(tmBlock.Block.Height)
-	return b.BlockWithTraceMetadataByNumber(ctx, blockNumber)
+	return b.blockToReplay(ctx, blockNumber)
 }
 
 func (b *Backend) RPCGasCap() uint64 { return b.config.GasCap }
@@ -663,121 +600,70 @@ func (b *Backend) HeaderByHash(ctx context.Context, hash common.Hash) (*ethtypes
 	return b.getHeader(tmBlock)
 }
 
-func (b *Backend) StateAtTransaction(ctx context.Context, block *ethtypes.Block, txIndex int) (*ethtypes.Transaction, vm.BlockContext, vm.SeiStateDB, tracers.StateReleaseFunc, error) {
-	emptyRelease := func() {}
-	stateDB, txs, release, err := b.replayTransactionTillIndex(ctx, block, txIndex-1, b.traceCtxProvider)
-	if err != nil {
-		return nil, vm.BlockContext{}, nil, emptyRelease, err
-	}
-	success := false
-	defer func() {
-		if !success {
-			release()
-		}
-	}()
-	blockContext, err := b.keeper.GetVMBlockContext(stateDB.(*state.DBImpl).Ctx(), b.keeper.GetGasPool())
-	if err != nil {
-		return nil, vm.BlockContext{}, nil, emptyRelease, err
-	}
-	if txIndex > len(txs)-1 {
-		return nil, vm.BlockContext{}, nil, emptyRelease, errors.New("transaction not found")
-	}
-	tx := txs[txIndex]
-	sdkTx, err := traceCompatTxDecoder(
-		b.txConfigProvider(block.Number().Int64()),
-		b.isV65ActiveAtHeight(block.Number().Int64()),
-		b.isV67ActiveAtHeight(block.Number().Int64()),
-	)(tx)
-	if err != nil {
-		panic(err)
-	}
-	if utils.IsTxPrioritized(sdkTx) {
-		return nil, vm.BlockContext{}, nil, emptyRelease, errors.New("cannot trace oracle tx")
-	}
-	var evmMsg *types.MsgEVMTransaction
-	if msgs := sdkTx.GetMsgs(); len(msgs) != 1 {
-		return nil, vm.BlockContext{}, nil, emptyRelease, fmt.Errorf("cannot replay non-EVM transaction %d at block %d", txIndex, block.Number().Int64())
-	} else if msg, ok := msgs[0].(*types.MsgEVMTransaction); !ok {
-		return nil, vm.BlockContext{}, nil, emptyRelease, fmt.Errorf("cannot replay non-EVM transaction %d at block %d", txIndex, block.Number().Int64())
-	} else {
-		evmMsg = msg
-	}
-	ethTx, _ := evmMsg.AsTransaction()
-	success = true
-	return ethTx, *blockContext, stateDB, release, nil
-}
-
+// ReplayTransactionTillIndex returns the state after executing block's transactions up to and
+// including txIndex.
 func (b *Backend) ReplayTransactionTillIndex(ctx context.Context, block *ethtypes.Block, txIndex int) (vm.SeiStateDB, tmtypes.Txs, error) {
-	stateDB, txs, _, err := b.replayTransactionTillIndex(ctx, block, txIndex, defaultTraceContextProvider(b.ctxProvider))
-	return stateDB, txs, err
+	statedb, txs, _, err := b.stateAtPosition(ctx, block.Number().Int64(), txIndex+1, defaultTraceContextProvider(b.ctxProvider))
+	return statedb, txs, err
 }
 
-func (b *Backend) replayTransactionTillIndex(ctx context.Context, block *ethtypes.Block, txIndex int, ctxProvider TraceContextProvider) (vm.SeiStateDB, tmtypes.Txs, tracers.StateReleaseFunc, error) {
+// stateAtPosition returns the state after executing the first position transactions of the block at
+// height, and all of the block's transactions. The state must be released after use.
+func (b *Backend) stateAtPosition(ctx context.Context, height int64, position int, ctxProvider TraceContextProvider) (vm.SeiStateDB, tmtypes.Txs, tracers.StateReleaseFunc, error) {
 	emptyRelease := func() {}
-	// Short circuit if it's genesis block.
-	if block.Number().Int64() == 0 {
+	if height == 0 {
 		return nil, nil, emptyRelease, errors.New("no transaction in genesis")
 	}
-	sdkCtx, tmBlock, release, err := b.initializeBlock(ctx, block, ctxProvider)
+	sdkCtx, tmBlock, release, err := b.initializeBlock(ctx, height, ctxProvider)
 	if err != nil {
 		return nil, nil, emptyRelease, err
 	}
-	success := false
-	defer func() {
-		if !success {
-			release()
-		}
-	}()
-	if txIndex > len(tmBlock.Block.Txs)-1 {
+	if position < 0 || position > len(tmBlock.Block.Txs) {
+		release()
 		return nil, nil, emptyRelease, errors.New("did not find transaction")
 	}
-	if txIndex < 0 {
-		success = true
-		return state.NewDBImpl(sdkCtx.WithIsEVM(true), b.keeper, true), tmBlock.Block.Txs, release, nil
-	}
-	height := block.Number().Int64()
-	decoder := traceCompatTxDecoder(
-		b.txConfigProvider(height),
-		b.isV65ActiveAtHeight(height),
-		b.isV67ActiveAtHeight(height),
-	)
-	for idx, tx := range tmBlock.Block.Txs {
-		if idx > txIndex {
-			break
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, nil, emptyRelease, err
-		}
-		sdkTx, err := decoder(tx)
-		if err != nil {
-			panic(err)
-		}
-		if utils.IsTxPrioritized(sdkTx) {
-			continue
-		}
-		b.replayTx(sdkCtx, idx, tx, sdkTx)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := b.replayTxsBefore(ctx, sdkCtx, tmBlock, position); err != nil {
+		release()
 		return nil, nil, emptyRelease, err
 	}
-	success = true
 	return state.NewDBImpl(sdkCtx.WithIsEVM(true), b.keeper, true), tmBlock.Block.Txs, release, nil
 }
 
-func (b *Backend) StateAtBlock(ctx context.Context, block *ethtypes.Block, base vm.SeiStateDB, readOnly bool, preferDisk bool) (vm.SeiStateDB, tracers.StateReleaseFunc, error) {
-	emptyRelease := func() {}
-	sdkCtx, _, release, err := b.initializeBlock(ctx, block, b.traceCtxProvider)
-	if err != nil {
-		return nil, emptyRelease, err
-	}
-	statedb := state.NewDBImpl(sdkCtx, b.keeper, true)
-	return statedb, release, nil
+// traceCallBackend serves debug_traceCall, which simulates a call as eth_call does: on the committed
+// state after a block, or on the state before one of its transactions.
+type traceCallBackend struct{ *Backend }
+
+// errNotTraceCall is returned by the methods tracers.Backend has for tracing committed blocks, which
+// replayTracer does instead.
+var errNotTraceCall = errors.New("committed blocks are traced by replaying them")
+
+func (b traceCallBackend) BlockWithTraceMetadataByNumber(context.Context, rpc.BlockNumber) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
+	return nil, nil, errNotTraceCall
 }
 
-// traceCallBackend serves debug_traceCall, which runs on the committed state after a block, as
-// eth_call does. Backend.StateAtBlock returns the state a block starts from: block tracing passes it
-// the traced block itself, as Sei headers carry a block's own hash as their ParentHash.
-type traceCallBackend struct{ *Backend }
+func (b traceCallBackend) BlockWithTraceMetadataByHash(context.Context, common.Hash) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
+	return nil, nil, errNotTraceCall
+}
+
+// StateAtTransaction returns only the state before the transaction at txIndex, as debug_traceCall
+// needs neither the transaction nor its block context.
+func (b traceCallBackend) StateAtTransaction(ctx context.Context, block *ethtypes.Block, txIndex int) (*ethtypes.Transaction, vm.BlockContext, vm.SeiStateDB, tracers.StateReleaseFunc, error) {
+	statedb, txs, release, err := b.stateAtPosition(ctx, block.Number().Int64(), txIndex, b.traceCtxProvider)
+	if err == nil && txIndex == len(txs) {
+		release()
+		err = errors.New("transaction not found")
+	}
+	if err != nil {
+		return nil, vm.BlockContext{}, nil, func() {}, err
+	}
+	return nil, vm.BlockContext{}, statedb, release, nil
+}
+
+// PrepareTx makes the state overrides applied to statedb part of the state the call starts from.
+func (b traceCallBackend) PrepareTx(statedb vm.StateDB, _ *ethtypes.Transaction) error {
+	state.GetDBImpl(statedb).CleanupForTracer()
+	return nil
+}
 
 func (b traceCallBackend) StateAtBlock(ctx context.Context, block *ethtypes.Block, _ vm.SeiStateDB, _ bool, _ bool) (vm.SeiStateDB, tracers.StateReleaseFunc, error) {
 	height := block.Number().Int64()
@@ -811,13 +697,13 @@ func (b traceCallBackend) GetBlockContext(ctx context.Context, block *ethtypes.B
 	return blockCtx, nil
 }
 
-func (b *Backend) initializeBlock(ctx context.Context, block *ethtypes.Block, ctxProvider TraceContextProvider) (sdkCtx sdk.Context, tmBlock *coretypes.ResultBlock, release tracers.StateReleaseFunc, err error) {
+// initializeBlock returns the state the transactions of the block at blockNumber start from, and the
+// block. The state must be released after use.
+func (b *Backend) initializeBlock(ctx context.Context, blockNumber int64, ctxProvider TraceContextProvider) (sdkCtx sdk.Context, tmBlock *coretypes.ResultBlock, release tracers.StateReleaseFunc, err error) {
 	emptyRelease := func() {}
 	release = emptyRelease
-	// get the parent block using block.parentHash
-	prevBlockHeight := max(block.Number().Int64()-1, 0)
+	prevBlockHeight := max(blockNumber-1, 0)
 
-	blockNumber := block.Number().Int64()
 	tmBlock, err = blockByNumberRespectingWatermarks(ctx, b.tmClient, b.watermarks, &blockNumber, 1)
 	if err != nil {
 		return sdk.Context{}, nil, emptyRelease, fmt.Errorf("cannot find block %d from tendermint", blockNumber)
@@ -1053,86 +939,12 @@ func (b *Backend) GetCustomPrecompiles(int64) map[common.Address]vm.CustomPrecom
 	return b.keeper.CustomPrecompiles()
 }
 
-func (b *Backend) syncTxContextFromReceipt(typedStateDB *state.DBImpl, tx *ethtypes.Transaction) {
-	if receipt, err := b.keeper.GetReceipt(typedStateDB.Ctx(), tx.Hash()); err == nil {
-		typedStateDB.SetTxContext(tx.Hash(), int(receipt.TransactionIndex), 0)
-	}
-}
-
-func (b *Backend) PrepareTx(statedb vm.StateDB, tx *ethtypes.Transaction) error {
-	typedStateDB := state.GetDBImpl(statedb)
-	typedStateDB.CleanupForTracer()
-	b.syncTxContextFromReceipt(typedStateDB, tx)
-	ctx, _ := b.keeper.PrepareCtxForEVMTransaction(typedStateDB.Ctx(), tx)
-	ctx = ctx.WithIsEVM(true)
-	if noSignatureSet(tx) {
-		// skip ante if no signature is set
-		return nil
-	}
-	txData, err := ethtx.NewTxDataFromTx(tx)
-	if err != nil {
-		return fmt.Errorf("transaction cannot be converted to TxData due to %s", err)
-	}
-	msg, err := types.NewMsgEVMTransaction(txData)
-	if err != nil {
-		return fmt.Errorf("transaction cannot be converted to MsgEVMTransaction due to %s", err)
-	}
-	tb := b.txConfigProvider(ctx.BlockHeight()).NewTxBuilder()
-	_ = tb.SetMsgs(msg)
-	newCtx, err := b.antehandler(ctx, tb.GetTx())
-	if err != nil {
-		return fmt.Errorf("transaction failed ante handler due to %s", err)
-	}
-	typedStateDB.WithCtx(newCtx)
-	return nil
-}
-
-// PrepareTxNoFlush is like PrepareTx but uses ResetForTracer instead of
-// CleanupForTracer, avoiding CacheMultiStore flushes. This is required in the
-// parallel block trace path where copies of the statedb are concurrently read
-// by worker goroutines; flushing would write to shared CacheMultiStore layers
-// and cause data races.
-func (b *Backend) PrepareTxNoFlush(statedb vm.StateDB, tx *ethtypes.Transaction) error {
-	typedStateDB := state.GetDBImpl(statedb)
-	typedStateDB.ResetForTracer()
-	b.syncTxContextFromReceipt(typedStateDB, tx)
-	ctx, _ := b.keeper.PrepareCtxForEVMTransaction(typedStateDB.Ctx(), tx)
-	ctx = ctx.WithIsEVM(true)
-	if noSignatureSet(tx) {
-		return nil
-	}
-	txData, err := ethtx.NewTxDataFromTx(tx)
-	if err != nil {
-		return fmt.Errorf("transaction cannot be converted to TxData due to %s", err)
-	}
-	msg, err := types.NewMsgEVMTransaction(txData)
-	if err != nil {
-		return fmt.Errorf("transaction cannot be converted to MsgEVMTransaction due to %s", err)
-	}
-	tb := b.txConfigProvider(ctx.BlockHeight()).NewTxBuilder()
-	_ = tb.SetMsgs(msg)
-	newCtx, err := b.antehandler(ctx, tb.GetTx())
-	if err != nil {
-		return fmt.Errorf("transaction failed ante handler due to %s", err)
-	}
-	typedStateDB.WithCtx(newCtx)
-	return nil
-}
-
 func (b *Backend) GetBlockContext(ctx context.Context, block *ethtypes.Block, statedb vm.StateDB, backend export.ChainContextBackend) (vm.BlockContext, error) {
 	blockCtx, err := b.keeper.GetVMBlockContext(statedb.(*state.DBImpl).Ctx(), b.keeper.GetGasPool())
 	if err != nil {
 		return vm.BlockContext{}, nil
 	}
 	return *blockCtx, nil
-}
-
-func noSignatureSet(tx *ethtypes.Transaction) bool {
-	isBigIntEmpty := func(b *big.Int) bool {
-		return b == nil || b.Cmp(utils.Big0) == 0 || b.Cmp(&big.Int{}) == 0
-	}
-	v, r, s := tx.RawSignatureValues()
-	return isBigIntEmpty(v) && isBigIntEmpty(r) && isBigIntEmpty(s)
 }
 
 type Engine struct {

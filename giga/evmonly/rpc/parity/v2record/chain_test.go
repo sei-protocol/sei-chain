@@ -316,7 +316,7 @@ func (c *v2Chain) serve() parity.Caller {
 	cfg.HTTPEnabled = true
 	cfg.HTTPPort = port
 	a := c.app
-	server, err := evmrpc.NewEVMHTTPServer(cfg, c.client, &a.EvmKeeper, a.BeginBlockKeepers, a.BaseApp, a.TracerAnteHandler,
+	server, err := evmrpc.NewEVMHTTPServer(cfg, c.client, &a.EvmKeeper, a.BeginBlockKeepers, a,
 		a.RPCContextProvider, a.RPCContextProviderWithoutConsensusParams, func(int64) client.TxConfig { return a.GetTxConfig() }, "", a.GetStateStore(), false, nil)
 	require.NoError(c.t, err)
 	c.settle()

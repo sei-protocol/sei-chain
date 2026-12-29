@@ -59,7 +59,6 @@ func newTestSendAPI(tmClient client.LocalClient, sendConfig *evmrpc.SendConfig) 
 		"",
 		nil,
 		nil,
-		nil,
 		evmrpc.ConnectionTypeHTTP,
 		utils.None[time.Duration](),
 		evmrpc.NewBlockCache(1),

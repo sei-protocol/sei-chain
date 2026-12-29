@@ -2,17 +2,11 @@ package evmrpc
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core"
-	gethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/eth/tracers"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	"github.com/sei-protocol/sei-chain/x/evm/state"
 )
 
 type traceExecutionPhaseDurations struct {
@@ -61,80 +55,31 @@ func (api *DebugAPI) TraceTransactionProfile(ctx context.Context, hash common.Ha
 	}
 	defer done()
 
-	profileStart := time.Now()
-	tracingBackend := api.newProfileTracingBackend()
-	var phases TraceTransactionProfilePhases
-
-	lookupStart := time.Now()
-	found, tx, blockHash, _, index, err := tracingBackend.GetTransaction(ctx, hash)
-	phases.LookupTransactionNanos = time.Since(lookupStart).Nanoseconds()
-	if err != nil {
-		return nil, err
-	}
-	if !found || tx == nil {
-		return nil, errors.New("transaction not found")
-	}
-
-	loadBlockStart := time.Now()
-	block, err := tracingBackend.BlockByHash(ctx, blockHash)
-	phases.LoadBlockNanos = time.Since(loadBlockStart).Nanoseconds()
-	if err != nil {
-		return nil, err
-	}
-	if block == nil {
-		return nil, fmt.Errorf("block %s not found", blockHash.Hex())
-	}
-	if block.NumberU64() == 0 {
-		return nil, errors.New("genesis is not traceable")
-	}
-
-	replayStart := time.Now()
-	statedb, _, err := tracingBackend.ReplayTransactionTillIndex(ctx, block, int(index)-1) //nolint:gosec
-	phases.ReplayHistoricalTxsNanos = time.Since(replayStart).Nanoseconds()
-	if err != nil {
-		return nil, err
-	}
-
-	blockContextStart := time.Now()
-	blockCtx, err := tracingBackend.GetBlockContext(ctx, block, statedb, tracingBackend)
-	phases.BuildBlockContextNanos = time.Since(blockContextStart).Nanoseconds()
-	if err != nil {
-		return nil, fmt.Errorf("cannot get block context: %w", err)
-	}
-
-	signer := gethtypes.MakeSigner(tracingBackend.ChainConfig(), block.Number(), block.Time())
-	msg, _ := core.TransactionToMessage(tx, signer, block.BaseFee())
-	txctx := &tracers.Context{
-		BlockHash:   blockHash,
-		BlockNumber: block.Number(),
-		TxIndex:     int(index), //nolint:gosec
-		TxHash:      tx.Hash(),
-	}
-
 	if config == nil {
 		config = &tracers.TraceConfig{}
 	}
 	api.clampDefaultStructLogLimit(config)
-	traceResult, err := api.profiledTraceTx(ctx, tx, msg, txctx, blockCtx, statedb, config, nil, false, &phases.traceExecutionPhaseDurations)
-	if _, err = resultUnlessExpired(ctx, traceResult, err); err != nil {
+	profileStart := time.Now()
+	trace, err := replayTracer{backend: api.newProfileTracingBackend()}.traceTransaction(ctx, hash, config)
+	if _, err = resultUnlessExpired(ctx, trace.result, err); err != nil {
 		return nil, err
 	}
 
-	storeDump := dumpStoreTrace(statedb)
+	storeDump := dumpStoreTrace(trace.ctx)
 	historicalLookupNanos := historicalLookupNanos(storeDump)
 	totalNanos := time.Since(profileStart).Nanoseconds()
-	otherNanos := totalNanos - historicalLookupNanos - phases.ExecutionNanos
+	otherNanos := totalNanos - historicalLookupNanos - trace.phases.ExecutionNanos
 	if otherNanos < 0 {
 		otherNanos = 0
 	}
 
 	return TraceTransactionProfileResponse{
-		Trace: traceResult,
+		Trace: trace.result,
 		Profile: TraceTransactionProfile{
 			TotalNanos:              totalNanos,
 			HistoricalDBLookupNanos: historicalLookupNanos,
 			OtherNanos:              otherNanos,
-			Phases:                  phases,
+			Phases:                  trace.phases,
 			Store:                   storeDump,
 		},
 	}, nil
@@ -145,15 +90,12 @@ func (api *DebugAPI) newProfileTracingBackend() *Backend {
 	tracingBackend.ctxProvider = func(height int64) sdk.Context {
 		return api.ctxProvider(height).WithIsTracing(true)
 	}
+	tracingBackend.traceCtxProvider = defaultTraceContextProvider(tracingBackend.ctxProvider)
 	return &tracingBackend
 }
 
-func dumpStoreTrace(statedb vm.StateDB) *sdk.StoreTraceDump {
-	typedStateDB := state.GetDBImpl(statedb)
-	if typedStateDB == nil || typedStateDB.Ctx().StoreTracer() == nil {
-		return nil
-	}
-	if dumpable, ok := typedStateDB.Ctx().StoreTracer().(interface{ Dump() sdk.StoreTraceDump }); ok {
+func dumpStoreTrace(ctx sdk.Context) *sdk.StoreTraceDump {
+	if dumpable, ok := ctx.StoreTracer().(interface{ Dump() sdk.StoreTraceDump }); ok {
 		dump := dumpable.Dump()
 		return &dump
 	}

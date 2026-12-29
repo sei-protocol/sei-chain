@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"testing"
 
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/trie"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/app/legacyabci"
@@ -19,6 +16,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
+
+// initializeBlockTestHeight is the only block the test backends have.
+const initializeBlockTestHeight = int64(8)
 
 func TestReleaseOnContextPanic(t *testing.T) {
 	t.Parallel()
@@ -57,8 +57,8 @@ func TestInitializeBlockReleasesLeaseOnBeginBlockDeadline(t *testing.T) {
 	}
 
 	var released int
-	backend, block := newInitializeBlockTestBackend(t)
-	_, _, release, err := backend.initializeBlock(t.Context(), block, func(int64) (sdk.Context, func()) {
+	backend := newInitializeBlockTestBackend(t)
+	_, _, release, err := backend.initializeBlock(t.Context(), initializeBlockTestHeight, func(int64) (sdk.Context, func()) {
 		return sdk.Context{}, func() { released++ }
 	})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -75,9 +75,9 @@ func TestInitializeBlockReleasesLeaseOnUnrelatedBeginBlockPanic(t *testing.T) {
 	}
 
 	var released int
-	backend, block := newInitializeBlockTestBackend(t)
+	backend := newInitializeBlockTestBackend(t)
 	require.Panics(t, func() {
-		_, _, _, _ = backend.initializeBlock(t.Context(), block, func(int64) (sdk.Context, func()) {
+		_, _, _, _ = backend.initializeBlock(t.Context(), initializeBlockTestHeight, func(int64) (sdk.Context, func()) {
 			return sdk.Context{}, func() { released++ }
 		})
 	})
@@ -93,8 +93,8 @@ func TestInitializeBlockReturnsErrorWhenStateUnavailable(t *testing.T) {
 	for _, unavailable := range []int64{7, 8} {
 		t.Run(fmt.Sprintf("height %d", unavailable), func(t *testing.T) {
 			var leased, released int
-			backend, block := newInitializeBlockTestBackend(t)
-			_, _, release, err := backend.initializeBlock(t.Context(), block, func(h int64) (sdk.Context, func()) {
+			backend := newInitializeBlockTestBackend(t)
+			_, _, release, err := backend.initializeBlock(t.Context(), initializeBlockTestHeight, func(h int64) (sdk.Context, func()) {
 				if h == unavailable {
 					panic(cause)
 				}
@@ -110,14 +110,14 @@ func TestInitializeBlockReturnsErrorWhenStateUnavailable(t *testing.T) {
 	}
 }
 
-func newInitializeBlockTestBackend(t *testing.T) (*Backend, *ethtypes.Block) {
+func newInitializeBlockTestBackend(t *testing.T) *Backend {
 	t.Helper()
 	tm := &fakeTMClient{
 		status: &coretypes.ResultStatus{SyncInfo: coretypes.SyncInfo{LatestBlockHeight: 10, EarliestBlockHeight: 1}},
 		blocksByHeight: map[int64]*coretypes.ResultBlock{
-			8: {
+			initializeBlockTestHeight: {
 				Block: &tmtypes.Block{
-					Header:     tmtypes.Header{Height: 8},
+					Header:     tmtypes.Header{Height: initializeBlockTestHeight},
 					LastCommit: &tmtypes.Commit{},
 				},
 			},
@@ -126,12 +126,7 @@ func newInitializeBlockTestBackend(t *testing.T) (*Backend, *ethtypes.Block) {
 	return &Backend{
 		tmClient:   tm,
 		watermarks: newTestWatermarkManager(tm, 10, nil, 10),
-	}, ethtypes.NewBlock(
-		&ethtypes.Header{Number: big.NewInt(8), Time: 1, Difficulty: big.NewInt(0)},
-		&ethtypes.Body{},
-		nil,
-		trie.NewStackTrie(nil),
-	)
+	}
 }
 
 // validatorPageSize is the CometBFT default page, used when per_page is omitted.
@@ -158,8 +153,8 @@ func TestInitializeBlockAppliesEveryValidator(t *testing.T) {
 
 			var got []abci.VoteInfo
 			stubBeginBlock(t, func(votes []abci.VoteInfo) { got = votes })
-			backend, block := newInitializeBlockBackend(t, tm)
-			_, _, release, err := backend.initializeBlock(t.Context(), block, noopTraceCtx)
+			backend := newInitializeBlockBackend(t, tm)
+			_, _, release, err := backend.initializeBlock(t.Context(), initializeBlockTestHeight, noopTraceCtx)
 			require.NoError(t, err)
 			release()
 
@@ -173,7 +168,7 @@ func TestInitializeBlockAppliesEveryValidator(t *testing.T) {
 func TestLoadAllValidatorsRecordsPageSize(t *testing.T) {
 	vals, sigs := validatorSet(validatorsPerPage + 1)
 	tm := newValidatorPageClient(t, sigs, validatorPages(vals, validatorsPerPage))
-	backend, _ := newInitializeBlockBackend(t, tm)
+	backend := newInitializeBlockBackend(t, tm)
 	traces := &TendermintTraces{}
 
 	got, err := backend.loadAllValidators(WithTendermintTraces(t.Context(), traces), 7)
@@ -231,8 +226,8 @@ func TestInitializeBlockAbortsOnBadValidatorPages(t *testing.T) {
 			tm := newValidatorPageClient(t, sigs, tc.source)
 			called := false
 			stubBeginBlock(t, func([]abci.VoteInfo) { called = true })
-			backend, block := newInitializeBlockBackend(t, tm)
-			_, _, _, err := backend.initializeBlock(t.Context(), block, noopTraceCtx)
+			backend := newInitializeBlockBackend(t, tm)
+			_, _, _, err := backend.initializeBlock(t.Context(), initializeBlockTestHeight, noopTraceCtx)
 			require.ErrorContains(t, err, tc.want)
 			if tc.is != nil {
 				require.ErrorIs(t, err, tc.is)
@@ -248,8 +243,8 @@ func TestInitializeBlockStopsWhenValidatorContextIsCanceled(t *testing.T) {
 
 	called := false
 	stubBeginBlock(t, func([]abci.VoteInfo) { called = true })
-	backend, block := newInitializeBlockTestBackend(t)
-	_, _, _, err := backend.initializeBlock(ctx, block, noopTraceCtx)
+	backend := newInitializeBlockTestBackend(t)
+	_, _, _, err := backend.initializeBlock(ctx, initializeBlockTestHeight, noopTraceCtx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, called)
 }
@@ -307,17 +302,12 @@ func noopTraceCtx(int64) (sdk.Context, func()) {
 	return sdk.Context{}, func() {}
 }
 
-func newInitializeBlockBackend(t *testing.T, tm *validatorPageClient) (*Backend, *ethtypes.Block) {
+func newInitializeBlockBackend(t *testing.T, tm *validatorPageClient) *Backend {
 	t.Helper()
 	return &Backend{
 		tmClient:   tm,
 		watermarks: newTestWatermarkManager(tm, 10, nil, 10),
-	}, ethtypes.NewBlock(
-		&ethtypes.Header{Number: big.NewInt(8), Time: 1, Difficulty: big.NewInt(0)},
-		&ethtypes.Body{},
-		nil,
-		trie.NewStackTrie(nil),
-	)
+	}
 }
 
 // validatorPageFunc serves one CometBFT validators page. page is 1-based.
@@ -338,9 +328,9 @@ func newValidatorPageClient(t *testing.T, sigs []tmtypes.CommitSig, source valid
 		fakeTMClient: &fakeTMClient{
 			status: &coretypes.ResultStatus{SyncInfo: coretypes.SyncInfo{LatestBlockHeight: 10, EarliestBlockHeight: 1}},
 			blocksByHeight: map[int64]*coretypes.ResultBlock{
-				8: {
+				initializeBlockTestHeight: {
 					Block: &tmtypes.Block{
-						Header:     tmtypes.Header{Height: 8},
+						Header:     tmtypes.Header{Height: initializeBlockTestHeight},
 						LastCommit: &tmtypes.Commit{Signatures: sigs},
 					},
 				},

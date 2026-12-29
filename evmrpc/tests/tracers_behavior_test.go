@@ -19,6 +19,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/sei-protocol/sei-chain/app"
+	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
 	evmkeeper "github.com/sei-protocol/sei-chain/x/evm/keeper"
@@ -631,10 +632,10 @@ func TestBehaviorTraceBlockMixedCosmosCoinbaseParity(t *testing.T) {
 // TestBehaviorTraceBlockIncompleteTraceParity ensures debug_traceBlockByNumber traces the
 // transactions after one whose own trace fails the way debug_traceTransaction does.
 func TestBehaviorTraceBlockIncompleteTraceParity(t *testing.T) {
-	loopAddr := common.HexToAddress("0x00000000000000000000000000000000000d0005")
+	jumperAddr := common.HexToAddress("0x00000000000000000000000000000000000d0005")
 	callerBalanceAddr := common.HexToAddress("0x00000000000000000000000000000000000d0006")
 	initContracts := func(ctx sdk.Context, a *app.App) {
-		a.EvmKeeper.SetCode(ctx, loopAddr, []byte{0x5b, 0x60, 0x00, 0x56}) // JUMPDEST PUSH1 0 JUMP
+		a.EvmKeeper.SetCode(ctx, jumperAddr, []byte{0x5b, 0x00}) // JUMPDEST STOP
 		a.EvmKeeper.SetCode(ctx, callerBalanceAddr, []byte{
 			0x33, 0x31, 0x60, 0x00, 0x52, // CALLER BALANCE PUSH1 0 MSTORE
 			0x60, 0x20, 0x60, 0x00, 0xf3, // RETURN(0, 32)
@@ -642,17 +643,16 @@ func TestBehaviorTraceBlockIncompleteTraceParity(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name     string
-		failing  *ethtypes.DynamicFeeTx
-		timeout  string
-		timesOut bool
-		tracers  []map[string]any
+		name    string
+		failing *ethtypes.DynamicFeeTx
+		// traceError is part of the error that takes the place of the failing transaction's trace.
+		traceError string
+		tracers    []map[string]any
 	}{
 		{
 			name: "rejected by the state transition",
 			// Covers the intrinsic gas of its calldata but not the calldata floor.
 			failing: &ethtypes.DynamicFeeTx{Gas: 40_000, To: &behaviorRecipient, Data: bytes.Repeat([]byte{1}, 1000)},
-			timeout: "60s",
 			tracers: []map[string]any{
 				{},
 				{"tracer": "callTracer"},
@@ -662,12 +662,14 @@ func TestBehaviorTraceBlockIncompleteTraceParity(t *testing.T) {
 			},
 		},
 		{
-			name:    "trace timeout",
-			failing: &ethtypes.DynamicFeeTx{Gas: 16_000_000, To: &loopAddr},
-			// Logging the loop's steps takes far longer than this, tracing the next transaction far less.
-			timeout:  "100ms",
-			timesOut: true,
-			tracers:  []map[string]any{{}},
+			name:       "tracer fails",
+			failing:    &ethtypes.DynamicFeeTx{Gas: 40_000, To: &jumperAddr},
+			traceError: "unexpected jump",
+			tracers: []map[string]any{{"tracer": `{
+				step: function(log) { if (log.op.toString() == "JUMPDEST") throw "unexpected jump"; },
+				fault: function() {},
+				result: function(ctx) { return toHex(ctx.output); }
+			}`}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -676,13 +678,15 @@ func TestBehaviorTraceBlockIncompleteTraceParity(t *testing.T) {
 			tx0, tx1 := signTxWithMnemonic(tc.failing, mnemonic1), signTxWithMnemonic(d1, mnemonic1)
 			block := [][]byte{encodeEvmTx(tc.failing, tx0), encodeEvmTx(d1, tx1)}
 
-			ts := SetupTestServer(t, [][][]byte{block}, mnemonicInitializer(mnemonic1), initContracts)
+			chain := SetupTestServer(t, [][][]byte{block}, mnemonicInitializer(mnemonic1), initContracts)
+			executed := chain.mockClient.txResults[1][0]
+			require.Equal(t, tc.traceError == "", executed.Code != 0, executed.Log) // a failing tracer has no say in execution
+			chain.RequireTxSucceeded(t, 2, 1)
+			ts := setupTestServer(chain.app, chain.ctxProvider, chain.mockClient, func(cfg *evmrpcconfig.Config) {
+				cfg.TraceAllowJSTracers = true
+			})
 			ts.Run(func(port int) {
-				require.NotZero(t, ts.mockClient.txResults[1][0].Code)
-				ts.RequireTxSucceeded(t, 2, 1)
-
 				for _, config := range tc.tracers {
-					config["timeout"] = tc.timeout
 					var blockTraces []struct {
 						TxHash string          `json:"txHash"`
 						Result json.RawMessage `json:"result"`
@@ -690,7 +694,7 @@ func TestBehaviorTraceBlockIncompleteTraceParity(t *testing.T) {
 					}
 					require.NoError(t, json.Unmarshal(requireRPCResult(t, port, "debug_traceBlockByNumber", "0x2", config), &blockTraces))
 					require.Len(t, blockTraces, 2)
-					require.Equal(t, tc.timesOut, strings.Contains(blockTraces[0].Error, "timeout"), blockTraces[0].Error)
+					require.Contains(t, blockTraces[0].Error, tc.traceError)
 					require.Equal(t, tx1.Hash().Hex(), blockTraces[1].TxHash)
 					require.Empty(t, blockTraces[1].Error, "%v", config)
 					single := requireRPCResult(t, port, "debug_traceTransaction", tx1.Hash().Hex(), config)

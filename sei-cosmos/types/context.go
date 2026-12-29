@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/gogo/protobuf/proto"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	tmbytes "github.com/sei-protocol/sei-chain/sei-tendermint/libs/bytes"
@@ -73,6 +74,7 @@ type Context struct {
 
 	isTracing   bool
 	storeTracer gaskv.IStoreTracer
+	evmHooks    *tracing.Hooks // hooks observing the EVM transaction; only set when tracing it
 }
 
 // Proposed rename, not done to avoid API breakage
@@ -504,6 +506,18 @@ func (c Context) WithIsTracing(it bool) Context {
 	} else {
 		c.storeTracer = nil
 	}
+	return c
+}
+
+// EVMHooks returns the hooks that observe the EVM transaction executed on this context, or nil.
+func (c Context) EVMHooks() *tracing.Hooks {
+	return c.evmHooks
+}
+
+// WithEVMHooks returns a Context whose EVM transaction is observed by hooks. OnTxStart is called
+// with a nil transaction just before the EVM runs, and OnTxEnd is not called.
+func (c Context) WithEVMHooks(hooks *tracing.Hooks) Context {
+	c.evmHooks = hooks
 	return c
 }
 

@@ -10,6 +10,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
+	ethstate "github.com/ethereum/go-ethereum/core/state"
+	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/holiman/uint256"
@@ -155,7 +157,7 @@ func (server msgServer) EVMTransaction(goCtx context.Context, msg *types.MsgEVMT
 		originalGasMeter.ConsumeGas(adjustedGasUsed.TruncateInt().Uint64(), "evm transaction")
 	}()
 
-	res, applyErr := server.applyEVMMessage(ctx, emsg, stateDB, gp, true)
+	res, applyErr := server.applyEVMMessage(ctx, emsg, stateDB, gp, true, ctx.EVMHooks())
 	if isContextCancellation(applyErr) {
 		return nil, applyErr
 	}
@@ -242,7 +244,7 @@ func (k *Keeper) GetEVMMessage(ctx sdk.Context, tx *ethtypes.Transaction, sender
 	}, nil
 }
 
-func (k *Keeper) applyEVMMessage(ctx sdk.Context, msg *core.Message, stateDB *state.DBImpl, gp *core.GasPool, shouldIncrementNonce bool) (*core.ExecutionResult, error) {
+func (k *Keeper) applyEVMMessage(ctx sdk.Context, msg *core.Message, stateDB *state.DBImpl, gp *core.GasPool, shouldIncrementNonce bool, hooks *tracing.Hooks) (*core.ExecutionResult, error) {
 	blockCtx, err := k.GetVMBlockContext(ctx, gp)
 	if err != nil {
 		return nil, err
@@ -251,8 +253,15 @@ func (k *Keeper) applyEVMMessage(ctx sdk.Context, msg *core.Message, stateDB *st
 	cfg := k.ChainConfig(ctx).EthereumConfigWithSstore(k.ChainID(ctx), &sstore)
 	txCtx := core.NewEVMTxContext(msg)
 
-	evmInstance := vm.NewEVMWithCustomPrecompiles(*blockCtx, stateDB, cfg, vm.Config{}, k.CustomPrecompiles())
+	var evmState vm.StateDB = stateDB
+	if hooks != nil {
+		evmState = ethstate.NewHookedState(stateDB, hooks)
+	}
+	evmInstance := vm.NewEVMWithCustomPrecompiles(*blockCtx, evmState, cfg, vm.Config{Tracer: hooks}, k.CustomPrecompiles())
 	evmInstance.SetTxContext(txCtx)
+	if hooks != nil && hooks.OnTxStart != nil {
+		hooks.OnTxStart(evmInstance.GetVMContext(), nil, msg.From)
+	}
 	st := core.NewStateTransition(evmInstance, msg, gp, true, shouldIncrementNonce) // fee already charged in ante handler
 	return st.Execute()
 }
