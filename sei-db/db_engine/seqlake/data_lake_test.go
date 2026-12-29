@@ -923,3 +923,31 @@ func TestDataLakeGetReadsOnlyTheKeysValue(t *testing.T) {
 	_, err = iterator.Next(ctx)
 	require.ErrorContains(t, err, "larger than the limit", "a read streaming past the value trips on it")
 }
+
+func TestDataLakeGetChecksTheValueSizeBeforeReadingIt(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	config.Compression = lakecommon.CompressionNone
+	lake := openTestDataLake(t, config)
+	require.NoError(t, lake.Put(ctx, 0, bytes.Repeat([]byte{1}, 1000)))
+	require.NoError(t, lake.Close())
+
+	// The index gives the value more bytes than this reader's limit allows, as a corrupted index would.
+	config.MaxValueSize = 100
+	_, _, err := openTestDataLakeReader(t, config).Get(ctx, 0)
+	require.ErrorContains(t, err, "the index gives its value")
+	require.ErrorContains(t, err, "larger than the limit")
+}
+
+func TestDataLakeMetadataIsCapped(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	oversized := make([]byte, lakecommon.MaxMetadataObjectSize+1)
+	require.ErrorContains(t, storeBucket.WriteMetadata(ctx, oversized), "more than the limit")
+
+	err := storeBucket.bucket.WriteAll(ctx, storeBucket.prefix+lakecommon.MetadataObjectName, oversized, nil)
+	require.NoError(t, err)
+	_, _, err = OpenDataLakeReader(ctx, "store", config)
+	require.ErrorContains(t, err, "more than the limit")
+}

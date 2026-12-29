@@ -113,8 +113,13 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	}
 	var lengthAndValue []byte
 	if found {
-		// A continuation that replaced the batch file since keeps the value where it was.
 		length := location.end - location.start
+		err = checkValueSize(length-lengthPrefixSize, lakecommon.MaxStoredValueSize(l.config.MaxValueSize))
+		if err != nil {
+			return nil, false, fmt.Errorf("get key %d: the index gives its value at offset %d of "+
+				"batch %s: %w", key, location.start, batch.FileName(), err)
+		}
+		// A continuation that replaced the batch file since keeps the value where it was.
 		lengthAndValue, _, found, err = l.storeBucket.ReadBatchRange(ctx, batch, location.start, length)
 		if err != nil {
 			return nil, false, fmt.Errorf("get key %d: read its value: %w", key, err)
