@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -372,6 +374,74 @@ func TestChainReaderReportsAReceiptStoreFailure(t *testing.T) {
 	require.ErrorIs(t, err, failure)
 	_, err = reader.BlockByHash(t.Context(), common.Hash(block.Header().Hash()))
 	require.ErrorIs(t, err, failure)
+}
+
+// gatedTxHashes is a receipt store that holds every block rebuild open until it is released, and counts the
+// rebuilds that reached it.
+type gatedTxHashes struct {
+	*evmonly.MemoryReceiptStore
+	reads   atomic.Int64
+	release chan struct{}
+}
+
+func (s *gatedTxHashes) GetBlockTxHashes(height uint64) (utils.Option[[]common.Hash], error) {
+	s.reads.Add(1)
+	<-s.release
+	return s.MemoryReceiptStore.GetBlockTxHashes(height)
+}
+
+// A rebuild holds the whole stored block, so readers that ask for one block at once share a single rebuild
+// rather than each holding a copy.
+func TestChainReaderSharesABlockReadInFlight(t *testing.T) {
+	const readers = 8
+	for _, tc := range []struct {
+		name string
+		read func(*bootstrap.ChainReader, common.Hash) (utils.Option[*abevm.EvmBlock], error)
+	}{
+		{name: "by number", read: func(r *bootstrap.ChainReader, _ common.Hash) (utils.Option[*abevm.EvmBlock], error) {
+			return r.BlockByNumber(context.Background(), utils.Some[int64](1))
+		}},
+		{name: "by hash", read: func(r *bootstrap.ChainReader, hash common.Hash) (utils.Option[*abevm.EvmBlock], error) {
+			return r.BlockByHash(context.Background(), hash)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks := blockstore.NewTestStore(t)
+			tx := transfer(0)
+			block := writeBlock(t, blocks, 1, encoded(tx))
+			receipts := evmonly.NewMemoryReceiptStore()
+			storeReceipts(t, receipts, 1, storedReceipt(t, tx))
+			gated := &gatedTxHashes{MemoryReceiptStore: receipts, release: make(chan struct{})}
+			reader := bootstrap.NewChainReader(blocks, gated, nil)
+			want := evmBlockOf(block, encoded(tx))
+
+			var started, finished sync.WaitGroup
+			started.Add(readers)
+			finished.Add(readers)
+			found := make([]utils.Option[*abevm.EvmBlock], readers)
+			errs := make([]error, readers)
+			for i := range readers {
+				go func() {
+					defer finished.Done()
+					started.Done()
+					found[i], errs[i] = tc.read(reader, want.Hash)
+				}()
+			}
+			// Every reader has reached its call, and the one holding the rebuild cannot return until the gate
+			// opens, so a reader that reaches the rebuild before then joins it rather than starting its own.
+			// A reader still on its way when the gate opens starts its own, which is why the count below
+			// allows stragglers rather than demanding exactly one rebuild.
+			started.Wait()
+			close(gated.release)
+			finished.Wait()
+
+			require.Less(t, gated.reads.Load(), int64(readers), "readers that each rebuilt the block")
+			for i := range readers {
+				require.NoError(t, errs[i])
+				require.Equal(t, utils.Some(want), found[i])
+			}
+		})
+	}
 }
 
 func TestChainReaderReportsABlockItsStoresNoLongerHold(t *testing.T) {

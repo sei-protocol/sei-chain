@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/filters"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -32,6 +34,8 @@ type ChainReader struct {
 	receipts receiptdb.GigaReceiptStore
 	// archive is nil when no archive is configured.
 	archive archive.ArchivalReader
+	// blockReads holds the block reads in flight, so concurrent readers of one block share a single read.
+	blockReads singleflight.Group
 }
 
 // NewChainReader returns a reader of blocks, from blocks, and of their receipts and logs, from receipts, that reads
@@ -345,36 +349,52 @@ func (r *ChainReader) EvmWaitForBlock(ctx context.Context, height int64) (*abevm
 // storedBlock returns the block at height, at or below the head, from the block store. It fails with abevm.ErrPruned
 // when the block store or the receipt store no longer holds it.
 func (r *ChainReader) storedBlock(height int64) (tmutils.Option[*abevm.EvmBlock], error) {
-	pruned := &abevm.PrunedError{Height: height}
-	n, ok := tmutils.SafeCast[types.RoadHeight](height)
-	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), pruned
-	}
-	found, err := r.blocks.ReadBlock(n)
-	switch {
-	case errors.Is(err, types.ErrPruned):
-		return tmutils.None[*abevm.EvmBlock](), pruned
-	case err != nil:
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %d: %w", n, err)
-	}
-	block, ok := found.Get()
-	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), pruned
-	}
-	return r.evmBlock(block)
+	return r.readBlockOnce("n"+strconv.FormatInt(height, 10), func() (tmutils.Option[*abevm.EvmBlock], error) {
+		pruned := &abevm.PrunedError{Height: height}
+		n, ok := tmutils.SafeCast[types.RoadHeight](height)
+		if !ok {
+			return tmutils.None[*abevm.EvmBlock](), pruned
+		}
+		found, err := r.blocks.ReadBlock(n)
+		switch {
+		case errors.Is(err, types.ErrPruned):
+			return tmutils.None[*abevm.EvmBlock](), pruned
+		case err != nil:
+			return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %d: %w", n, err)
+		}
+		block, ok := found.Get()
+		if !ok {
+			return tmutils.None[*abevm.EvmBlock](), pruned
+		}
+		return r.evmBlock(block)
+	})
 }
 
 // storedBlockByHash returns the block with hash from the block store, or None when it holds none.
 func (r *ChainReader) storedBlockByHash(hash common.Hash) (tmutils.Option[*abevm.EvmBlock], error) {
-	found, err := r.blocks.ReadBlockByHash(types.RoadBlockHeaderHash(hash))
+	return r.readBlockOnce("h"+string(hash[:]), func() (tmutils.Option[*abevm.EvmBlock], error) {
+		found, err := r.blocks.ReadBlockByHash(types.RoadBlockHeaderHash(hash))
+		if err != nil {
+			return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %s: %w", hash, err)
+		}
+		block, ok := found.Get()
+		if !ok {
+			return tmutils.None[*abevm.EvmBlock](), nil
+		}
+		return r.evmBlock(block)
+	})
+}
+
+// readBlockOnce runs read, unless a read under the same key is already in flight, in which case it waits for that
+// one and returns its result. Rebuilding a block holds the whole stored block in memory, and the lane caps are all
+// that bound how large that is, so sharing is what bounds what concurrent readers of one block cost. A key names
+// the lookup as well as the block, since a height and a hash do not select the same block.
+func (r *ChainReader) readBlockOnce(key string, read func() (tmutils.Option[*abevm.EvmBlock], error)) (tmutils.Option[*abevm.EvmBlock], error) {
+	found, err, _ := r.blockReads.Do(key, func() (any, error) { return read() })
 	if err != nil {
-		return tmutils.None[*abevm.EvmBlock](), fmt.Errorf("read block %s: %w", hash, err)
+		return tmutils.None[*abevm.EvmBlock](), err
 	}
-	block, ok := found.Get()
-	if !ok {
-		return tmutils.None[*abevm.EvmBlock](), nil
-	}
-	return r.evmBlock(block)
+	return found.(tmutils.Option[*abevm.EvmBlock]), nil
 }
 
 // evmBlock returns block with the transactions it executed, in execution order, or None when it is above the head.
