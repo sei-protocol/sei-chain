@@ -63,6 +63,25 @@ type BenchAddrs struct {
 	OutLen   int    `json:"outLen"`
 	GasUsed  uint64 `json:"gasUsed"`
 	Err      string `json:"err,omitempty"`
+	// captureOps: one record per instance of a listed opcode, in execution order (at most benchCapLogMax)
+	Log       []BenchCapRec `json:"log,omitempty"`
+	LogCapped bool          `json:"logCapped,omitempty"`
+}
+
+const benchCapLogMax = 1024
+
+// BenchCapRec is what the hook saw at one instance of a listed opcode. The
+// hook fires before the opcode runs, so memory is as the previous instruction
+// left it: at a frame's first instruction that is the buffer the frame got
+// from the pool, at its STOP the buffer it is about to release.
+type BenchCapRec struct {
+	Op      byte   `json:"op"`
+	Depth   int    `json:"depth"`
+	PC      uint64 `json:"pc"`
+	MemLen  int    `json:"memLen"`
+	MemCap  int    `json:"memCap"`
+	MemBase uint64 `json:"memBase"` // address of the backing array (0 = none)
+	MemObj  uint64 `json:"memObj"`  // address of the vm.Memory object (the pooled wrapper)
 }
 
 // BenchCapture is the before/after pair of one batch.
@@ -76,11 +95,29 @@ type BenchCapture struct {
 }
 
 type benchCapturer struct {
-	op  byte
-	rec *BenchAddrs
+	op     byte
+	rec    *BenchAddrs
+	logOps [256]bool
+	logOn  bool
 }
 
 func (c *benchCapturer) onOpcode(pc uint64, op byte, gas, cost uint64, scope tracing.OpContext, rData []byte, depth int, err error) {
+	if c.logOn && c.logOps[op] {
+		if len(c.rec.Log) >= benchCapLogMax {
+			c.rec.LogCapped = true
+		} else {
+			mem := scope.MemoryData()
+			r := BenchCapRec{Op: op, Depth: depth, PC: pc, MemLen: len(mem), MemCap: len(mem), MemBase: uint64(uintptr(unsafe.Pointer(unsafe.SliceData(mem))))}
+			if sc, ok := scope.(*vm.ScopeContext); ok && sc.Memory != nil {
+				st := reflect.ValueOf(sc.Memory).Elem().FieldByName("store")
+				r.MemCap, r.MemObj = st.Cap(), uint64(reflect.ValueOf(sc.Memory).Pointer())
+				if st.Cap() > 0 {
+					r.MemBase = uint64(st.Pointer())
+				}
+			}
+			c.rec.Log = append(c.rec.Log, r)
+		}
+	}
 	if op != c.op {
 		return
 	}
@@ -112,9 +149,12 @@ func (c *benchCapturer) onOpcode(pc uint64, op byte, gas, cost uint64, scope tra
 
 // benchCaptureExec runs the arm once on the batch's EVM with the capture
 // hook installed, then removes it. Outside the clock.
-func benchCaptureExec(evm *vm.EVM, contract common.Address, calldata []byte, op byte) BenchAddrs {
+func benchCaptureExec(evm *vm.EVM, contract common.Address, calldata []byte, op byte, logOps []byte) BenchAddrs {
 	rec := BenchAddrs{}
-	c := &benchCapturer{op: op, rec: &rec}
+	c := &benchCapturer{op: op, rec: &rec, logOn: len(logOps) > 0}
+	for _, o := range logOps {
+		c.logOps[o] = true
+	}
 	evm.Config.Tracer = &tracing.Hooks{OnOpcode: c.onOpcode}
 	out, left, err := evm.Call(benchCaller, contract, calldata, benchGasLimit, uint256.NewInt(0))
 	evm.Config.Tracer = nil

@@ -179,8 +179,13 @@ type BenchRequest struct {
 	View        string              `json:"view"`        // "" | "check" (check-state cache context, moving tip) | "snapshot" (frozen SC snapshot; error when unavailable)
 	TxMode      bool                `json:"txMode"`      // build the StateDB as a deliver transaction does (simulation=false: deliver-tx code memo on); writes still land in the discarded overlay
 	// capture mode (bench_capture.go; CODECOPY address-layout study), batch path only
-	Capture    bool `json:"capture"`    // per batch: an instrumented execution before and after the timed loop records the code / memory backing slices and operands at captureOp
-	CaptureOp  byte `json:"captureOp"`  // opcode to capture; 0 = CODECOPY (0x39)
+	Capture   bool `json:"capture"`   // per batch: an instrumented execution before and after the timed loop records the code / memory backing slices and operands at captureOp
+	CaptureOp byte `json:"captureOp"` // opcode to capture; 0 = CODECOPY (0x39)
+	// CaptureOps (capture mode): every instance of any listed opcode — 0x00 (STOP) included — is logged
+	// in the instrumented executions (depth, pc, memory length / capacity / base, Memory object), bounded.
+	CaptureOps hexutil.Bytes `json:"captureOps"`
+	// BatchDiag: process-wide page-fault, allocation and GC-cycle deltas around every timed batch (read outside the clock).
+	BatchDiag  bool `json:"batchDiag"`
 	SubBatches int  `json:"subBatches"` // timed batches per build (allocation generation); 0 or 1 = one
 	HoldMem    int  `json:"holdMem"`    // > 0: after each batch keep the frame's pooled Memory referenced (≤ 32 live) so the next build allocates fresh backing
 	// scope stamps (utils/benchscope; P-256 scope study): timed mode only. 1 = P entry/exit, 2 = P and V (nested)
@@ -219,6 +224,9 @@ type BenchRound struct {
 	ScopeP  float64 `json:"scopeP,omitempty"`
 	ScopeV  float64 `json:"scopeV,omitempty"`
 	ScopeOK bool    `json:"scopeOk,omitempty"`
+	// batchDiag: process-wide deltas around the batch's timed loop
+	DiagA *BenchBatchDiag `json:"diagBatchA,omitempty"`
+	DiagB *BenchBatchDiag `json:"diagBatchB,omitempty"`
 	// bn256 split mode: stage sums of the batch, ns per Run
 	Stages *BenchBn256Stages `json:"stages,omitempty"`
 }
@@ -233,6 +241,28 @@ type BenchRuntime struct {
 	TotalAlloc uint64  `json:"totalAlloc"`
 	NumCPU     int     `json:"numCpu"`
 	GOMAXPROCS int     `json:"gomaxprocs"`
+	// GC CPU classes (runtime/metrics /cpu/classes/gc/...), cumulative seconds; GCCPUSec is their total
+	GCAssistSec    float64 `json:"gcAssistSec"`
+	GCDedicatedSec float64 `json:"gcDedicatedSec"`
+	GCIdleSec      float64 `json:"gcIdleSec"`
+	GCPauseSec     float64 `json:"gcPauseSec"`
+	ScavengeSec    float64 `json:"scavengeSec"`
+	UserCPUSec     float64 `json:"userCpuSec"`  // /cpu/classes/user
+	IdleCPUSec     float64 `json:"idleCpuSec"`  // /cpu/classes/idle
+	TotalCPUSec    float64 `json:"totalCpuSec"` // /cpu/classes/total
+	AllocObjects   uint64  `json:"allocObjects"`
+	HeapObjects    uint64  `json:"heapObjects"`
+	MinFlt         int64   `json:"minFlt"` // process page faults (getrusage)
+	MajFlt         int64   `json:"majFlt"`
+	UnixNano       int64   `json:"unixNano"`
+}
+
+// BenchBatchDiag is the process-wide change of a few counters across one timed batch.
+type BenchBatchDiag struct {
+	MinFlt     int64  `json:"minFlt"`
+	MajFlt     int64  `json:"majFlt"`
+	AllocBytes uint64 `json:"allocBytes"`
+	GCCycles   uint64 `json:"gcCycles"`
 }
 
 type BenchResponse struct {
@@ -306,6 +336,16 @@ func benchRuntime() BenchRuntime {
 		{Name: "/gc/gogc:percent"},
 		{Name: "/gc/gomemlimit:bytes"},
 		{Name: "/gc/heap/allocs:bytes"},
+		{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"},
+		{Name: "/cpu/classes/gc/mark/dedicated:cpu-seconds"},
+		{Name: "/cpu/classes/gc/mark/idle:cpu-seconds"},
+		{Name: "/cpu/classes/gc/pause:cpu-seconds"},
+		{Name: "/cpu/classes/scavenge/total:cpu-seconds"},
+		{Name: "/cpu/classes/user:cpu-seconds"},
+		{Name: "/cpu/classes/idle:cpu-seconds"},
+		{Name: "/cpu/classes/total:cpu-seconds"},
+		{Name: "/gc/heap/allocs:objects"},
+		{Name: "/gc/heap/objects:objects"},
 	}
 	rtmetrics.Read(s)
 	u := func(i int) uint64 {
@@ -320,8 +360,23 @@ func benchRuntime() BenchRuntime {
 		}
 		return 0
 	}
+	mn, mj := benchFaults()
 	return BenchRuntime{GCCycles: u(0), GCCPUSec: f(1), HeapLive: u(2), Goroutines: u(3), GOGC: u(4),
-		MemLimit: u(5), TotalAlloc: u(6), NumCPU: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0)}
+		MemLimit: u(5), TotalAlloc: u(6), NumCPU: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0),
+		GCAssistSec: f(7), GCDedicatedSec: f(8), GCIdleSec: f(9), GCPauseSec: f(10), ScavengeSec: f(11),
+		UserCPUSec: f(12), IdleCPUSec: f(13), TotalCPUSec: f(14), AllocObjects: u(15), HeapObjects: u(16),
+		MinFlt: mn, MajFlt: mj, UnixNano: time.Now().UnixNano()}
+}
+
+// BenchRuntime (debug_benchRuntime) returns the process-wide runtime counters
+// now. Read-only and cheap; it does not take the bench semaphore, so a client
+// can sample window boundaries between its own requests.
+func (api *BenchAPI) BenchRuntime(ctx context.Context) (*BenchRuntime, error) {
+	if api == nil {
+		return nil, errors.New("bench api not enabled")
+	}
+	r := benchRuntime()
+	return &r, nil
 }
 
 // newBenchEVM builds an EVM on a cache context of the latest committed state,
@@ -1039,6 +1094,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		scopeV  float64
 		scopeOK bool
 		stages  *BenchBn256Stages
+		diag    *BenchBatchDiag
 	}
 	batch := func(mk func() (func(), *vm.EVM, []byte, error), iters int) (batchOut, error) {
 		fn, evm, cd, err := mk()
@@ -1048,11 +1104,22 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 		var cp *BenchCapture
 		if req.Capture && evm != nil {
 			cp = &BenchCapture{}
-			cp.Before = benchCaptureExec(evm, benchContract, cd, req.CaptureOp)
+			cp.Before = benchCaptureExec(evm, benchContract, cd, req.CaptureOp, req.CaptureOps)
 		}
 		subs := make([]float64, req.SubBatches)
+		var bd *BenchBatchDiag
+		var f0min, f0maj int64
+		var a0, g0 uint64
+		if req.BatchDiag {
+			f0min, f0maj = benchFaults()
+			a0, g0 = benchAllocBytes(), benchGCCycles()
+		}
 		for i := range subs {
 			subs[i] = benchBatch(fn, iters)
+		}
+		if req.BatchDiag {
+			f1min, f1maj := benchFaults()
+			bd = &BenchBatchDiag{MinFlt: f1min - f0min, MajFlt: f1maj - f0maj, AllocBytes: benchAllocBytes() - a0, GCCycles: benchGCCycles() - g0}
 		}
 		if afterBatch != nil {
 			afterBatch()
@@ -1064,7 +1131,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			}
 		}
 		if cp != nil {
-			cp.After = benchCaptureExec(evm, benchContract, cd, req.CaptureOp)
+			cp.After = benchCaptureExec(evm, benchContract, cd, req.CaptureOp, req.CaptureOps)
 			cp.compare()
 			if req.HoldMem > 0 {
 				cp.HeldBase, cp.HeldCap = api.holdMemory()
@@ -1080,7 +1147,7 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 				st = &BenchBn256Stages{Parse: cur.Parse / n, Decomp: cur.Decomp / n, Precomp: cur.Precomp / n, Loop: cur.Loop / n, Output: cur.Output / n}
 			}
 		}
-		return batchOut{ns: best, h: resp.Height, subs: subs, cp: cp, stages: st}, nil
+		return batchOut{ns: best, h: resp.Height, subs: subs, cp: cp, stages: st, diag: bd}, nil
 	}
 	batchA := func(iters int) (batchOut, error) { return batch(runA, iters) }
 	batchB := func(iters int) (batchOut, error) { return batch(runB, iters) }
@@ -1128,7 +1195,8 @@ func (api *BenchAPI) BenchProgram(ctx context.Context, req BenchRequest) (*Bench
 			break
 		}
 		resp.Rounds = append(resp.Rounds, BenchRound{Round: i, Order: order, NsA: a.ns, NsB: b.ns, HeightA: a.h, HeightB: b.h,
-			SubA: a.subs, SubB: b.subs, CapA: a.cp, CapB: b.cp, ScopeP: a.scopeP, ScopeV: a.scopeV, ScopeOK: a.scopeOK, Stages: a.stages})
+			SubA: a.subs, SubB: b.subs, CapA: a.cp, CapB: b.cp, ScopeP: a.scopeP, ScopeV: a.scopeV, ScopeOK: a.scopeOK, Stages: a.stages,
+			DiagA: a.diag, DiagB: b.diag})
 		if req.RoundGapNs > 0 && i+1 < req.Rounds {
 			time.Sleep(time.Duration(req.RoundGapNs))
 		}
