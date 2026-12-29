@@ -679,6 +679,63 @@ func TestDataLakeForkRollback(t *testing.T) {
 		readTestMetadata(t, storeBucket).history.Changes())
 }
 
+func TestDataLakeRollbackRestoresPrunedKeysWhoseFilesRemain(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 27)
+	require.NoError(t, lake.Close())
+	pruned := openTestDataLake(t, config)
+	require.NoError(t, pruned.PruneBelow(ctx, 20))
+	require.NoError(t, pruned.Close())
+	// The batch files of pruned keys that a lagging deleter has not yet deleted.
+	for _, batch := range []BatchDescriptor{{8, 11}, {12, 15}, {16, 19}} {
+		writeTestBatchFile(t, config, storeBucket, batch)
+	}
+
+	require.NoError(t, RollBackDataLake(ctx, "store", config, 26))
+	metadata := readTestMetadata(t, storeBucket)
+	require.Equal(t, uint64(24), metadata.durableWatermark)
+	require.Equal(t, uint64(8), metadata.scheduledDeletionWatermark)
+	require.Equal(t, uint64(8), metadata.deletionWatermark, "no batch file is left pending deletion")
+	require.Equal(t, testFileNames(BatchDescriptor{8, 11}, BatchDescriptor{12, 15}, BatchDescriptor{16, 19},
+		BatchDescriptor{20, 23}), listTestFiles(t, storeBucket))
+	reader := openTestDataLakeReader(t, config)
+	requireValue(t, reader, 7, nil)
+	iterator, err := reader.Iterator(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, keyRange(8, 23), iterateTestKeys(t, iterator))
+}
+
+func TestDataLakeRollbackDeletesEveryFileOutsideTheKeptBatches(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 27)
+	require.NoError(t, lake.Close())
+	pruned := openTestDataLake(t, config)
+	require.NoError(t, pruned.PruneBelow(ctx, 20))
+	require.NoError(t, pruned.Close())
+	// Batch files below a missing one, as an earlier restart leaves, and one of a batch size since abandoned.
+	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{8, 11})
+	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{4, 5})
+
+	require.NoError(t, RollBackDataLake(ctx, "store", config, 17))
+	metadata := readTestMetadata(t, storeBucket)
+	require.Equal(t, uint64(16), metadata.durableWatermark)
+	require.Equal(t, uint64(16), metadata.scheduledDeletionWatermark)
+	require.Equal(t, uint64(16), metadata.deletionWatermark)
+	require.Empty(t, listTestFiles(t, storeBucket))
+
+	restarted := openTestDataLake(t, config)
+	putTestKeys(t, restarted, 16, 19)
+	require.NoError(t, restarted.Close())
+	require.Equal(t, testFileNames(BatchDescriptor{16, 19}), listTestFiles(t, storeBucket))
+	require.Equal(t, uint64(16), readTestMetadata(t, storeBucket).deletionWatermark)
+}
+
 func TestDataLakeForkRollbackBelowTheFirstKeyEmptiesTheStore(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
