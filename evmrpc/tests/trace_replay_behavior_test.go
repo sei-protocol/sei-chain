@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"bytes"
 	"encoding/json"
 	"math/big"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
+	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 )
 
 var (
@@ -183,6 +185,54 @@ func TestBehaviorParallelBlockTraceMatchesSequential(t *testing.T) {
 	parallel.Run(func(port int) {
 		for range 5 {
 			require.JSONEq(t, want, trace(port))
+		}
+	})
+}
+
+// discardingExecutor executes transactions like its app, except that it discards what tx did after
+// running it, as the chain does when a transaction fails outside the EVM.
+type discardingExecutor struct {
+	*app.App
+	tx []byte
+}
+
+func (e discardingExecutor) DeliverTxWithResult(ctx sdk.Context, tx []byte, typedTx sdk.Tx) *abci.ExecTxResult {
+	if !bytes.Equal(tx, e.tx) {
+		return e.App.DeliverTxWithResult(ctx, tx, typedTx)
+	}
+	ctx, _ = ctx.CacheContext()
+	e.App.DeliverTxWithResult(ctx, tx, typedTx)
+	return &abci.ExecTxResult{Code: 1, Codespace: "test", Log: "state could not be written"}
+}
+
+// TestBehaviorTraceOfDiscardedExecution ensures a transaction whose execution the chain discarded is
+// traced as a failed call that moved nothing, although the EVM ran it.
+func TestBehaviorTraceOfDiscardedExecution(t *testing.T) {
+	transfer := &ethtypes.DynamicFeeTx{GasFeeCap: big.NewInt(1000000000), Gas: 21000, To: &behaviorRecipient, Value: big.NewInt(2000), ChainID: chainId}
+	discarded := signTxWithMnemonic(transfer, mnemonic1)
+	bz := encodeEvmTx(transfer, discarded)
+	ts := SetupTestServer(t, [][][]byte{{bz}}, mnemonicInitializer(mnemonic1))
+	ts = setupTestServerWithExecutor(ts.app, discardingExecutor{App: ts.app, tx: bz}, ts.ctxProvider, ts.mockClient)
+	ts.Run(func(port int) {
+		var frame struct {
+			Error   string         `json:"error"`
+			GasUsed hexutil.Uint64 `json:"gasUsed"`
+		}
+		require.NoError(t, json.Unmarshal(traceBlock(t, port, map[string]any{"tracer": "callTracer"})[discarded.Hash()].Result, &frame))
+		require.Equal(t, "state could not be written", frame.Error)
+		require.Zero(t, frame.GasUsed)
+
+		var diff struct {
+			Post map[common.Address]struct {
+				Balance *string `json:"balance"`
+			} `json:"post"`
+		}
+		trace := traceBlock(t, port, map[string]any{"tracer": "prestateTracer", "tracerConfig": map[string]any{"diffMode": true}})[discarded.Hash()]
+		require.Empty(t, trace.Error)
+		require.NoError(t, json.Unmarshal(trace.Result, &diff))
+		require.Contains(t, diff.Post, *discarded.To())
+		for addr, account := range diff.Post {
+			require.Nil(t, account.Balance, "the balance of %s changed", addr)
 		}
 	})
 }

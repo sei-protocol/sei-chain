@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -14,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/eth/tracers"
 	traceLogger "github.com/ethereum/go-ethereum/eth/tracers/logger"
 	"github.com/ethereum/go-ethereum/params"
@@ -23,6 +23,7 @@ import (
 	"github.com/sei-protocol/sei-chain/app/ante"
 	"github.com/sei-protocol/sei-chain/evmrpc/rpcutils"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
+	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
@@ -221,6 +222,8 @@ func (b *Backend) runTraceJobs(ctx context.Context, sdkCtx sdk.Context, jobs []b
 func (b *Backend) runTraceJobsParallel(ctx context.Context, sdkCtx sdk.Context, jobs []blockTraceJob, spec traceSpec, workers int) error {
 	var pool errgroup.Group
 	pool.SetLimit(workers)
+	// The caller releases the state the workers read, also when executing the block panics.
+	defer func() { _ = pool.Wait() }()
 	for _, job := range jobs {
 		if ctx.Err() != nil {
 			break
@@ -264,7 +267,8 @@ func (b *Backend) traceTx(ctx context.Context, sdkCtx sdk.Context, tx replayedTx
 		b.replayTx(sdkCtx, tx)
 		return nil, err
 	}
-	observer := newTxObserver(tracer, tx.eth, b.stateBefore(sdkCtx, tx))
+	before := b.stateBefore(sdkCtx, tx)
+	observer := newTxObserver(tracer, tx.eth, before)
 	defer observer.stopAfter(ctx, spec.timeout)()
 
 	// tx gets a layer of its own, so that the state before it stays readable.
@@ -273,12 +277,20 @@ func (b *Backend) traceTx(ctx context.Context, sdkCtx sdk.Context, tx replayedTx
 	res := b.replayTx(txCtx.WithEVMHooks(observer.hooks()), tx)
 	executed := time.Now()
 
+	outcome := replayedOutcome{res: res, receipt: b.replayReceipt(txCtx, tx), before: before, after: b.stateOf(txCtx, tx)}
 	var result interface{}
-	if observer.entered {
-		result, err = observer.finish(state.NewDBImpl(txCtx.WithTxIndex(tx.index), b.keeper, true), b.replayReceipt(txCtx, tx))
-	} else {
-		from, _ := rpcutils.RecoverEVMSenderWithContext(txCtx, tx.eth)
-		result, err = errorTrace(rejection(res), tx.eth, from, txctx, spec.config)
+	switch {
+	case observer.entered && !outcome.discarded():
+		result, err = observer.finish(outcome.after, outcome.receipt)
+	case observer.failed() != nil:
+		err = observer.failed()
+	default:
+		if observer.evmStarted.IsZero() {
+			// The ante handler failed, which discards the associations it made as well.
+			untouched, _ := branchStore(sdkCtx)
+			outcome.before = b.stateOf(untouched, tx)
+		}
+		result, err = b.traceFailedTx(ctx, sdkCtx, tx, txctx, spec, outcome)
 	}
 	if durations != nil {
 		evmStarted := observer.evmStarted
@@ -292,26 +304,79 @@ func (b *Backend) traceTx(ctx context.Context, sdkCtx sdk.Context, tx replayedTx
 	return result, err
 }
 
-// replayReceipt returns the outcome that executing tx on ctx recorded, as tracers read it.
+// replayedOutcome is what replaying a transaction resulted in.
+type replayedOutcome struct {
+	res     *abci.ExecTxResult
+	receipt *ethtypes.Receipt
+	// before and after are the states the transaction started from and left behind.
+	before, after *state.DBImpl
+}
+
+// discarded returns whether the chain kept nothing of the transaction's execution, even if the EVM ran it.
+func (o replayedOutcome) discarded() bool {
+	return o.res.Code != abci.CodeTypeOK && o.res.EvmTxInfo == nil
+}
+
+// failure returns why tx, sent by from in a block with baseFee, failed.
+func (o replayedOutcome) failure(tx *ethtypes.Transaction, from common.Address, baseFee *big.Int) error {
+	if o.res.EvmTxInfo != nil && o.res.EvmTxInfo.VmError != "" {
+		return errors.New(o.res.EvmTxInfo.VmError)
+	}
+	insufficientFee := o.res.Codespace == sdkerrors.RootCodespace && o.res.Code == sdkerrors.ErrInsufficientFee.ABCICode()
+	if insufficientFee && tx.GasFeeCap().Cmp(baseFee) < 0 {
+		// The chain's own error does not say which fee was too low.
+		return fmt.Errorf("%w: address %v, maxFeePerGas: %s, baseFee: %s", core.ErrFeeCapTooLow, from.Hex(), tx.GasFeeCap(), baseFee)
+	}
+	return errors.New(o.res.Log)
+}
+
+// traceFailedTx returns the trace of a transaction the chain kept without executing it: a top-level call
+// that failed, using the gas the transaction was charged.
+func (b *Backend) traceFailedTx(ctx context.Context, sdkCtx sdk.Context, tx replayedTx, txctx *tracers.Context, spec traceSpec, outcome replayedOutcome) (interface{}, error) {
+	env, err := b.vmContext(sdkCtx, outcome.before, spec.chainConfig)
+	if err != nil {
+		return nil, err
+	}
+	from, _ := rpcutils.RecoverEVMSenderWithContext(sdkCtx, tx.eth)
+	failure := outcome.failure(tx.eth, from, env.BaseFee)
+	if trace, err := failedCallTrace(failure, outcome.receipt.GasUsed, tx.eth, from, txctx, spec.config); trace != nil || err != nil {
+		return trace, err
+	}
+	// The tracer that watched the replay may have seen execution that the chain discarded.
+	tracer, err := spec.newTracer(txctx)
+	if err != nil {
+		return nil, err
+	}
+	observer := newTxObserver(tracer, tx.eth, outcome.before)
+	defer observer.stopAfter(ctx, spec.timeout)()
+	observer.showFailedCall(env, from, failure, outcome.receipt.GasUsed)
+	return observer.finish(outcome.after, outcome.receipt)
+}
+
+// vmContext returns what the EVM tells a tracer about running a transaction on ctx, whose state is statedb.
+func (b *Backend) vmContext(ctx sdk.Context, statedb vm.StateDB, chainConfig *params.ChainConfig) (*tracing.VMContext, error) {
+	blockCtx, err := b.keeper.GetVMBlockContext(ctx, b.keeper.GetGasPool())
+	if err != nil {
+		return nil, err
+	}
+	evm := vm.NewEVMWithCustomPrecompiles(*blockCtx, statedb, chainConfig, vm.Config{}, b.keeper.CustomPrecompiles())
+	defer evm.Release()
+	return evm.GetVMContext(), nil
+}
+
+// replayReceipt returns the outcome that executing tx on ctx recorded, as tracers read it. A transaction
+// that recorded none failed without being charged for gas.
 func (b *Backend) replayReceipt(ctx sdk.Context, tx replayedTx) *ethtypes.Receipt {
 	receipt, err := b.keeper.GetTransientReceipt(ctx, tx.eth.Hash(), uint64(tx.index)) //nolint:gosec
 	if err != nil {
-		return &ethtypes.Receipt{}
+		return &ethtypes.Receipt{Status: ethtypes.ReceiptStatusFailed}
 	}
 	return &ethtypes.Receipt{Status: uint64(receipt.Status), GasUsed: receipt.GasUsed}
 }
 
-// rejection returns why a transaction with the result res never reached its top-level call.
-func rejection(res *abci.ExecTxResult) error {
-	if res.EvmTxInfo != nil && res.EvmTxInfo.VmError != "" {
-		return errors.New(res.EvmTxInfo.VmError)
-	}
-	return fmt.Errorf("transaction failed ante handler due to %s", res.Log)
-}
-
 // stateBefore returns the state tx starts from on ctx. The accounts tx associates before the EVM runs
 // are already associated in it, so that they show the balances tx can spend.
-func (b *Backend) stateBefore(ctx sdk.Context, tx replayedTx) tracing.StateDB {
+func (b *Backend) stateBefore(ctx sdk.Context, tx replayedTx) *state.DBImpl {
 	ctx, _ = branchStore(ctx)
 	ctx = ctx.WithTxIndex(tx.index).WithGasMeter(sdk.NewInfiniteGasMeterWithMultiplier(ctx))
 	msg := types.MustGetEVMTransactionMessage(tx.decoded)
@@ -322,7 +387,12 @@ func (b *Backend) stateBefore(ctx sdk.Context, tx replayedTx) tracing.StateDB {
 			ante.AssociateAuthorizationAuthorities(ctx, b.keeper, tx.eth)
 		}
 	}
-	return state.NewDBImpl(ctx, b.keeper, true)
+	return b.stateOf(ctx, tx)
+}
+
+// stateOf returns the state in ctx's store as tx's tracer reads it.
+func (b *Backend) stateOf(ctx sdk.Context, tx replayedTx) *state.DBImpl {
+	return state.NewDBImpl(ctx.WithTxIndex(tx.index), b.keeper, true)
 }
 
 // replayTx executes tx on ctx the way the block did, writing its effects to ctx's store.
@@ -393,18 +463,18 @@ func (s traceSpec) newTracer(txctx *tracers.Context) (*tracers.Tracer, error) {
 	return &tracers.Tracer{Hooks: logger.Hooks(), GetResult: logger.GetResult, Stop: logger.Stop}, nil
 }
 
-// errorTrace returns the trace of a transaction that was rejected with err before its top-level call.
-func errorTrace(err error, tx *ethtypes.Transaction, from common.Address, txctx *tracers.Context, config *tracers.TraceConfig) (interface{}, error) {
-	var tracer string
-	if config.Tracer != nil {
-		tracer = *config.Tracer
+// failedCallTrace returns the trace that the call tracers have for a transaction whose top-level call
+// failed with err, using gasUsed, before it ran. It returns nil for the other tracers.
+func failedCallTrace(err error, gasUsed uint64, tx *ethtypes.Transaction, from common.Address, txctx *tracers.Context, config *tracers.TraceConfig) (interface{}, error) {
+	if config.Tracer == nil {
+		return nil, nil
 	}
-	switch tracer {
+	switch *config.Tracer {
 	case callTracerName:
 		trace := map[string]interface{}{
 			"from":    from.Hex(),
 			"gas":     hexutil.Uint64(tx.Gas()),
-			"gasUsed": "0x0",
+			"gasUsed": hexutil.Uint64(gasUsed),
 			"input":   hexutil.Bytes(tx.Data()),
 			"value":   (*hexutil.Big)(tx.Value()),
 			"error":   err.Error(),
@@ -413,7 +483,7 @@ func errorTrace(err error, tx *ethtypes.Transaction, from common.Address, txctx 
 		if tx.To() != nil {
 			trace["type"], trace["to"] = "CALL", tx.To().Hex()
 		}
-		return marshalErrorTrace(trace)
+		return marshalTrace(trace)
 	case flatCallTracerName:
 		action := map[string]interface{}{
 			"callType": "call",
@@ -425,11 +495,11 @@ func errorTrace(err error, tx *ethtypes.Transaction, from common.Address, txctx 
 		if tx.To() != nil {
 			action["to"] = tx.To().Hex()
 		}
-		return marshalErrorTrace([]map[string]interface{}{{
+		return marshalTrace([]map[string]interface{}{{
 			"action":              action,
 			"blockHash":           txctx.BlockHash,
 			"blockNumber":         txctx.BlockNumber,
-			"result":              map[string]interface{}{"gasUsed": "0x0", "output": "0x"},
+			"result":              map[string]interface{}{"gasUsed": hexutil.Uint64(gasUsed), "output": "0x"},
 			"subtraces":           0,
 			"traceAddress":        []string{},
 			"transactionHash":     tx.Hash(),
@@ -437,15 +507,10 @@ func errorTrace(err error, tx *ethtypes.Transaction, from common.Address, txctx 
 			"error":               err.Error(),
 		}})
 	}
-	// A sender can be unable to cover the value once fees are charged. Tracers without an error form
-	// report that as an empty trace.
-	if strings.Contains(err.Error(), core.ErrInsufficientFunds.Error()) || strings.Contains(err.Error(), core.ErrInsufficientFundsForTransfer.Error()) {
-		return json.RawMessage(`{}`), nil
-	}
-	return nil, fmt.Errorf("tracing failed: %w", err)
+	return nil, nil
 }
 
-func marshalErrorTrace(trace interface{}) (interface{}, error) {
+func marshalTrace(trace interface{}) (interface{}, error) {
 	bz, err := json.Marshal(trace)
 	if err != nil {
 		return nil, fmt.Errorf("tracing failed: %w", err)

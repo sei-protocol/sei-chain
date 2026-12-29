@@ -10,16 +10,19 @@ import (
 )
 
 type traceExecutionPhaseDurations struct {
+	// PrepareTxNanos covers the ante handler and building the block context.
 	PrepareTxNanos   int64 `json:"prepareTxNanos"`
 	ExecutionNanos   int64 `json:"executionNanos"`
 	TraceResultNanos int64 `json:"traceResultNanos"`
 }
 
 type TraceTransactionProfilePhases struct {
-	LookupTransactionNanos   int64 `json:"lookupTransactionNanos"`
+	LookupTransactionNanos int64 `json:"lookupTransactionNanos"`
+	// LoadBlockNanos covers loading the block and the state it starts from.
 	LoadBlockNanos           int64 `json:"loadBlockNanos"`
 	ReplayHistoricalTxsNanos int64 `json:"replayHistoricalTxsNanos"`
-	BuildBlockContextNanos   int64 `json:"buildBlockContextNanos"`
+	// BuildBlockContextNanos covers decoding the transaction.
+	BuildBlockContextNanos int64 `json:"buildBlockContextNanos"`
 	traceExecutionPhaseDurations
 }
 

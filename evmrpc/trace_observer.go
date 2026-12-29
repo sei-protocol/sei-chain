@@ -13,6 +13,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/eth/tracers"
 )
 
@@ -68,9 +70,17 @@ func (o *txObserver) fail(err error) {
 	o.failure.CompareAndSwap(nil, &err)
 }
 
+// failed returns why the tracer is no longer shown the execution, nil while it is.
+func (o *txObserver) failed() error {
+	if failure := o.failure.Load(); failure != nil {
+		return *failure
+	}
+	return nil
+}
+
 // show runs one call into the tracer, turning a panic into a failure of the trace.
 func (o *txObserver) show(call func()) {
-	if o.failure.Load() != nil {
+	if o.failed() != nil {
 		return
 	}
 	defer func() {
@@ -91,10 +101,24 @@ func (o *txObserver) finish(after tracing.StateDB, receipt *ethtypes.Receipt) (r
 	o.stopMu.Lock()
 	defer o.stopMu.Unlock()
 	o.show(func() { result, err = o.tracer.GetResult() })
-	if failure := o.failure.Load(); failure != nil {
-		return nil, *failure
+	if failure := o.failed(); failure != nil {
+		return nil, failure
 	}
 	return result, err
+}
+
+// showFailedCall shows the tracer a transaction, sent by from, whose top-level call failed with err and
+// used gasUsed without running. env is what the EVM would have run it with.
+func (o *txObserver) showFailedCall(env *tracing.VMContext, from common.Address, err error, gasUsed uint64) {
+	typ, to := vm.CREATE, crypto.CreateAddress(from, o.tx.Nonce())
+	if o.tx.To() != nil {
+		typ, to = vm.CALL, *o.tx.To()
+	}
+	gas, gasLeft := tracing.Gas{Execution: o.tx.Gas()}, tracing.Gas{Execution: o.tx.Gas() - gasUsed}
+	hooks := o.hooks()
+	hooks.OnTxStart(env, o.tx, from)
+	hooks.EmitEnter(0, byte(typ), from, to, o.tx.Data(), gas, o.tx.Value())
+	hooks.EmitExit(0, nil, gas, gasLeft, err, true)
 }
 
 // hooks returns the hooks to execute the transaction with. They cover everything a transaction can

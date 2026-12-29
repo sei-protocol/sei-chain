@@ -2,10 +2,15 @@ package evmrpc
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/ethereum/go-ethereum/eth/tracers"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 )
@@ -53,4 +58,25 @@ func TestRunTraceJobsStopsOnceContextEnds(t *testing.T) {
 			require.Equal(t, []string{"first"}, executed)
 		})
 	}
+}
+
+func TestRunTraceJobsParallelWaitsForWorkersWhenExecutionPanics(t *testing.T) {
+	executing := make(chan struct{})
+	backend := &Backend{app: executorFunc(func(sdk.Context, []byte) *abci.ExecTxResult {
+		close(executing)
+		panic("execution panicked")
+	})}
+	var workerReturned atomic.Bool
+	spec := traceSpec{decode: func([]byte) (sdk.Tx, error) {
+		<-executing
+		time.Sleep(50 * time.Millisecond)
+		workerReturned.Store(true)
+		return nil, errors.New("nothing to trace")
+	}}
+	ctx := testutil.DefaultContext(sdk.NewKVStoreKey("store"), sdk.NewTransientStoreKey("transient"))
+
+	require.PanicsWithValue(t, "execution panicked", func() {
+		_ = backend.runTraceJobsParallel(t.Context(), ctx, []blockTraceJob{{result: &tracers.TxTraceResult{}}}, spec, 2)
+	})
+	require.True(t, workerReturned.Load(), "a worker outlived the replay whose state it reads")
 }
