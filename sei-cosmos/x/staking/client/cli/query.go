@@ -44,6 +44,8 @@ func GetQueryCmd() *cobra.Command {
 		GetCmdQueryHistoricalInfo(),
 		GetCmdQueryParams(),
 		GetCmdQueryPool(),
+		GetCmdQueryKeyTransition(),
+		GetCmdQueryConsKeys(),
 		GetCmdQueryHexAddress(),
 	)
 

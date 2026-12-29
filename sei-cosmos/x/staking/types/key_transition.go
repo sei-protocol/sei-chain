@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
+	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 )
@@ -96,4 +98,32 @@ func IsClassicalConsPubKeyType(keyType string) bool {
 // scheme, which validators can switch to once it is allowed.
 func KeepsActivatableConsPubKeyType(keyTypes []string) bool {
 	return slices.ContainsFunc(keyTypes, IsConsPubKeyCommittable)
+}
+
+// Results of a key transition for a validator, in KeyTransitionOutcome.
+const (
+	// KeyTransitionResultKeepsKey: its active key stays eligible.
+	KeyTransitionResultKeepsKey = "keeps_key"
+	// KeyTransitionResultSwitches: it switches to a committed key.
+	KeyTransitionResultSwitches = "switches"
+	// KeyTransitionResultJailed: it is jailed, with no key it can switch to.
+	KeyTransitionResultJailed = "jailed"
+	// KeyTransitionResultTombstoned: it is tombstoned, and left as it is.
+	KeyTransitionResultTombstoned = "tombstoned"
+)
+
+// UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
+func (r QueryValidatorConsKeysResponse) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	for _, key := range r.Keys {
+		if err := key.UnpackInterfaces(unpacker); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
+func (s ConsKeyStatus) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
+	var pk cryptotypes.PubKey
+	return unpacker.UnpackAny(s.Pubkey, &pk)
 }
