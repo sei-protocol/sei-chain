@@ -48,7 +48,7 @@ active key is not eligible switches to its earliest eligible committed key, or
 is jailed if it has none.
 
 Example:
-$ %s tx gov submit-proposal key-transition --pub-key-types ml_dsa_44 --switch-time 2027-03-01T00:00:00Z \
+$ %s tx gov submit-proposal key-transition --pub-key-types ml_dsa_65 --switch-time 2027-03-01T00:00:00Z \
     --title "Retire ed25519" --description "..." --deposit 10000000usei --from mykey
 `, version.AppName)),
 		RunE: func(cmd *cobra.Command, args []string) error {

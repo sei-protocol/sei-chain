@@ -48,7 +48,7 @@ committed keys, its active key included.
 Without --gas the transaction uses a gas limit of %d.
 
 Example:
-$ %s tendermint gen-next-validator-key --key ml_dsa_44
+$ %s tendermint gen-next-validator-key --key ml_dsa_65
 $ %s tx staking commit-cons-pub-key --key-file ~/.sei/config/priv_validator_key_next.json \
     --active-key-file ~/.sei/config/priv_validator_key.json --from mykey
 `, types.MaxConsPubKeyCommitments, DefaultConsKeyGas, version.AppName, version.AppName)),
