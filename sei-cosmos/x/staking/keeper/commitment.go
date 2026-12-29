@@ -107,9 +107,10 @@ func (k Keeper) DecommitConsKey(ctx sdk.Context, operator sdk.AccAddress, valAdd
 }
 
 // mayDecommitWith reports whether active, a validator's active key, may
-// remove the validator's other committed keys: only an eligible key may.
+// remove the validator's other committed keys: only an eligible key of a
+// scheme the scheduled key transition, if any, keeps may.
 func (k Keeper) mayDecommitWith(ctx sdk.Context, active committedKey) bool {
-	return k.isEligible(ctx, active)
+	return k.isEligible(ctx, active) && k.keptByKeyTransition(ctx, active.pk.Type())
 }
 
 // removeCommitment removes the validator at valAddr's commitment to key and

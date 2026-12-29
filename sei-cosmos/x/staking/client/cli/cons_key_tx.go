@@ -93,7 +93,9 @@ func NewDecommitConsPubKeyCmd() *cobra.Command {
 		Long: strings.TrimSpace(fmt.Sprintf(`Remove a validator's commitment to a consensus key, signed by the validator's
 active key in --active-key-file. Name the key by --cons-address, read from the
 chain, or by --key-file; its private key is not needed. The active key cannot be
-removed. --from must be the validator's operator account.
+removed. The active key's scheme must be allowed and kept by any scheduled key
+transition and, when the chain has a key commit cutoff height, it must have
+been committed before it. --from must be the validator's operator account.
 
 --validator defaults to the validator operated by --from.
 
