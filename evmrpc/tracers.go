@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -22,7 +23,6 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/sei-protocol/sei-chain/app/legacyabci"
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
@@ -41,8 +41,15 @@ const (
 
 var errTraceConcurrencyLimit = errors.New("trace request rejected due to concurrency limit: server busy")
 
+// txTracer traces committed transactions.
+type txTracer interface {
+	blockTracer
+	TraceTransaction(ctx context.Context, hash common.Hash, config *tracers.TraceConfig) (interface{}, error)
+	TraceBlockByHash(ctx context.Context, hash common.Hash, config *tracers.TraceConfig) ([]*tracers.TxTraceResult, error)
+}
+
 type DebugAPI struct {
-	tracersAPI         *tracers.API
+	tracersAPI         txTracer
 	traceCallAPI       *tracers.API
 	tmClient           client.LocalClient
 	keeper             *keeper.Keeper
@@ -56,7 +63,6 @@ type DebugAPI struct {
 	maxStructLogBytes  int // per-call cap on retained default struct-logger output; 0 = unlimited
 	allowedTracers     map[string]struct{}
 	allowJSTracers     bool
-	profiledBlockTrace bool
 }
 
 // acquireTraceSemaphore attempts to acquire a slot from the traceCallSemaphore.
@@ -98,9 +104,8 @@ func (api *DebugAPI) prepareTraceContext(ctx context.Context) (context.Context, 
 	}, nil
 }
 
-// resultUnlessExpired reports the deadline instead of a synthesized error
-// trace. geth recovers a panic from a cancelled SS skip as a fake trace
-// result; that must not be returned or written to the trace cache.
+// resultUnlessExpired reports ctx's error in place of a result obtained after ctx expired. State
+// reads fail once it has, so such a result must not be returned.
 func resultUnlessExpired(ctx context.Context, result interface{}, err error) (interface{}, error) {
 	if expired := ctx.Err(); expired != nil {
 		return nil, expired
@@ -231,16 +236,18 @@ func NewDebugAPI(
 	ctxProvider func(int64) sdk.Context,
 	txConfigProvider func(int64) client.TxConfig,
 	config *SimulateConfig,
-	app *baseapp.BaseApp,
-	antehandler sdk.AnteHandler,
+	app TxExecutor,
 	connectionType ConnectionType,
 	debugCfg evmrpcconfig.Config,
 	globalBlockCache BlockCache,
 	cacheCreationMutex *sync.Mutex,
 	watermarks *WatermarkManager,
 ) *DebugAPI {
-	backend := NewBackend(ctxProvider, k, beginBlockKeepers, txConfigProvider, tmClient, config, app, antehandler, globalBlockCache, cacheCreationMutex, watermarks)
-	tracersAPI := tracers.NewAPI(backend)
+	backend := NewBackend(ctxProvider, k, beginBlockKeepers, txConfigProvider, tmClient, config, app, globalBlockCache, cacheCreationMutex, watermarks)
+	replay := replayTracer{backend: backend}
+	if debugCfg.EnableParallelizedBlockTrace {
+		replay.workers = min(runtime.NumCPU(), maxBlockTraceWorkers)
+	}
 	traceCallAPI := tracers.NewAPI(traceCallBackend{backend})
 
 	var sem chan struct{}
@@ -249,7 +256,7 @@ func NewDebugAPI(
 	}
 
 	return &DebugAPI{
-		tracersAPI:         tracersAPI,
+		tracersAPI:         replay,
 		traceCallAPI:       traceCallAPI,
 		tmClient:           tmClient,
 		keeper:             k,
@@ -263,7 +270,6 @@ func NewDebugAPI(
 		maxStructLogBytes:  clampUint64ToInt(debugCfg.MaxTraceStructLogBytes),
 		allowedTracers:     buildAllowedTracerSet(debugCfg.TraceAllowedTracers),
 		allowJSTracers:     debugCfg.TraceAllowJSTracers,
-		profiledBlockTrace: debugCfg.EnableParallelizedBlockTrace,
 	}
 }
 
@@ -394,11 +400,6 @@ func (api *DebugAPI) TraceTransaction(ctx context.Context, hash common.Hash, con
 		return nil, err
 	}
 	defer done()
-
-	// The tracer's lookup has no ctx and reports any failure as not found.
-	if _, _, _, _, _, err := api.backend.GetTransaction(ctx, hash); err != nil {
-		return nil, err
-	}
 
 	if config == nil {
 		config = &tracers.TraceConfig{}
@@ -571,11 +572,7 @@ func (api *DebugAPI) TraceBlockByNumber(ctx context.Context, number rpc.BlockNum
 		config = &tracers.TraceConfig{}
 	}
 	api.clampDefaultStructLogLimit(config)
-	if api.shouldUseProfiledBlockTrace(config) {
-		result, returnErr = api.profiledTraceBlockByNumber(ctx, number, config)
-	} else {
-		result, returnErr = api.tracersAPI.TraceBlockByNumber(ctx, number, config)
-	}
+	result, returnErr = api.tracersAPI.TraceBlockByNumber(ctx, number, config)
 	result, returnErr = resultUnlessExpired(ctx, result, returnErr)
 	return
 }
@@ -608,11 +605,7 @@ func (api *DebugAPI) TraceBlockByHash(ctx context.Context, hash common.Hash, con
 		config = &tracers.TraceConfig{}
 	}
 	api.clampDefaultStructLogLimit(config)
-	if api.shouldUseProfiledBlockTrace(config) {
-		result, returnErr = api.profiledTraceBlockByHash(ctx, hash, config)
-	} else {
-		result, returnErr = api.tracersAPI.TraceBlockByHash(ctx, hash, config)
-	}
+	result, returnErr = api.tracersAPI.TraceBlockByHash(ctx, hash, config)
 	result, returnErr = resultUnlessExpired(ctx, result, returnErr)
 	return
 }

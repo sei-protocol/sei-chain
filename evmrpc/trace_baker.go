@@ -16,7 +16,7 @@ import (
 
 var bakerLogger = seilog.NewLogger("evmrpc", "trace-baker")
 
-// blockTracer is the subset of *gethtracers.API the baker uses.
+// blockTracer traces the transactions of committed blocks.
 type blockTracer interface {
 	TraceBlockByNumber(ctx context.Context, number rpc.BlockNumber, config *gethtracers.TraceConfig) ([]*gethtracers.TxTraceResult, error)
 }
@@ -70,7 +70,7 @@ func StartTraceBakerForDebugAPI(api *DebugAPI, cfg TraceBakerConfig) *TraceBaker
 	return b
 }
 
-func NewTraceBaker(api *gethtracers.API, cache *keeper.TraceDB, cfg TraceBakerConfig) *TraceBaker {
+func NewTraceBaker(api blockTracer, cache *keeper.TraceDB, cfg TraceBakerConfig) *TraceBaker {
 	if cfg.Workers <= 0 {
 		cfg.Workers = 1
 	}

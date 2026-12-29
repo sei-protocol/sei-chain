@@ -388,9 +388,8 @@ type App struct {
 	optimisticProcessingInfo      OptimisticProcessingInfo
 	optimisticProcessingInfoMutex sync.RWMutex
 
-	txDecoder         sdk.TxDecoder
-	AnteHandler       sdk.AnteHandler
-	TracerAnteHandler sdk.AnteHandler
+	txDecoder   sdk.TxDecoder
+	AnteHandler sdk.AnteHandler
 
 	versionInfo version.Info
 
@@ -864,7 +863,7 @@ func New(
 
 	signModeHandler := encodingConfig.TxConfig.SignModeHandler()
 
-	anteHandler, tracerAnteHandler, err := NewAnteHandler(
+	anteHandler, err := NewAnteHandler(
 		HandlerOptions{
 			HandlerOptions: ante.HandlerOptions{
 				AccountKeeper:   app.AccountKeeper,
@@ -888,7 +887,6 @@ func New(
 		panic(err)
 	}
 	app.AnteHandler = anteHandler
-	app.TracerAnteHandler = tracerAnteHandler
 
 	app.SetAnteHandler(anteHandler)
 	app.SetMidBlocker(app.MidBlocker)
@@ -1294,10 +1292,12 @@ func (app *App) DeliverTxWithResult(ctx sdk.Context, tx []byte, typedTx sdk.Tx) 
 		Tx: tx,
 	}, typedTx, sha256.Sum256(tx))
 
-	appMetrics.txGas.Add(ctx.Context(), deliverTxResp.GasUsed,
-		otelmetric.WithAttributes(attribute.String("type", "gas_used")))
-	appMetrics.txGas.Add(ctx.Context(), deliverTxResp.GasWanted,
-		otelmetric.WithAttributes(attribute.String("type", "gas_wanted")))
+	if !ctx.IsTracing() {
+		appMetrics.txGas.Add(ctx.Context(), deliverTxResp.GasUsed,
+			otelmetric.WithAttributes(attribute.String("type", "gas_used")))
+		appMetrics.txGas.Add(ctx.Context(), deliverTxResp.GasWanted,
+			otelmetric.WithAttributes(attribute.String("type", "gas_wanted")))
+	}
 
 	return &abci.ExecTxResult{
 		Code:      deliverTxResp.Code,
@@ -2536,7 +2536,7 @@ func (app *App) RegisterLocalServices(node client.LocalClient) {
 	// Autobahn serves the node's EVM-only JSON-RPC. Cosmos evmrpc would bind
 	// the same 8545 once Initialized fires (mock-app forwards InitChain).
 	if app.evmRPCConfig.HTTPEnabled && !app.autobahnEnabled {
-		evmHTTPServer, err := evmrpc.NewEVMHTTPServer(app.evmRPCConfig, node, &app.EvmKeeper, app.BeginBlockKeepers, app.BaseApp, app.TracerAnteHandler, app.RPCContextProvider, app.RPCContextProviderWithoutConsensusParams, txConfigProvider, DefaultNodeHome, app.GetStateStore(), app.autobahnEnabled, headNotifier, traceCtxProvider)
+		evmHTTPServer, err := evmrpc.NewEVMHTTPServer(app.evmRPCConfig, node, &app.EvmKeeper, app.BeginBlockKeepers, app, app.RPCContextProvider, app.RPCContextProviderWithoutConsensusParams, txConfigProvider, DefaultNodeHome, app.GetStateStore(), app.autobahnEnabled, headNotifier, traceCtxProvider)
 		if err != nil {
 			panic(err)
 		}
@@ -2549,7 +2549,7 @@ func (app *App) RegisterLocalServices(node client.LocalClient) {
 	}
 
 	if app.evmRPCConfig.WSEnabled && !app.autobahnEnabled {
-		evmWSServer, err := evmrpc.NewEVMWebSocketServer(app.evmRPCConfig, node, &app.EvmKeeper, app.BeginBlockKeepers, app.BaseApp, app.TracerAnteHandler, rpcCtxProvider, app.RPCContextProviderWithoutConsensusParams, txConfigProvider, DefaultNodeHome, app.GetStateStore(), app.autobahnEnabled, headNotifier)
+		evmWSServer, err := evmrpc.NewEVMWebSocketServer(app.evmRPCConfig, node, &app.EvmKeeper, app.BeginBlockKeepers, app, rpcCtxProvider, app.RPCContextProviderWithoutConsensusParams, txConfigProvider, DefaultNodeHome, app.GetStateStore(), app.autobahnEnabled, headNotifier)
 		if err != nil {
 			panic(err)
 		}

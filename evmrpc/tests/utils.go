@@ -150,6 +150,17 @@ func SetupTestServer(
 	blocks [][][]byte,
 	initializer ...func(sdk.Context, *app.App),
 ) TestServer {
+	return SetupTestServerWithConfig(t, func(*evmrpcconfig.Config) {}, blocks, initializer...)
+}
+
+// SetupTestServerWithConfig is SetupTestServer with configure applied to the EVM RPC
+// config of the server.
+func SetupTestServerWithConfig(
+	t *testing.T,
+	configure func(*evmrpcconfig.Config),
+	blocks [][][]byte,
+	initializer ...func(sdk.Context, *app.App),
+) TestServer {
 	a, res := initializeApp(t, "sei-test", initializer...)
 	mockClient := &MockClient{blocks: append([][][]byte{{}}, blocks...)}
 	mockClient.recordBlockResult(res.TxResults, res.ConsensusParamUpdates, res.Events)
@@ -174,7 +185,7 @@ func SetupTestServer(
 		_, _ = a.Commit(context.Background())
 		mockClient.recordBlockResult(res.TxResults, res.ConsensusParamUpdates, res.Events)
 	}
-	return setupTestServer(a, a.RPCContextProvider, mockClient)
+	return setupTestServer(a, a.RPCContextProvider, mockClient, configure)
 }
 
 func SetupMockPacificTestServer(t *testing.T, initializer func(*app.App, *MockClient) sdk.Context) TestServer {
@@ -190,19 +201,33 @@ func setupTestServer(
 	a *app.App,
 	ctxProvider func(int64) sdk.Context,
 	mockClient *MockClient,
+	configure ...func(*evmrpcconfig.Config),
+) TestServer {
+	return setupTestServerWithExecutor(a, a, ctxProvider, mockClient, configure...)
+}
+
+// setupTestServerWithExecutor is setupTestServer with traces replaying transactions on executor.
+func setupTestServerWithExecutor(
+	a *app.App,
+	executor evmrpc.TxExecutor,
+	ctxProvider func(int64) sdk.Context,
+	mockClient *MockClient,
+	configure ...func(*evmrpcconfig.Config),
 ) TestServer {
 	port := int(portProvider.Add(1))
 	cfg := evmrpcconfig.DefaultConfig
 	cfg.HTTPEnabled = true
 	cfg.HTTPPort = port
 	cfg.EnabledLegacySeiApis = evmrpc.SeiLegacyAllGatedMethodNames()
+	for _, c := range configure {
+		c(&cfg)
+	}
 	s, err := evmrpc.NewEVMHTTPServer(
 		cfg,
 		mockClient,
 		&a.EvmKeeper,
 		a.BeginBlockKeepers,
-		a.BaseApp,
-		a.TracerAnteHandler,
+		executor,
 		ctxProvider,
 		func(height int64) sdk.Context { return ctxProvider(height).WithConsensusParams(nil) },
 		func(int64) client.TxConfig { return a.GetTxConfig() },

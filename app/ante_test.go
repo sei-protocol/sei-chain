@@ -69,7 +69,7 @@ func (suite *AnteTestSuite) SetupTest(isCheckTx bool) {
 	tr := defaultTracer.Tracer("component-main")
 
 	tracingInfo := tracing.NewTracingInfo(tr, true)
-	antehandler, _, err := app.NewAnteHandler(
+	antehandler, err := app.NewAnteHandler(
 		app.HandlerOptions{
 			HandlerOptions: ante.HandlerOptions{
 				AccountKeeper:   suite.App.AccountKeeper,

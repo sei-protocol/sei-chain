@@ -189,7 +189,6 @@ func TestSimulationStateAtResolvedHeightCarriesRequestContext(t *testing.T) {
 		tmClient,
 		&evmrpc.SimulateConfig{},
 		nil,
-		nil,
 		evmrpc.NewBlockCache(1),
 		&sync.Mutex{},
 		watermarks,
@@ -341,7 +340,7 @@ func TestAdditionalReceiptHandlersReturnDeadlineExceededDuringRead(t *testing.T)
 		{
 			name: "trace backend transaction",
 			read: func(ctx context.Context, ctxProvider func(int64) sdk.Context, _ *evmrpc.WatermarkManager) error {
-				backend := evmrpc.NewTraceBackendForTest(EVMKeeper, ctxProvider)
+				backend := evmrpc.NewBackend(ctxProvider, EVMKeeper, legacyabci.BeginBlockKeepers{}, nil, nil, nil, nil, nil, nil, nil)
 				_, _, _, _, _, err := backend.GetTransaction(ctx, common.Hash{})
 				return err
 			},

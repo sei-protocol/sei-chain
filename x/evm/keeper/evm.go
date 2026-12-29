@@ -78,7 +78,7 @@ func (k *Keeper) CallEVM(ctx sdk.Context, from common.Address, to *common.Addres
 		From:      from,
 	}
 	// should not increment nonce since this isn't a transaction
-	res, err := k.applyEVMMessage(ctx, evmMsg, stateDB, gp, false)
+	res, err := k.applyEVMMessage(ctx, evmMsg, stateDB, gp, false, nil)
 	if err != nil {
 		return nil, err
 	}

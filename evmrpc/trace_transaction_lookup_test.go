@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/eth/tracers"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/x/evm/keeper"
 	evmtypes "github.com/sei-protocol/sei-chain/x/evm/types"
@@ -28,11 +27,12 @@ func TestTraceTransactionSurfacesLookupError(t *testing.T) {
 	k := &keeper.Keeper{}
 	k.SetReceiptStoreForTesting(&failingReceiptStore{})
 	ctxProvider := func(int64) sdk.Context { return sdk.Context{} }
+	backend := &Backend{keeper: k, ctxProvider: ctxProvider}
 	api := &DebugAPI{
-		tracersAPI:   tracers.NewAPI(newSlowIterTraceBackend(newSlowSkipStore())),
+		tracersAPI:   replayTracer{backend: backend},
 		keeper:       k,
 		ctxProvider:  ctxProvider,
-		backend:      &Backend{keeper: k, ctxProvider: ctxProvider},
+		backend:      backend,
 		traceTimeout: time.Second,
 	}
 

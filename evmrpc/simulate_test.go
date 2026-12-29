@@ -14,17 +14,13 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/export"
 	"github.com/ethereum/go-ethereum/rpc"
-	"github.com/ethereum/go-ethereum/trie"
 	"github.com/sei-protocol/sei-chain/app"
 	"github.com/sei-protocol/sei-chain/app/legacyabci"
 	"github.com/sei-protocol/sei-chain/evmrpc"
 	"github.com/sei-protocol/sei-chain/example/contracts/simplestorage"
-	bam "github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
-	cosmostestutil "github.com/sei-protocol/sei-chain/sei-cosmos/testutil"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	txtypes "github.com/sei-protocol/sei-chain/sei-cosmos/types/tx"
 	banktypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/bank/types"
@@ -41,7 +37,6 @@ import (
 	"github.com/sei-protocol/sei-chain/x/evm/types"
 	"github.com/sei-protocol/sei-chain/x/evm/types/ethtx"
 	"github.com/stretchr/testify/require"
-	dbm "github.com/tendermint/tm-db"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -146,8 +141,7 @@ func TestChainConfigReflectsSstoreParam(t *testing.T) {
 		func(int64) client.TxConfig { return encodingCfg.TxConfig },
 		tmClient,
 		&SConfig,
-		testApp.BaseApp,
-		testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.NewBlockCache(3000),
 		&sync.Mutex{},
 		watermarks,
@@ -229,8 +223,7 @@ func TestEstimateGasAfterCallsMaxCalls(t *testing.T) {
 		func(int64) client.TxConfig { return TxConfig },
 		&MockClient{},
 		config,
-		testApp.BaseApp,
-		testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.ConnectionTypeHTTP,
 		evmrpc.NewBlockCache(3000),
 		&sync.Mutex{},
@@ -450,8 +443,7 @@ func TestPreV620UpgradeUsesBaseFeeNil(t *testing.T) {
 		func(int64) client.TxConfig { return TxConfig },
 		tmClient,
 		config,
-		testApp.BaseApp,
-		testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.NewBlockCache(3000),
 		&sync.Mutex{},
 		watermarks,
@@ -492,8 +484,7 @@ func TestPreV620UpgradeUsesBaseFeeNil(t *testing.T) {
 		func(int64) client.TxConfig { return TxConfig },
 		diffTmClient,
 		config,
-		testApp.BaseApp,
-		testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.NewBlockCache(3000),
 		&sync.Mutex{},
 		diffWatermarks,
@@ -527,7 +518,7 @@ func TestGasLimitUsesConsensusOrConfig(t *testing.T) {
 	backend := evmrpc.NewBackend(ctxProvider, &testApp.EvmKeeper,
 		legacyabci.BeginBlockKeepers{},
 		func(int64) client.TxConfig { return TxConfig },
-		tmClient, cfg, testApp.BaseApp, testApp.TracerAnteHandler, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks)
+		tmClient, cfg, testApp, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks)
 
 	header, err := backend.HeaderByNumber(context.Background(), 1)
 	require.NoError(t, err)
@@ -554,7 +545,7 @@ func TestGasLimitFallbackToDefault(t *testing.T) {
 	primeReceiptStore(t, testApp.EvmKeeper.ReceiptStore(), 1)
 	tmClient1 := &MockClient{}
 	watermarks1 := evmrpc.NewWatermarkManager(tmClient1, ctxProvider1, nil, testApp.EvmKeeper.ReceiptStore())
-	backend1 := evmrpc.NewBackend(ctxProvider1, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig }, tmClient1, cfg, testApp.BaseApp, testApp.TracerAnteHandler, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks1)
+	backend1 := evmrpc.NewBackend(ctxProvider1, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig }, tmClient1, cfg, testApp, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks1)
 	h1, err := backend1.HeaderByNumber(context.Background(), 1)
 	require.NoError(t, err)
 	require.Equal(t, uint64(10_000_000), h1.GasLimit) // DefaultBlockGasLimit
@@ -569,7 +560,7 @@ func TestGasLimitFallbackToDefault(t *testing.T) {
 	}
 	bcClient := &bcAlwaysFailClient{MockClient: &MockClient{}}
 	watermarks2 := evmrpc.NewWatermarkManager(bcClient, ctxProvider2, nil, testApp.EvmKeeper.ReceiptStore())
-	backend2 := evmrpc.NewBackend(ctxProvider2, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig }, bcClient, cfg, testApp.BaseApp, testApp.TracerAnteHandler, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks2)
+	backend2 := evmrpc.NewBackend(ctxProvider2, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig }, bcClient, cfg, testApp, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks2)
 	_, err = backend2.HeaderByNumber(context.Background(), 1)
 	require.Error(t, err)
 }
@@ -591,7 +582,7 @@ func TestSimulateBackendBlockResolutionCoverage(t *testing.T) {
 	watermarks := evmrpc.NewWatermarkManager(tmClient, ctxProvider, nil, testApp.EvmKeeper.ReceiptStore())
 	backend := evmrpc.NewBackend(ctxProvider, &testApp.EvmKeeper,
 		legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig },
-		tmClient, cfg, testApp.BaseApp, testApp.TracerAnteHandler, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks)
+		tmClient, cfg, testApp, evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks)
 
 	t.Run("CurrentHeader_fetches_block_then_getHeader", func(t *testing.T) {
 		h := backend.CurrentHeader()
@@ -605,7 +596,7 @@ func TestSimulateBackendBlockResolutionCoverage(t *testing.T) {
 		wm := evmrpc.NewWatermarkManager(bcClient, ctxProvider, nil, testApp.EvmKeeper.ReceiptStore())
 		b2 := evmrpc.NewBackend(ctxProvider, &testApp.EvmKeeper,
 			legacyabci.BeginBlockKeepers{}, func(int64) client.TxConfig { return TxConfig },
-			bcClient, cfg, testApp.BaseApp, testApp.TracerAnteHandler, evmrpc.NewBlockCache(3000), &sync.Mutex{}, wm)
+			bcClient, cfg, testApp, evmrpc.NewBlockCache(3000), &sync.Mutex{}, wm)
 		h := b2.CurrentHeader()
 		require.NotNil(t, h)
 		require.Equal(t, int64(1), h.Number.Int64())
@@ -658,8 +649,7 @@ func TestSimulationAPIRequestLimiter(t *testing.T) {
 			func(int64) client.TxConfig { return TxConfig },
 			&MockClient{},
 			config,
-			testApp.BaseApp,
-			testApp.TracerAnteHandler,
+			testApp,
 			evmrpc.ConnectionTypeHTTP,
 			evmrpc.NewBlockCache(3000),
 			&sync.Mutex{},
@@ -1036,7 +1026,7 @@ func TestBlockByNumberResolvesLatestToSafeLatest(t *testing.T) {
 	backend := evmrpc.NewBackend(
 		ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
 		func(int64) client.TxConfig { return TxConfig }, tmClient, &SConfig,
-		testApp.BaseApp, testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks,
 	)
 
@@ -1093,22 +1083,15 @@ func TestStateAtBlockReplaysIncrementalTallyActivationAndGapBoundary(t *testing.
 			func(int64) client.TxConfig { return TxConfig },
 			tmClient,
 			&SConfig,
-			testApp.BaseApp,
-			testApp.TracerAnteHandler,
+			testApp,
 			evmrpc.NewBlockCache(3000),
 			&sync.Mutex{},
 			watermarks,
 		)
-		block := ethtypes.NewBlock(
-			&ethtypes.Header{Number: big.NewInt(height), Time: uint64(blockTime.Unix()), Difficulty: big.NewInt(0)}, //nolint:gosec
-			&ethtypes.Body{},
-			nil,
-			trie.NewStackTrie(nil),
-		)
-		stateDB, release, err := backend.StateAtBlock(t.Context(), block, nil, true, false)
+		ctx, release, err := backend.InitializeBlockForTest(t.Context(), height)
 		require.NoError(t, err)
 		t.Cleanup(release)
-		return stateDB.(*state.DBImpl)
+		return state.NewDBImpl(ctx, &testApp.EvmKeeper, true)
 	}
 
 	v67State := stateAtBlock(v67UpgradeHeight, v67UpgradeTime)
@@ -1196,22 +1179,15 @@ func TestStateAtBlockRetracesLockedCoinsLookupFromRecordedUpgradeHeights(t *test
 			func(int64) client.TxConfig { return TxConfig },
 			tmClient,
 			&SConfig,
-			testApp.BaseApp,
-			testApp.TracerAnteHandler,
+			testApp,
 			evmrpc.NewBlockCache(3000),
 			&sync.Mutex{},
 			watermarks,
 		)
-		block := ethtypes.NewBlock(
-			&ethtypes.Header{Number: big.NewInt(height), Time: uint64(blockTime(height).Unix()), Difficulty: big.NewInt(0)}, //nolint:gosec
-			&ethtypes.Body{},
-			nil,
-			trie.NewStackTrie(nil),
-		)
-		stateDB, release, err := backend.StateAtBlock(t.Context(), block, nil, true, false)
+		ctx, release, err := backend.InitializeBlockForTest(t.Context(), height)
 		require.NoError(t, err)
 		t.Cleanup(release)
-		return stateDB.(*state.DBImpl)
+		return state.NewDBImpl(ctx, &testApp.EvmKeeper, true)
 	}
 	gasConsumedBy := func(ctx sdk.Context, f func(sdk.Context)) sdk.Gas {
 		ctx = ctx.WithGasMeter(sdk.NewInfiniteGasMeter(1, 1))
@@ -1324,26 +1300,24 @@ func TestTraceBlockByNumberUsesCompatDecoderForHistoricalCosmosTx(t *testing.T) 
 			backend := evmrpc.NewBackend(
 				ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
 				func(int64) client.TxConfig { return TxConfig }, tmClient, &SConfig,
-				testApp.BaseApp, testApp.TracerAnteHandler,
+				testApp,
 				evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks,
 			)
 
-			ethBlock, metadata, err := backend.BlockWithTraceMetadataByNumber(context.Background(), rpc.BlockNumber(blockHeight))
+			evmTxs, replayedTxs, err := backend.BlockToReplayForTest(context.Background(), rpc.BlockNumber(blockHeight))
 			require.NoError(t, err)
-			require.Len(t, ethBlock.Transactions(), 0)
-			require.Len(t, metadata, 1)
-			require.False(t, metadata[0].ShouldIncludeInTraceResult)
-			require.NotNil(t, metadata[0].TraceRunnable)
+			require.Zero(t, evmTxs)
+			require.Equal(t, 1, replayedTxs)
 
 			strictTmClient := &fixedBlockClient{block: makeBlock(v65Height)}
 			strictWatermarks := evmrpc.NewWatermarkManager(strictTmClient, ctxProvider, nil, testApp.EvmKeeper.ReceiptStore())
 			strictBackend := evmrpc.NewBackend(
 				ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
 				func(int64) client.TxConfig { return TxConfig }, strictTmClient, &SConfig,
-				testApp.BaseApp, testApp.TracerAnteHandler,
+				testApp,
 				evmrpc.NewBlockCache(3000), &sync.Mutex{}, strictWatermarks,
 			)
-			_, _, err = strictBackend.BlockWithTraceMetadataByNumber(context.Background(), rpc.BlockNumber(v65Height))
+			_, _, err = strictBackend.BlockToReplayForTest(context.Background(), rpc.BlockNumber(v65Height))
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "does not match canonical size")
 		})
@@ -1417,15 +1391,13 @@ func TestTraceBlockByNumberUsesCompatDecoderForHistoricalAuthInfo(t *testing.T) 
 	compatBackend := evmrpc.NewBackend(
 		ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
 		func(int64) client.TxConfig { return TxConfig }, compatTmClient, &SConfig,
-		testApp.BaseApp, testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.NewBlockCache(3000), &sync.Mutex{}, compatWatermarks,
 	)
-	ethBlock, metadata, err := compatBackend.BlockWithTraceMetadataByNumber(context.Background(), rpc.BlockNumber(preV67Height))
+	evmTxs, replayedTxs, err := compatBackend.BlockToReplayForTest(context.Background(), rpc.BlockNumber(preV67Height))
 	require.NoError(t, err)
-	require.Len(t, ethBlock.Transactions(), 0)
-	require.Len(t, metadata, 1)
-	require.False(t, metadata[0].ShouldIncludeInTraceResult)
-	require.NotNil(t, metadata[0].TraceRunnable)
+	require.Zero(t, evmTxs)
+	require.Equal(t, 1, replayedTxs)
 
 	// v6.7+: AuthInfo checks are enforced for tracing.
 	strictTmClient := &fixedBlockClient{block: makeBlock(v67Height)}
@@ -1433,33 +1405,31 @@ func TestTraceBlockByNumberUsesCompatDecoderForHistoricalAuthInfo(t *testing.T) 
 	strictBackend := evmrpc.NewBackend(
 		ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
 		func(int64) client.TxConfig { return TxConfig }, strictTmClient, &SConfig,
-		testApp.BaseApp, testApp.TracerAnteHandler,
+		testApp,
 		evmrpc.NewBlockCache(3000), &sync.Mutex{}, strictWatermarks,
 	)
-	_, _, err = strictBackend.BlockWithTraceMetadataByNumber(context.Background(), rpc.BlockNumber(v67Height))
+	_, _, err = strictBackend.BlockToReplayForTest(context.Background(), rpc.BlockNumber(v67Height))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "does not match canonical size")
 	require.Contains(t, err.Error(), "auth info")
 }
 
-// TestBlockByNumberNonTracedTxPassesTxBytes verifies that when BlockByNumber
-// produces a TraceRunnable for a non-EVM (Cosmos) transaction, the runnable
-// calls DeliverTx with req.Tx populated. An empty req.Tx causes ctx.TxBytes()
-// to be nil inside the ante handler, which zeroes out TxSizeCostPerByte gas
-// and diverges from what actually happened on-chain.
-func TestBlockByNumberNonTracedTxPassesTxBytes(t *testing.T) {
-	const blockHeight = int64(42)
+// recordingExecutor is a TxExecutor that keeps what it was given instead of executing it.
+type recordingExecutor struct {
+	txs     [][]byte
+	indexes []int
+}
 
-	// Build a minimal BaseApp whose sole purpose is to capture ctx.TxBytes()
-	// as seen by the ante handler. BaseApp sets ctx.TxBytes = req.Tx before
-	// invoking the ante handler, so this is the correct interception point.
-	var capturedTxBytes []byte
-	minApp := bam.NewBaseApp("test", dbm.NewMemDB(), TxConfig.TxDecoder(), nil, &cosmostestutil.TestAppOpts{})
-	minApp.SetAnteHandler(func(ctx sdk.Context, _ sdk.Tx) (sdk.Context, error) {
-		capturedTxBytes = ctx.TxBytes()
-		return ctx, fmt.Errorf("stop") // short-circuit; we only need ante
-	})
-	minApp.Seal()
+func (e *recordingExecutor) DeliverTxWithResult(ctx sdk.Context, tx []byte, _ sdk.Tx) *abci.ExecTxResult {
+	e.txs = append(e.txs, tx)
+	e.indexes = append(e.indexes, ctx.TxIndex())
+	return &abci.ExecTxResult{}
+}
+
+// TestTraceBlockReplaysCosmosTx verifies that tracing a block hands its non-EVM transactions to the
+// executor with their raw bytes, which their gas charge depends on, and their position in the block.
+func TestTraceBlockReplaysCosmosTx(t *testing.T) {
+	const blockHeight = int64(42)
 
 	testApp := app.Setup(t, false, false, false)
 	_, fromAddr := testkeeper.MockAddressPair()
@@ -1477,7 +1447,7 @@ func TestBlockByNumberNonTracedTxPassesTxBytes(t *testing.T) {
 		BlockID: tmtypes.BlockID{Hash: bytes.HexBytes(mustHexToBytes("0000000000000000000000000000000000000000000000000000000000000042"))},
 		Block: &tmtypes.Block{
 			Header:     mockBlockHeader(blockHeight),
-			Data:       tmtypes.Data{Txs: []tmtypes.Tx{rawTx}},
+			Data:       tmtypes.Data{Txs: []tmtypes.Tx{rawTx, rawTx}},
 			LastCommit: &tmtypes.Commit{Height: blockHeight},
 		},
 	}
@@ -1492,23 +1462,19 @@ func TestBlockByNumberNonTracedTxPassesTxBytes(t *testing.T) {
 	primeReceiptStore(t, testApp.EvmKeeper.ReceiptStore(), blockHeight)
 	tmClient := &fixedBlockClient{block: tmBlock}
 	watermarks := evmrpc.NewWatermarkManager(tmClient, ctxProvider, nil, testApp.EvmKeeper.ReceiptStore())
+	executor := &recordingExecutor{}
 	backend := evmrpc.NewBackend(
-		ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
+		ctxProvider, &testApp.EvmKeeper, testApp.BeginBlockKeepers,
 		func(int64) client.TxConfig { return TxConfig }, tmClient, &SConfig,
-		minApp, testApp.TracerAnteHandler,
+		executor,
 		evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks,
 	)
 
-	_, metadata, err := backend.BlockWithTraceMetadataByNumber(context.Background(), rpc.BlockNumber(blockHeight))
+	results, err := evmrpc.TraceBlockForTest(t.Context(), backend, rpc.BlockNumber(blockHeight))
 	require.NoError(t, err)
-	require.Len(t, metadata, 1)
-	require.NotNil(t, metadata[0].TraceRunnable)
-
-	sdkCtx := testApp.GetContextForDeliverTx([]byte(rawTx)).WithBlockHeight(blockHeight)
-	stateDB := state.NewDBImpl(sdkCtx, &testApp.EvmKeeper, false)
-	metadata[0].TraceRunnable(stateDB)
-
-	require.Equal(t, []byte(rawTx), capturedTxBytes, "DeliverTx must receive the raw tx bytes so ante handler gas charging is faithful to the original execution")
+	require.Empty(t, results)
+	require.Equal(t, [][]byte{rawTx, rawTx}, executor.txs)
+	require.Equal(t, []int{0, 1}, executor.indexes)
 }
 
 // TestGetTransactionUsesBlockIDHash pins down the GetTransaction → blockHash
@@ -1643,7 +1609,7 @@ func TestGetTransactionUsesBlockIDHash(t *testing.T) {
 			backend := evmrpc.NewBackend(
 				ctxProvider, &testApp.EvmKeeper, legacyabci.BeginBlockKeepers{},
 				func(int64) client.TxConfig { return TxConfig }, tmClient, &SConfig,
-				testApp.BaseApp, testApp.TracerAnteHandler,
+				testApp,
 				evmrpc.NewBlockCache(3000), &sync.Mutex{}, watermarks,
 			)
 

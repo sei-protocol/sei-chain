@@ -4,22 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"math/big"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/consensus"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/eth/tracers"
-	"github.com/ethereum/go-ethereum/eth/tracers/tracersutils"
-	"github.com/ethereum/go-ethereum/ethdb"
-	"github.com/ethereum/go-ethereum/export"
-	"github.com/ethereum/go-ethereum/params"
-	"github.com/ethereum/go-ethereum/rpc"
-	"github.com/ethereum/go-ethereum/trie"
 	storetypes "github.com/sei-protocol/sei-chain/sei-cosmos/store/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -27,18 +17,18 @@ import (
 )
 
 // TestTraceTransactionTimeoutReleasesSemaphore sends debug_traceTransaction
-// through a StateAtTransaction that blocks in an SS-shaped skip loop. The
+// through a replay that blocks in an SS-shaped skip loop. The
 // first call returns the deadline, a concurrent call is rejected as busy, and
 // the semaphore slot is free afterwards.
 func TestTraceTransactionTimeoutReleasesSemaphore(t *testing.T) {
 	t.Parallel()
 
 	store := newSlowSkipStore()
-	backend := newSlowIterTraceBackend(store)
+	hash := common.HexToHash("0x01")
 	k := newTestKeeperWithReceiptStore()
 	ctxProvider := func(int64) sdk.Context { return sdk.Context{} }
 	api := &DebugAPI{
-		tracersAPI:         tracers.NewAPI(backend),
+		tracersAPI:         slowIterTracer{store: store},
 		keeper:             k,
 		ctxProvider:        ctxProvider,
 		backend:            &Backend{keeper: k, ctxProvider: ctxProvider},
@@ -48,17 +38,17 @@ func TestTraceTransactionTimeoutReleasesSemaphore(t *testing.T) {
 
 	firstErr := make(chan error, 1)
 	go func() {
-		_, err := api.TraceTransaction(t.Context(), backend.tx.Hash(), nil)
+		_, err := api.TraceTransaction(t.Context(), hash, nil)
 		firstErr <- err
 	}()
 
 	select {
 	case <-store.entered:
 	case <-time.After(2 * time.Second):
-		t.Fatal("StateAtTransaction did not enter the skip loop")
+		t.Fatal("the replay did not enter the skip loop")
 	}
 
-	_, busyErr := api.TraceTransaction(t.Context(), backend.tx.Hash(), nil)
+	_, busyErr := api.TraceTransaction(t.Context(), hash, nil)
 	require.ErrorIs(t, busyErr, errTraceConcurrencyLimit)
 
 	select {
@@ -75,7 +65,7 @@ func TestTraceTransactionTimeoutReleasesSemaphore(t *testing.T) {
 		t.Fatal("expected the timed-out trace to release the semaphore")
 	}
 
-	_, err := api.TraceTransaction(t.Context(), backend.tx.Hash(), nil)
+	_, err := api.TraceTransaction(t.Context(), hash, nil)
 	require.NotErrorIs(t, err, errTraceConcurrencyLimit)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
@@ -157,99 +147,22 @@ type oneStoreMS struct {
 
 func (m *oneStoreMS) GetKVStore(sdk.StoreKey) sdk.KVStore { return m.kv }
 
-type slowIterTraceBackend struct {
-	block *ethtypes.Block
-	tx    *ethtypes.Transaction
+// slowIterTracer is a txTracer whose TraceTransaction iterates over store.
+type slowIterTracer struct {
+	txTracer
 	store *slowSkipStore
 }
 
-var _ tracers.Backend = (*slowIterTraceBackend)(nil)
-
-func newSlowIterTraceBackend(store *slowSkipStore) *slowIterTraceBackend {
-	tx := ethtypes.NewTx(&ethtypes.LegacyTx{
-		Nonce:    0,
-		GasPrice: big.NewInt(1),
-		Gas:      21000,
-		To:       &common.Address{},
-	})
-	header := &ethtypes.Header{
-		Number:     big.NewInt(8),
-		Time:       1,
-		Difficulty: big.NewInt(0),
-	}
-	block := ethtypes.NewBlock(header, &ethtypes.Body{Transactions: ethtypes.Transactions{tx}}, nil, trie.NewStackTrie(nil))
-	return &slowIterTraceBackend{block: block, tx: tx, store: store}
-}
-
-func (b *slowIterTraceBackend) HeaderByHash(context.Context, common.Hash) (*ethtypes.Header, error) {
-	return b.block.Header(), nil
-}
-
-func (b *slowIterTraceBackend) HeaderByNumber(context.Context, rpc.BlockNumber) (*ethtypes.Header, error) {
-	return b.block.Header(), nil
-}
-
-func (b *slowIterTraceBackend) CurrentHeader() *ethtypes.Header {
-	return b.block.Header()
-}
-
-func (b *slowIterTraceBackend) BlockByHash(context.Context, common.Hash) (*ethtypes.Block, error) {
-	return b.block, nil
-}
-
-func (b *slowIterTraceBackend) BlockByNumber(context.Context, rpc.BlockNumber) (*ethtypes.Block, error) {
-	return b.block, nil
-}
-
-func (b *slowIterTraceBackend) BlockWithTraceMetadataByHash(context.Context, common.Hash) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
-	return b.block, nil, nil
-}
-
-func (b *slowIterTraceBackend) BlockWithTraceMetadataByNumber(context.Context, rpc.BlockNumber) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
-	return b.block, nil, nil
-}
-
-func (b *slowIterTraceBackend) GetCanonicalTransaction(common.Hash) (bool, *ethtypes.Transaction, common.Hash, uint64, uint64) {
-	return true, b.tx, b.block.Hash(), b.block.NumberU64(), 0
-}
-
-func (b *slowIterTraceBackend) TxIndexDone() bool { return true }
-
-func (b *slowIterTraceBackend) RPCGasCap() uint64 { return 0 }
-
-func (b *slowIterTraceBackend) ChainConfig() *params.ChainConfig { return params.TestChainConfig }
-
-func (b *slowIterTraceBackend) ChainConfigAtHeight(int64) *params.ChainConfig {
-	return params.TestChainConfig
-}
-
-func (b *slowIterTraceBackend) Engine() consensus.Engine { return nil }
-
-func (b *slowIterTraceBackend) ChainDb() ethdb.Database { return nil }
-
-func (b *slowIterTraceBackend) StateAtBlock(context.Context, *ethtypes.Block, vm.SeiStateDB, bool, bool) (vm.SeiStateDB, tracers.StateReleaseFunc, error) {
-	return nil, func() {}, errors.New("unused")
-}
-
-func (b *slowIterTraceBackend) GetCustomPrecompiles(int64) map[common.Address]vm.CustomPrecompiledContract {
-	return nil
-}
-
-func (b *slowIterTraceBackend) PrepareTx(vm.StateDB, *ethtypes.Transaction) error { return nil }
-
-func (b *slowIterTraceBackend) GetBlockContext(context.Context, *ethtypes.Block, vm.StateDB, export.ChainContextBackend) (vm.BlockContext, error) {
-	return vm.BlockContext{}, errors.New("unused")
-}
-
-func (b *slowIterTraceBackend) StateAtTransaction(ctx context.Context, _ *ethtypes.Block, _ int) (*ethtypes.Transaction, vm.BlockContext, vm.SeiStateDB, tracers.StateReleaseFunc, error) {
+func (s slowIterTracer) TraceTransaction(ctx context.Context, hash common.Hash, _ *tracers.TraceConfig) (_ interface{}, err error) {
+	defer recoverTracePanic(&err, "tx: "+hash.Hex())
 	key := sdk.NewKVStoreKey("evm")
-	sdkCtx := sdk.NewContext(&oneStoreMS{kv: b.store}, tmproto.Header{}, false).WithContext(ctx)
+	sdkCtx := sdk.NewContext(&oneStoreMS{kv: s.store}, tmproto.Header{}, false).WithContext(ctx)
 	iter := sdkCtx.KVStore(key).Iterator(nil, nil)
 	defer func() { _ = iter.Close() }()
 	for ; iter.Valid(); iter.Next() {
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, vm.BlockContext{}, nil, func() {}, err
+		return nil, err
 	}
-	return nil, vm.BlockContext{}, nil, func() {}, errors.New("slow iteration returned without deadline")
+	return nil, errors.New("slow iteration returned without deadline")
 }

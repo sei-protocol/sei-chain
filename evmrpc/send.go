@@ -19,7 +19,6 @@ import (
 
 	"github.com/sei-protocol/sei-chain/app/legacyabci"
 	"github.com/sei-protocol/sei-chain/precompiles/wasmd"
-	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/client"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
@@ -61,8 +60,7 @@ func NewSendAPI(
 	ctxProvider func(int64) sdk.Context,
 	homeDir string,
 	simulateConfig *SimulateConfig,
-	app *baseapp.BaseApp,
-	antehandler sdk.AnteHandler,
+	app TxExecutor,
 	connectionType ConnectionType,
 	methodTimeout utils.Option[time.Duration],
 	globalBlockCache BlockCache,
@@ -76,7 +74,7 @@ func NewSendAPI(
 		keeper:           k,
 		ctxProvider:      ctxProvider,
 		homeDir:          homeDir,
-		backend:          NewBackend(ctxProvider, k, beginBlockKeepers, txConfigProvider, tmClient, simulateConfig, app, antehandler, globalBlockCache, cacheCreationMutex, watermarks),
+		backend:          NewBackend(ctxProvider, k, beginBlockKeepers, txConfigProvider, tmClient, simulateConfig, app, globalBlockCache, cacheCreationMutex, watermarks),
 		connectionType:   connectionType,
 		methodTimeout:    methodTimeout,
 	}
