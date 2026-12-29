@@ -456,6 +456,15 @@ func (s *State) NextQC() types.RoadHeight {
 	panic("unreachable")
 }
 
+// IsCommitted reports whether the last CommitQC that s holds commits lane block n of lane. It returns
+// false when s holds no CommitQC.
+func (s *State) IsCommitted(lane types.LaneID, n types.LaneHeight) bool {
+	for inner := range s.inner.Lock() {
+		return n < types.LaneRangeOpt(inner.lastCommitQC(), lane).Next()
+	}
+	panic("unreachable")
+}
+
 // NextFullBlock returns the first road height without a complete set of lane blocks.
 func (s *State) NextFullBlock() types.RoadHeight {
 	for inner := range s.inner.Lock() {

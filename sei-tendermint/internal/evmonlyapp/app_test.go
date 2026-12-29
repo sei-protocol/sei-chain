@@ -2045,7 +2045,7 @@ func TestEVMOnlyApplicationChecksLifecycleRanges(t *testing.T) {
 }
 
 func newTestSigner(chainID uint64, workers int) *abevm.Signer {
-	return abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(chainID)), 1024, workers)
+	return abevm.NewChainSigner(chainID, 1024, workers)
 }
 
 // balanceAlloc returns genesis accounts that set a balance and nothing else.

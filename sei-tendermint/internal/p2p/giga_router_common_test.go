@@ -188,9 +188,9 @@ func TestExecutionRunsAheadOfAppHashPush(t *testing.T) {
 	key := atypes.GenSecretKey(rng)
 	app, hashBuilder, state, router, executor := newAppHashTestRouter(t, rng, key)
 
-	qc, blocks := data.TestCommitQCWithPayload(rng, state.Anchor().Load().Epochs[0], []atypes.SecretKey{key}, utils.None[*atypes.CommitQC](), func() *atypes.Payload { return atypes.GenEthPayload(rng) })
-	qc2, blocks2 := data.TestCommitQCWithPayload(rng, state.Anchor().Load().Epochs[0], []atypes.SecretKey{key}, utils.Some(qc.QC()), func() *atypes.Payload { return atypes.GenEthPayload(rng) })
-	qc3, blocks3 := data.TestCommitQCWithPayload(rng, state.Anchor().Load().Epochs[0], []atypes.SecretKey{key}, utils.Some(qc2.QC()), func() *atypes.Payload { return atypes.GenEthPayload(rng) })
+	qc, blocks := data.TestCommitQCWithPayload(rng, state.Anchor().Load().Epochs[0], []atypes.SecretKey{key}, utils.None[*atypes.CommitQC](), func() *atypes.Payload { return atypes.GenEthPayload(rng, 1) })
+	qc2, blocks2 := data.TestCommitQCWithPayload(rng, state.Anchor().Load().Epochs[0], []atypes.SecretKey{key}, utils.Some(qc.QC()), func() *atypes.Payload { return atypes.GenEthPayload(rng, 1) })
+	qc3, blocks3 := data.TestCommitQCWithPayload(rng, state.Anchor().Load().Epochs[0], []atypes.SecretKey{key}, utils.Some(qc2.QC()), func() *atypes.Payload { return atypes.GenEthPayload(rng, 1) })
 	require.Equal(t, state.Anchor().Load().Epochs[0].RoadRange().First, qc.Height())
 	hashBuilder.publishOnReport = true
 

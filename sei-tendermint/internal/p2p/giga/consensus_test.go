@@ -31,7 +31,7 @@ func TestConsensusClientServer(t *testing.T) {
 			node := nodes[rng.Intn(len(env.nodes))]
 			a := node.consensus.Avail()
 			lane := a.LocalLane().OrPanic("local")
-			b, err := a.ProduceLocalBlock(lane, a.NextBlock(lane), types.GenPayload(rng))
+			b, err := a.ProduceLocalBlock(lane, a.NextBlock(lane), types.GenEthPayload(rng, types.TestChainID))
 			if err != nil {
 				return fmt.Errorf("ds.ProduceLocalBlock(): %w", err)
 			}

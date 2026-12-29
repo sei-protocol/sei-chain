@@ -607,6 +607,23 @@ func TestPushBlockAcceptsBlockWithQC(t *testing.T) {
 	require.Equal(t, blocks[0], got)
 }
 
+func TestIsCommittedCoversTheLaneBlocksOfTheLastCommitQC(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ep := registry.MustEpoch(0)
+	lane := ep.Committee().Lanes().At(0)
+	state := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, newTestBlockStore(t, t.TempDir()))
+
+	// No CommitQC commits a block.
+	require.False(t, state.IsCommitted(lane, 0))
+	qc, _ := TestCommitQCOnLane(ep, keys, utils.None[*types.CommitQC](), lane)
+	require.NoError(t, state.PushPartialBlock(ctx, qc, nil))
+	// The CommitQC commits block 0 of the lane, and no block above it.
+	require.True(t, state.IsCommitted(lane, 0))
+	require.False(t, state.IsCommitted(lane, 1))
+}
+
 func TestPushBlockRejectsMismatchedHeader(t *testing.T) {
 	ctx := t.Context()
 	rng := utils.TestRng()
