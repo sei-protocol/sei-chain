@@ -19,7 +19,7 @@ type deleteRequest struct {
 	// The key to delete.
 	key uint64
 
-	// Receives the outcome.
+	// Receives nil once the delete is accepted, or the reason it failed.
 	reply chan error
 }
 
@@ -28,7 +28,7 @@ type pruneRequest struct {
 	// The lowest key to keep.
 	key uint64
 
-	// Receives the outcome.
+	// Receives nil once the prune is accepted, or the reason it failed.
 	reply chan error
 }
 
@@ -52,7 +52,7 @@ type storeBounds struct {
 	// Every accepted write to a key strictly less than this watermark is durable.
 	watermark uint64
 
-	// The lowest key whose object may still exist in the backing store.
+	// The lowest key whose value file may still exist in the backing store.
 	deletionWatermark uint64
 
 	// The lowest key in the store.
@@ -68,11 +68,11 @@ type storeBounds struct {
 	keyCount uint64
 }
 
-// queuedPut is an accepted put not yet handed to the writer.
+// queuedPut is an accepted put not yet handed to the put writer.
 type queuedPut struct {
 	// The key written.
 	key uint64
 
-	// The value written. Closed by the writer, or by the loop if the store stops first.
+	// The value written. Closed by the put writer, or by the loop if the store stops first.
 	stream datalaketypes.DataLakeStream
 }

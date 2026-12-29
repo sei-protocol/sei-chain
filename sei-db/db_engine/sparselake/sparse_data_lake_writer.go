@@ -1,5 +1,5 @@
 // Package sparselake implements datalaketypes.SparseDataLakeWriter and datalaketypes.SparseDataLakeReader over a Go
-// CDK blob bucket, holding one object per key.
+// CDK blob bucket, holding one value file per key.
 package sparselake
 
 import (
@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/sei-protocol/seilog"
@@ -31,15 +30,19 @@ var logger = seilog.NewLogger("db", "db-engine", "cdksparsedatalake")
 
 var _ datalaketypes.SparseDataLakeWriter = (*sparseDataLakeWriter)(nil)
 
-// sparseDataLakeWriter is a datalaketypes.SparseDataLakeWriter backed by a Go CDK blob bucket. Its methods run on their
-// callers' goroutines and hand every change to the store's control loop, a goroutine that owns the fields documented
-// as used only by it.
+// sparseDataLakeWriter is a datalaketypes.SparseDataLakeWriter backed by a Go CDK blob bucket. Goroutine safe.
 type sparseDataLakeWriter struct {
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
 
-	// Performs the store's writes and deletes. Used only by the control loop, which stops it when it exits.
-	writer *bucketWriter
+	// Writes the value files of puts. Used only by the control loop, which stops it when it exits.
+	putWriter *putWriter
+
+	// Writes the store's metadata file. Used only by the control loop, which stops it when it exits.
+	metadataWriter *metadataWriter
+
+	// Deletes the value files of deleted keys. Used only by the control loop, which stops it when it exits.
+	deleter *keyDeleter
 
 	// The store's configuration.
 	config SparseDataLakeConfig
@@ -68,18 +71,18 @@ type sparseDataLakeWriter struct {
 	// The lowest key in the store. Meaningless while the store is empty. Used only by the control loop.
 	firstUnprunedKey uint64
 
-	// The store's keys in ascending order, along with deleted keys the deleter has not yet removed. Used only by
-	// the control loop.
+	// The store's keys in ascending order, along with pruned keys whose prune is not yet durable. Used only by the
+	// control loop.
 	keys *structures.SortedMap[uint64, struct{}]
 
-	// Decides when the objects of deleted keys are deleted, and tracks those deletes. Used only by the control
-	// loop.
-	deleter *deleter
+	// Keys removed from the store whose value files the deleter has not been handed, in ascending order. Used
+	// only by the control loop.
+	keysToDelete *structures.SortedMap[uint64, struct{}]
 
-	// Accepted puts not yet handed to the writer, in key order. Used only by the control loop.
+	// Accepted puts not yet handed to the put writer, in key order. Used only by the control loop.
 	queuedPuts *structures.Deque[*queuedPut]
 
-	// The put handed to the writer and not yet finalized, or nil. Used only by the control loop.
+	// The put handed to the put writer and not yet finalized, or nil. Used only by the control loop.
 	inFlightPut *lakecommon.WriteResult
 
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
@@ -120,25 +123,14 @@ func NewSparseDataLakeWriter(
 	}()
 
 	storeBucket := newStoreBucket(bucket, storeName)
-	// The store reads its part of the bucket only to recover its state.
-	reader := newBucketReader(context.Background(), storeBucket, config)
-	defer reader.Close()
-
-	metrics, err := newDataLakeMetrics(storeName)
-	if err != nil {
-		return nil, fmt.Errorf("create the metrics of store %q: %w", storeName, err)
-	}
-	// Recovery's writes run under ctx, so that ending ctx stops them.
-	recoveryWriter := newBucketWriter(ctx, storeBucket, config, metrics)
-	defer recoveryWriter.Close()
-	state, err := recoverState(ctx, reader, recoveryWriter)
+	state, err := recoverState(ctx, storeBucket)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
 
 	metadata := state.metadata
 	if !metadata.IsNewStore() {
-		if err := recoveryWriter.WriteMetadata(metadata.Serialize()).Wait(); err != nil {
+		if err := storeBucket.WriteMetadata(ctx, metadata.Serialize()); err != nil {
 			return nil, fmt.Errorf("write repaired metadata for store %q: %w", storeName, err)
 		}
 	}
@@ -146,17 +138,26 @@ func NewSparseDataLakeWriter(
 	for _, key := range state.keys {
 		keys.Put(key, struct{}{})
 	}
+	keysToDelete := structures.NewSortedMap[uint64, struct{}]()
+	for _, key := range state.danglingKeys {
+		keysToDelete.Put(key, struct{}{})
+	}
 	firstUnprunedKey := metadata.ScheduledDeletionWatermark()
 	if key, _, ok := keys.PeekFront(); ok {
 		firstUnprunedKey = key
 	}
-	writer := newBucketWriter(context.Background(), storeBucket, config, metrics)
-	deleter := newDeleter(writer, keys, *metadata, state.danglingKeys)
+	metrics, err := newDataLakeMetrics(storeName)
+	if err != nil {
+		return nil, fmt.Errorf("create the metrics of store %q: %w", storeName, err)
+	}
+	metadataWriter := newMetadataWriter(storeBucket)
 	requestQueue := metrics.NewQueueMeter("sparse_datalake_request")
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake := &sparseDataLakeWriter{
 		bucket:                     bucket,
-		writer:                     writer,
+		putWriter:                  newPutWriter(storeBucket, config, metrics),
+		metadataWriter:             metadataWriter,
+		deleter:                    newKeyDeleter(storeBucket),
 		config:                     config,
 		requests:                   make(chan any, config.RequestBufferSize),
 		done:                       make(chan struct{}),
@@ -164,13 +165,12 @@ func NewSparseDataLakeWriter(
 		scheduledDeletionWatermark: metadata.ScheduledDeletionWatermark(),
 		firstUnprunedKey:           firstUnprunedKey,
 		keys:                       keys,
-		deleter:                    deleter,
+		keysToDelete:               keysToDelete,
 		queuedPuts:                 structures.NewDeque[*queuedPut](),
-		metadataManager: newMetadataManager(
-			writer, deleter, config.MetadataWriteInterval, *metadata),
-		metrics:       metrics,
-		requestQueue:  requestQueue,
-		metricsCancel: metricsCancel,
+		metadataManager:            newMetadataManager(metadataWriter, config.MetadataWriteInterval, *metadata),
+		metrics:                    metrics,
+		requestQueue:               requestQueue,
+		metricsCancel:              metricsCancel,
 	}
 	requestQueue.SampleDepth(metricsCtx, metricsSampleIntervalSeconds, func() int { return len(lake.requests) })
 	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
@@ -257,7 +257,7 @@ func (s *sparseDataLakeWriter) GetDurableWatermark() uint64 {
 	return s.bounds().watermark
 }
 
-// GetDeletionWatermark returns the lowest key whose object may still exist. See datalaketypes.SparseDataLakeWriter.
+// GetDeletionWatermark returns the lowest key whose value file may still exist. See datalaketypes.SparseDataLakeWriter.
 func (s *sparseDataLakeWriter) GetDeletionWatermark() uint64 {
 	return s.bounds().deletionWatermark
 }
@@ -281,10 +281,9 @@ func (s *sparseDataLakeWriter) GetKeys(ctx context.Context) ([]uint64, error) {
 	return keys, nil
 }
 
-// Close makes every accepted write crash durable, then stops the store's goroutines and closes its bucket. A store
-// that has failed is not flushed, and Close reports its failure. Close may be called more than once, including
-// concurrently; every call waits for the store to close and returns the same outcome. See
-// datalaketypes.SparseDataLakeWriter.
+// Close makes every accepted write crash durable, then closes the store's bucket. A store that has failed is not
+// flushed, and Close reports its failure. Close may be called more than once, including concurrently; every call waits
+// for the store to close and returns the same outcome. See datalaketypes.SparseDataLakeWriter.
 func (s *sparseDataLakeWriter) Close() error {
 	// The send fails only once the control loop has exited, which the wait below covers.
 	_ = s.send(context.Background(), &closeRequest{})
@@ -320,7 +319,7 @@ func (s *sparseDataLakeWriter) submitPut(ctx context.Context, request *putReques
 }
 
 // closeUnhandledStream closes the stream of a queued put if the control loop has stopped without handling it. Once
-// the loop handles a put, the loop or the writer closes its stream.
+// the loop handles a put, the loop or the put writer closes its stream.
 func (s *sparseDataLakeWriter) closeUnhandledStream(request *putRequest) {
 	select {
 	case <-s.done:
@@ -422,14 +421,6 @@ type bytesStream struct {
 // Read reads the next bytes of the value.
 func (s *bytesStream) Read(p []byte) (int, error) {
 	return s.reader.Read(p)
-}
-
-// Reset restarts the value from its first byte.
-func (s *bytesStream) Reset() error {
-	if _, err := s.reader.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("seek to the start of the value: %w", err)
-	}
-	return nil
 }
 
 // Close does nothing.

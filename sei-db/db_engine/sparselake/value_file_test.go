@@ -17,15 +17,15 @@ import (
 // testCompressions lists every compression schema a store can write.
 var testCompressions = []lakecommon.CompressionSchema{lakecommon.CompressionNone, lakecommon.CompressionZstd}
 
-// testDataObjectHeader returns a data object header with the given serialization and compression schemas.
-func testDataObjectHeader(schema DataSerializationSchema, compression lakecommon.CompressionSchema) []byte {
-	header := make([]byte, DataObjectHeaderSize)
+// testValueFileHeader returns a value file header with the given serialization and compression schemas.
+func testValueFileHeader(schema DataSerializationSchema, compression lakecommon.CompressionSchema) []byte {
+	header := make([]byte, ValueFileHeaderSize)
 	binary.BigEndian.PutUint32(header[0:4], uint32(schema))
 	binary.BigEndian.PutUint32(header[4:8], uint32(compression))
 	return header
 }
 
-// testCodec writes and reads data objects through the streams a store writes and reads them with.
+// testCodec writes and reads value files through the streams a store writes and reads them with.
 type testCodec struct {
 	// The configuration of the store whose streams are used.
 	config SparseDataLakeConfig
@@ -36,29 +36,29 @@ func newTestCodec(_ *testing.T, config SparseDataLakeConfig) *testCodec {
 	return &testCodec{config: config}
 }
 
-// Serialize returns the data object holding value.
+// Serialize returns the value file holding value.
 func (c *testCodec) Serialize(value []byte) ([]byte, error) {
-	stream, err := newDataObjectPutStream(newTestStream(value), c.config)
+	stream, err := newValueFilePutStream(newTestStream(value), c.config)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}
-	object, err := io.ReadAll(stream)
+	file, err := io.ReadAll(stream)
 	if err != nil {
 		return nil, fmt.Errorf("read: %w", err)
 	}
-	return object, nil
+	return file, nil
 }
 
-// Deserialize returns the value data object holds.
-func (c *testCodec) Deserialize(object []byte) ([]byte, error) {
-	return readTestDataObjectStream(object, c.config)
+// Deserialize returns the value the provided value file holds.
+func (c *testCodec) Deserialize(file []byte) ([]byte, error) {
+	return readTestValueFileStream(file, c.config)
 }
 
-// testDataObject returns the data object holding value, as a store with the default configuration writes it.
-func testDataObject(t *testing.T, value []byte) []byte {
-	object, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Serialize(value)
+// testValueFile returns the value file holding value, as a store with the default configuration writes it.
+func testValueFile(t *testing.T, value []byte) []byte {
+	file, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Serialize(value)
 	require.NoError(t, err)
-	return object
+	return file
 }
 
 // testCompressionConfig returns the default configuration, writing values compressed with compression.
@@ -83,9 +83,9 @@ func testValues() [][]byte {
 	}
 }
 
-// readTestDataObjectStream returns the value read through a get stream over object.
-func readTestDataObjectStream(object []byte, config SparseDataLakeConfig) ([]byte, error) {
-	stream, err := openDataObjectGetStream(io.NopCloser(bytes.NewReader(object)), config)
+// readTestValueFileStream returns the value read through a get stream over value file.
+func readTestValueFileStream(file []byte, config SparseDataLakeConfig) ([]byte, error) {
+	stream, err := openValueFileGetStream(io.NopCloser(bytes.NewReader(file)), config)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}
@@ -97,110 +97,110 @@ func readTestDataObjectStream(object []byte, config SparseDataLakeConfig) ([]byt
 	return value, nil
 }
 
-func TestDataObjectRoundTrip(t *testing.T) {
+func TestValueFileRoundTrip(t *testing.T) {
 	for _, compression := range testCompressions {
 		config := testCompressionConfig(compression)
 		codec := newTestCodec(t, config)
 		for _, value := range testValues() {
-			object, err := codec.Serialize(value)
+			file, err := codec.Serialize(value)
 			require.NoError(t, err)
-			require.Equal(t, testDataObjectHeader(CurrentDataSerializationSchema, compression),
-				object[:DataObjectHeaderSize])
+			require.Equal(t, testValueFileHeader(CurrentDataSerializationSchema, compression),
+				file[:ValueFileHeaderSize])
 
-			deserialized, err := codec.Deserialize(object)
+			deserialized, err := codec.Deserialize(file)
 			require.NoError(t, err)
 			require.Equal(t, len(value), len(deserialized))
 			require.True(t, bytes.Equal(value, deserialized))
 
-			streamed, err := readTestDataObjectStream(object, config)
+			streamed, err := readTestValueFileStream(file, config)
 			require.NoError(t, err)
 			require.True(t, bytes.Equal(value, streamed))
 		}
 	}
 }
 
-func TestDataObjectCompressesCompressibleValues(t *testing.T) {
+func TestValueFileCompressesCompressibleValues(t *testing.T) {
 	value := bytes.Repeat([]byte("compressible block data "), 200_000)
-	object, err := newTestCodec(t, testCompressionConfig(lakecommon.CompressionZstd)).Serialize(value)
+	file, err := newTestCodec(t, testCompressionConfig(lakecommon.CompressionZstd)).Serialize(value)
 	require.NoError(t, err)
-	require.Less(t, len(object), len(value)/10)
+	require.Less(t, len(file), len(value)/10)
 }
 
-func TestDataObjectIsReadWhateverCompressionTheReaderWrites(t *testing.T) {
+func TestValueFileIsReadWhateverCompressionTheReaderWrites(t *testing.T) {
 	value := bytes.Repeat([]byte("snapshot"), 1<<10) // 8 KiB
 	for _, writerCompression := range testCompressions {
-		object, err := newTestCodec(t, testCompressionConfig(writerCompression)).Serialize(value)
+		file, err := newTestCodec(t, testCompressionConfig(writerCompression)).Serialize(value)
 		require.NoError(t, err)
 		for _, readerCompression := range testCompressions {
 			readerConfig := testCompressionConfig(readerCompression)
-			deserialized, err := newTestCodec(t, readerConfig).Deserialize(object)
+			deserialized, err := newTestCodec(t, readerConfig).Deserialize(file)
 			require.NoError(t, err)
 			require.Equal(t, value, deserialized)
-			streamed, err := readTestDataObjectStream(object, readerConfig)
+			streamed, err := readTestValueFileStream(file, readerConfig)
 			require.NoError(t, err)
 			require.Equal(t, value, streamed)
 		}
 	}
 }
 
-func TestDataObjectRejectsUnsupportedSerializationSchema(t *testing.T) {
-	header := testDataObjectHeader(CurrentDataSerializationSchema+1, lakecommon.CompressionNone)
-	object := append(header, []byte("value")...)
-	_, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Deserialize(object)
+func TestValueFileRejectsUnsupportedSerializationSchema(t *testing.T) {
+	header := testValueFileHeader(CurrentDataSerializationSchema+1, lakecommon.CompressionNone)
+	file := append(header, []byte("value")...)
+	_, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Deserialize(file)
 	require.ErrorContains(t, err, "unsupported data serialization schema 2")
-	_, err = readDataObjectHeader(bytes.NewReader(object))
+	_, err = readValueFileHeader(bytes.NewReader(file))
 	require.ErrorContains(t, err, "unsupported data serialization schema 2")
 }
 
-func TestDataObjectRejectsUnsupportedCompression(t *testing.T) {
-	object := append(testDataObjectHeader(CurrentDataSerializationSchema, 2), []byte("value")...)
-	_, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Deserialize(object)
+func TestValueFileRejectsUnsupportedCompression(t *testing.T) {
+	file := append(testValueFileHeader(CurrentDataSerializationSchema, 2), []byte("value")...)
+	_, err := newTestCodec(t, DefaultSparseDataLakeConfig()).Deserialize(file)
 	require.ErrorContains(t, err, "unsupported compression schema 2")
-	_, err = readDataObjectHeader(bytes.NewReader(object))
+	_, err = readValueFileHeader(bytes.NewReader(file))
 	require.ErrorContains(t, err, "unsupported compression schema 2")
 }
 
-func TestDataObjectRejectsTruncatedHeader(t *testing.T) {
+func TestValueFileRejectsTruncatedHeader(t *testing.T) {
 	codec := newTestCodec(t, DefaultSparseDataLakeConfig())
-	for length := 0; length < DataObjectHeaderSize; length++ {
-		object := testDataObject(t, nil)[:length]
-		_, err := codec.Deserialize(object)
-		require.ErrorContains(t, err, "read data object header", length)
-		_, err = readDataObjectHeader(bytes.NewReader(object))
-		require.ErrorContains(t, err, "read data object header", length)
+	for length := 0; length < ValueFileHeaderSize; length++ {
+		file := testValueFile(t, nil)[:length]
+		_, err := codec.Deserialize(file)
+		require.ErrorContains(t, err, "read value file header", length)
+		_, err = readValueFileHeader(bytes.NewReader(file))
+		require.ErrorContains(t, err, "read value file header", length)
 	}
 }
 
-func TestDataObjectRejectsValuesAboveTheLimit(t *testing.T) {
+func TestValueFileRejectsValuesAboveTheLimit(t *testing.T) {
 	value := bytes.Repeat([]byte("snapshot"), 1<<10) // 8 KiB
 	for _, compression := range testCompressions {
 		config := testCompressionConfig(compression)
 		config.MaxValueSize = 0
-		object, err := newTestCodec(t, config).Serialize(value)
+		file, err := newTestCodec(t, config).Serialize(value)
 		require.NoError(t, err)
 
 		config.MaxValueSize = uint64(len(value))
-		_, err = newTestCodec(t, config).Deserialize(object)
+		_, err = newTestCodec(t, config).Deserialize(file)
 		require.NoError(t, err, compression)
-		_, err = readTestDataObjectStream(object, config)
+		_, err = readTestValueFileStream(file, config)
 		require.NoError(t, err, compression)
 
 		config.MaxValueSize = uint64(len(value)) - 1
-		_, err = newTestCodec(t, config).Deserialize(object)
+		_, err = newTestCodec(t, config).Deserialize(file)
 		require.ErrorContains(t, err, "larger than the limit", compression)
-		_, err = readTestDataObjectStream(object, config)
+		_, err = readTestValueFileStream(file, config)
 		require.ErrorContains(t, err, "larger than the limit", compression)
 	}
 }
 
-func TestDataObjectRejectsWindowsAboveTheDecoderLimit(t *testing.T) {
+func TestValueFileRejectsWindowsAboveTheDecoderLimit(t *testing.T) {
 	value := bytes.Repeat([]byte("snapshot"), 12<<20/8) // 12 MiB
 	writerConfig := testCompressionConfig(lakecommon.CompressionZstd)
 	writerConfig.Zstd.WindowSize = 16 << 20           // 16 MiB
 	writerConfig.Zstd.MaxDecoderWindowSize = 16 << 20 // 16 MiB
-	object, err := newTestCodec(t, writerConfig).Serialize(value)
+	file, err := newTestCodec(t, writerConfig).Serialize(value)
 	require.NoError(t, err)
-	deserialized, err := newTestCodec(t, writerConfig).Deserialize(object)
+	deserialized, err := newTestCodec(t, writerConfig).Deserialize(file)
 	require.NoError(t, err)
 	require.Equal(t, value, deserialized)
 
@@ -208,35 +208,35 @@ func TestDataObjectRejectsWindowsAboveTheDecoderLimit(t *testing.T) {
 	require.Less(t, readerConfig.Zstd.MaxDecoderWindowSize, len(value))
 	// zstd reports the window as too large on the whole-value path, and as a size beyond its limit on the stream
 	// path.
-	_, err = newTestCodec(t, readerConfig).Deserialize(object)
+	_, err = newTestCodec(t, readerConfig).Deserialize(file)
 	require.ErrorContains(t, err, "exceed")
-	_, err = readTestDataObjectStream(object, readerConfig)
+	_, err = readTestValueFileStream(file, readerConfig)
 	require.ErrorContains(t, err, "exceed")
 }
 
-func TestDataObjectGetStreamLimitsStoredBytes(t *testing.T) {
+func TestValueFileGetStreamLimitsStoredBytes(t *testing.T) {
 	config := testCompressionConfig(lakecommon.CompressionZstd)
 	config.MaxValueSize = 4 << 10 // 4 KiB
 	// A zstd stream of nothing but skippable frames holds no value bytes, however long it is.
-	object := testDataObjectHeader(CurrentDataSerializationSchema, lakecommon.CompressionZstd)
+	file := testValueFileHeader(CurrentDataSerializationSchema, lakecommon.CompressionZstd)
 	padding := make([]byte, 1<<10) // 1 KiB
 	for range 8 {
-		object = append(object, 0x50, 0x2a, 0x4d, 0x18)
-		object = binary.LittleEndian.AppendUint32(object, uint32(len(padding)))
-		object = append(object, padding...)
+		file = append(file, 0x50, 0x2a, 0x4d, 0x18)
+		file = binary.LittleEndian.AppendUint32(file, uint32(len(padding)))
+		file = append(file, padding...)
 	}
-	require.Greater(t, uint64(len(object)), DataObjectHeaderSize+lakecommon.MaxStoredValueSize(config.MaxValueSize))
+	require.Greater(t, uint64(len(file)), ValueFileHeaderSize+lakecommon.MaxStoredValueSize(config.MaxValueSize))
 
-	_, err := readTestDataObjectStream(object, config)
+	_, err := readTestValueFileStream(file, config)
 	require.ErrorContains(t, err, "stored value is larger than the limit")
 
 	config.MaxValueSize = 0
-	value, err := readTestDataObjectStream(object, config)
+	value, err := readTestValueFileStream(file, config)
 	require.NoError(t, err)
 	require.Empty(t, value)
 }
 
-func TestMaxStoredValueSizeBoundsTheObjectsThisPackageWrites(t *testing.T) {
+func TestMaxStoredValueSizeBoundsTheValueFilesThisPackageWrites(t *testing.T) {
 	random := rand.New(rand.NewSource(2))
 	sizes := []int{1, zstd.MinWindowSize - 1, zstd.MinWindowSize, zstd.MinWindowSize + 1, 3*zstd.MinWindowSize + 17,
 		1<<20 + 3, 5<<20 + 7} // 1 MiB + 3 B, 5 MiB + 7 B
@@ -247,13 +247,13 @@ func TestMaxStoredValueSizeBoundsTheObjectsThisPackageWrites(t *testing.T) {
 		for _, size := range sizes {
 			value := make([]byte, size)
 			random.Read(value)
-			object, err := codec.Serialize(value)
+			file, err := codec.Serialize(value)
 			require.NoError(t, err)
-			limit := DataObjectHeaderSize + lakecommon.MaxStoredValueSize(uint64(size))
-			require.LessOrEqual(t, uint64(len(object)), limit,
+			limit := ValueFileHeaderSize + lakecommon.MaxStoredValueSize(uint64(size))
+			require.LessOrEqual(t, uint64(len(file)), limit,
 				"window size %d, value size %d", windowSize, size)
 
-			stream, err := newDataObjectPutStream(newTestStream(value), config)
+			stream, err := newValueFilePutStream(newTestStream(value), config)
 			require.NoError(t, err)
 			streamed, err := io.ReadAll(stream)
 			require.NoError(t, err)

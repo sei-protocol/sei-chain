@@ -33,16 +33,7 @@ func RollBackSparseDataLake(
 		}
 	}()
 	storeBucket := newStoreBucket(bucket, storeName)
-	reader := newBucketReader(ctx, storeBucket, config)
-	defer reader.Close()
-	metrics, err := newDataLakeMetrics(storeName)
-	if err != nil {
-		return fmt.Errorf("create the metrics of store %q: %w", storeName, err)
-	}
-	writer := newBucketWriter(ctx, storeBucket, config, metrics)
-	defer writer.Close()
-
-	metadata, found, err := loadStoreMetadata(ctx, reader)
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return fmt.Errorf("load metadata of store %q: %w", storeName, err)
 	}
@@ -51,16 +42,16 @@ func RollBackSparseDataLake(
 		return nil
 	}
 
-	if err := finishRollback(ctx, reader, writer, metadata); err != nil {
+	if err := finishRollback(ctx, storeBucket, metadata); err != nil {
 		return fmt.Errorf("finish interrupted rollback of store %q: %w", storeName, err)
 	}
 	if err := metadata.StartRollback(rollbackWatermark); err != nil {
 		return fmt.Errorf("record rollback of store %q: %w", storeName, err)
 	}
-	if err := writer.WriteMetadata(metadata.Serialize()).Wait(); err != nil {
+	if err := storeBucket.WriteMetadata(ctx, metadata.Serialize()); err != nil {
 		return fmt.Errorf("write rollback of store %q: %w", storeName, err)
 	}
-	if err := finishRollback(ctx, reader, writer, metadata); err != nil {
+	if err := finishRollback(ctx, storeBucket, metadata); err != nil {
 		return fmt.Errorf("roll back store %q: %w", storeName, err)
 	}
 	return nil
@@ -68,16 +59,11 @@ func RollBackSparseDataLake(
 
 // Completes the rollback the provided metadata records, if one is in progress: it deletes every key at or above the
 // rollback watermark and records the rollback as finished.
-func finishRollback(
-	ctx context.Context,
-	reader *bucketReader,
-	writer *bucketWriter,
-	metadata *storeMetadata,
-) error {
+func finishRollback(ctx context.Context, storeBucket *storeBucket, metadata *storeMetadata) error {
 	if !metadata.RollbackInProgress() {
 		return nil
 	}
-	keys, err := reader.ListKeys(ctx)
+	keys, err := storeBucket.ListKeys(ctx)
 	if err != nil {
 		return fmt.Errorf("list keys: %w", err)
 	}
@@ -88,15 +74,14 @@ func finishRollback(
 			remainingEnd = key + 1
 			continue
 		}
-		writer.Delete(key)
-	}
-	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("delete keys at or above %d: %w", metadata.RollbackWatermark(), err)
+		if err := storeBucket.Delete(ctx, key); err != nil {
+			return fmt.Errorf("delete key %d at or above %d: %w", key, metadata.RollbackWatermark(), err)
+		}
 	}
 	if err := metadata.FinishRollback(remainingEnd); err != nil {
 		return fmt.Errorf("record finished rollback: %w", err)
 	}
-	if err := writer.WriteMetadata(metadata.Serialize()).Wait(); err != nil {
+	if err := storeBucket.WriteMetadata(ctx, metadata.Serialize()); err != nil {
 		return fmt.Errorf("write metadata: %w", err)
 	}
 	return nil

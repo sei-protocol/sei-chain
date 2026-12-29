@@ -19,25 +19,21 @@ type recoveredState struct {
 	danglingKeys []uint64
 }
 
-// recoverState reads a store's metadata, finishes an interrupted rollback, and lists the store's keys. Every object in
-// the store's part of the bucket at or above the scheduled deletion watermark is one of the store's keys.
-func recoverState(
-	ctx context.Context,
-	reader *bucketReader,
-	writer *bucketWriter,
-) (*recoveredState, error) {
-	metadata, found, err := loadStoreMetadata(ctx, reader)
+// recoverState reads a store's metadata, finishes an interrupted rollback, and lists the store's keys. Every value file
+// in the store's part of the bucket at or above the scheduled deletion watermark is one of the store's keys.
+func recoverState(ctx context.Context, storeBucket *storeBucket) (*recoveredState, error) {
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return nil, fmt.Errorf("load metadata: %w", err)
 	}
 	if !found {
-		return recoverNewState(ctx, reader)
+		return recoverNewState(ctx, storeBucket)
 	}
-	if err := finishRollback(ctx, reader, writer, metadata); err != nil {
+	if err := finishRollback(ctx, storeBucket, metadata); err != nil {
 		return nil, fmt.Errorf("finish interrupted rollback: %w", err)
 	}
 
-	allKeys, err := reader.ListKeys(ctx)
+	allKeys, err := storeBucket.ListKeys(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list keys: %w", err)
 	}
@@ -63,14 +59,14 @@ func recoverState(
 	}, nil
 }
 
-// recoverNewState returns the state of a store without a metadata object.
-func recoverNewState(ctx context.Context, reader *bucketReader) (*recoveredState, error) {
-	keys, err := reader.ListKeys(ctx)
+// recoverNewState returns the state of a store without a metadata file.
+func recoverNewState(ctx context.Context, storeBucket *storeBucket) (*recoveredState, error) {
+	keys, err := storeBucket.ListKeys(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list keys: %w", err)
 	}
 	if len(keys) > 0 {
-		return nil, fmt.Errorf("store is corrupt: it holds key %d but has no metadata object", keys[0])
+		return nil, fmt.Errorf("store is corrupt: it holds key %d but has no metadata file", keys[0])
 	}
 	return &recoveredState{metadata: newStoreMetadata()}, nil
 }

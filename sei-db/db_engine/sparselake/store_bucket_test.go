@@ -8,24 +8,13 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"github.com/stretchr/testify/require"
-	"gocloud.dev/blob"
 	"gocloud.dev/blob/memblob"
 )
 
-// listTestKeys lists every key in a store's part of a bucket, page by page.
+// listTestKeys lists every key in a store's part of a bucket.
 func listTestKeys(t *testing.T, storeBucket *storeBucket) []uint64 {
-	var keys []uint64
-	pageToken := blob.FirstPageToken
-	for len(pageToken) > 0 {
-		names, nextPageToken, err := storeBucket.ListPage(context.Background(), pageToken)
-		require.NoError(t, err)
-		for _, name := range names {
-			key, err := parseObjectName(name)
-			require.NoError(t, err)
-			keys = append(keys, key)
-		}
-		pageToken = nextPageToken
-	}
+	keys, err := storeBucket.ListKeys(context.Background())
+	require.NoError(t, err)
 	return keys
 }
 
@@ -37,30 +26,43 @@ func TestStoreBucketListsKeysFromLowestToHighest(t *testing.T) {
 
 	keys := []uint64{9, 0, 10, 12345, math.MaxUint64 - 1, 1}
 	for _, key := range keys {
-		putTestObject(t, storeBucket, key, []byte{byte(key)})
+		putTestValueFile(t, storeBucket, key, []byte{byte(key)})
 	}
 	require.NoError(t, storeBucket.WriteMetadata(ctx, newStoreMetadata().Serialize()))
 
 	require.Equal(t, []uint64{0, 1, 9, 10, 12345, math.MaxUint64 - 1}, listTestKeys(t, storeBucket))
 }
 
-func TestStoreBucketPutStreamReturnsObjectSize(t *testing.T) {
+func TestStoreBucketPutStreamReturnsValueFileSize(t *testing.T) {
 	ctx := context.Background()
 	bucket := memblob.OpenBucket(nil)
 	defer func() { require.NoError(t, bucket.Close()) }()
 	storeBucket := newStoreBucket(bucket, "store")
 
 	value := []byte(strings.Repeat("snapshot", 1000))
-	stream, err := newDataObjectPutStream(newTestStream(value), testCompressionConfig(lakecommon.CompressionNone))
+	stream, err := newValueFilePutStream(newTestStream(value), testCompressionConfig(lakecommon.CompressionNone))
 	require.NoError(t, err)
-	written, streamFailed, err := storeBucket.PutStream(ctx, 1, stream, false)
+	size, err := storeBucket.PutStream(ctx, 1, stream)
 	require.NoError(t, err)
-	require.False(t, streamFailed)
-	require.Equal(t, int64(DataObjectHeaderSize+len(value)), written)
+	require.Equal(t, int64(ValueFileHeaderSize+len(value)), size)
 
-	attributes, err := bucket.Attributes(ctx, storeBucket.dataObjectKey(1))
+	attributes, err := bucket.Attributes(ctx, storeBucket.valueFileKey(1))
 	require.NoError(t, err)
-	require.Equal(t, attributes.Size, written)
+	require.Equal(t, attributes.Size, size)
+}
+
+func TestStoreBucketListsKeysAcrossPages(t *testing.T) {
+	bucket := memblob.OpenBucket(nil)
+	defer func() { require.NoError(t, bucket.Close()) }()
+	storeBucket := newStoreBucket(bucket, "store")
+	keyCount := uint64(2*lakecommon.ListPageSize + lakecommon.ListPageSize/2)
+	expected := make([]uint64, 0, keyCount)
+	for key := uint64(1); key <= keyCount; key++ {
+		putTestValueFile(t, storeBucket, key, nil)
+		expected = append(expected, key)
+	}
+
+	require.Equal(t, expected, listTestKeys(t, storeBucket))
 }
 
 func TestStoreBucketAreIsolatedByStoreName(t *testing.T) {
@@ -68,19 +70,19 @@ func TestStoreBucketAreIsolatedByStoreName(t *testing.T) {
 	defer func() { require.NoError(t, bucket.Close()) }()
 	first := newStoreBucket(bucket, "a")
 	second := newStoreBucket(bucket, "ab")
-	putTestObject(t, first, 1, []byte("a"))
-	putTestObject(t, second, 2, []byte("ab"))
+	putTestValueFile(t, first, 1, []byte("a"))
+	putTestValueFile(t, second, 2, []byte("ab"))
 
 	require.Equal(t, []uint64{1}, listTestKeys(t, first))
 }
 
-func TestParseObjectNameRejectsMalformedNames(t *testing.T) {
+func TestParseValueFileNameRejectsMalformedNames(t *testing.T) {
 	malformed := []string{"", "123", "1844674407370955161x", "184467440737095516150", "99999999999999999999"}
 	for _, name := range malformed {
-		_, err := parseObjectName(name)
+		_, err := parseValueFileName(name)
 		require.Error(t, err, name)
 	}
-	key, err := parseObjectName("00000000000000000001")
+	key, err := parseValueFileName("00000000000000000001")
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), key)
 }

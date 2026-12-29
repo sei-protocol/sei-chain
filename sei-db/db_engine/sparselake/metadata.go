@@ -9,15 +9,14 @@ import (
 // storeMetadataVersion is the serialization version of storeMetadata.
 const storeMetadataVersion uint32 = 2
 
-// sparseStoreKind identifies, in its metadata object, a store written by this package rather than by a sequential data
-// lake store, which shares the metadata object's name and leading version field.
+// sparseStoreKind identifies, in its metadata file, a store written by this package.
 const sparseStoreKind uint32 = 2
 
 // storeMetadataSize is the length of a serialized storeMetadata: the version, the store kind, three watermarks, the
 // rollback flag and the rollback watermark.
 const storeMetadataSize = 4 + 4 + 3*8 + 1 + 8
 
-// storeMetadata is the content of a store's metadata object.
+// storeMetadata is the content of a store's metadata file.
 type storeMetadata struct {
 	// Every key strictly less than this watermark has been scheduled for deletion.
 	scheduledDeletionWatermark uint64
@@ -44,19 +43,19 @@ func newStoreMetadata() *storeMetadata {
 	return &storeMetadata{newStore: true}
 }
 
-// loadStoreMetadata reads a store's metadata object.
+// loadStoreMetadata reads a store's metadata file.
 func loadStoreMetadata(
 	ctx context.Context,
-	reader *bucketReader,
+	storeBucket *storeBucket,
 ) (
 	metadata *storeMetadata,
-	// False if the store has no metadata object.
+	// False if the store has no metadata file.
 	found bool,
 	err error,
 ) {
-	data, found, err := reader.ReadMetadata(ctx)
+	data, found, err := storeBucket.ReadMetadata(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("read metadata object: %w", err)
+		return nil, false, fmt.Errorf("read metadata file: %w", err)
 	}
 	if !found {
 		return nil, false, nil
@@ -121,7 +120,7 @@ func (m *storeMetadata) FinishRollback(
 	m.scheduledDeletionWatermark = min(m.scheduledDeletionWatermark, m.rollbackWatermark)
 	m.deletionWatermark = min(m.deletionWatermark, m.rollbackWatermark)
 	// Keys below the scheduled deletion watermark are no longer logically part of the store, even while their
-	// objects await deletion.
+	// value files await deletion.
 	m.durableWatermark = min(m.durableWatermark, max(m.scheduledDeletionWatermark, remainingEnd))
 	m.rollbackInProgress = false
 	m.rollbackWatermark = 0

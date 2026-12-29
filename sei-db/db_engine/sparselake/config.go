@@ -17,38 +17,19 @@ type SparseDataLakeConfig struct {
 	// listing its bucket or rolling it back fails.
 	Enabled bool
 
-	// The Go CDK URL of the bucket holding the store's objects, such as s3://my-bucket. Several stores may share a
-	// bucket, each keeping its objects under its own name.
+	// The Go CDK URL of the bucket holding the store's value files, such as s3://my-bucket. Several stores may
+	// share a bucket, each keeping its value files under its own name.
 	BucketURL string
 
 	// The minimum time between the starts of metadata writes made while the store's watermarks have changed. The
 	// metadata writes that Close() and a store's first put require do not wait for it.
 	MetadataWriteInterval time.Duration
 
-	// The number of goroutines writing and deleting objects.
-	WriterCount int
-
-	// The number of goroutines reading objects.
-	ReaderCount int
-
-	// The maximum number of writes and deletes waiting for a writer goroutine. Callers block while it is reached.
+	// The maximum number of accepted puts waiting to be written. Callers block while it is reached.
 	WorkBufferSize int
 
 	// The maximum number of requests waiting for the control loop. Callers block while it is reached.
 	RequestBufferSize int
-
-	// The maximum number of deletes the control loop hands to the writer each time it wakes. Must be greater than
-	// 1.
-	DeletesPerCycle int
-
-	// How long to wait before retrying a backing store operation that failed with a transient error.
-	RetryBackoff time.Duration
-
-	// If true, an operation that fails with a transient error is retried until it succeeds.
-	InfiniteRetries bool
-
-	// The number of times an operation may be retried before the store fails, when InfiniteRetries is false.
-	MaxRetries int
 
 	// The compression of the values the store writes. The store reads a value whatever its compression.
 	Compression lakecommon.CompressionSchema
@@ -63,35 +44,24 @@ type SparseDataLakeConfig struct {
 // DefaultSparseDataLakeConfig returns the default configuration of a store opened by NewSparseDataLakeWriter() or
 // OpenSparseDataLakeReader().
 func DefaultSparseDataLakeConfig() SparseDataLakeConfig {
-	// Each queued write holds its whole value, so the queues are sized for memory rather than throughput.
 	return SparseDataLakeConfig{
 		Enabled:               true,
 		MetadataWriteInterval: time.Second,
-		WriterCount:           16,
-		ReaderCount:           16,
 		WorkBufferSize:        64,
 		RequestBufferSize:     64,
-		DeletesPerCycle:       8,
-		RetryBackoff:          time.Second,
-		InfiniteRetries:       false,
-		MaxRetries:            64,
 		Compression:           lakecommon.CompressionZstd,
 		MaxValueSize:          128 << 20, // 128 MiB
 		Zstd:                  lakecommon.DefaultZstdConfig(),
 	}
 }
 
-// Returns a configuration for tests that keeps the store's objects in the provided directory.
+// Returns a configuration for tests that keeps the store's value files in the provided directory.
 func DefaultTestSparseDataLakeConfig(dir string) SparseDataLakeConfig {
 	config := DefaultSparseDataLakeConfig()
 	config.BucketURL = (&url.URL{Scheme: fileblob.Scheme, Path: filepath.ToSlash(dir)}).String()
 	config.MetadataWriteInterval = 5 * time.Millisecond
-	config.WriterCount = 4
-	config.ReaderCount = 4
 	config.WorkBufferSize = 64
 	config.RequestBufferSize = 64
-	config.DeletesPerCycle = 2
-	config.RetryBackoff = time.Millisecond
 	return config
 }
 
@@ -106,26 +76,11 @@ func (c SparseDataLakeConfig) Validate() error {
 	if c.MetadataWriteInterval <= 0 {
 		return fmt.Errorf("metadata write interval must be positive, got %s", c.MetadataWriteInterval)
 	}
-	if c.WriterCount <= 0 {
-		return fmt.Errorf("writer count must be positive, got %d", c.WriterCount)
-	}
-	if c.ReaderCount <= 0 {
-		return fmt.Errorf("reader count must be positive, got %d", c.ReaderCount)
-	}
 	if c.WorkBufferSize <= 0 {
 		return fmt.Errorf("work buffer size must be positive, got %d", c.WorkBufferSize)
 	}
 	if c.RequestBufferSize <= 0 {
 		return fmt.Errorf("request buffer size must be positive, got %d", c.RequestBufferSize)
-	}
-	if c.DeletesPerCycle <= 1 {
-		return fmt.Errorf("deletes per cycle must be greater than 1, got %d", c.DeletesPerCycle)
-	}
-	if c.RetryBackoff < 0 {
-		return fmt.Errorf("retry backoff must not be negative, got %s", c.RetryBackoff)
-	}
-	if c.MaxRetries < 0 {
-		return fmt.Errorf("max retries must not be negative, got %d", c.MaxRetries)
 	}
 	if err := c.Compression.Validate(); err != nil {
 		return fmt.Errorf("invalid compression: %w", err)
@@ -135,9 +90,4 @@ func (c SparseDataLakeConfig) Validate() error {
 		return fmt.Errorf("invalid zstd config: %w", err)
 	}
 	return nil
-}
-
-// mayRetry reports whether an operation already retried retries times may be retried again.
-func (c SparseDataLakeConfig) mayRetry(retries int) bool {
-	return c.InfiniteRetries || retries < c.MaxRetries
 }

@@ -7,14 +7,10 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
-// metadataManager writes a store's metadata object and tracks which metadata is crash durable. At most one metadata
-// write is in flight at a time. Not thread safe.
+// metadataManager writes a store's metadata file and tracks which metadata is crash durable. Not goroutine safe.
 type metadataManager struct {
 	// Performs the metadata writes.
-	writer *bucketWriter
-
-	// Supplies the deletion watermark.
-	deleter *deleter
+	writer *metadataWriter
 
 	// The minimum time between the starts of unforced metadata writes.
 	writeInterval time.Duration
@@ -34,8 +30,7 @@ type metadataManager struct {
 
 // newMetadataManager returns a manager for a store whose durable metadata is durableMetadata.
 func newMetadataManager(
-	writer *bucketWriter,
-	deleter *deleter,
+	writer *metadataWriter,
 	// The minimum time between the starts of unforced metadata writes.
 	writeInterval time.Duration,
 	// The store's metadata as recovered, or the metadata of a new store.
@@ -43,25 +38,9 @@ func newMetadataManager(
 ) *metadataManager {
 	return &metadataManager{
 		writer:          writer,
-		deleter:         deleter,
 		writeInterval:   writeInterval,
 		durableMetadata: durableMetadata,
 	}
-}
-
-// CurrentMetadata returns the store's metadata as of now.
-func (m *metadataManager) CurrentMetadata(
-	// The lowest key not deleted.
-	scheduledDeletionWatermark uint64,
-	// The lowest key whose put may not be complete.
-	durableWatermark uint64,
-) (storeMetadata, error) {
-	metadata := m.durableMetadata
-	err := metadata.SetWatermarks(scheduledDeletionWatermark, m.deleter.DeletionWatermark(), durableWatermark)
-	if err != nil {
-		return storeMetadata{}, fmt.Errorf("update metadata: %w", err)
-	}
-	return metadata, nil
 }
 
 // DurableMetadata returns the last metadata known to be crash durable.
@@ -86,9 +65,9 @@ func (m *metadataManager) FinalizeWrite() error {
 	return nil
 }
 
-// Write starts a write of the store's current metadata unless a write is in flight, or the metadata matches the last
-// durable write and the metadata object exists. Unless force is true, it writes only once the write interval has
-// passed since the last write started.
+// Write starts a write of the durable metadata with the provided watermarks. It writes nothing if a write is in
+// flight, if the metadata is unchanged and its metadata file exists, or, unless force is true, if the write interval
+// has not passed since the last write started.
 func (m *metadataManager) Write(
 	// The lowest key not deleted.
 	scheduledDeletionWatermark uint64,
@@ -105,12 +84,18 @@ func (m *metadataManager) Write(
 		}
 	}
 	if m.inFlightWrite == nil && (force || time.Since(m.lastWriteStart) >= m.writeInterval) {
-		metadata, err := m.CurrentMetadata(scheduledDeletionWatermark, durableWatermark)
+		metadata := m.durableMetadata
+		// The deletion watermark stays as recovered, since recovery lists the value files that still exist
+		// rather than trusting it.
+		deletionWatermark := metadata.DeletionWatermark()
+		err := metadata.SetWatermarks(scheduledDeletionWatermark, deletionWatermark, durableWatermark)
 		if err != nil {
 			return fmt.Errorf("start a metadata write: %w", err)
 		}
 		if metadata != m.durableMetadata {
-			m.start(metadata)
+			m.inFlightMetadata = metadata
+			m.lastWriteStart = time.Now()
+			m.inFlightWrite = m.writer.WriteMetadata(metadata.Serialize())
 		}
 	}
 	if wait {
@@ -119,13 +104,6 @@ func (m *metadataManager) Write(
 		}
 	}
 	return nil
-}
-
-// start hands the writer a write of metadata, waiting while the writer's queue is full. No write may be in flight.
-func (m *metadataManager) start(metadata storeMetadata) {
-	m.inFlightMetadata = metadata
-	m.lastWriteStart = time.Now()
-	m.inFlightWrite = m.writer.WriteMetadata(metadata.Serialize())
 }
 
 // waitForInFlightWrite waits for the metadata write in flight, if any, and records it as durable.

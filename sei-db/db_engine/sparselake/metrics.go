@@ -41,7 +41,7 @@ type dataLakeMetrics struct {
 	// The number of keys in the store.
 	keyCount metric.Int64Gauge
 
-	// The bytes of data objects written by puts written.
+	// The bytes of the value files written by puts.
 	bytesWritten metric.Int64Counter
 }
 
@@ -60,8 +60,8 @@ func newDataLakeMetrics(storeName string) (*dataLakeMetrics, error) {
 	}
 	durableWatermark, err := meter.Int64Gauge(
 		"sparse_datalake_durable_watermark",
-		metric.WithDescription("Highest key whose object write is crash durable, exclusive (one above "+
-			"the durable watermark)"),
+		metric.WithDescription("The durable watermark: one above the highest key whose value file is "+
+			"crash durable"),
 		metric.WithUnit("{count}"),
 	)
 	if err != nil {
@@ -69,8 +69,7 @@ func newDataLakeMetrics(storeName string) (*dataLakeMetrics, error) {
 	}
 	inFlightWrites, err := meter.Int64Gauge(
 		"sparse_datalake_in_flight_writes",
-		metric.WithDescription("Accepted puts at or above the durable watermark (writer / "+
-			"control-loop backlog)"),
+		metric.WithDescription("Accepted puts at or above the durable watermark"),
 		metric.WithUnit("{count}"),
 	)
 	if err != nil {
@@ -86,8 +85,7 @@ func newDataLakeMetrics(storeName string) (*dataLakeMetrics, error) {
 	}
 	bytesWritten, err := meter.Int64Counter(
 		"sparse_datalake_bytes_written",
-		metric.WithDescription("Bytes of data objects written by successful puts since the process "+
-			"started"),
+		metric.WithDescription("Bytes of value files written by puts since the process started"),
 		metric.WithUnit("By"),
 	)
 	if err != nil {
@@ -132,7 +130,7 @@ func (m *dataLakeMetrics) ReportKeyCount(keyCount uint64) {
 	m.keyCount.Record(context.Background(), int64(keyCount), m.store)
 }
 
-// RecordBytesWritten records the size of a data object a put wrote.
+// RecordBytesWritten records the size of a value file a put wrote.
 func (m *dataLakeMetrics) RecordBytesWritten(bytes int64) {
 	m.bytesWritten.Add(context.Background(), bytes, m.store)
 }

@@ -15,12 +15,12 @@ import (
 // putStreamReadSize is the most bytes a put stream reads from its value stream at once.
 const putStreamReadSize = 128 << 10 // 128 KiB
 
-var _ datalaketypes.DataLakeStream = (*dataObjectPutStream)(nil)
+var _ io.ReadCloser = (*valueFilePutStream)(nil)
 
-// dataObjectPutStream is the stream a stream put writes: the data object header followed by the value read from the
+// valueFilePutStream is the stream a stream put writes: the value file header followed by the value read from the
 // caller's value stream, compressed as the store's config selects. It compresses on the goroutine that reads it.
-type dataObjectPutStream struct {
-	// The bytes of the data object made and not yet returned by Read().
+type valueFilePutStream struct {
+	// The bytes of the value file made and not yet returned by Read().
 	unread bytes.Buffer
 
 	// The caller's value stream.
@@ -35,7 +35,7 @@ type dataObjectPutStream struct {
 	// Receives each read of the value stream.
 	readBuffer []byte
 
-	// The number of value bytes read since the data object started.
+	// The number of value bytes read so far.
 	valueSize uint64
 
 	// Whether the value stream has ended.
@@ -43,15 +43,16 @@ type dataObjectPutStream struct {
 }
 
 // Returns the stream that a stream put of the provided value writes. Closing it closes the value.
-func newDataObjectPutStream(
+func newValueFilePutStream(
 	value datalaketypes.DataLakeStream,
 	config SparseDataLakeConfig,
-) (*dataObjectPutStream, error) {
-	stream := &dataObjectPutStream{
+) (*valueFilePutStream, error) {
+	stream := &valueFilePutStream{
 		value:      value,
 		config:     config,
 		readBuffer: make([]byte, putStreamReadSize),
 	}
+	stream.unread.Write(serializeValueFileHeader(config.Compression))
 	if config.Compression == lakecommon.CompressionZstd {
 		compressor, err := zstd.NewWriter(&stream.unread, config.Zstd.EncoderOptions()...)
 		if err != nil {
@@ -59,12 +60,11 @@ func newDataObjectPutStream(
 		}
 		stream.compressor = compressor
 	}
-	stream.restart()
 	return stream, nil
 }
 
-// Read reads the next bytes of the data object. A failure of the value stream is returned unwrapped.
-func (s *dataObjectPutStream) Read(p []byte) (int, error) {
+// Read reads the next bytes of the value file. A failure of the value stream is returned unwrapped.
+func (s *valueFilePutStream) Read(p []byte) (int, error) {
 	for s.unread.Len() == 0 {
 		if s.valueEnded {
 			// Unwrapped, since io.Copy() recognizes the end of the stream only by comparing against io.EOF.
@@ -79,37 +79,17 @@ func (s *dataObjectPutStream) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Reset restarts the data object from the first byte of its header.
-func (s *dataObjectPutStream) Reset() error {
-	if err := s.value.Reset(); err != nil {
-		return fmt.Errorf("reset value stream: %w", err)
-	}
-	s.restart()
-	return nil
-}
-
 // Close closes the value stream.
-func (s *dataObjectPutStream) Close() error {
+func (s *valueFilePutStream) Close() error {
 	if err := s.value.Close(); err != nil {
 		return fmt.Errorf("close value stream: %w", err)
 	}
 	return nil
 }
 
-// restart sets the data object back to its first byte, with the header unread and none of the value read.
-func (s *dataObjectPutStream) restart() {
-	s.unread.Reset()
-	s.unread.Write(serializeDataObjectHeader(s.config.Compression))
-	if s.compressor != nil {
-		s.compressor.Reset(&s.unread)
-	}
-	s.valueSize = 0
-	s.valueEnded = false
-}
-
 // readValue reads the next bytes of the value stream and adds them to unread, compressed if the value is. A failure of
 // the value stream is returned unwrapped.
-func (s *dataObjectPutStream) readValue() error {
+func (s *valueFilePutStream) readValue() error {
 	n, err := s.value.Read(s.readBuffer)
 	if n > 0 {
 		if addErr := s.addValueBytes(s.readBuffer[:n]); addErr != nil {
@@ -124,7 +104,7 @@ func (s *dataObjectPutStream) readValue() error {
 
 // addValueBytes adds the next bytes of the value to unread, compressed if the value is. It fails once the value is
 // larger than the store's limit.
-func (s *dataObjectPutStream) addValueBytes(valueBytes []byte) error {
+func (s *valueFilePutStream) addValueBytes(valueBytes []byte) error {
 	s.valueSize += uint64(len(valueBytes))
 	if err := lakecommon.CheckValueSize(s.valueSize, s.config.MaxValueSize); err != nil {
 		return fmt.Errorf("invalid value: %w", err)
@@ -140,7 +120,7 @@ func (s *dataObjectPutStream) addValueBytes(valueBytes []byte) error {
 }
 
 // endValue records that the value stream has ended, and adds the rest of the compressed value to unread.
-func (s *dataObjectPutStream) endValue() error {
+func (s *valueFilePutStream) endValue() error {
 	s.valueEnded = true
 	if s.compressor == nil {
 		return nil

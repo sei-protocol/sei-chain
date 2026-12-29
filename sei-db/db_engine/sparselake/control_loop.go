@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-// run processes requests until the store is closed or fails, recording the failure, and then releases the store's
-// writer and bucket. Between requests, it finalizes finished writes and deletes, starts the next put, writes
-// metadata and starts deletes. It also wakes for this when a write finishes and on each tick of
-// config.MetadataWriteInterval.
+// run handles requests and background work until the store is closed or fails, then releases the store's resources.
 func (s *sparseDataLakeWriter) run() {
 	defer close(s.done)
 	// Deferred after close(s.done), so it runs first and closeErr is set before done is closed.
@@ -29,11 +26,15 @@ func (s *sparseDataLakeWriter) run() {
 			s.failure = fmt.Errorf("write metadata: %w", err)
 			return
 		}
-		s.deleter.DoBackgroundWork(s.durableWatermark(), s.config.DeletesPerCycle)
+		s.offerDeletes()
 
 		select {
 		case <-ticker.C:
-		case <-s.writer.Finished():
+		case <-s.putWriter.Finished():
+		case <-s.metadataWriter.Finished():
+		case err := <-s.deleter.Failure():
+			s.failure = fmt.Errorf("delete value files: %w", err)
+			return
 		case request := <-s.requests:
 			if _, ok := request.(*closeRequest); ok {
 				s.handleClose()
@@ -47,10 +48,12 @@ func (s *sparseDataLakeWriter) run() {
 	}
 }
 
-// releaseResources stops the writer, closes the streams of puts never handed to the writer, and closes the bucket,
-// recording a failure to close the bucket in closeErr.
+// releaseResources stops the put writer, the deleter and the metadata writer, closes the streams of puts never handed
+// to the put writer, and closes the bucket, recording a failure to close the bucket in closeErr.
 func (s *sparseDataLakeWriter) releaseResources() {
-	s.writer.Close()
+	s.putWriter.Close()
+	s.deleter.Close()
+	s.metadataWriter.Close()
 	for !s.queuedPuts.IsEmpty() {
 		_ = s.queuedPuts.PopFront().stream.Close()
 	}
@@ -87,7 +90,7 @@ func (s *sparseDataLakeWriter) isEmpty() bool {
 
 // keyCount returns the number of keys that have been accepted and not deleted.
 func (s *sparseDataLakeWriter) keyCount() uint64 {
-	// Pruned keys stay in keys, below the scheduled deletion watermark, until the deleter removes them.
+	// Pruned keys stay in keys, below the scheduled deletion watermark, until their prune is durable.
 	var pruned int
 	for key := range s.keys.Forward() {
 		if key >= s.scheduledDeletionWatermark {
@@ -137,13 +140,9 @@ func (s *sparseDataLakeWriter) durableWatermark() uint64 {
 // currentBounds answers a boundsRequest.
 func (s *sparseDataLakeWriter) currentBounds() storeBounds {
 	first, ok := s.firstKey()
-	deletionWatermark, found := s.deleter.LowestRemainingKey()
-	if !found {
-		deletionWatermark = s.nextKey
-	}
 	return storeBounds{
 		watermark:         s.durableWatermark(),
-		deletionWatermark: deletionWatermark,
+		deletionWatermark: s.deletionWatermark(),
 		firstKey:          first,
 		firstKeyOK:        ok,
 		nextKey:           s.nextKey,
@@ -151,9 +150,8 @@ func (s *sparseDataLakeWriter) currentBounds() storeBounds {
 	}
 }
 
-// handlePut accepts or rejects a put, then records an accepted put and queues it. The first put into an empty store
-// also writes the metadata that records where the store starts, and waits until it is durable, so that no data object
-// can exist without metadata covering it. While the queue is full, it waits for the put in flight to finish.
+// handlePut accepts or rejects a put, and queues an accepted put, waiting while the queue is full. The first put into
+// an empty store returns only once metadata recording where the store starts is durable.
 func (s *sparseDataLakeWriter) handlePut(request *putRequest) error {
 	if err := s.validatePut(request.key); err != nil {
 		// Closed before the reply, so that the caller may reuse the stream once the call returns.
@@ -184,14 +182,14 @@ func (s *sparseDataLakeWriter) handlePut(request *putRequest) error {
 	return nil
 }
 
-// startNextPut hands the writer the oldest queued put, unless a put is already in flight. Puts run one at a time, so
-// each is durable before the next starts.
+// startNextPut hands the put writer the oldest queued put, unless a put is already in flight.
 func (s *sparseDataLakeWriter) startNextPut() {
 	if s.inFlightPut != nil || s.queuedPuts.IsEmpty() {
 		return
 	}
 	put := s.queuedPuts.PopFront()
-	s.inFlightPut = s.writer.PutStream(put.key, put.stream)
+	// Puts run one at a time, so that each is durable before the next starts.
+	s.inFlightPut = s.putWriter.PutStream(put.key, put.stream)
 }
 
 // waitForInFlightPut waits for the put in flight, if any, and records its outcome.
@@ -215,7 +213,7 @@ func (s *sparseDataLakeWriter) finalizePut() error {
 	}
 	s.inFlightPut = nil
 	if err != nil {
-		return fmt.Errorf("background write failed: %w", err)
+		return fmt.Errorf("write the value file of a put: %w", err)
 	}
 	return nil
 }
@@ -232,7 +230,7 @@ func (s *sparseDataLakeWriter) validatePut(key uint64) error {
 	return nil
 }
 
-// acceptDelete validates a delete, then prunes the lowest key or hands any other key to the deleter.
+// acceptDelete validates a delete, then prunes the lowest key or schedules the deletion of any other key.
 func (s *sparseDataLakeWriter) acceptDelete(key uint64) error {
 	if !s.contains(key) {
 		return nil
@@ -244,7 +242,8 @@ func (s *sparseDataLakeWriter) acceptDelete(key uint64) error {
 		s.pruneBelow(key + 1)
 		return nil
 	}
-	s.deleter.Delete(key)
+	s.keys.Remove(key)
+	s.keysToDelete.Put(key, struct{}{})
 	return nil
 }
 
@@ -281,8 +280,7 @@ func (s *sparseDataLakeWriter) handleClose() {
 	}
 }
 
-// flush makes every accepted write durable. It finishes every queued put, makes the metadata durable, performs every
-// pending delete, and makes the metadata durable again. A store that has never been written has nothing to flush.
+// flush makes every accepted write crash durable and deletes the value files of every deleted key.
 func (s *sparseDataLakeWriter) flush() error {
 	if durableMetadata := s.metadataManager.DurableMetadata(); durableMetadata.IsNewStore() {
 		return nil
@@ -294,27 +292,20 @@ func (s *sparseDataLakeWriter) flush() error {
 			return fmt.Errorf("finish puts: %w", err)
 		}
 	}
-	if err := s.writer.Flush(); err != nil {
-		return fmt.Errorf("finish writes: %w", err)
-	}
-	if err := s.finalizeOperations(); err != nil {
-		return fmt.Errorf("finalize writes: %w", err)
-	}
-
 	if err := s.metadataManager.Write(s.scheduledDeletionWatermark, s.durableWatermark(), true, true); err != nil {
 		return fmt.Errorf("write metadata: %w", err)
 	}
-	// With the metadata durable, finalizing hands the deleter every prune.
+	// With the metadata durable, finalizing schedules the deletion of every pruned key.
 	if err := s.finalizeOperations(); err != nil {
 		return fmt.Errorf("finalize metadata write: %w", err)
 	}
 
-	s.deleter.DoBackgroundWork(s.durableWatermark(), math.MaxInt)
-	if err := s.writer.Flush(); err != nil {
-		return fmt.Errorf("finish deletes: %w", err)
+	keys := s.deletableKeys()
+	for range keys {
+		s.keysToDelete.PopFront()
 	}
-	if err := s.finalizeOperations(); err != nil {
-		return fmt.Errorf("finalize deletes: %w", err)
+	if err := s.deleter.Drain(keys); err != nil {
+		return fmt.Errorf("finish deletes: %w", err)
 	}
 
 	if err := s.metadataManager.Write(s.scheduledDeletionWatermark, s.durableWatermark(), true, true); err != nil {
@@ -323,19 +314,71 @@ func (s *sparseDataLakeWriter) flush() error {
 	return nil
 }
 
-// finalizeOperations applies the outcomes of finished operations, and hands the deleter every key below the durable
-// metadata's scheduled deletion watermark.
+// finalizeOperations applies the outcomes of finished metadata writes and puts, and schedules the deletion of every key
+// the durable metadata prunes.
 func (s *sparseDataLakeWriter) finalizeOperations() error {
 	if err := s.metadataManager.FinalizeWrite(); err != nil {
 		return fmt.Errorf("finalize metadata write: %w", err)
 	}
 	durableMetadata := s.metadataManager.DurableMetadata()
-	s.deleter.Prune(durableMetadata.ScheduledDeletionWatermark())
+	s.scheduleDeletesBelow(durableMetadata.ScheduledDeletionWatermark())
 	if err := s.finalizePut(); err != nil {
 		return fmt.Errorf("finalize put: %w", err)
 	}
-	if err := s.deleter.FinalizeDeletes(); err != nil {
-		return fmt.Errorf("background delete failed: %w", err)
-	}
 	return nil
+}
+
+// Moves every key below the provided bound from the store's keys to the keys to delete.
+func (s *sparseDataLakeWriter) scheduleDeletesBelow(bound uint64) {
+	for {
+		key, _, ok := s.keys.PeekFront()
+		if !ok || key >= bound {
+			return
+		}
+		s.keys.PopFront()
+		s.keysToDelete.Put(key, struct{}{})
+	}
+}
+
+// offerDeletes hands the deleter the keys to delete whose puts are complete, if it holds no keys.
+func (s *sparseDataLakeWriter) offerDeletes() {
+	if _, busy := s.deleter.LowestUndeleted(); busy {
+		// Saves building a batch the deleter would refuse.
+		return
+	}
+	keys := s.deletableKeys()
+	if len(keys) == 0 || !s.deleter.Offer(keys) {
+		return
+	}
+	for range keys {
+		s.keysToDelete.PopFront()
+	}
+}
+
+// deletableKeys returns the keys to delete whose puts are complete, in ascending order.
+func (s *sparseDataLakeWriter) deletableKeys() []uint64 {
+	durableWatermark := s.durableWatermark()
+	var keys []uint64
+	for key := range s.keysToDelete.Forward() {
+		if key >= durableWatermark {
+			break
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// deletionWatermark returns the lowest key whose value file may still exist, or nextKey if there is none.
+func (s *sparseDataLakeWriter) deletionWatermark() uint64 {
+	lowest := s.nextKey
+	if key, _, ok := s.keys.PeekFront(); ok {
+		lowest = min(lowest, key)
+	}
+	if key, _, ok := s.keysToDelete.PeekFront(); ok {
+		lowest = min(lowest, key)
+	}
+	if key, ok := s.deleter.LowestUndeleted(); ok {
+		lowest = min(lowest, key)
+	}
+	return lowest
 }

@@ -21,8 +21,11 @@ type sparseDataLakeReader struct {
 	// The bucket named by the config.
 	bucket *blob.Bucket
 
-	// Reads objects, retrying transient failures.
-	reader *bucketReader
+	// The store's part of the bucket.
+	storeBucket *storeBucket
+
+	// The store's configuration.
+	config SparseDataLakeConfig
 
 	// The keys in the reader's view, in ascending order.
 	keys []uint64
@@ -37,7 +40,7 @@ func OpenSparseDataLakeReader(
 	config SparseDataLakeConfig,
 ) (
 	lake datalaketypes.SparseDataLakeReader,
-	// False if the store has no metadata object, in which case no reader is returned.
+	// False if the store has no metadata file, in which case no reader is returned.
 	found bool,
 	err error,
 ) {
@@ -49,24 +52,23 @@ func OpenSparseDataLakeReader(
 	if err != nil {
 		return nil, false, fmt.Errorf("open the bucket of store %q: %w", storeName, err)
 	}
-	reader := newBucketReader(context.Background(), newStoreBucket(bucket, storeName), config)
+	storeBucket := newStoreBucket(bucket, storeName)
 	defer func() {
 		if lake == nil {
-			reader.Close()
 			if closeErr := bucket.Close(); closeErr != nil {
 				err = errors.Join(err, fmt.Errorf("close bucket: %w", closeErr))
 			}
 		}
 	}()
 
-	metadata, found, err := loadStoreMetadata(ctx, reader)
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return nil, false, fmt.Errorf("read store %q: %w", storeName, err)
 	}
 	if !found {
 		return nil, false, nil
 	}
-	keys, err := reader.ListKeys(ctx)
+	keys, err := storeBucket.ListKeys(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("list the keys of store %q: %w", storeName, err)
 	}
@@ -75,7 +77,13 @@ func OpenSparseDataLakeReader(
 	if metadata.RollbackInProgress() {
 		end, _ = slices.BinarySearch(keys, metadata.RollbackWatermark())
 	}
-	return &sparseDataLakeReader{bucket: bucket, reader: reader, keys: keys[first:max(first, end)]}, true, nil
+	lake = &sparseDataLakeReader{
+		bucket:      bucket,
+		storeBucket: storeBucket,
+		config:      config,
+		keys:        keys[first:max(first, end)],
+	}
+	return lake, true, nil
 }
 
 // GetFirstKey returns the lowest key in the reader's view. See datalaketypes.SparseDataLakeReader.
@@ -104,7 +112,7 @@ func (l *sparseDataLakeReader) Get(ctx context.Context, key uint64) ([]byte, boo
 	if !l.inView(key) {
 		return nil, false, nil
 	}
-	value, ok, err := l.reader.Get(ctx, key).Value(ctx)
+	value, ok, err := readValue(ctx, l.storeBucket, key, l.config)
 	if err != nil {
 		return nil, false, fmt.Errorf("get key %d: %w", key, err)
 	}
@@ -116,7 +124,7 @@ func (l *sparseDataLakeReader) GetStream(ctx context.Context, key uint64) (io.Re
 	if !l.inView(key) {
 		return nil, false, nil
 	}
-	value, ok, err := l.reader.GetStream(ctx, key)
+	value, ok, err := openValueStream(ctx, l.storeBucket, key, l.config)
 	if err != nil {
 		return nil, false, fmt.Errorf("get stream of key %d: %w", key, err)
 	}
@@ -128,7 +136,7 @@ func (l *sparseDataLakeReader) Has(ctx context.Context, key uint64) (bool, error
 	if !l.inView(key) {
 		return false, nil
 	}
-	exists, err := l.reader.Has(ctx, key)
+	exists, err := l.storeBucket.Has(ctx, key)
 	if err != nil {
 		return false, fmt.Errorf("has key %d: %w", key, err)
 	}
@@ -141,12 +149,11 @@ func (l *sparseDataLakeReader) Iterator(
 	startKey uint64,
 	reverse bool,
 ) (datalaketypes.DataLakeIterator, error) {
-	return newStoreIterator(l.reader, l.keys, startKey, reverse), nil
+	return newStoreIterator(l.storeBucket, l.config, l.keys, startKey, reverse), nil
 }
 
-// Close stops the reads and closes the bucket. See datalaketypes.SparseDataLakeReader.
+// Close closes the bucket. See datalaketypes.SparseDataLakeReader.
 func (l *sparseDataLakeReader) Close() error {
-	l.reader.Close()
 	if err := l.bucket.Close(); err != nil {
 		return fmt.Errorf("close bucket: %w", err)
 	}

@@ -40,7 +40,7 @@ func openTestDataLakeReader(
 	return lake
 }
 
-// openTestStoreBucket opens a second handle on the bucket config names, for reading and writing a store's objects
+// openTestStoreBucket opens a second handle on the bucket config names, for reading and writing a store's value files
 // without going through the store. The handle is closed when the test ends.
 func openTestStoreBucket(t *testing.T, config SparseDataLakeConfig, storeName string) *storeBucket {
 	bucket, err := blob.OpenBucket(context.Background(), config.BucketURL)
@@ -49,11 +49,11 @@ func openTestStoreBucket(t *testing.T, config SparseDataLakeConfig, storeName st
 	return newStoreBucket(bucket, storeName)
 }
 
-// putTestObject writes the data object holding value at key, bypassing the store.
-func putTestObject(t *testing.T, storeBucket *storeBucket, key uint64, value []byte) {
-	stream, err := newDataObjectPutStream(newTestStream(value), DefaultSparseDataLakeConfig())
+// putTestValueFile writes the value file holding value at key, bypassing the store.
+func putTestValueFile(t *testing.T, storeBucket *storeBucket, key uint64, value []byte) {
+	stream, err := newValueFilePutStream(newTestStream(value), DefaultSparseDataLakeConfig())
 	require.NoError(t, err)
-	_, _, err = storeBucket.PutStream(context.Background(), key, stream, false)
+	_, err = storeBucket.PutStream(context.Background(), key, stream)
 	require.NoError(t, err)
 }
 
@@ -69,11 +69,11 @@ func putTestKeys(t *testing.T, lake datalaketypes.SparseDataLakeWriter, keys ...
 	}
 }
 
-// requireObjectExists checks whether the object holding key exists in the bucket, bypassing the store.
-func requireObjectExists(t *testing.T, storeBucket *storeBucket, key uint64, expected bool) {
+// requireValueFileExists checks whether the value file holding key exists in the bucket, bypassing the store.
+func requireValueFileExists(t *testing.T, storeBucket *storeBucket, key uint64, expected bool) {
 	exists, err := storeBucket.Has(context.Background(), key)
 	require.NoError(t, err)
-	require.Equal(t, expected, exists, "object for key %d", key)
+	require.Equal(t, expected, exists, "value file for key %d", key)
 }
 
 // iterateTestKeys returns the keys an iterator from startKey visits, checking each value.
@@ -102,7 +102,7 @@ func iterateTestKeys(
 	}
 }
 
-// deserializeTestMetadata reads and deserializes a store's metadata object, bypassing the store.
+// deserializeTestMetadata reads and deserializes a store's metadata file, bypassing the store.
 func deserializeTestMetadata(t *testing.T, storeBucket *storeBucket) *storeMetadata {
 	data, found, err := storeBucket.ReadMetadata(context.Background())
 	require.NoError(t, err)
@@ -119,12 +119,12 @@ func testStoreMetadata(t *testing.T, scheduledDeletion uint64, deletion uint64, 
 	return metadata
 }
 
-// readTestObject returns the value of the data object holding key, bypassing the store.
-func readTestObject(t *testing.T, storeBucket *storeBucket, key uint64) []byte {
-	object, ok, err := storeBucket.GetStream(context.Background(), key)
+// readTestValueFile returns the value of the value file holding key, bypassing the store.
+func readTestValueFile(t *testing.T, storeBucket *storeBucket, key uint64) []byte {
+	file, ok, err := storeBucket.GetStream(context.Background(), key)
 	require.NoError(t, err)
 	require.True(t, ok)
-	stream, err := openDataObjectGetStream(object, DefaultSparseDataLakeConfig())
+	stream, err := openValueFileGetStream(file, DefaultSparseDataLakeConfig())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stream.Close()) }()
 	value, err := io.ReadAll(stream)
@@ -132,19 +132,13 @@ func readTestObject(t *testing.T, storeBucket *storeBucket, key uint64) []byte {
 	return value
 }
 
-// testStream is a datalaketypes.DataLakeStream over bytes held in memory, which records its resets and closing.
+// testStream is a datalaketypes.DataLakeStream over bytes held in memory, which records its closing.
 type testStream struct {
-	// The stream's content.
-	data []byte
-
 	// Reads the content from the current position.
 	reader *bytes.Reader
 
 	// If set, every read fails with it.
 	readErr error
-
-	// The number of calls to Reset().
-	resets int
 
 	// True once Close() has been called.
 	closed bool
@@ -152,7 +146,7 @@ type testStream struct {
 
 // newTestStream returns a stream over data.
 func newTestStream(data []byte) *testStream {
-	return &testStream{data: data, reader: bytes.NewReader(data)}
+	return &testStream{reader: bytes.NewReader(data)}
 }
 
 func (s *testStream) Read(p []byte) (int, error) {
@@ -161,12 +155,6 @@ func (s *testStream) Read(p []byte) (int, error) {
 	}
 	// io.Reader callers compare against io.EOF directly, so the reader's error must pass through unwrapped.
 	return s.reader.Read(p)
-}
-
-func (s *testStream) Reset() error {
-	s.resets++
-	s.reader = bytes.NewReader(s.data)
-	return nil
 }
 
 func (s *testStream) Close() error {
@@ -276,10 +264,10 @@ func TestSparseDataLakeDeletesAndPrunes(t *testing.T) {
 	require.NoError(t, lake.Close())
 
 	for _, key := range []uint64{1, 5} {
-		requireObjectExists(t, storeBucket, key, false)
+		requireValueFileExists(t, storeBucket, key, false)
 	}
 	for _, key := range []uint64{3, 7, 9} {
-		requireObjectExists(t, storeBucket, key, true)
+		requireValueFileExists(t, storeBucket, key, true)
 	}
 	reopened := openTestDataLake(t, "store", config)
 	first, ok := reopened.GetFirstKey()
@@ -297,7 +285,7 @@ func TestSparseDataLakeRunsOnePutAtATime(t *testing.T) {
 	putTestKeys(t, lake, 1)
 	require.Eventually(t, func() bool { return lake.GetDurableWatermark() == 2 }, 5*time.Second, 5*time.Millisecond)
 
-	// Every data object write blocks until released, counting how many run at once.
+	// Every value file write blocks until released, counting how many run at once.
 	var running atomic.Int64
 	var mostRunning atomic.Int64
 	release := make(chan struct{})
@@ -329,8 +317,8 @@ func TestSparseDataLakeReopenRecoversKeysByListing(t *testing.T) {
 	putTestKeys(t, lake, 1, 2)
 	require.NoError(t, lake.Close())
 
-	// An object written before a crash that the metadata does not cover is still one of the store's keys.
-	putTestObject(t, openTestStoreBucket(t, config, "store"), 50, testValue(50))
+	// A value file written before a crash that the metadata does not cover is still one of the store's keys.
+	putTestValueFile(t, openTestStoreBucket(t, config, "store"), 50, testValue(50))
 	reopened := openTestDataLake(t, "store", config)
 	require.Equal(t, uint64(51), reopened.GetDurableWatermark())
 	require.Equal(t, []uint64{1, 2, 50}, iterateTestKeys(t, openTestDataLakeReader(t, "store", config), 0, false))
@@ -339,9 +327,9 @@ func TestSparseDataLakeReopenRecoversKeysByListing(t *testing.T) {
 
 func TestSparseDataLakeOpenFailsWithDataButNoMetadata(t *testing.T) {
 	config := DefaultTestSparseDataLakeConfig(t.TempDir())
-	putTestObject(t, openTestStoreBucket(t, config, "store"), 7, nil)
+	putTestValueFile(t, openTestStoreBucket(t, config, "store"), 7, nil)
 	_, err := NewSparseDataLakeWriter(context.Background(), "store", config)
-	require.ErrorContains(t, err, "no metadata object")
+	require.ErrorContains(t, err, "no metadata file")
 }
 
 func TestSparseDataLakeOpenFailsOnAnotherStoreKind(t *testing.T) {
@@ -363,8 +351,8 @@ func TestSparseDataLakeRollBack(t *testing.T) {
 
 	require.NoError(t, RollBackSparseDataLake(ctx, "store", config, 9))
 	storeBucket := openTestStoreBucket(t, config, "store")
-	requireObjectExists(t, storeBucket, 9, false)
-	requireObjectExists(t, storeBucket, 13, false)
+	requireValueFileExists(t, storeBucket, 9, false)
+	requireValueFileExists(t, storeBucket, 13, false)
 	reopened := openTestDataLake(t, "store", config)
 	require.Equal(t, []uint64{1, 5}, iterateTestKeys(t, openTestDataLakeReader(t, "store", config), 0, false))
 	putTestKeys(t, reopened, 6)
@@ -386,7 +374,7 @@ func TestSparseDataLakeOpenFinishesAnInterruptedRollback(t *testing.T) {
 
 	reopened := openTestDataLake(t, "store", config)
 	require.Equal(t, []uint64{1}, iterateTestKeys(t, openTestDataLakeReader(t, "store", config), 0, false))
-	requireObjectExists(t, storeBucket, 9, false)
+	requireValueFileExists(t, storeBucket, 9, false)
 	require.Equal(t, uint64(2), reopened.GetDurableWatermark())
 }
 
@@ -443,9 +431,9 @@ func TestSparseDataLakeReaderLeavesOutPrunedAndRolledBackKeys(t *testing.T) {
 	require.NoError(t, lake.PruneBelow(ctx, 5))
 	require.NoError(t, lake.Close())
 
-	// A pruned key whose object remains, and a rollback that recorded itself before deleting any key.
+	// A pruned key whose value file remains, and a rollback that recorded itself before deleting any key.
 	storeBucket := openTestStoreBucket(t, config, "store")
-	putTestObject(t, storeBucket, 2, testValue(2))
+	putTestValueFile(t, storeBucket, 2, testValue(2))
 	metadata := deserializeTestMetadata(t, storeBucket)
 	require.NoError(t, metadata.StartRollback(9))
 	require.NoError(t, storeBucket.WriteMetadata(ctx, metadata.Serialize()))
@@ -455,7 +443,7 @@ func TestSparseDataLakeReaderLeavesOutPrunedAndRolledBackKeys(t *testing.T) {
 	has, err := reader.Has(ctx, 9)
 	require.NoError(t, err)
 	require.False(t, has)
-	requireObjectExists(t, storeBucket, 9, true)
+	requireValueFileExists(t, storeBucket, 9, true)
 }
 
 func TestSparseDataLakeReportsItsKeys(t *testing.T) {
@@ -473,7 +461,7 @@ func TestSparseDataLakeReportsItsKeys(t *testing.T) {
 		return lake.GetDurableWatermark() == 10
 	}, 5*time.Second, 5*time.Millisecond)
 
-	// Every data object write blocks until released, so the next put is accepted without being durable.
+	// Every value file write blocks until released, so the next put is accepted without being durable.
 	release := make(chan struct{})
 	faulty.SetHook(func(_ context.Context, op string, key string) error {
 		if op == "write" && !strings.HasSuffix(key, lakecommon.MetadataObjectName) {

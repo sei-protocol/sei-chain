@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"time"
 
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
@@ -57,26 +56,4 @@ func WriteMetadataObject(
 		return fmt.Errorf("write metadata: %w", err)
 	}
 	return nil
-}
-
-// IsRetryableCDKError reports whether a failed backing store operation may succeed if attempted again.
-func IsRetryableCDKError(err error) bool {
-	switch gcerrors.Code(err) {
-	case gcerrors.Unknown, gcerrors.Internal, gcerrors.ResourceExhausted, gcerrors.DeadlineExceeded:
-		return true
-	default:
-		return false
-	}
-}
-
-// SleepBackoff waits for the provided backoff. It returns false if ctx ends first.
-func SleepBackoff(ctx context.Context, backoff time.Duration) bool {
-	timer := time.NewTimer(backoff)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }

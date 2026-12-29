@@ -13,8 +13,11 @@ var _ datalaketypes.DataLakeIterator = (*storeIterator)(nil)
 
 // storeIterator visits a sorted list of a store's keys, reading a key's value from the bucket only when asked for it.
 type storeIterator struct {
-	// Reads values from the bucket.
-	reader *bucketReader
+	// The store's part of the bucket.
+	storeBucket *storeBucket
+
+	// The store's configuration.
+	config SparseDataLakeConfig
 
 	// The keys visited, in ascending order.
 	keys []uint64
@@ -35,7 +38,8 @@ type storeIterator struct {
 // Returns an iterator over the provided keys, given in ascending order, starting at startKey or the next key after it
 // in the direction of iteration.
 func newStoreIterator(
-	reader *bucketReader,
+	storeBucket *storeBucket,
+	config SparseDataLakeConfig,
 	// The keys visited, in ascending order.
 	keys []uint64,
 	startKey uint64,
@@ -46,7 +50,7 @@ func newStoreIterator(
 	if reverse && !found {
 		next--
 	}
-	return &storeIterator{reader: reader, keys: keys, next: next, reverse: reverse}
+	return &storeIterator{storeBucket: storeBucket, config: config, keys: keys, next: next, reverse: reverse}
 }
 
 // Next advances to the next key. See datalaketypes.DataLakeIterator.
@@ -78,7 +82,7 @@ func (it *storeIterator) Value(ctx context.Context) ([]byte, error) {
 	if !it.positioned {
 		return nil, errors.New("iterator is not on a key")
 	}
-	value, found, err := it.reader.Get(ctx, it.key).Value(ctx)
+	value, found, err := readValue(ctx, it.storeBucket, it.key, it.config)
 	if err != nil {
 		return nil, fmt.Errorf("read key %d: %w", it.key, err)
 	}

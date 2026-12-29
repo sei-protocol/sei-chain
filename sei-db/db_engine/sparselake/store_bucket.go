@@ -2,25 +2,23 @@ package sparselake
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
 
-	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 	"gocloud.dev/blob"
 	"gocloud.dev/gcerrors"
 )
 
-// objectNameLength is the number of decimal digits in the name of a key's object.
-const objectNameLength = 20
+// valueFileNameLength is the number of decimal digits in the name of a key's value file.
+const valueFileNameLength = 20
 
 // storeBucket is one store's part of a bucket, read and written by uint64 key. A key is stored under the store's
 // prefix as 20 zero-padded decimal digits, so that listing the prefix visits keys from lowest to highest.
 type storeBucket struct {
-	// The bucket holding the objects.
+	// The bucket holding the value files.
 	bucket *blob.Bucket
 
 	// The store name followed by "/".
@@ -35,92 +33,63 @@ func newStoreBucket(bucket *blob.Bucket, storeName string) *storeBucket {
 	}
 }
 
-// Returns the name of the object holding the provided key.
-func (o *storeBucket) dataObjectKey(key uint64) string {
-	return o.prefix + objectName(key)
+// Returns the name of the value file holding the provided key.
+func (b *storeBucket) valueFileKey(key uint64) string {
+	return b.prefix + valueFileName(key)
 }
 
-// Writes the bytes read from the provided stream, without framing them, as the data object holding the provided key.
-// A failed attempt leaves no object behind. It does not close the stream.
-func (o *storeBucket) PutStream(
+// Writes the bytes read from the provided stream, without framing them, as the value file holding the provided key.
+// A failed write leaves no value file behind. It does not close the stream.
+func (b *storeBucket) PutStream(
 	ctx context.Context,
 	key uint64,
-	stream datalaketypes.DataLakeStream,
-	// If true, the stream is reset to its first byte before it is read.
-	reset bool,
+	stream io.Reader,
 ) (
-	// The number of bytes written. Zero on failure.
-	written int64,
-	// True if the failure came from the stream rather than from the bucket.
-	streamFailed bool,
+	// The size of the value file written.
+	size int64,
 	err error,
 ) {
-	if reset {
-		if err := stream.Reset(); err != nil {
-			return 0, true, fmt.Errorf("reset stream for key %d: %w", key, err)
-		}
-	}
-
 	// Cancelling the writer's context is how a CDK write is aborted.
 	writeCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	options := &blob.WriterOptions{ContentType: lakecommon.ObjectContentType}
-	writer, err := o.bucket.NewWriter(writeCtx, o.dataObjectKey(key), options)
+	writer, err := b.bucket.NewWriter(writeCtx, b.valueFileKey(key), options)
 	if err != nil {
-		return 0, false, fmt.Errorf("open writer for key %d: %w", key, err)
+		return 0, fmt.Errorf("open writer for key %d: %w", key, err)
 	}
-	source := &streamSource{stream: stream}
-	written, err = io.Copy(writer, source)
+	size, err = io.Copy(writer, stream)
 	if err != nil {
 		cancel()
 		_ = writer.Close()
-		return 0, source.err != nil, fmt.Errorf("stream key %d: %w", key, err)
+		return 0, fmt.Errorf("stream key %d: %w", key, err)
 	}
 	if err := writer.Close(); err != nil {
-		return 0, false, fmt.Errorf("close writer for key %d: %w", key, err)
+		return 0, fmt.Errorf("close writer for key %d: %w", key, err)
 	}
-	return written, false, nil
+	return size, nil
 }
 
-// streamSource reads a datalaketypes.DataLakeStream and records the first error it returns other than io.EOF.
-type streamSource struct {
-	// The stream read.
-	stream datalaketypes.DataLakeStream
-
-	// The stream's first error other than io.EOF.
-	err error
-}
-
-// Read reads from the stream.
-func (s *streamSource) Read(p []byte) (int, error) {
-	n, err := s.stream.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && s.err == nil {
-		s.err = err
-	}
-	return n, err
-}
-
-// Deletes the object holding the provided key. Deleting an absent object succeeds.
-func (o *storeBucket) Delete(ctx context.Context, key uint64) error {
-	err := o.bucket.Delete(ctx, o.dataObjectKey(key))
+// Deletes the value file holding the provided key. Deleting an absent value file succeeds.
+func (b *storeBucket) Delete(ctx context.Context, key uint64) error {
+	err := b.bucket.Delete(ctx, b.valueFileKey(key))
 	if err != nil && gcerrors.Code(err) != gcerrors.NotFound {
 		return fmt.Errorf("delete key %d: %w", key, err)
 	}
 	return nil
 }
 
-// Opens a reader over the data object holding the provided key, framing included.
-func (o *storeBucket) GetStream(
+// Opens a reader over the value file holding the provided key, framing included.
+func (b *storeBucket) GetStream(
 	ctx context.Context,
 	key uint64,
 ) (
-	object io.ReadCloser,
-	// False if the object does not exist.
+	file io.ReadCloser,
+	// False if the value file does not exist.
 	ok bool,
 	err error,
 ) {
-	reader, err := o.bucket.NewReader(ctx, o.dataObjectKey(key), nil)
+	reader, err := b.bucket.NewReader(ctx, b.valueFileKey(key), nil)
 	if gcerrors.Code(err) == gcerrors.NotFound {
 		return nil, false, nil
 	}
@@ -130,35 +99,55 @@ func (o *storeBucket) GetStream(
 	return reader, true, nil
 }
 
-// Reports whether the object holding the provided key exists.
-func (o *storeBucket) Has(ctx context.Context, key uint64) (bool, error) {
-	exists, err := o.bucket.Exists(ctx, o.dataObjectKey(key))
+// Reports whether the value file holding the provided key exists.
+func (b *storeBucket) Has(ctx context.Context, key uint64) (bool, error) {
+	exists, err := b.bucket.Exists(ctx, b.valueFileKey(key))
 	if err != nil {
 		return false, fmt.Errorf("check key %d: %w", key, err)
 	}
 	return exists, nil
 }
 
-// ReadMetadata returns the content of the store's metadata object.
-func (o *storeBucket) ReadMetadata(
+// ReadMetadata returns the content of the store's metadata file.
+func (b *storeBucket) ReadMetadata(
 	ctx context.Context,
 ) (
 	data []byte,
-	// False if the metadata object does not exist.
+	// False if the metadata file does not exist.
 	ok bool,
 	err error,
 ) {
-	return lakecommon.ReadMetadataObject(ctx, o.bucket, o.prefix)
+	return lakecommon.ReadMetadataObject(ctx, b.bucket, b.prefix)
 }
 
-// Replaces the content of the store's metadata object with the provided bytes.
-func (o *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
-	return lakecommon.WriteMetadataObject(ctx, o.bucket, o.prefix, data)
+// Replaces the content of the store's metadata file with the provided bytes.
+func (b *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
+	return lakecommon.WriteMetadataObject(ctx, b.bucket, b.prefix, data)
 }
 
-// ListPage lists the page of the store's data objects named by pageToken, from lowest key to highest. It returns the
-// name of each object under the store's prefix.
-func (o *storeBucket) ListPage(
+// Returns every key that has a value file in the store's part of the bucket, in ascending order.
+func (b *storeBucket) ListKeys(ctx context.Context) ([]uint64, error) {
+	var keys []uint64
+	for pageToken := blob.FirstPageToken; len(pageToken) > 0; {
+		names, nextPageToken, err := b.ListPage(ctx, pageToken)
+		if err != nil {
+			return nil, fmt.Errorf("list keys: %w", err)
+		}
+		for _, name := range names {
+			key, err := parseValueFileName(name)
+			if err != nil {
+				return nil, fmt.Errorf("parse value file name %q: %w", name, err)
+			}
+			keys = append(keys, key)
+		}
+		pageToken = nextPageToken
+	}
+	return keys, nil
+}
+
+// ListPage lists the page named by pageToken of the store's value files, from lowest key to highest. It returns the
+// name of each value file under the store's prefix.
+func (b *storeBucket) ListPage(
 	ctx context.Context,
 	// blob.FirstPageToken, or the token returned with the previous page.
 	pageToken []byte,
@@ -168,14 +157,14 @@ func (o *storeBucket) ListPage(
 	nextPageToken []byte,
 	err error,
 ) {
-	options := &blob.ListOptions{Prefix: o.prefix}
-	objects, nextPageToken, err := o.bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
+	options := &blob.ListOptions{Prefix: b.prefix}
+	listing, nextPageToken, err := b.bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list objects: %w", err)
+		return nil, nil, fmt.Errorf("list value files: %w", err)
 	}
-	names = make([]string, 0, len(objects))
-	for _, object := range objects {
-		name := strings.TrimPrefix(object.Key, o.prefix)
+	names = make([]string, 0, len(listing))
+	for _, listed := range listing {
+		name := strings.TrimPrefix(listed.Key, b.prefix)
 		if name != lakecommon.MetadataObjectName {
 			names = append(names, name)
 		}
@@ -183,19 +172,19 @@ func (o *storeBucket) ListPage(
 	return names, nextPageToken, nil
 }
 
-// Returns the name, within its store, of the object holding the provided key.
-func objectName(key uint64) string {
-	return fmt.Sprintf("%0*d", objectNameLength, key)
+// Returns the name, within its store, of the value file holding the provided key.
+func valueFileName(key uint64) string {
+	return fmt.Sprintf("%0*d", valueFileNameLength, key)
 }
 
-// Returns the key held by the object with the provided name within its store.
-func parseObjectName(name string) (uint64, error) {
-	if len(name) != objectNameLength {
-		return 0, fmt.Errorf("object name %q is not %d digits", name, objectNameLength)
+// Returns the key held by the value file with the provided name within its store.
+func parseValueFileName(name string) (uint64, error) {
+	if len(name) != valueFileNameLength {
+		return 0, fmt.Errorf("value file name %q is not %d digits", name, valueFileNameLength)
 	}
 	key, err := strconv.ParseUint(name, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("object name %q: %w", name, err)
+		return 0, fmt.Errorf("value file name %q: %w", name, err)
 	}
 	return key, nil
 }

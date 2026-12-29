@@ -1,13 +1,10 @@
 package sparselake
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/sei-protocol/sei-chain/sei-db/common/structures"
 )
 
 // newTestMetadataManager returns a manager of a new store and the bucket it writes to.
@@ -18,11 +15,9 @@ func newTestMetadataManager(
 ) (*metadataManager, *storeBucket) {
 	config := DefaultTestSparseDataLakeConfig(t.TempDir())
 	bucket := openTestStoreBucket(t, config, "store")
-	writer := newBucketWriter(context.Background(), bucket, config, newTestMetrics(t))
+	writer := newMetadataWriter(bucket)
 	t.Cleanup(writer.Close)
-	metadata := *newStoreMetadata()
-	deleter := newDeleter(writer, structures.NewSortedMap[uint64, struct{}](), metadata, nil)
-	return newMetadataManager(writer, deleter, writeInterval, metadata), bucket
+	return newMetadataManager(writer, writeInterval, *newStoreMetadata()), bucket
 }
 
 // isNewStore reports whether manager's durable metadata is a new store's.

@@ -27,8 +27,8 @@ type SparseDataLakeWriter interface {
 		ctx context.Context,
 		// Must be as Put() requires.
 		key uint64,
-		// Read in the background, possibly more than once: Reset() is called before each read after the first.
-		// Closed by the data lake when it is done with it. Must not be used by the caller after the call.
+		// Read in the background, and closed by the data lake when it is done with it. Must not be used by the
+		// caller after the call.
 		value DataLakeStream,
 	) error
 
