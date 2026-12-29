@@ -420,7 +420,7 @@ func (m *GigaStorageManager) ChainReader() *ChainReader {
 	if m.receiptDB == nil {
 		return nil
 	}
-	return NewChainReader(m.cfg.AppHashBuilderConfig.ChainID, m.blockStore, m.receiptDB, m.archiveReader)
+	return NewChainReader(m.blockStore, m.receiptDB, m.archiveReader)
 }
 
 // StateReader returns the reader of the EVM state after a committed block.

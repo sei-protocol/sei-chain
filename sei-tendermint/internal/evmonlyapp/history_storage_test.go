@@ -22,13 +22,14 @@ import (
 // contract to hold block 1's hash.
 func requireHistoryOfTwoBlocks(t *testing.T, app abevm.Application) {
 	t.Helper()
-	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))
+	first := evmOnlyTestBlock(app, 1)
+	finalizeEVMOnlyTestBlock(t, app, first)
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 2))
 
 	require.Equal(t, params.HistoryStorageCode, app.EvmCode(params.HistoryStorageAddress))
 	got, err := app.EvmStorageAt(params.HistoryStorageAddress, common.BigToHash(common.Big1), 2)
 	require.NoError(t, err)
-	require.Equal(t, evmOnlyTestBlockHash(1), got)
+	require.Equal(t, first.Hash, got)
 }
 
 func TestEVMOnlyChainKeepsBlockHistory(t *testing.T) {
@@ -71,9 +72,9 @@ func TestEVMOnlyApplicationTraceContextReadsBlockHistory(t *testing.T) {
 	got, err := app.EvmBlockContext(traceTestHeader(4, third.Hash), parent)
 
 	require.NoError(t, err)
-	require.Equal(t, evmOnlyTestBlockHash(1), got.GetHash(1))
-	require.Equal(t, evmOnlyTestBlockHash(2), got.GetHash(2))
-	require.Equal(t, evmOnlyTestBlockHash(3), got.GetHash(3))
+	require.Equal(t, first.Hash, got.GetHash(1))
+	require.Equal(t, second.Hash, got.GetHash(2))
+	require.Equal(t, third.Hash, got.GetHash(3))
 	require.Equal(t, common.Hash{}, got.GetHash(4))
 }
 
@@ -99,5 +100,5 @@ func TestEVMOnlyApplicationLatestCallReadsBlockHistory(t *testing.T) {
 
 	require.NoError(t, err)
 	require.False(t, result.Failed())
-	require.Equal(t, append(evmOnlyTestBlockHash(2).Bytes(), evmOnlyTestBlockHash(1).Bytes()...), result.ReturnData)
+	require.Equal(t, append(second.Hash.Bytes(), first.Hash.Bytes()...), result.ReturnData)
 }

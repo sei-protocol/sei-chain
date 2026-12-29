@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockhash"
-
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -46,11 +44,6 @@ import (
 )
 
 const evmOnlyTestChainID uint64 = 713700
-
-// evmOnlyTestBlockHash is the block hash the test chain reports for the block at height.
-func evmOnlyTestBlockHash(height uint64) common.Hash {
-	return blockhash.SyntheticBlockHash(evmOnlyTestChainID, height)
-}
 
 // evmOnlyMinGasPrice is the admission price the default execution config runs at.
 const evmOnlyMinGasPrice = 1_000_000_000
@@ -121,13 +114,25 @@ func signedEVMOnlyTestTxFrom(t *testing.T, key *ecdsa.PrivateKey, chainID uint64
 	return raw
 }
 
+// evmOnlyTestBlock returns the request that finalizes the test block at height with txs. Its parent hash is
+// the hash of the test block at height-1, and zero at height 1.
 func evmOnlyTestBlock(app abevm.Application, height int64, txs ...abevm.RawTx) abevm.FinalizeBlockReq {
+	var parentHash common.Hash
+	if height > 1 {
+		parentHash = evmOnlyTestBlockHash(height - 1)
+	}
 	return abevm.FinalizeBlockReq{
-		Txs:  utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs(txs)),
-		Hash: common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(height)))), //nolint:gosec // G115: test heights are positive.
+		Txs:        utils.OrPanic1(newTestSigner(app.EvmChainID(), 0).ParseTxs(txs)),
+		Hash:       evmOnlyTestBlockHash(height),
+		ParentHash: parentHash,
+		Height:     atypes.RoadHeight(height),
+		Time:       evmOnlyTestBlockTime(height)}
+}
 
-		Height: atypes.RoadHeight(height),
-		Time:   evmOnlyTestBlockTime(height)}
+// evmOnlyTestBlockHash returns the hash of the test block at height.
+func evmOnlyTestBlockHash(height int64) common.Hash {
+	//nolint:gosec // G115: test heights are positive.
+	return common.BytesToHash(crypto.Keccak256(binary.BigEndian.AppendUint64([]byte("block-"), uint64(height))))
 }
 
 func evmOnlyTestBlockTime(height int64) time.Time {
@@ -1037,7 +1042,10 @@ func TestEVMOnlyApplicationRepeatsInitChainAfterSeedingOnly(t *testing.T) {
 	err = app.InitChain(init)
 	require.NoError(t, err)
 	require.Equal(t, int64(4), app.Info().LastBlockHeight)
-	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 5))
+	first := evmOnlyTestBlock(app, 5)
+	// The chain's first road block has no parent.
+	first.ParentHash = common.Hash{}
+	finalizeEVMOnlyTestBlock(t, app, first)
 	require.Equal(t, int64(5), app.LastBlockHeight())
 }
 

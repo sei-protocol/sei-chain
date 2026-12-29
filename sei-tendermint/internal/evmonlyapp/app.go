@@ -32,7 +32,6 @@ import (
 	gigametrics "github.com/sei-protocol/sei-chain/giga/metrics"
 	"github.com/sei-protocol/sei-chain/sei-db/bootstrap"
 	seidbmetrics "github.com/sei-protocol/sei-chain/sei-db/common/metrics"
-	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockhash"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/stateview"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -470,7 +469,7 @@ func (a *evmOnlyApplication) nextBlockContext() evmonly.BlockContext {
 	for state := range a.cursor.Lock() {
 		number := uint64(state.committed.height + 1) //nolint:gosec // G115: committed heights are not negative.
 		return a.blockContext(number, state.lastBlockUnixNano, state.committed.gasLimit,
-			state.committed.highestScheduledBaseFee(), state.lastPrevRandao)
+			state.committed.highestScheduledBaseFee(), state.lastPrevRandao, common.Hash{}, common.Hash{})
 	}
 	panic("unreachable")
 }
@@ -711,13 +710,15 @@ func (a *evmOnlyApplication) scheduledBaseFee(height int64) *big.Int {
 }
 
 // blockContext returns the context this application executes a block at. Its coinbase is
-// evmonly.FeeCollectorAddress, its blob base fee is zero, and its block and parent hashes are synthetic.
+// evmonly.FeeCollectorAddress and its blob base fee is zero.
 func (a *evmOnlyApplication) blockContext(
 	number uint64,
 	unixNano uint64,
 	gasLimit uint64,
 	baseFee *big.Int,
 	prevRandao common.Hash,
+	parentHash common.Hash,
+	blockHash common.Hash,
 ) evmonly.BlockContext {
 	return evmonly.BlockContext{
 		Number:      number,
@@ -727,8 +728,8 @@ func (a *evmOnlyApplication) blockContext(
 		Coinbase:    evmonly.FeeCollectorAddress,
 		BaseFee:     baseFee,
 		BlobBaseFee: new(big.Int),
-		ParentHash:  blockhash.SyntheticParentHash(a.chainID.Uint64(), number),
-		BlockHash:   blockhash.SyntheticBlockHash(a.chainID.Uint64(), number),
+		ParentHash:  parentHash,
+		BlockHash:   blockHash,
 		PrevRandao:  prevRandao,
 	}
 }
@@ -772,7 +773,7 @@ func (a *evmOnlyApplication) committedBlockContext(action string) (evmonly.Block
 			return evmonly.BlockContext{}, fmt.Errorf("EVM-only committed height exceeds uint64: %d", state.committed.height)
 		}
 		return a.blockContext(number, state.lastBlockUnixNano, state.committed.gasLimit,
-			state.committed.baseFee(), state.lastPrevRandao), nil
+			state.committed.baseFee(), state.lastPrevRandao, common.Hash{}, common.Hash{}), nil
 	}
 	panic("unreachable")
 }
@@ -944,7 +945,8 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 	// Prepared before this block's turn, so it overlaps the previous block's execution.
 	executor.WarmAccounts(ctx, req.Txs)
 	prepared, dropped, err := executor.PrepareDecodedBlock(ctx,
-		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao), req.Txs)
+		a.blockContext(number, unixNano, a.EvmGasLimit(), a.scheduledBaseFee(height), prevRandao, req.ParentHash,
+			req.Hash), req.Txs)
 	if err != nil {
 		return abevm.FinalizeBlockResp{}, err
 	}
@@ -968,7 +970,8 @@ func (a *evmOnlyApplication) finalizeBlock(ctx context.Context, req abevm.Finali
 			return abevm.FinalizeBlockResp{}, err
 		}
 		a.finalizePhases.SetPhase(finalizePhaseExecute)
-		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao)
+		block := a.blockContext(number, unixNano, parent.gasLimit, parent.nextBaseFee(), prevRandao,
+			req.ParentHash, req.Hash)
 		if epoch, ok := a.epochRegistry.EpochOf(atypes.RoadHeight(number)).Get(); ok {
 			block.Epoch = utils.Some(uint64(epoch))
 		}

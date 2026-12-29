@@ -166,7 +166,11 @@ func finalizeRoadBlock(t *testing.T, app *evmOnlyApplication, keys []atypes.Secr
 	parsed, err := newTestSigner(evmOnlyTestChainID, 0).ParseTxs(txs)
 	require.NoError(t, err)
 	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Height: header.Height(), Time: header.Timestamp(), Hash: common.Hash(header.Hash()), Txs: parsed,
+		Height:     header.Height(),
+		Time:       header.Timestamp(),
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
+		Txs:        parsed,
 	})
 	require.NoError(t, err)
 }
@@ -256,7 +260,7 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, pruned.IsPresent(), "the node no longer holds block 1")
 	}
-	withoutArchive := bootstrap.NewChainReader(app.chainID.Uint64(), app.storage.BlockStore(), local, nil)
+	withoutArchive := bootstrap.NewChainReader(app.storage.BlockStore(), local, nil)
 	_, err = withoutArchive.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.ErrorIs(t, err, abevm.ErrPruned, "the node no longer holds block 1")
 

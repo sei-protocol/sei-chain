@@ -214,7 +214,7 @@ func TestGigaBlocksReconstructReorderedAndFilteredTransactions(t *testing.T) {
 			require.NoError(t, err)
 			byNumber := found.OrPanic("finalized block")
 			require.Equal(t, []abevm.RawTx{first, second}, byNumber.Txs)
-			require.Equal(t, evmOnlyTestBlockHash(uint64(header.Height())), byNumber.Hash)
+			require.Equal(t, common.Hash(header.Hash()), byNumber.Hash)
 			byHash, err := chain.BlockByHash(t.Context(), byNumber.Hash)
 			require.NoError(t, err)
 			require.Equal(t, byNumber, byHash.OrPanic("executed block"))

@@ -110,7 +110,7 @@ func TestEVMOnlyApplicationRebuildsABlockContext(t *testing.T) {
 	require.Equal(t, evmonly.FeeCollectorAddress, got.Coinbase)
 	require.Equal(t, header.BaseFee, got.BaseFee)
 	require.Equal(t, header.PrevRandao, *got.Random)
-	require.Equal(t, evmOnlyTestBlockHash(1), got.GetHash(1))
+	require.Equal(t, first.Hash, got.GetHash(1))
 	require.Equal(t, common.Hash{}, got.GetHash(0))
 }
 

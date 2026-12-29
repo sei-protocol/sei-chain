@@ -25,7 +25,6 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/receipt_db/logfilter"
 	receiptmetrics "github.com/sei-protocol/sei-chain/sei-db/receipt_db/metrics"
 	receipttypes "github.com/sei-protocol/sei-chain/sei-db/receipt_db/types"
-	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockhash"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	atypes "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
@@ -33,9 +32,6 @@ import (
 )
 
 var testSender = common.Address{0x5e}
-
-// testChainID is the EVM chain ID the readers under test encode in synthetic block hashes.
-const testChainID uint64 = 713716
 
 // archivedBlockTime is the time the archive records for the blocks it holds.
 var archivedBlockTime = time.Unix(0, 1_700_000_000_123_456_789)
@@ -247,8 +243,8 @@ func evmBlockOf(block *atypes.RoadBlock, txs ...[]byte) *abevm.EvmBlock {
 		served[i] = tx
 	}
 	return &abevm.EvmBlock{
-		Hash:       blockhash.SyntheticBlockHash(testChainID, uint64(header.Height())),
-		ParentHash: blockhash.SyntheticParentHash(testChainID, uint64(header.Height())),
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
 		Height:     header.Height(),
 		Time:       blockTime(block),
 		Txs:        served,
@@ -288,7 +284,7 @@ func TestChainReaderServesABlockWithTheTransactionsItExecuted(t *testing.T) {
 	finalized := writeBlock(t, blocks, 2, raw...)
 	// Block 1 executed its third transaction, then its second, and not its first.
 	storeReceipts(t, receipts, 1, storedReceipt(t, txs[2]), storedReceipt(t, txs[1]))
-	reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
+	reader := bootstrap.NewChainReader(blocks, receipts, nil)
 	want := evmBlockOf(executed, raw[2], raw[1])
 
 	byNumber, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
@@ -304,12 +300,12 @@ func TestChainReaderServesABlockWithTheTransactionsItExecuted(t *testing.T) {
 	future, err := reader.BlockByNumber(t.Context(), utils.Some[int64](2))
 	require.NoError(t, err)
 	require.False(t, future.IsPresent(), "a block above the head")
-	futureByHash, err := reader.BlockByHash(t.Context(), blockhash.SyntheticBlockHash(testChainID,
-		uint64(finalized.Header().Height())))
+	futureByHash, err := reader.BlockByHash(t.Context(), common.Hash(finalized.Header().Hash()))
 	require.NoError(t, err)
 	require.False(t, futureByHash.IsPresent(), "a finalized block is not served until it is executed")
-	_, err = reader.BlockByHash(t.Context(), common.Hash{0xee})
-	require.Error(t, err, "a hash that is not a block hash of this chain")
+	unknown, err := reader.BlockByHash(t.Context(), common.Hash{0xee})
+	require.NoError(t, err)
+	require.False(t, unknown.IsPresent())
 	for _, height := range []int64{-1, 0} {
 		found, err := reader.BlockByNumber(t.Context(), utils.Some(height))
 		require.ErrorIs(t, err, abevm.ErrPruned)
@@ -323,7 +319,7 @@ func TestChainReaderLinksEachBlockToItsParent(t *testing.T) {
 	writeLinkedBlocks(t, blocks, 2)
 	storeReceipts(t, receipts, 1)
 	storeReceipts(t, receipts, 2)
-	reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
+	reader := bootstrap.NewChainReader(blocks, receipts, nil)
 
 	first, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.NoError(t, err)
@@ -339,8 +335,7 @@ func TestChainReaderServesABlockThatExecutedNoTransactions(t *testing.T) {
 	block := writeBlock(t, blocks, 1, encoded(transfer(0)))
 	storeReceipts(t, receipts, 1)
 
-	reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
-	found, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
+	found, err := bootstrap.NewChainReader(blocks, receipts, nil).BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(evmBlockOf(block)), found)
 }
@@ -351,8 +346,7 @@ func TestChainReaderRefusesAReceiptItsBlockDoesNotCarry(t *testing.T) {
 	writeBlock(t, blocks, 1, encoded(transfer(0)))
 	storeReceipts(t, receipts, 1, storedReceipt(t, transfer(1)))
 
-	reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
-	_, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
+	_, err := bootstrap.NewChainReader(blocks, receipts, nil).BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.ErrorContains(t, err, fmt.Sprintf("receipt transaction %s is missing from road block 1", transfer(1).Hash()))
 }
 
@@ -369,15 +363,14 @@ func (s failingTxHashes) GetBlockTxHashes(uint64) (utils.Option[[]common.Hash], 
 func TestChainReaderReportsAReceiptStoreFailure(t *testing.T) {
 	blocks := blockstore.NewTestStore(t)
 	receipts := evmonly.NewMemoryReceiptStore()
-	writeBlock(t, blocks, 1)
+	block := writeBlock(t, blocks, 1)
 	storeReceipts(t, receipts, 1)
 	failure := errors.New("receipt store failure")
-	failing := failingTxHashes{MemoryReceiptStore: receipts, err: failure}
-	reader := bootstrap.NewChainReader(testChainID, blocks, failing, nil)
+	reader := bootstrap.NewChainReader(blocks, failingTxHashes{MemoryReceiptStore: receipts, err: failure}, nil)
 
 	_, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.ErrorIs(t, err, failure)
-	_, err = reader.BlockByHash(t.Context(), blockhash.SyntheticBlockHash(testChainID, 1))
+	_, err = reader.BlockByHash(t.Context(), common.Hash(block.Header().Hash()))
 	require.ErrorIs(t, err, failure)
 }
 
@@ -385,18 +378,18 @@ func TestChainReaderReportsABlockItsStoresNoLongerHold(t *testing.T) {
 	t.Run("pruned receipts", func(t *testing.T) {
 		blocks := blockstore.NewTestStore(t)
 		receipts := evmonly.NewMemoryReceiptStore()
-		writeBlock(t, blocks, 1)
+		block := writeBlock(t, blocks, 1)
 		writeBlock(t, blocks, 2)
 		storeReceipts(t, receipts, 1)
 		storeReceipts(t, receipts, 2)
 		require.NoError(t, receipts.SetPruningHeight(2))
-		reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
+		reader := bootstrap.NewChainReader(blocks, receipts, nil)
 
 		_, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
 		var pruned *abevm.PrunedError
 		require.ErrorAs(t, err, &pruned)
 		require.Equal(t, int64(1), pruned.Height)
-		_, err = reader.BlockByHash(t.Context(), blockhash.SyntheticBlockHash(testChainID, 1))
+		_, err = reader.BlockByHash(t.Context(), common.Hash(block.Header().Hash()))
 		require.ErrorIs(t, err, abevm.ErrPruned)
 	})
 	t.Run("pruned block", func(t *testing.T) {
@@ -407,8 +400,7 @@ func TestChainReaderReportsABlockItsStoresNoLongerHold(t *testing.T) {
 		storeReceipts(t, receipts, 1)
 		storeReceipts(t, receipts, 2)
 
-		reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
-		_, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
+		_, err := bootstrap.NewChainReader(blocks, receipts, nil).BlockByNumber(t.Context(), utils.Some[int64](1))
 		var pruned *abevm.PrunedError
 		require.ErrorAs(t, err, &pruned)
 		require.Equal(t, int64(1), pruned.Height)
@@ -424,13 +416,13 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	// The node has executed blocks 1 and 2, and no block after them.
 	storeReceipts(t, receipts, 1, storedReceipt(t, transfer(7)))
 	storeReceipts(t, receipts, 2)
-	hash := blockhash.SyntheticBlockHash(testChainID, 1)
-	archived := &archive.Block{Number: 1, Hash: hash, UnixNano: 1_700_000_000_123_456_789,
+	hash := common.Hash(block.Header().Hash())
+	archived := &archive.Block{Number: 1, Hash: hash, ParentHash: common.Hash{0xa0}, UnixNano: 1_700_000_000_123_456_789,
 		GasUsed: 21_000, BaseFee: big.NewInt(7), Txs: [][]byte{raw}}
 	// The archive holds block 3 as well, as it does when a restarted node executes again blocks it holds.
-	ahead := &archive.Block{Number: 3, Hash: blockhash.SyntheticBlockHash(testChainID, 3), BaseFee: new(big.Int)}
+	ahead := &archive.Block{Number: 3, Hash: common.Hash{0xa3}, BaseFee: new(big.Int)}
 	history := &testArchive{blocks: []*archive.Block{archived, ahead}}
-	reader := bootstrap.NewChainReader(testChainID, blocks, receipts, history)
+	reader := bootstrap.NewChainReader(blocks, receipts, history)
 
 	held, err := reader.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.NoError(t, err)
@@ -459,8 +451,9 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	require.NoError(t, err)
 	require.Equal(t, utils.Some(want), byHash)
 
-	_, err = reader.BlockByHash(t.Context(), common.Hash{0xee})
-	require.Error(t, err, "a hash that is not a block hash of this chain")
+	unknown, err := reader.BlockByHash(t.Context(), common.Hash{0xee})
+	require.NoError(t, err)
+	require.False(t, unknown.IsPresent(), "a hash neither holds")
 	aboveHead, err := reader.BlockByHash(t.Context(), ahead.Hash)
 	require.NoError(t, err)
 	require.False(t, aboveHead.IsPresent(), "an archived block above the node's head")
@@ -475,7 +468,7 @@ func TestChainReaderReadsTheBlocksThisNodeNoLongerHoldsFromTheArchive(t *testing
 	_, err = reader.BlockByNumber(t.Context(), utils.Some[int64](1))
 	require.ErrorIs(t, err, history.err)
 	require.NotErrorIs(t, err, abevm.ErrPruned, "a failed archive read is not reported as pruned")
-	_, err = reader.BlockByHash(t.Context(), hash)
+	_, err = reader.BlockByHash(t.Context(), common.Hash{0xee})
 	require.ErrorIs(t, err, history.err)
 
 	// A read cut short by the request can fail with a connection error rather than the request's own.
@@ -491,7 +484,7 @@ func TestChainReaderWaitsForABlockToBeExecuted(t *testing.T) {
 	writeBlock(t, blocks, 1)
 	block := writeBlock(t, blocks, 2)
 	storeReceipts(t, receipts, 1)
-	reader := bootstrap.NewChainReader(testChainID, blocks, receipts, nil)
+	reader := bootstrap.NewChainReader(blocks, receipts, nil)
 
 	waiting, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
@@ -543,14 +536,12 @@ func newTxFixture(t *testing.T) *txFixture {
 	archiveTx(f.archive, f.held, 1, archivedBlockHash, 0)
 	archiveTx(f.archive, f.pruned, 1, archivedBlockHash, 2)
 	archiveTx(f.archive, f.ahead, 2, common.Hash{0xa2}, 0)
-	f.reader = bootstrap.NewChainReader(testChainID, f.blocks, f.receipts, f.archive)
+	f.reader = bootstrap.NewChainReader(f.blocks, f.receipts, f.archive)
 	return f
 }
 
 // blockHash returns the hash of the block the fixture's node holds.
-func (f *txFixture) blockHash() common.Hash {
-	return blockhash.SyntheticBlockHash(testChainID, uint64(f.block.Header().Height()))
-}
+func (f *txFixture) blockHash() common.Hash { return common.Hash(f.block.Header().Hash()) }
 
 // lookup reads a transaction by hash through reader, reduced to the hash of the block it reports holding it.
 type lookup func(ctx context.Context, reader *bootstrap.ChainReader, hash common.Hash) (utils.Option[common.Hash], error)
@@ -597,7 +588,7 @@ func TestTransactionLookupsReadTheArchiveForWhatTheReceiptStoreLacks(t *testing.
 			require.NoError(t, err)
 			require.False(t, got.IsPresent(), "a transaction neither holds is not found")
 
-			withoutArchive := bootstrap.NewChainReader(testChainID, f.blocks, f.receipts, nil)
+			withoutArchive := bootstrap.NewChainReader(f.blocks, f.receipts, nil)
 			got, err = lookup(t.Context(), withoutArchive, f.pruned.Hash())
 			require.NoError(t, err)
 			require.False(t, got.IsPresent(), "a node without an archive finds only what its store holds")
@@ -672,7 +663,7 @@ func TestTransactionByHashRefusesUndecodableBytes(t *testing.T) {
 	writeBlock(t, blocks, 1, raw)
 	storeReceipts(t, receipts, 1, newTestReceipt(t, hash, 0, nil))
 
-	_, err := bootstrap.NewChainReader(testChainID, blocks, receipts, nil).TransactionByHash(t.Context(), hash)
+	_, err := bootstrap.NewChainReader(blocks, receipts, nil).TransactionByHash(t.Context(), hash)
 	require.ErrorContains(t, err, "decode transaction at block 1 index 0")
 }
 
@@ -792,7 +783,7 @@ func archivedLog(number uint64, index uint, address common.Address) *ethtypes.Lo
 
 // logReader returns a reader of the logs receipts holds that reads history for the rest.
 func logReader(t *testing.T, receipts receiptdb.GigaReceiptStore, history archive.ArchivalReader) *bootstrap.ChainReader {
-	return bootstrap.NewChainReader(testChainID, blockstore.NewTestStore(t), receipts, history)
+	return bootstrap.NewChainReader(blockstore.NewTestStore(t), receipts, history)
 }
 
 // newLogFixture returns a reader whose receipt store holds blocks logFloor through 9, with a log from contractA in
