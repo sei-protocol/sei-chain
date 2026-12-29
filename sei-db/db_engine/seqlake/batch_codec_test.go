@@ -92,7 +92,7 @@ func decodeTestValue(
 	if err != nil {
 		return nil, fmt.Errorf("parse value: %w", err)
 	}
-	value, err := decompressValue(decoder, header.compression, stored)
+	value, err := decompressValue(decoder, header.compression, stored, config.MaxValueSize)
 	if err != nil {
 		return nil, fmt.Errorf("decompress: %w", err)
 	}
@@ -109,7 +109,7 @@ func decodeTestValues(t *testing.T, decoder *zstd.Decoder, file []byte, keyCount
 	for range count {
 		length := binary.BigEndian.Uint64(file[offset : offset+lengthPrefixSize])
 		offset += lengthPrefixSize
-		value, err := decompressValue(decoder, header.compression, file[offset:offset+length])
+		value, err := decompressValue(decoder, header.compression, file[offset:offset+length], 0)
 		require.NoError(t, err)
 		values = append(values, value)
 		offset += length

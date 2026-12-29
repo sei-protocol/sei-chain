@@ -134,7 +134,7 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 		return nil, false, fmt.Errorf("get key %d: parse its value at offset %d of batch %s: %w",
 			key, location.start, batch.FileName(), err)
 	}
-	value, err = decompressValue(l.decoder, location.header.compression, stored)
+	value, err = decompressValue(l.decoder, location.header.compression, stored, l.config.MaxValueSize)
 	if err != nil {
 		return nil, false, fmt.Errorf("get key %d: decode its value at offset %d of batch %s: %w",
 			key, location.start, batch.FileName(), err)

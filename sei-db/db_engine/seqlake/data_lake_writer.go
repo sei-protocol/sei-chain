@@ -222,7 +222,7 @@ func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("read the partial batch %s: %w", batch.FileName(), err)
 		}
-		value, err := decompressValue(s.decoder, reader.Compression(), stored)
+		value, err := decompressValue(s.decoder, reader.Compression(), stored, s.config.MaxValueSize)
 		if err != nil {
 			return fmt.Errorf("decode key %d of the partial batch %s: %w", key, batch.FileName(), err)
 		}

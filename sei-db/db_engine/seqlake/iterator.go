@@ -240,7 +240,7 @@ func (it *storeIterator) decodeGoroutine(storedValues <-chan storedValue) {
 	for next := range storedValues {
 		fetched := fetchedValue{key: next.key, err: next.err}
 		if next.err == nil {
-			value, err := decompressValue(it.decoder, next.compression, next.stored)
+			value, err := decompressValue(it.decoder, next.compression, next.stored, it.config.MaxValueSize)
 			if err != nil {
 				fetched = fetchedValue{err: fmt.Errorf("decode key %d: %w", next.key, err)}
 			} else {

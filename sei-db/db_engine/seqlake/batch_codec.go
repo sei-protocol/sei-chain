@@ -174,26 +174,33 @@ func parseValue(
 	return lengthAndValue[lengthPrefixSize:], nil
 }
 
-// Returns the value stored as the provided bytes with the provided compression, or an error if the compression is
-// unsupported or the bytes do not decompress.
+// Returns the value stored as the provided bytes with the provided compression. Returns an error if the compression is
+// unsupported, the bytes do not decompress, or the value is larger than maxValueSize.
 func decompressValue(
 	// Decompresses zstd values.
 	decoder *zstd.Decoder,
 	compression lakecommon.CompressionSchema,
 	stored []byte,
+	// The largest value, in bytes, accepted. 0 accepts any size.
+	maxValueSize uint64,
 ) ([]byte, error) {
+	var value []byte
 	switch compression {
 	case lakecommon.CompressionNone:
-		return stored, nil
+		value = stored
 	case lakecommon.CompressionZstd:
-		value, err := decoder.DecodeAll(stored, nil)
+		var err error
+		value, err = decoder.DecodeAll(stored, nil)
 		if err != nil {
 			return nil, fmt.Errorf("decompress value: %w", err)
 		}
-		return value, nil
 	default:
 		return nil, fmt.Errorf("unsupported compression %d", compression)
 	}
+	if err := lakecommon.CheckValueSize(uint64(len(value)), maxValueSize); err != nil {
+		return nil, fmt.Errorf("check the decoded value: %w", err)
+	}
+	return value, nil
 }
 
 // Returns an error if a value of the provided length, as stored, exceeds maxStoredSize. A maxStoredSize of 0 allows any

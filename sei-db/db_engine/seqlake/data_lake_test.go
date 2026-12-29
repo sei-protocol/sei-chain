@@ -939,6 +939,25 @@ func TestDataLakeGetChecksTheValueSizeBeforeReadingIt(t *testing.T) {
 	require.ErrorContains(t, err, "larger than the limit")
 }
 
+func TestDataLakeReadsCheckTheDecodedValueSize(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	lake := openTestDataLake(t, config)
+	require.NoError(t, lake.Put(ctx, 0, bytes.Repeat([]byte{1}, 1000)))
+	require.NoError(t, lake.Close())
+
+	// The value compresses to fewer stored bytes than the limit allows, so only its decoded size exceeds it.
+	config.MaxValueSize = 100
+	reader := openTestDataLakeReader(t, config)
+	_, _, err := reader.Get(ctx, 0)
+	require.ErrorContains(t, err, "larger than the limit")
+	iterator, err := reader.Iterator(ctx, 0)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, iterator.Close()) }()
+	_, err = iterator.Next(ctx)
+	require.ErrorContains(t, err, "larger than the limit")
+}
+
 func TestDataLakeMetadataIsCapped(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
