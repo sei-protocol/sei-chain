@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/sei-protocol/seilog"
@@ -204,7 +205,7 @@ func (s *sparseDataLakeWriter) Put(ctx context.Context, key uint64, value []byte
 	if err := lakecommon.CheckValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
-	stream := &bytesStream{reader: bytes.NewReader(value)}
+	stream := io.NopCloser(bytes.NewReader(value))
 	if err := s.submitPut(ctx, &putRequest{key: key, stream: stream, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
@@ -213,7 +214,7 @@ func (s *sparseDataLakeWriter) Put(ctx context.Context, key uint64, value []byte
 
 // Writes the bytes read from the provided stream as the value for the provided key. See
 // datalaketypes.SparseDataLakeWriter. A value larger than the configured limit fails the store.
-func (s *sparseDataLakeWriter) PutStream(ctx context.Context, key uint64, value datalaketypes.DataLakeStream) error {
+func (s *sparseDataLakeWriter) PutStream(ctx context.Context, key uint64, value io.ReadCloser) error {
 	if err := s.submitPut(ctx, &putRequest{key: key, stream: value, reply: make(chan error, 1)}); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
@@ -408,22 +409,4 @@ func awaitReply[T any](
 			return zero, lake.stoppedError()
 		}
 	}
-}
-
-var _ datalaketypes.DataLakeStream = (*bytesStream)(nil)
-
-// bytesStream is a datalaketypes.DataLakeStream over a value held in memory.
-type bytesStream struct {
-	// Reads the value.
-	reader *bytes.Reader
-}
-
-// Read reads the next bytes of the value.
-func (s *bytesStream) Read(p []byte) (int, error) {
-	return s.reader.Read(p)
-}
-
-// Close does nothing.
-func (s *bytesStream) Close() error {
-	return nil
 }

@@ -132,7 +132,7 @@ func readTestValueFile(t *testing.T, storeBucket *storeBucket, key uint64) []byt
 	return value
 }
 
-// testStream is a datalaketypes.DataLakeStream over bytes held in memory, which records its closing.
+// testStream is an io.ReadCloser over bytes held in memory, which records its closing.
 type testStream struct {
 	// Reads the content from the current position.
 	reader *bytes.Reader

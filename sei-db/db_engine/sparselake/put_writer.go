@@ -3,8 +3,8 @@ package sparselake
 import (
 	"context"
 	"fmt"
+	"io"
 
-	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
@@ -41,7 +41,7 @@ type putWrite struct {
 	key uint64
 
 	// The value written. Closed by the writer goroutine once the put finishes.
-	stream datalaketypes.DataLakeStream
+	stream io.ReadCloser
 
 	// Completed once the put finishes.
 	result *lakecommon.WriteResult
@@ -66,7 +66,7 @@ func newPutWriter(storeBucket *storeBucket, config SparseDataLakeConfig, metrics
 
 // Writes the bytes read from the provided stream as the value for the provided key, then closes the stream. The
 // previous put must have finished.
-func (w *putWriter) PutStream(key uint64, stream datalaketypes.DataLakeStream) *lakecommon.WriteResult {
+func (w *putWriter) PutStream(key uint64, stream io.ReadCloser) *lakecommon.WriteResult {
 	result := lakecommon.NewWriteResult(key)
 	w.puts <- putWrite{key: key, stream: stream, result: result}
 	return result

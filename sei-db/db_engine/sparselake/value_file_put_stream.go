@@ -8,7 +8,6 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
@@ -24,7 +23,7 @@ type valueFilePutStream struct {
 	unread bytes.Buffer
 
 	// The caller's value stream.
-	value datalaketypes.DataLakeStream
+	value io.ReadCloser
 
 	// The store's configuration.
 	config SparseDataLakeConfig
@@ -44,7 +43,7 @@ type valueFilePutStream struct {
 
 // Returns the stream that a stream put of the provided value writes. Closing it closes the value.
 func newValueFilePutStream(
-	value datalaketypes.DataLakeStream,
+	value io.ReadCloser,
 	config SparseDataLakeConfig,
 ) (*valueFilePutStream, error) {
 	stream := &valueFilePutStream{

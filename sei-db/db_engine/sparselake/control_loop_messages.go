@@ -1,6 +1,6 @@
 package sparselake
 
-import datalaketypes "github.com/sei-protocol/sei-chain/sei-db/datalake/types"
+import "io"
 
 // putRequest asks the loop to accept a put.
 type putRequest struct {
@@ -8,7 +8,7 @@ type putRequest struct {
 	key uint64
 
 	// The value. The loop closes it if the put is rejected.
-	stream datalaketypes.DataLakeStream
+	stream io.ReadCloser
 
 	// Receives nil once the put is accepted, or the reason it was rejected.
 	reply chan error
@@ -74,5 +74,5 @@ type queuedPut struct {
 	key uint64
 
 	// The value written. Closed by the put writer, or by the loop if the store stops first.
-	stream datalaketypes.DataLakeStream
+	stream io.ReadCloser
 }

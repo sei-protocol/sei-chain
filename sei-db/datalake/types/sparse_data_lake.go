@@ -29,7 +29,7 @@ type SparseDataLakeWriter interface {
 		key uint64,
 		// Read in the background, and closed by the data lake when it is done with it. Must not be used by the
 		// caller after the call.
-		value DataLakeStream,
+		value io.ReadCloser,
 	) error
 
 	// Removes the provided key. Deleting an absent key does nothing. A crash before Close() returns may restore the
