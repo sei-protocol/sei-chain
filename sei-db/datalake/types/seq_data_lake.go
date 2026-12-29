@@ -21,7 +21,8 @@ type DataLakeWriter interface {
 		value []byte,
 	) error
 
-	// Removes every key below the provided key. A crash before Close() returns may restore the removed keys.
+	// Removes every key below the provided key. A crash before Close() returns may restore the removed keys. A
+	// writer may remove only some of those keys or none, so callers prune again with later keys.
 	PruneBelow(
 		ctx context.Context,
 		// The lowest key to keep. Must not exceed the highest key.

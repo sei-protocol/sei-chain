@@ -303,7 +303,8 @@ func (s *dataLakeWriter) Put(ctx context.Context, key uint64, value []byte) erro
 	return nil
 }
 
-// Removes every key below the provided key. See datalaketypes.DataLakeWriter.
+// Requests the removal of every key below the provided key. The store may remove fewer. See
+// datalaketypes.DataLakeWriter.
 func (s *dataLakeWriter) PruneBelow(ctx context.Context, key uint64) error {
 	request := &pruneRequest{key: key, reply: make(chan error, 1)}
 	if err := s.send(ctx, request); err != nil {

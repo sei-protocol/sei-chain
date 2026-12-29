@@ -460,8 +460,10 @@ func TestDataLakeCatchUpSkipsPrunedKeys(t *testing.T) {
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.PruneBelow(ctx, 8))
 	require.NoError(t, lake.Close())
+	pruned := openTestDataLake(t, config)
+	require.NoError(t, pruned.PruneBelow(ctx, 8))
+	require.NoError(t, pruned.Close())
 
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.Put(ctx, 1, []byte("anything")), "a pruned key is not compared")
@@ -540,29 +542,91 @@ func TestDataLakePrunesWholeBatches(t *testing.T) {
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.PruneBelow(ctx, 6))
-	require.ErrorContains(t, lake.PruneBelow(ctx, 12), "highest key")
 	require.NoError(t, lake.Close())
+	pruned := openTestDataLake(t, config)
+	require.NoError(t, pruned.PruneBelow(ctx, 6))
+	require.ErrorContains(t, pruned.PruneBelow(ctx, 12), "highest key")
+	require.NoError(t, pruned.Close())
 
 	require.Equal(t, testFileNames(BatchDescriptor{4, 7}, BatchDescriptor{8, 11}),
 		listTestFiles(t, storeBucket))
 	require.Equal(t, uint64(4), readTestMetadata(t, storeBucket).deletionWatermark,
-		"a batch stays until every key of it is pruned")
+		"a prune inside a batch keeps the whole batch")
 	reader := openTestDataLakeReader(t, config)
 	first, ok := reader.GetFirstKey()
 	require.True(t, ok)
-	require.Equal(t, uint64(6), first)
-	requireValue(t, reader, 5, nil)
-	requireValue(t, reader, 6, testValue(6))
+	require.Equal(t, uint64(4), first)
+	requireValue(t, reader, 3, nil)
+	requireValue(t, reader, 5, testValue(5))
 	iterator, err := reader.Iterator(ctx, 0)
 	require.NoError(t, err)
-	require.Equal(t, keyRange(6, 11), iterateTestKeys(t, iterator))
+	require.Equal(t, keyRange(4, 11), iterateTestKeys(t, iterator))
 
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.PruneBelow(ctx, 9))
 	require.NoError(t, reopened.Close())
 	require.Equal(t, testFileNames(BatchDescriptor{8, 11}), listTestFiles(t, storeBucket))
 	require.Equal(t, uint64(8), readTestMetadata(t, storeBucket).deletionWatermark)
+}
+
+func TestDataLakePruneKeepsTheLastCommittedBatch(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 5)
+	require.NoError(t, lake.Close())
+
+	reopened := openTestDataLake(t, config)
+	putTestKeys(t, reopened, 6, 8)
+	// Batch 4 to 7 is the last committed batch whether or not its write has landed: until it does, the partial
+	// batch file of keys 4 and 5 is.
+	require.NoError(t, reopened.PruneBelow(ctx, 8))
+	first, ok := reopened.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(4), first)
+	require.NoError(t, reopened.Close())
+}
+
+func TestDataLakeCrashAfterAPruneIntoThePartialBatchLeavesAWorkingStore(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 5)
+	require.NoError(t, lake.Close())
+
+	reopened := openTestDataLake(t, config)
+	putTestKeys(t, reopened, 6, 6)
+	require.NoError(t, reopened.PruneBelow(ctx, 6))
+	// The metadata recording the prune while the durable watermark is still inside batch 4 to 7.
+	var crashed []byte
+	require.Eventually(t, func() bool {
+		data, found, err := storeBucket.ReadMetadata(ctx)
+		if err != nil || !found {
+			return false
+		}
+		metadata, err := deserializeStoreMetadata(data)
+		if err != nil {
+			return false
+		}
+		crashed = data
+		return metadata.scheduledDeletionWatermark > 0
+	}, 5*time.Second, time.Millisecond)
+	metadata, err := deserializeStoreMetadata(crashed)
+	require.NoError(t, err)
+	require.Equal(t, uint64(4), metadata.scheduledDeletionWatermark)
+	require.Equal(t, uint64(6), metadata.durableWatermark)
+
+	// A crash before the batch completes, which leaves that metadata in place.
+	require.NoError(t, reopened.Close())
+	require.NoError(t, storeBucket.WriteMetadata(ctx, crashed))
+
+	recovered := openTestDataLake(t, config)
+	putTestKeys(t, recovered, 6, 9)
+	require.NoError(t, recovered.Close())
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, keyRange(4, 9), iterateTestKeys(t, iterator))
 }
 
 func TestDataLakePrunesTheHistory(t *testing.T) {

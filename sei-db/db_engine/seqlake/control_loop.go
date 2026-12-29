@@ -184,7 +184,7 @@ func (s *dataLakeWriter) startStoreAt(key uint64) {
 // Hands the pipeline the value for the provided key, one above the store's highest key, starting a batch at the batch's
 // first key.
 func (s *dataLakeWriter) appendValue(key uint64, value []byte) {
-	// Every key from the first key up is covered, since the history gains a change where the store starts.
+	// The history covers every key from the store's first key up, so the lookup finds a batch.
 	batch, _ := s.history.BatchOf(key)
 	if key == batch.First {
 		s.pendingBatches.PushBack(s.pipeline.StartBatch(batch))
@@ -217,7 +217,8 @@ func (s *dataLakeWriter) comparisonFailure() <-chan error {
 	return s.comparator.Failure()
 }
 
-// Validates a prune below the provided bound and raises the scheduled deletion watermark to it.
+// Validates a prune below the provided bound and raises the scheduled deletion watermark to the first key of the batch
+// holding it, or of the last committed batch if that is lower. A prune that leaves nothing to remove does nothing.
 func (s *dataLakeWriter) handlePrune(bound uint64) error {
 	if bound <= s.scheduledDeletionWatermark {
 		return nil
@@ -225,7 +226,21 @@ func (s *dataLakeWriter) handlePrune(bound uint64) error {
 	if s.isEmpty() || bound > s.nextKey-1 {
 		return fmt.Errorf("pruning below %d would remove the highest key", bound)
 	}
-	s.scheduledDeletionWatermark = bound
+	if s.committedWatermark <= s.scheduledDeletionWatermark {
+		// No batch file holds a key of the store yet.
+		return nil
+	}
+	// The history covers every key from the store's first key up, so both lookups find a batch.
+	requested, _ := s.history.BatchOf(bound)
+	lastCommitted, _ := s.history.BatchOf(s.committedWatermark - 1)
+	// Keeping the last committed batch keeps the durable metadata from recording an empty store whose durable
+	// watermark lies inside a partial batch: reopening it would restart the partial batch, and the next put would
+	// start the store over again inside that batch.
+	target := min(requested.First, lastCommitted.First)
+	if target <= s.scheduledDeletionWatermark {
+		return nil
+	}
+	s.scheduledDeletionWatermark = target
 	return nil
 }
 
