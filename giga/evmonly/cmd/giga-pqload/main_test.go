@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/stretchr/testify/require"
 
@@ -35,4 +37,19 @@ func TestSignedTransactionsPayForTheirSignature(t *testing.T) {
 		require.Empty(t, dropped, scheme.Name())
 		require.GreaterOrEqual(t, txs[0].Gas(), 21_000+txs[0].PQSurcharge(), scheme.Name())
 	}
+}
+
+func TestGenesisContract(t *testing.T) {
+	// The constructor stores 7 in slot 1 and clears slot 2, and the contract returns nothing.
+	code := common.FromHex("0x6007600155" + "6000600255" + "6001600c60003960016000f3")
+	code = append(code, 0x00)
+	code[bytes.IndexByte(code, 0x0c)] = byte(len(code) - 1)
+	first, entry, err := genesisContract(code, 0)
+	require.NoError(t, err)
+	require.Equal(t, hexutil.Bytes{0x00}, entry.Code)
+	require.Equal(t, map[common.Hash]common.Hash{{31: 1}: {31: 7}}, entry.Storage)
+
+	second, _, err := genesisContract(code, 1)
+	require.NoError(t, err)
+	require.NotEqual(t, first, second)
 }

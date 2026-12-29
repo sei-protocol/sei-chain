@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,6 +30,11 @@ import (
 	"github.com/cloudflare/circl/sign"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/state"
+	"github.com/ethereum/go-ethereum/core/tracing"
+	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/core/vm"
+	evmruntime "github.com/ethereum/go-ethereum/core/vm/runtime"
 	"github.com/ethereum/go-ethereum/crypto"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -52,6 +58,7 @@ var (
 	perRequest = flag.Int("per-request", 4, "senders per JSON-RPC request")
 	stepsFlag  = flag.String("steps", "1000:1m", "whole-run tps:duration, comma-separated")
 	chainID    = flag.Int64("chain-id", 713950, "")
+	contracts  = flag.String("contracts", "", "comma-separated files of hex creation code whose contracts genesis holds, at the addresses it logs")
 	startAt    = flag.Int64("start-at", 0, "unix time every shard starts at")
 	sampleRate = flag.Float64("samples", 2, "latency samples per second")
 
@@ -571,23 +578,68 @@ func unbound(url string, accounts []*account) []*account {
 	return out
 }
 
-// printGenesis prints the evm_alloc of the PQ registry and every shard's root, which has a PQ key.
-func printGenesis() {
-	type entry struct {
-		Balance string                      `json:"balance,omitempty"`
-		Nonce   string                      `json:"nonce,omitempty"`
-		Code    hexutil.Bytes               `json:"code,omitempty"`
-		Storage map[common.Hash]common.Hash `json:"storage,omitempty"`
+type genesisEntry struct {
+	Balance string                      `json:"balance,omitempty"`
+	Nonce   string                      `json:"nonce,omitempty"`
+	Code    hexutil.Bytes               `json:"code,omitempty"`
+	Storage map[common.Hash]common.Hash `json:"storage,omitempty"`
+}
+
+// contractDeployer is the creator of the contracts in genesis.
+var contractDeployer = common.HexToAddress("0x00000000000000000000000000000000636f6e74")
+
+// genesisContract returns the contract that contractDeployer's transaction at nonce creates by running code. The
+// constructor may write only its own storage.
+func genesisContract(code []byte, nonce uint64) (common.Address, genesisEntry, error) {
+	db, err := state.New(ethtypes.EmptyRootHash, state.NewDatabaseForTesting())
+	if err != nil {
+		return common.Address{}, genesisEntry{}, err
 	}
-	alloc, bindings := map[common.Address]entry{}, map[common.Hash]common.Hash{}
+	db.SetNonce(contractDeployer, nonce, tracing.NonceChangeUnspecified)
+	written := map[common.Hash]bool{}
+	var foreign error
+	tracer := &tracing.Hooks{OnOpcode: func(_ uint64, op byte, _, _ uint64, scope tracing.OpContext, _ []byte, _ int, _ error) {
+		switch vm.OpCode(op) {
+		case vm.SSTORE:
+			stack := scope.StackData()
+			written[stack[len(stack)-1].Bytes32()] = true
+		case vm.CALL, vm.CALLCODE, vm.DELEGATECALL, vm.CREATE, vm.CREATE2:
+			foreign = fmt.Errorf("the constructor uses %s", vm.OpCode(op))
+		}
+	}}
+	runtimeCode, address, _, err := evmruntime.Create(code, &evmruntime.Config{Origin: contractDeployer, State: db, EVMConfig: vm.Config{Tracer: tracer}})
+	if err = errors.Join(err, foreign); err != nil {
+		return common.Address{}, genesisEntry{}, err
+	}
+	storage := map[common.Hash]common.Hash{}
+	for slot := range written {
+		if value := db.GetState(address, slot); value != (common.Hash{}) {
+			storage[slot] = value
+		}
+	}
+	return address, genesisEntry{Nonce: "0x1", Code: runtimeCode, Storage: storage}, nil
+}
+
+// printGenesis prints the evm_alloc of the PQ registry, every shard's root, which has a PQ key, and the contracts.
+func printGenesis() {
+	alloc, bindings := map[common.Address]genesisEntry{}, map[common.Hash]common.Hash{}
+	for i, file := range strings.FieldsFunc(*contracts, func(r rune) bool { return r == ',' }) {
+		code := must(hex.DecodeString(strings.TrimPrefix(strings.TrimSpace(string(must(os.ReadFile(file)))), "0x"))) //nolint:gosec // the operator names the file.
+		address, contract, err := genesisContract(code, uint64(i))                                                   //nolint:gosec // non-negative
+		if err != nil {
+			log.Fatalf("%s: %v", file, err)
+		}
+		alloc[address] = contract
+		log.Printf("contract %s address=%s codeHash=%s", file, address, crypto.Keccak256Hash(contract.Code))
+	}
 	for s := range *shards {
 		root := derive("root", s, 0)
 		id, code := abevm.PQGenesisKey(root.public())
-		alloc[root.address] = entry{Balance: "0x33b2e3c9fd0803ce8000000"}
-		alloc[id] = entry{Nonce: "0x1", Code: code}
+		alloc[root.address] = genesisEntry{Balance: "0x33b2e3c9fd0803ce8000000"}
+		alloc[id] = genesisEntry{Nonce: "0x1", Code: code}
 		bindings[abevm.PQKeySlot(root.address)] = common.BytesToHash(id[:])
 	}
-	alloc[abevm.PQRegistry] = entry{Nonce: "0x1", Code: abevm.PQRegistryCode(), Storage: bindings}
+	alloc[abevm.PQRegistry] = genesisEntry{Nonce: "0x1", Code: abevm.PQRegistryCode(), Storage: bindings}
 	must(0, json.NewEncoder(os.Stdout).Encode(alloc))
 }
 
