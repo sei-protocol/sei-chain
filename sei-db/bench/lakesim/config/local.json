@@ -9,7 +9,6 @@
   "BlocksPerSecond": 50,
   "RetainedBlocks": 1000,
   "MaxDeletionBacklog": 500,
-  "ParallelWrites": 8,
   "QueuedWrites": 16,
   "CannedRandomSize": 16777216
 }

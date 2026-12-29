@@ -10,7 +10,7 @@ import (
 // metadataManager writes a store's metadata file and tracks which metadata is crash durable. Not goroutine safe.
 type metadataManager struct {
 	// Performs the metadata writes.
-	writer *bucketWriter
+	writer *metadataWriter
 
 	// The minimum time between the starts of unforced metadata writes.
 	writeInterval time.Duration
@@ -30,7 +30,7 @@ type metadataManager struct {
 
 // newMetadataManager returns a manager for a store whose durable metadata is durableMetadata.
 func newMetadataManager(
-	writer *bucketWriter,
+	writer *metadataWriter,
 	// The minimum time between the starts of unforced metadata writes.
 	writeInterval time.Duration,
 	// The store's metadata as loaded, or the zero metadata of a store without a metadata file.

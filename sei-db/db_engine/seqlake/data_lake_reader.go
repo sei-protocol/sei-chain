@@ -23,8 +23,8 @@ type dataLakeReader struct {
 	// The bucket named by the config.
 	bucket *blob.Bucket
 
-	// Opens batch files and reads metadata, retrying transient failures.
-	reader *bucketReader
+	// The store's part of the bucket.
+	storeBucket *storeBucket
 
 	// Decompresses zstd values.
 	decoder *zstd.Decoder
@@ -67,14 +67,8 @@ func OpenDataLakeReader(
 	if err != nil {
 		return nil, false, fmt.Errorf("create the zstd decoder of store %q: %w", storeName, err)
 	}
-	reader := newBucketReader(context.Background(), newStoreBucket(bucket, storeName), config)
-	defer func() {
-		if lake == nil {
-			reader.Close()
-		}
-	}()
-
-	metadata, found, err := loadStoreMetadata(ctx, reader)
+	storeBucket := newStoreBucket(bucket, storeName)
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return nil, false, fmt.Errorf("read store %q: %w", storeName, err)
 	}
@@ -82,11 +76,11 @@ func OpenDataLakeReader(
 		return nil, false, nil
 	}
 	return &dataLakeReader{
-		bucket:   bucket,
-		reader:   reader,
-		decoder:  decoder,
-		config:   config,
-		metadata: metadata,
+		bucket:      bucket,
+		storeBucket: storeBucket,
+		decoder:     decoder,
+		config:      config,
+		metadata:    metadata,
 	}, true, nil
 }
 
@@ -113,7 +107,7 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	if !ok {
 		return nil, false, fmt.Errorf("get key %d: no batch holds it", key)
 	}
-	location, found, err := locateValue(ctx, l.reader, l.config, batch, key)
+	location, found, err := locateValue(ctx, l.storeBucket, batch, key)
 	if err != nil {
 		return nil, false, fmt.Errorf("get key %d: locate it in batch %s: %w", key, batch.FileName(), err)
 	}
@@ -121,13 +115,13 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	if found {
 		// A continuation that replaced the batch file since keeps the value where it was.
 		length := location.end - location.start
-		lengthAndValue, _, found, err = l.reader.ReadBatchRange(ctx, batch, location.start, length)
+		lengthAndValue, _, found, err = l.storeBucket.ReadBatchRange(ctx, batch, location.start, length)
 		if err != nil {
 			return nil, false, fmt.Errorf("get key %d: read its value: %w", key, err)
 		}
 	}
 	if !found {
-		_, err := explainMissingBatchFile(ctx, l.reader, key, l.metadata.SequenceNumber())
+		_, err := explainMissingBatchFile(ctx, l.storeBucket, key, l.metadata.SequenceNumber())
 		return nil, false, fmt.Errorf("get key %d: %w", key, err)
 	}
 	stored, err := parseValue(lengthAndValue, lakecommon.MaxStoredValueSize(l.config.MaxValueSize))
@@ -147,7 +141,8 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 // ahead. See datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Iterator(_ context.Context, startKey uint64) (datalaketypes.DataLakeIterator, error) {
 	startKey = max(startKey, l.metadata.ScheduledDeletionWatermark())
-	return newStoreIterator(l.view(), startKey), nil
+	return newStoreIterator(l.storeBucket, l.decoder, l.config, l.metadata.History(), l.metadata.DurableWatermark(),
+		l.metadata.SequenceNumber(), startKey), nil
 }
 
 // Reports whether the batch file holding the provided key exists in the bucket. See datalaketypes.DataLakeReader.
@@ -159,32 +154,19 @@ func (l *dataLakeReader) Has(ctx context.Context, key uint64) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	exists, err := l.reader.HasBatch(ctx, batch)
+	exists, err := l.storeBucket.HasBatch(ctx, batch)
 	if err != nil {
 		return false, fmt.Errorf("has key %d: %w", key, err)
 	}
 	return exists, nil
 }
 
-// Close stops the reads and closes the bucket. See datalaketypes.DataLakeReader.
+// Close closes the bucket. See datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Close() error {
-	l.reader.Close()
 	if err := l.bucket.Close(); err != nil {
 		return fmt.Errorf("close bucket: %w", err)
 	}
 	return nil
-}
-
-// view returns what a read of the store reads.
-func (l *dataLakeReader) view() readView {
-	return readView{
-		reader:            l.reader,
-		decoder:           l.decoder,
-		config:            l.config,
-		history:           l.metadata.History(),
-		end:               l.metadata.DurableWatermark(),
-		minSequenceNumber: l.metadata.SequenceNumber(),
-	}
 }
 
 // Returns the names of the stores in the bucket the provided config names, in ascending order. A store without a
@@ -203,14 +185,7 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 	// A delimiter listing of the bucket root returns each top-level prefix once, as a directory.
 	options := &blob.ListOptions{Delimiter: "/"}
 	for pageToken := blob.FirstPageToken; len(pageToken) > 0; {
-		var listing []*blob.ListObject
-		var nextPageToken []byte
-		for retries := 0; ; retries++ {
-			listing, nextPageToken, err = bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
-			if err == nil || !mayRetryBucketRead(ctx, config, err, retries) {
-				break
-			}
-		}
+		listing, nextPageToken, err := bucket.ListPage(ctx, pageToken, lakecommon.ListPageSize, options)
 		if err != nil {
 			return nil, fmt.Errorf("list the bucket: %w", err)
 		}
@@ -219,13 +194,7 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 			if !listed.IsDir || !lakecommon.StoreNameRegex.MatchString(name) {
 				continue
 			}
-			var found bool
-			for retries := 0; ; retries++ {
-				_, found, err = newStoreBucket(bucket, name).ReadMetadata(ctx)
-				if err == nil || !mayRetryBucketRead(ctx, config, err, retries) {
-					break
-				}
-			}
+			_, found, err := newStoreBucket(bucket, name).ReadMetadata(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("read the metadata of store %q: %w", name, err)
 			}
@@ -237,12 +206,4 @@ func ListStores(ctx context.Context, config DataLakeConfig) (stores []string, er
 	}
 	slices.Sort(stores)
 	return stores, nil
-}
-
-// mayRetryBucketRead reports whether a read that failed with err after retries retries may be attempted again,
-// sleeping the backoff first if so.
-func mayRetryBucketRead(ctx context.Context, config DataLakeConfig, err error, retries int) bool {
-	return lakecommon.IsRetryableCDKError(err) &&
-		config.mayRetry(retries) &&
-		lakecommon.SleepBackoff(ctx, config.RetryBackoff)
 }

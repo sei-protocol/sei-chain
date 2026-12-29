@@ -38,14 +38,14 @@ type dataLakeWriter struct {
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
 
-	// Deletes batch files and writes metadata. Used only by the control loop, which stops it when it exits.
-	writer *bucketWriter
+	// Writes the store's metadata file. Used only by the control loop, which stops it when it exits.
+	metadataWriter *metadataWriter
 
 	// Writes batch files. Used only by the control loop, which stops it when it exits.
 	pipeline *batchPipeline
 
-	// Opens batch files and reads metadata. The control loop stops it when it exits.
-	reader *bucketReader
+	// The store's part of the bucket.
+	storeBucket *storeBucket
 
 	// Decompresses the zstd values the store reads back.
 	decoder *zstd.Decoder
@@ -89,8 +89,11 @@ type dataLakeWriter struct {
 	// last key. Used only by the control loop.
 	pendingBatches *structures.Deque[*lakecommon.WriteResult]
 
-	// Deletes the batch files of pruned batches. Used only by the control loop.
+	// Deletes the batch files of pruned batches. Used only by the control loop, which stops it when it exits.
 	deleter *batchDeleter
+
+	// The first key put into the store while it was empty, or 0 if there is none. Used only by the control loop.
+	restartKey uint64
 
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
 	metadataManager *metadataManager
@@ -138,14 +141,8 @@ func NewDataLakeWriter(
 		return nil, fmt.Errorf("create the zstd decoder of store %q: %w", storeName, err)
 	}
 	storeBucket := newStoreBucket(bucket, storeName)
-	reader := newBucketReader(context.Background(), storeBucket, config)
-	defer func() {
-		if err != nil {
-			reader.Close()
-		}
-	}()
 
-	metadata, _, err := loadStoreMetadata(ctx, reader)
+	metadata, _, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
@@ -153,26 +150,24 @@ func NewDataLakeWriter(
 	if err != nil {
 		return nil, fmt.Errorf("create the metrics of store %q: %w", storeName, err)
 	}
-	// The sweep's deletes run under ctx, so that ending ctx stops them.
-	sweepWriter := newBucketWriter(ctx, storeBucket, config, metrics)
-	err = sweepFilesFrom(ctx, reader, sweepWriter, metadata.DurableWatermark())
-	sweepWriter.Close()
+	err = sweepFilesFrom(ctx, storeBucket, metadata.DurableWatermark())
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
 
-	pipeline, err := newBatchPipeline(storeBucket, reader, config, metrics)
+	pipeline, err := newBatchPipeline(storeBucket, config, metrics)
 	if err != nil {
 		return nil, fmt.Errorf("create the pipeline of store %q: %w", storeName, err)
 	}
-	writer := newBucketWriter(context.Background(), storeBucket, config, metrics)
+	metadataWriter := newMetadataWriter(storeBucket)
+	deleter := newBatchDeleter(storeBucket, metadata.DeletionWatermark())
 	requestQueue := metrics.NewQueueMeter("datalake_request")
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	lake := &dataLakeWriter{
 		bucket:                     bucket,
-		writer:                     writer,
+		metadataWriter:             metadataWriter,
 		pipeline:                   pipeline,
-		reader:                     reader,
+		storeBucket:                storeBucket,
 		decoder:                    decoder,
 		config:                     config,
 		requests:                   make(chan any, config.RequestBufferSize),
@@ -183,8 +178,8 @@ func NewDataLakeWriter(
 		committedWatermark:         metadata.DurableWatermark(),
 		partialBatchFileSize:       metadata.PartialBatchFileSize(),
 		pendingBatches:             structures.NewDeque[*lakecommon.WriteResult](),
-		deleter:                    newBatchDeleter(writer, metadata.DeletionWatermark()),
-		metadataManager:            newMetadataManager(writer, config.MetadataWriteInterval, metadata),
+		deleter:                    deleter,
+		metadataManager:            newMetadataManager(metadataWriter, config.MetadataWriteInterval, metadata),
 		metrics:                    metrics,
 		requestQueue:               requestQueue,
 		metricsCancel:              metricsCancel,
@@ -193,7 +188,8 @@ func NewDataLakeWriter(
 		if err := lake.restartPartialBatch(ctx); err != nil {
 			metricsCancel()
 			pipeline.Close()
-			writer.Close()
+			deleter.Close()
+			metadataWriter.Close()
 			return nil, fmt.Errorf("open store %q: %w", storeName, err)
 		}
 	}
@@ -212,7 +208,7 @@ func NewDataLakeWriter(
 // batch file used.
 func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	batch, _ := s.history.BatchOf(s.committedWatermark - 1)
-	reader, found, err := openBatchFileReader(ctx, s.reader, s.config, batch, batch.First)
+	reader, found, err := openBatchFileReader(ctx, s.storeBucket, s.config, batch, batch.First)
 	if err != nil {
 		return fmt.Errorf("open the partial batch %s: %w", batch.FileName(), err)
 	}
@@ -253,8 +249,8 @@ func openingHistory(metadata storeMetadata, batchSize uint64) BatchHistory {
 }
 
 // Deletes every batch file of the store whose first key is at or above the provided key.
-func sweepFilesFrom(ctx context.Context, reader *bucketReader, writer *bucketWriter, key uint64) error {
-	names, err := reader.ListFilesFrom(ctx, key)
+func sweepFilesFrom(ctx context.Context, storeBucket *storeBucket, key uint64) error {
+	names, err := storeBucket.ListFilesFrom(ctx, key)
 	if err != nil {
 		return fmt.Errorf("list the batch files at or above key %d: %w", key, err)
 	}
@@ -262,10 +258,9 @@ func sweepFilesFrom(ctx context.Context, reader *bucketReader, writer *bucketWri
 		if _, err := parseBatchFileName(name); err != nil {
 			return fmt.Errorf("refuse to delete a batch file this package did not write: %w", err)
 		}
-		writer.DeleteFile(name, 0)
-	}
-	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("delete the batch files at or above key %d: %w", key, err)
+		if err := storeBucket.DeleteFile(ctx, name); err != nil {
+			return fmt.Errorf("delete the batch files at or above key %d: %w", key, err)
+		}
 	}
 	return nil
 }

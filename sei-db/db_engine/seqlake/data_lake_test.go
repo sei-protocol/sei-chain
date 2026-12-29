@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"math"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -649,48 +647,6 @@ func TestDataLakeBatchWriteFailureFailsTheStore(t *testing.T) {
 	require.Error(t, lake.Put(ctx, 4, nil))
 	faulty.SetHook(nil)
 	require.Empty(t, listTestFiles(t, openTestStoreBucket(t, config)), "a failed batch leaves no batch file")
-}
-
-func TestDataLakeRetriesTransientMetadataAndDeleteFailures(t *testing.T) {
-	ctx := context.Background()
-	faulty, config := newFaultyBucket(t)
-	lake := openTestDataLake(t, config)
-	var failures atomic.Int64
-	faulty.SetHook(func(_ context.Context, op string, key string) error {
-		metadataCommit := op == "commit" && strings.HasSuffix(key, lakecommon.MetadataObjectName)
-		if (op == "delete" || metadataCommit) && failures.Add(1) <= 4 {
-			return &injectedError{code: gcerrors.Unknown}
-		}
-		return nil
-	})
-	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.PruneBelow(ctx, 8))
-	require.NoError(t, lake.Close())
-	require.GreaterOrEqual(t, failures.Load(), int64(4))
-	metadata := readTestMetadata(t, openTestStoreBucket(t, config))
-	require.Equal(t, uint64(12), metadata.durableWatermark)
-	require.Equal(t, uint64(8), metadata.deletionWatermark)
-}
-
-func TestDataLakeResumesADroppedRead(t *testing.T) {
-	ctx := context.Background()
-	faulty, config := newFaultyBucket(t)
-	lake := openTestDataLake(t, config)
-	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
-	reader := openTestDataLakeReader(t, config)
-
-	var reads atomic.Int64
-	faulty.SetHook(func(_ context.Context, op string, _ string) error {
-		// Fail the middle of every batch file's first read, after its header and first value.
-		if op == "stream" && reads.Add(1)%3 == 0 {
-			return errors.New("connection reset")
-		}
-		return nil
-	})
-	iterator, err := reader.Iterator(ctx, 0)
-	require.NoError(t, err)
-	require.Equal(t, keyRange(0, 11), iterateTestKeys(t, iterator))
 }
 
 func TestDataLakeReportsAMissingFileAsCorruption(t *testing.T) {

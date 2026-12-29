@@ -61,10 +61,9 @@ func ReadBatchHistory(
 			err = errors.Join(err, fmt.Errorf("close bucket: %w", closeErr))
 		}
 	}()
-	reader := newBucketReader(ctx, newStoreBucket(bucket, storeName), config)
-	defer reader.Close()
+	storeBucket := newStoreBucket(bucket, storeName)
 
-	metadata, found, err := loadStoreMetadata(ctx, reader)
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return BatchHistory{}, false, fmt.Errorf("read store %q: %w", storeName, err)
 	}

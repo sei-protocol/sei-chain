@@ -22,10 +22,8 @@ func testConfig(dir string) *LakesimConfig {
 	config.BatchSize = 10
 	config.RetainedBlocks = 50
 	config.MaxDeletionBacklog = 20
-	config.ParallelWrites = 4
 	config.QueuedWrites = 8
 	config.MetadataWriteIntervalMs = 5
-	config.RetryBackoffMs = 1
 	config.WatermarkPollIntervalMs = 1
 	config.CannedRandomSize = 1 << 20
 	config.ConsoleUpdateIntervalSeconds = 0

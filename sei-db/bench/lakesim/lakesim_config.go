@@ -37,9 +37,6 @@ type LakesimConfig struct {
 	// The number of blocks each object of a lane's data lake holds.
 	BatchSize uint64
 
-	// The maximum number of deletes and metadata writes each lane's data lake performs at once.
-	ParallelWrites int
-
 	// The maximum number of accepted values each lane's data lake holds waiting to be written into an object. A put
 	// that finds it full blocks.
 	QueuedWrites int
@@ -50,19 +47,6 @@ type LakesimConfig struct {
 
 	// The minimum time between each data lake's periodic metadata writes, in milliseconds.
 	MetadataWriteIntervalMs int
-
-	// The maximum number of deletes each data lake starts each time its control loop wakes.
-	DeletesPerCycle int
-
-	// How long a data lake waits before retrying an operation that failed with a transient error, in
-	// milliseconds.
-	RetryBackoffMs int
-
-	// If true, a data lake retries an operation that failed with a transient error until it succeeds.
-	InfiniteRetries bool
-
-	// The number of times a data lake retries an operation before failing, when InfiniteRetries is false.
-	MaxRetries int
 
 	// How often each lane reads its data lake's watermarks, in milliseconds. Bounds the resolution of the
 	// durable latency measurement and of deletion backpressure.
@@ -112,14 +96,9 @@ func DefaultLakesimConfig() *LakesimConfig {
 		RetainedBlocks:                  10_000,
 		MaxDeletionBacklog:              1_000,
 		BatchSize:                       lakeDefaults.BatchSize,
-		ParallelWrites:                  lakeDefaults.WriterCount,
 		QueuedWrites:                    lakeDefaults.WorkBufferSize,
 		BucketURL:                       "",
 		MetadataWriteIntervalMs:         int(lakeDefaults.MetadataWriteInterval / time.Millisecond),
-		DeletesPerCycle:                 lakeDefaults.DeletesPerCycle,
-		RetryBackoffMs:                  int(lakeDefaults.RetryBackoff / time.Millisecond),
-		InfiniteRetries:                 lakeDefaults.InfiniteRetries,
-		MaxRetries:                      lakeDefaults.MaxRetries,
 		WatermarkPollIntervalMs:         10,
 		CannedRandomSize:                64 * 1024 * 1024,
 		Seed:                            1337,
@@ -173,12 +152,7 @@ func (c *LakesimConfig) DataLakeConfig() seqlake.DataLakeConfig {
 	config := seqlake.DefaultDataLakeConfig()
 	config.BucketURL = c.BucketURL
 	config.BatchSize = c.BatchSize
-	config.WriterCount = c.ParallelWrites
 	config.WorkBufferSize = c.QueuedWrites
 	config.MetadataWriteInterval = time.Duration(c.MetadataWriteIntervalMs) * time.Millisecond
-	config.DeletesPerCycle = c.DeletesPerCycle
-	config.RetryBackoff = time.Duration(c.RetryBackoffMs) * time.Millisecond
-	config.InfiniteRetries = c.InfiniteRetries
-	config.MaxRetries = c.MaxRetries
 	return config
 }

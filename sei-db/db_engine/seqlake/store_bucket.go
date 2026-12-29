@@ -147,6 +147,23 @@ func (b *storeBucket) WriteMetadata(ctx context.Context, data []byte) error {
 	return lakecommon.WriteMetadataObject(ctx, b.bucket, b.prefix, data)
 }
 
+// Returns the names of the store's batch files whose first key is at or above the provided key, in ascending order of
+// first key. Its cost does not grow with the number of batch files below that key.
+func (b *storeBucket) ListFilesFrom(ctx context.Context, key uint64) ([]string, error) {
+	var names []string
+	for _, prefix := range prefixesAtOrAbove(key) {
+		for pageToken := blob.FirstPageToken; len(pageToken) > 0; {
+			page, nextPageToken, err := b.ListPage(ctx, prefix, pageToken)
+			if err != nil {
+				return nil, err
+			}
+			names = append(names, page...)
+			pageToken = nextPageToken
+		}
+	}
+	return names, nil
+}
+
 // ListPage lists the page named by pageToken of the store's batch files whose names start with namePrefix, in ascending
 // order of name. It returns each name under the store's prefix, leaving out the metadata file.
 func (b *storeBucket) ListPage(

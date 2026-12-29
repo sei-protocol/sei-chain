@@ -54,10 +54,8 @@ func TestFindStoreGapsReportsHolesAtTheEnds(t *testing.T) {
 	require.Equal(t, uint64(3), report.MissingCount)
 }
 
-func TestFindStoreGapsJoinsARunAcrossCheckBatches(t *testing.T) {
+func TestFindStoreGapsJoinsARunAcrossBatches(t *testing.T) {
 	config := newGappedTestStore(t, keysFrom(3, 10)...)
-	// Keys are checked in batches of ReaderCount, so this run spans three batches.
-	config.ReaderCount = 4
 
 	report := findGaps(t, config, 0, ^uint64(0), 100)
 	require.Equal(t, []KeyRun{{First: 3, Last: 10}}, report.Runs)

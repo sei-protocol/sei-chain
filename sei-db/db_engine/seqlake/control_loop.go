@@ -24,12 +24,15 @@ func (s *dataLakeWriter) run() {
 			s.failure = fmt.Errorf("write metadata: %w", err)
 			return
 		}
-		s.deleter.DoBackgroundWork(s.history, s.deletionBound(), s.config.DeletesPerCycle)
+		s.deleter.Permit(s.deletePermission())
 
 		select {
 		case <-ticker.C:
-		case <-s.writer.Finished():
+		case <-s.metadataWriter.Finished():
 		case <-s.pipeline.Finished():
+		case err := <-s.deleter.Failure():
+			s.failure = fmt.Errorf("delete batch files: %w", err)
+			return
 		case err := <-s.comparisonFailure():
 			s.failure = fmt.Errorf("compare a value put again: %w", err)
 			return
@@ -46,15 +49,15 @@ func (s *dataLakeWriter) run() {
 	}
 }
 
-// releaseResources stops the comparator, the pipeline, the writer and the reader, and closes the bucket, recording a
-// failure to close the bucket in closeErr.
+// releaseResources stops the comparator, the pipeline, the deleter and the metadata writer, and closes the bucket,
+// recording a failure to close the bucket in closeErr.
 func (s *dataLakeWriter) releaseResources() {
 	if s.comparator != nil {
 		s.comparator.Close()
 	}
 	s.pipeline.Close()
-	s.writer.Close()
-	s.reader.Close()
+	s.deleter.Close()
+	s.metadataWriter.Close()
 	if err := s.bucket.Close(); err != nil {
 		s.closeErr = errors.Join(s.closeErr, fmt.Errorf("close bucket: %w", err))
 	}
@@ -98,6 +101,15 @@ func (s *dataLakeWriter) deletionBound() uint64 {
 		}
 	}
 	return bound
+}
+
+// deletePermission returns the permission to delete every batch file below deletionBound().
+func (s *dataLakeWriter) deletePermission() deletePermission {
+	return deletePermission{
+		bound:      s.deletionBound(),
+		history:    s.history,
+		restartKey: s.restartKey,
+	}
 }
 
 // currentMetadata returns the store's metadata as of now, without its sequence number.
@@ -166,7 +178,7 @@ func (s *dataLakeWriter) startStoreAt(key uint64) {
 	s.nextKey = key
 	s.committedWatermark = key
 	s.history = s.history.WithBatchSizeFrom(key, s.config.BatchSize)
-	s.deleter.SetFirstKey(key)
+	s.restartKey = key
 }
 
 // Hands the pipeline the value for the provided key, one above the store's highest key, starting a batch at the batch's
@@ -189,15 +201,9 @@ func (s *dataLakeWriter) compareValue(key uint64, value []byte) {
 	}
 	if s.comparator == nil {
 		durable := s.metadataManager.DurableMetadata()
-		view := readView{
-			reader:            s.reader,
-			decoder:           s.decoder,
-			config:            s.config,
-			history:           s.history,
-			end:               durable.DurableWatermark(),
-			minSequenceNumber: durable.SequenceNumber(),
-		}
-		s.comparator = newCatchUpComparator(view, key, s.config.WorkBufferSize)
+		iterator := newStoreIterator(s.storeBucket, s.decoder, s.config, s.history, durable.DurableWatermark(),
+			durable.SequenceNumber(), key)
+		s.comparator = newCatchUpComparator(iterator, key, s.config.WorkBufferSize)
 	}
 	s.comparator.Compare(key, value)
 }
@@ -254,12 +260,8 @@ func (s *dataLakeWriter) flush() error {
 	if err := s.metadataManager.Write(s.currentMetadata(), true, true); err != nil {
 		return fmt.Errorf("write metadata: %w", err)
 	}
-	s.deleter.DoBackgroundWork(s.history, s.deletionBound(), math.MaxInt)
-	if err := s.writer.Flush(); err != nil {
+	if err := s.deleter.Drain(s.deletePermission()); err != nil {
 		return fmt.Errorf("finish deletes: %w", err)
-	}
-	if err := s.finalizeOperations(); err != nil {
-		return fmt.Errorf("finalize deletes: %w", err)
 	}
 	if err := s.metadataManager.Write(s.currentMetadata(), true, true); err != nil {
 		return fmt.Errorf("write final metadata: %w", err)
@@ -304,8 +306,8 @@ func (s *dataLakeWriter) commitOpenBatch() error {
 	return nil
 }
 
-// finalizeOperations applies the outcomes of finished metadata writes, batch writes and deletes. Each queue is
-// finalized in order, stopping at its first operation still in flight.
+// finalizeOperations applies the outcomes of finished metadata writes and batch writes. Batch writes are finalized in
+// order, stopping at the first still in flight.
 func (s *dataLakeWriter) finalizeOperations() error {
 	if err := s.metadataManager.FinalizeWrite(); err != nil {
 		return fmt.Errorf("finalize metadata write: %w", err)
@@ -322,9 +324,6 @@ func (s *dataLakeWriter) finalizeOperations() error {
 		s.pendingBatches.PopFront()
 		s.committedWatermark = result.Key()
 		s.partialBatchFileSize = 0
-	}
-	if err := s.deleter.FinalizeDeletes(); err != nil {
-		return fmt.Errorf("finalize deletes: %w", err)
 	}
 	return nil
 }

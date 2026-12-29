@@ -2,7 +2,6 @@ package seqlake
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -14,13 +13,8 @@ func TestDataLakeConfigValidate(t *testing.T) {
 	invalid := []func(*DataLakeConfig){
 		func(c *DataLakeConfig) { c.BucketURL = "" },
 		func(c *DataLakeConfig) { c.MetadataWriteInterval = 0 },
-		func(c *DataLakeConfig) { c.WriterCount = 0 },
-		func(c *DataLakeConfig) { c.ReaderCount = 0 },
 		func(c *DataLakeConfig) { c.WorkBufferSize = 0 },
 		func(c *DataLakeConfig) { c.RequestBufferSize = 0 },
-		func(c *DataLakeConfig) { c.DeletesPerCycle = 1 },
-		func(c *DataLakeConfig) { c.RetryBackoff = -time.Second },
-		func(c *DataLakeConfig) { c.MaxRetries = -1 },
 		func(c *DataLakeConfig) { c.IteratorQueueSize = 0 },
 	}
 	for i, mutate := range invalid {

@@ -18,9 +18,6 @@ type batchPipeline struct {
 	// The store's part of the bucket.
 	storeBucket *storeBucket
 
-	// Reads the header of the batch file the first batch replaces. Used only by the write goroutine.
-	reader *bucketReader
-
 	// The compression of the values the pipeline writes.
 	compression lakecommon.CompressionSchema
 
@@ -85,8 +82,6 @@ type partialCommitOutcome struct {
 // exists; no later batch may have one. The caller must Close() it.
 func newBatchPipeline(
 	storeBucket *storeBucket,
-	// Reads the batch file the first batch replaces.
-	reader *bucketReader,
 	config DataLakeConfig,
 	// Records the pipeline's measurements.
 	metrics *dataLakeMetrics,
@@ -98,7 +93,6 @@ func newBatchPipeline(
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &batchPipeline{
 		storeBucket: storeBucket,
-		reader:      reader,
 		compression: config.Compression,
 		compressor:  compressor,
 		values:      make(chan pipelineValue, config.WorkBufferSize),
@@ -242,7 +236,7 @@ func (p *batchPipeline) openWriter(
 // replacementNonce returns the nonce of a new batch file of batch: one above the nonce of its existing batch file, or 0
 // if there is none.
 func (p *batchPipeline) replacementNonce(batch BatchDescriptor) (uint32, error) {
-	data, _, found, err := p.reader.ReadBatchRange(p.ctx, batch, 0, batchHeaderSize)
+	data, _, found, err := p.storeBucket.ReadBatchRange(p.ctx, batch, 0, batchHeaderSize)
 	if err != nil {
 		return 0, fmt.Errorf("read the header of the batch file it replaces: %w", err)
 	}

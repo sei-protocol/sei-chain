@@ -22,8 +22,8 @@ const batchSizeChangeSize = 8 + 8
 
 // storeMetadata is the content of a store's metadata file.
 type storeMetadata struct {
-	// The number of metadata writes made before this one was written, plus one. 0 for a store with no metadata
-	// file.
+	// 1 for the store's first metadata write, incremented by one with each write after. 0 for a store with no
+	// metadata file.
 	sequenceNumber uint64
 
 	// Every key strictly less than this watermark has been scheduled for deletion.
@@ -71,14 +71,14 @@ func newStoreMetadata(
 // loadStoreMetadata reads a store's metadata file.
 func loadStoreMetadata(
 	ctx context.Context,
-	reader *bucketReader,
+	storeBucket *storeBucket,
 ) (
 	metadata storeMetadata,
 	// False if the store has no metadata file.
 	found bool,
 	err error,
 ) {
-	data, found, err := reader.ReadMetadata(ctx)
+	data, found, err := storeBucket.ReadMetadata(ctx)
 	if err != nil {
 		return storeMetadata{}, false, fmt.Errorf("read metadata file: %w", err)
 	}
@@ -92,8 +92,8 @@ func loadStoreMetadata(
 	return metadata, true, nil
 }
 
-// SequenceNumber returns the number of metadata writes made before this metadata was written, plus one, or 0 for a
-// store with no metadata file.
+// SequenceNumber returns the metadata's sequence number: 1 for the store's first metadata write, incremented by
+// one with each write after, or 0 for a store with no metadata file.
 func (m storeMetadata) SequenceNumber() uint64 {
 	return m.sequenceNumber
 }

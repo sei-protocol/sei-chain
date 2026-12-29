@@ -112,8 +112,6 @@ func bucketConfig(cmd *cobra.Command, bucketURL string) (seqlake.DataLakeConfig,
 	// The blocks store's defaults, since one config serves every store and blocks are the largest values.
 	config := blocklake.DefaultBlocksDataLakeConfig()
 	config.BucketURL = bucketURL
-	config.ReaderCount = parallelism
-	config.WriterCount = parallelism
 	// Each queued write holds a whole object, so the queues are sized for memory rather than throughput.
 	config.WorkBufferSize = parallelism
 	config.RequestBufferSize = parallelism

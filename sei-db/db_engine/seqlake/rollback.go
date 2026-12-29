@@ -34,16 +34,7 @@ func RollBackDataLake(
 		}
 	}()
 	storeBucket := newStoreBucket(bucket, storeName)
-	reader := newBucketReader(ctx, storeBucket, config)
-	defer reader.Close()
-	metrics, err := newDataLakeMetrics(storeName)
-	if err != nil {
-		return fmt.Errorf("create the metrics of store %q: %w", storeName, err)
-	}
-	writer := newBucketWriter(ctx, storeBucket, config, metrics)
-	defer writer.Close()
-
-	metadata, found, err := loadStoreMetadata(ctx, reader)
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return fmt.Errorf("load metadata of store %q: %w", storeName, err)
 	}
@@ -51,13 +42,13 @@ func RollBackDataLake(
 		rolledBack := rolledBackMetadata(metadata, rollbackWatermark)
 		if !rolledBack.SameContent(metadata) {
 			rolledBack = rolledBack.WithSequenceNumber(metadata.SequenceNumber() + 1)
-			if err := writer.WriteMetadata(rolledBack.Serialize()).Wait(); err != nil {
+			if err := storeBucket.WriteMetadata(ctx, rolledBack.Serialize()); err != nil {
 				return fmt.Errorf("write the rollback of store %q: %w", storeName, err)
 			}
 		}
 		metadata = rolledBack
 	}
-	if err := sweepFilesFrom(ctx, reader, writer, metadata.DurableWatermark()); err != nil {
+	if err := sweepFilesFrom(ctx, storeBucket, metadata.DurableWatermark()); err != nil {
 		return fmt.Errorf("roll back store %q: %w", storeName, err)
 	}
 	return nil
