@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
@@ -501,7 +502,7 @@ func TestRunDropsUnparseableTransactions(t *testing.T) {
 	}
 	app := newRecordingApp(env.events, 0)
 	executor := env.executor(app)
-	before := droppedTxsParseTotal(t)
+	before, blockTxs := droppedTxsParseTotal(t), blockTxsTotal(t)
 
 	require.NoError(t, scope.Run(t.Context(), func(ctx context.Context, s scope.Scope) error {
 		s.SpawnBg(func() error { return utils.IgnoreCancel(executor.Run(ctx)) })
@@ -517,8 +518,17 @@ func TestRunDropsUnparseableTransactions(t *testing.T) {
 	require.Equal(t, want, got)
 	// The next block executes too.
 	require.Equal(t, 2, len(finalized))
-	// The executor counts the dropped transaction.
+	// The executor counts the dropped transaction, and counts only the rest as reaching execution.
 	require.Equal(t, before+1, droppedTxsParseTotal(t))
+	require.Equal(t, blockTxs+float64(len(want)+len(finalized[1].Txs)), blockTxsTotal(t))
+}
+
+// blockTxsTotal returns how many transactions giga_block_txs has seen reach execution.
+func blockTxsTotal(t *testing.T) float64 {
+	t.Helper()
+	var m dto.Metric
+	require.NoError(t, abevm.BlockTxs.(prometheus.Metric).Write(&m))
+	return m.GetHistogram().GetSampleSum()
 }
 
 func TestLaneOfTxNamesTheLaneOfEachTransaction(t *testing.T) {

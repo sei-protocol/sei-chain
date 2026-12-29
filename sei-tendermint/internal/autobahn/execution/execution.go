@@ -171,10 +171,10 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	}
 	// The parser decides from the transaction bytes and the chain ID alone, so every node drops the
 	// same transactions and executes the rest of the block.
-	abevm.BlockTxs.Observe(float64(len(raw)))
 	mark := time.Now()
 	txs, dropped := e.cfg.Signer.ParseValidTxs(raw)
 	abevm.ObserveStage("parse", mark)
+	abevm.BlockTxs.Observe(float64(len(txs)))
 	if len(dropped) > 0 {
 		reportParseDrops(ctx, b, dropped)
 	}

@@ -45,9 +45,11 @@ var BlockStage = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Buckets: prometheus.ExponentialBuckets(0.001, 2, 15),
 }, []string{"stage"})
 
-// BlockTxs records how many transactions finalized blocks carry.
+// BlockTxs records how many of a finalized block's transactions reach execution, which is what the block
+// carries less the ones the parser refused (tendermint_internal_autobahn_execution_dropped_txs). What
+// execution then makes of them is giga_evmonly_txs_executed_total, by status.
 var BlockTxs = promauto.NewHistogram(prometheus.HistogramOpts{
-	Name: "giga_block_txs", Help: "Transactions per finalized block.", Buckets: prometheus.ExponentialBuckets(250, 2, 12),
+	Name: "giga_block_txs", Help: "Transactions per finalized block that reach execution.", Buckets: prometheus.ExponentialBuckets(250, 2, 12),
 })
 
 // ObserveStage records the time since start under stage and returns the current time.
