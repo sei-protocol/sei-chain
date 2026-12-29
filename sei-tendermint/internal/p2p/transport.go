@@ -91,8 +91,8 @@ func (r *Router) connRecvRoutine(ctx context.Context, conn *ConnV2) error {
 				return fmt.Errorf("message decoding failed, dropping message: [peer=%v] %w", conn.ID, err)
 			}
 			// Priority is not used since all messages in this queue are from the same channel.
-			if _, ok := ch.recvQueue.Send(RecvMsg[gogoproto.Message]{From: conn.ID, Message: msg}, gogoproto.Size(msg), 0).Get(); ok {
-				Global.queueDroppedMsgsAt(fmt.Sprint(chID), "in").Add(1)
+			if pruned := ch.recvQueue.Send(RecvMsg[gogoproto.Message]{From: conn.ID, Message: msg}, gogoproto.Size(msg), 0); len(pruned) > 0 {
+				Global.queueDroppedMsgsAt(fmt.Sprint(chID), "in").Add(int64(len(pruned)))
 			}
 			Global.peerReceiveBytesTotalAt(
 				fmt.Sprint(chID),
