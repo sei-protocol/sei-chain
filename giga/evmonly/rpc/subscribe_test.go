@@ -69,8 +69,10 @@ func TestNewHeadsRendersOneHeightOnceForEverySubscriber(t *testing.T) {
 			heads[i], errs[i] = api.header(t.Context(), 7)
 		}()
 	}
-	// Every subscriber has reached its call, and the one holding the render cannot return until released, so
-	// the rest are waiting on it.
+	// Every subscriber has reached its call, and the one holding the render cannot return until the gate
+	// opens, so a subscriber that reaches the render before then waits on it rather than starting its own.
+	// A subscriber still on its way when the gate opens renders its own, which is why the count below allows
+	// stragglers rather than demanding exactly one render.
 	started.Wait()
 	close(gated.release)
 	finished.Wait()
