@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/spf13/cobra"
 
 	"github.com/sei-protocol/sei-chain/app"
@@ -22,12 +23,13 @@ import (
 )
 
 const (
-	flagHeight       = "height"
-	flagValidators   = "validators"
-	flagAccount      = "account"
-	flagGenesisTime  = "genesis-time"
-	flagVotingPeriod = "voting-period"
-	flagUpgradeName  = "upgrade-name"
+	flagHeight        = "height"
+	flagValidatorKeys = "validator-keys"
+	flagAccount       = "account"
+	flagImpersonate   = "impersonate"
+	flagGenesisTime   = "genesis-time"
+	flagVotingPeriod  = "voting-period"
+	flagUpgradeName   = "upgrade-name"
 )
 
 // consensusData lists the entries of the data directory that hold blocks and consensus state.
@@ -37,13 +39,25 @@ var consensusData = []string{"blockstore.db", "state.db", "cs.wal", "evidence.db
 func Cmd(appCreator servertypes.AppCreator, defaultNodeHome string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "fork-state",
-		Short: "Fork existing chain state into a new test chain with its own validators",
-		Long: `Fork existing chain state into a new test chain with its own validators.
+		Short: "Fork existing chain state into a new test chain that you control",
+		Long: `Fork existing chain state into a new test chain that you control.
 
 The state comes from a state sync snapshot in <home>/data/snapshots, or from the
-application state already in the home directory. The command jails the validators in
-that state, bonds the ones in --validators, commits the result and writes the
-config/genesis.json that the new chain starts from.
+application state already in the home directory. The command gives the strongest
+validators in that state the consensus keys in --validator-keys, commits the result and
+writes the config/genesis.json that the new chain starts from.
+
+Validators keep their stake and delegations. The number of keys becomes the size of the
+active set, so the validators beyond it start unbonding.
+
+--impersonate <address>=<controller> lets the controller act as an account, which can be
+a sei1 or 0x address but not a contract. The controller is the 0x address of a key you
+hold. It calls the account's 0x address, which makes the call it is given:
+
+  cast send <account> "call(address,uint256,bytes)" <target> <value> <calldata>
+
+The target sees the account as msg.sender, and the precompiles act for its sei1 address.
+The transaction is still the controller's, which is what tx.origin returns.
 
 Run it with the same inputs on every node, or run it once and copy the home's data
 directory and genesis.json. Use a seid of the release that produced the state. To start
@@ -58,13 +72,14 @@ of a live network, so that nothing signed for it is valid there.`,
 	cmd.Flags().String(flags.FlagHome, defaultNodeHome, "The application home directory")
 	cmd.Flags().String(flags.FlagChainID, "", "Chain ID of the new chain")
 	cmd.Flags().Uint64(flagHeight, 0, "Height of the state to fork (default: existing state, else the newest snapshot)")
-	cmd.Flags().String(flagValidators, "", "JSON file listing the validators: moniker, operator_address, pubkey, tokens")
+	cmd.Flags().String(flagValidatorKeys, "", "JSON file with an array of consensus public keys, for the strongest validator first")
 	cmd.Flags().StringArray(flagAccount, nil, "Account to credit, as <address>=<coins>; repeatable")
+	cmd.Flags().StringArray(flagImpersonate, nil, "Account to control, as <address>=<controller>; repeatable")
 	cmd.Flags().String(flagGenesisTime, "", "Start time in RFC 3339 (default: time of the forked block)")
 	cmd.Flags().Duration(flagVotingPeriod, 0, "Governance voting period; the expedited period becomes half of it")
 	cmd.Flags().String(flagUpgradeName, "", "Upgrade to apply at the first block")
 	_ = cmd.MarkFlagRequired(flags.FlagChainID)
-	_ = cmd.MarkFlagRequired(flagValidators)
+	_ = cmd.MarkFlagRequired(flagValidatorKeys)
 	return cmd
 }
 
@@ -155,31 +170,38 @@ func parseOptions(cmd *cobra.Command) (Options, error) {
 			return opts, fmt.Errorf("--%s: %w", flagGenesisTime, err)
 		}
 	}
-	path, err := cmd.Flags().GetString(flagValidators)
+	path, err := cmd.Flags().GetString(flagValidatorKeys)
 	if err != nil {
 		return opts, err
 	}
-	if opts.Validators, err = readValidators(path); err != nil {
+	if opts.ValidatorKeys, err = readValidatorKeys(path); err != nil {
 		return opts, err
 	}
 	accounts, err := cmd.Flags().GetStringArray(flagAccount)
 	if err != nil {
 		return opts, err
 	}
-	opts.Accounts, err = parseAccounts(accounts)
+	if opts.Accounts, err = parseAccounts(accounts); err != nil {
+		return opts, err
+	}
+	impersonations, err := cmd.Flags().GetStringArray(flagImpersonate)
+	if err != nil {
+		return opts, err
+	}
+	opts.Impersonations, err = parseImpersonations(impersonations)
 	return opts, err
 }
 
-func readValidators(path string) ([]Validator, error) {
+func readValidatorKeys(path string) ([]json.RawMessage, error) {
 	bz, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, fmt.Errorf("read validators: %w", err)
+		return nil, fmt.Errorf("read validator keys: %w", err)
 	}
-	var validators []Validator
-	if err := json.Unmarshal(bz, &validators); err != nil {
-		return nil, fmt.Errorf("parse validators in %s: %w", path, err)
+	var keys []json.RawMessage
+	if err := json.Unmarshal(bz, &keys); err != nil {
+		return nil, fmt.Errorf("parse validator keys in %s: %w", path, err)
 	}
-	return validators, nil
+	return keys, nil
 }
 
 func parseAccounts(values []string) ([]Account, error) {
@@ -189,15 +211,23 @@ func parseAccounts(values []string) ([]Account, error) {
 		if !ok {
 			return nil, fmt.Errorf("--%s %q is not <address>=<coins>", flagAccount, value)
 		}
-		addr, err := sdk.AccAddressFromBech32(address)
-		if err != nil {
-			return nil, fmt.Errorf("--%s %q: %w", flagAccount, value, err)
-		}
 		coins, err := sdk.ParseCoinsNormalized(amount)
 		if err != nil {
 			return nil, fmt.Errorf("--%s %q: %w", flagAccount, value, err)
 		}
-		accounts = append(accounts, Account{Address: addr, Coins: coins})
+		accounts = append(accounts, Account{Address: address, Coins: coins})
 	}
 	return accounts, nil
+}
+
+func parseImpersonations(values []string) ([]Impersonation, error) {
+	impersonations := make([]Impersonation, 0, len(values))
+	for _, value := range values {
+		address, controller, ok := strings.Cut(value, "=")
+		if !ok || !common.IsHexAddress(controller) {
+			return nil, fmt.Errorf("--%s %q is not <address>=<0x controller>", flagImpersonate, value)
+		}
+		impersonations = append(impersonations, Impersonation{Address: address, Controller: common.HexToAddress(controller)})
+	}
+	return impersonations, nil
 }

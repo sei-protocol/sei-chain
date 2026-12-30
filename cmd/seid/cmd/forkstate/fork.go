@@ -6,13 +6,15 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/sei-protocol/sei-chain/app"
+	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	cryptocodec "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/codec"
 	cryptotypes "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/snapshots"
 	snapshottypes "github.com/sei-protocol/sei-chain/sei-cosmos/snapshots/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
-	stakingkeeper "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/keeper"
 	stakingtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types"
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
 	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
@@ -21,28 +23,20 @@ import (
 	minttypes "github.com/sei-protocol/sei-chain/x/mint/types"
 )
 
-// Validator is one member of the forked chain's validator set.
-type Validator struct {
-	Moniker string `json:"moniker"`
-	// OperatorAddress is the bech32 account address that self-delegates.
-	OperatorAddress string `json:"operator_address"`
-	// PubKey is the consensus key as printed by `seid tendermint show-validator`.
-	PubKey json.RawMessage `json:"pubkey"`
-	// Tokens is the self-delegation in the bond denom's base unit.
-	Tokens sdk.Int `json:"tokens"`
-}
-
-// Account is an account credited with newly minted coins.
+// Account is an account credited with newly minted coins. Address is a bech32 or 0x address.
 type Account struct {
-	Address sdk.AccAddress
+	Address string
 	Coins   sdk.Coins
 }
 
 // Options describes the chain to fork into.
 type Options struct {
-	ChainID    string
-	Validators []Validator
-	Accounts   []Account
+	ChainID string
+	// ValidatorKeys are consensus keys as printed by `seid tendermint show-validator`.
+	// The strongest active validator gets the first key, the next one the second, and so on.
+	ValidatorKeys  []json.RawMessage
+	Accounts       []Account
+	Impersonations []Impersonation
 	// GenesisTime defaults to the time of the block the state was taken at.
 	GenesisTime time.Time
 	// VotingPeriod replaces the governance voting period when positive. The
@@ -59,13 +53,8 @@ func (o Options) validate() error {
 	if _, live := evmconfig.ChainIDMapping[o.ChainID]; live {
 		return fmt.Errorf("chain ID %q belongs to a live network", o.ChainID)
 	}
-	if len(o.Validators) == 0 {
-		return errors.New("at least one validator is required")
-	}
-	for i, v := range o.Validators {
-		if v.Tokens.IsNil() || !v.Tokens.IsPositive() {
-			return fmt.Errorf("validator %d (%s): tokens must be positive", i, v.Moniker)
-		}
+	if len(o.ValidatorKeys) == 0 {
+		return errors.New("at least one validator key is required")
 	}
 	return nil
 }
@@ -121,8 +110,9 @@ func findSnapshot(manager *snapshots.Manager, height uint64) (*snapshottypes.Sna
 	return newest, nil
 }
 
-// Fork commits one version on top of the app's state that hands the chain to
-// opts.Validators, and returns the genesis document the forked chain starts from.
+// Fork commits one version on top of the app's state that gives its strongest
+// validators the keys in opts.ValidatorKeys, and returns the genesis document the forked
+// chain starts from.
 func Fork(a *app.App, opts Options) (*tmtypes.GenesisDoc, error) {
 	if err := opts.validate(); err != nil {
 		return nil, err
@@ -148,7 +138,12 @@ func Fork(a *app.App, opts Options) (*tmtypes.GenesisDoc, error) {
 	if err := fundAccounts(ctx, a, opts.Accounts); err != nil {
 		return nil, err
 	}
-	if err := replaceValidators(ctx, a, opts.Validators); err != nil {
+	for _, imp := range opts.Impersonations {
+		if err := impersonate(ctx, a, imp); err != nil {
+			return nil, fmt.Errorf("impersonate %s: %w", imp.Address, err)
+		}
+	}
+	if err := takeOverValidators(ctx, a, opts.ValidatorKeys); err != nil {
 		return nil, err
 	}
 	if opts.VotingPeriod > 0 {
@@ -207,89 +202,77 @@ func resolveGenesisTime(ctx sdk.Context, a *app.App, stateHeight int64, requeste
 
 func fundAccounts(ctx sdk.Context, a *app.App, accounts []Account) error {
 	for _, acc := range accounts {
-		if err := mintTo(ctx, a, acc.Address, acc.Coins); err != nil {
+		addr, err := seiAddress(ctx, a, acc.Address)
+		if err != nil {
+			return fmt.Errorf("fund %s: %w", acc.Address, err)
+		}
+		if err := a.BankKeeper.MintCoins(ctx, minttypes.ModuleName, acc.Coins); err != nil {
+			return fmt.Errorf("fund %s: %w", acc.Address, err)
+		}
+		if err := a.BankKeeper.SendCoinsFromModuleToAccount(ctx, minttypes.ModuleName, addr, acc.Coins); err != nil {
 			return fmt.Errorf("fund %s: %w", acc.Address, err)
 		}
 	}
 	return nil
 }
 
-func mintTo(ctx sdk.Context, a *app.App, to sdk.AccAddress, coins sdk.Coins) error {
-	if err := a.BankKeeper.MintCoins(ctx, minttypes.ModuleName, coins); err != nil {
-		return err
+// seiAddress returns the account that a bech32 or 0x address stands for in the state.
+func seiAddress(ctx sdk.Context, a *app.App, address string) (sdk.AccAddress, error) {
+	if common.IsHexAddress(address) {
+		return a.EvmKeeper.GetSeiAddressOrDefault(ctx, common.HexToAddress(address)), nil
 	}
-	return a.BankKeeper.SendCoinsFromModuleToAccount(ctx, minttypes.ModuleName, to, coins)
+	return sdk.AccAddressFromBech32(address)
 }
 
-// replaceValidators jails every existing validator and bonds the given ones, through
-// the staking module's own transitions so its pools, queues and hooks stay consistent.
-func replaceValidators(ctx sdk.Context, a *app.App, validators []Validator) error {
-	if limit := a.StakingKeeper.MaxValidators(ctx); uint64(len(validators)) > uint64(limit) {
-		return fmt.Errorf("%d validators exceed the chain's limit of %d", len(validators), limit)
-	}
-	if err := jailAll(ctx, a); err != nil {
-		return err
-	}
-	server := stakingkeeper.NewMsgServerImpl(a.StakingKeeper)
-	for _, v := range validators {
-		if err := createValidator(ctx, a, server, v); err != nil {
-			return fmt.Errorf("create validator %q: %w", v.Moniker, err)
-		}
-	}
+// takeOverValidators limits the active set to its len(keys) strongest validators and
+// gives each a new consensus key. Stake, delegations and commissions stay as they are,
+// and the validators that leave the active set start unbonding without being jailed.
+func takeOverValidators(ctx sdk.Context, a *app.App, keys []json.RawMessage) error {
+	params := a.StakingKeeper.GetParams(ctx)
+	params.MaxValidators = uint32(len(keys)) //nolint:gosec // the number of keys is read from a small file
+	a.StakingKeeper.SetParams(ctx, params)
 	// Tendermint starts from the genesis validators, so the first block must not report
 	// removals of validators it never knew. Settling the set here consumes those updates.
 	if _, err := a.StakingKeeper.ApplyAndReturnValidatorSetUpdates(ctx); err != nil {
 		return fmt.Errorf("apply validator set: %w", err)
 	}
-	if bonded := len(a.StakingKeeper.GetLastValidators(ctx)); bonded != len(validators) {
-		return fmt.Errorf("%d of %d validators bonded; check that each has enough tokens for one unit of power",
-			bonded, len(validators))
+	validators := a.StakingKeeper.GetBondedValidatorsByPower(ctx)
+	if len(validators) != len(keys) {
+		return fmt.Errorf("%d validator keys for %d validators that can be active", len(keys), len(validators))
+	}
+	for i, v := range validators {
+		if err := setConsensusKey(ctx, a, v, keys[i]); err != nil {
+			return fmt.Errorf("validator key %d: %w", i, err)
+		}
 	}
 	return nil
 }
 
-func jailAll(ctx sdk.Context, a *app.App) error {
-	for _, v := range a.StakingKeeper.GetAllValidators(ctx) {
-		if v.IsJailed() {
-			continue
-		}
-		consAddr, err := v.GetConsAddr()
-		if err != nil {
-			return fmt.Errorf("consensus address of %s: %w", v.OperatorAddress, err)
-		}
-		a.StakingKeeper.Jail(ctx, consAddr)
-	}
-	return nil
-}
-
-func createValidator(ctx sdk.Context, a *app.App, server stakingtypes.MsgServer, v Validator) error {
-	operator, err := sdk.AccAddressFromBech32(v.OperatorAddress)
-	if err != nil {
-		return fmt.Errorf("operator address: %w", err)
-	}
+// setConsensusKey makes a bonded validator sign with key from now on, with a clean
+// signing record.
+func setConsensusKey(ctx sdk.Context, a *app.App, v stakingtypes.Validator, key json.RawMessage) error {
 	var pubKey cryptotypes.PubKey
-	if err := a.AppCodec().UnmarshalInterfaceJSON(v.PubKey, &pubKey); err != nil {
-		return fmt.Errorf("consensus key: %w", err)
-	}
-	stake := sdk.NewCoin(a.StakingKeeper.BondDenom(ctx), v.Tokens)
-	if err := mintTo(ctx, a, operator, sdk.NewCoins(stake)); err != nil {
+	if err := a.AppCodec().UnmarshalInterfaceJSON(key, &pubKey); err != nil {
 		return err
 	}
-	rate := sdk.MaxDec(a.StakingKeeper.MinCommissionRate(ctx), sdk.NewDecWithPrec(5, 2))
-	msg, err := stakingtypes.NewMsgCreateValidator(
-		sdk.ValAddress(operator), pubKey, stake,
-		stakingtypes.NewDescription(v.Moniker, "", "", "", ""),
-		stakingtypes.NewCommissionRates(rate, sdk.OneDec(), sdk.OneDec()),
-		sdk.OneInt(),
-	)
+	consAddr := sdk.GetConsAddress(pubKey)
+	if owner, taken := a.StakingKeeper.GetValidatorByConsAddr(ctx, consAddr); taken {
+		return fmt.Errorf("already used by validator %s", owner.OperatorAddress)
+	}
+	packed, err := codectypes.NewAnyWithValue(pubKey)
 	if err != nil {
 		return err
 	}
-	if err := msg.ValidateBasic(); err != nil {
+	v.ConsensusPubkey = packed
+	a.StakingKeeper.SetValidator(ctx, v)
+	if err := a.StakingKeeper.SetValidatorByConsAddr(ctx, v); err != nil {
 		return err
 	}
-	_, err = server.CreateValidator(sdk.WrapSDKContext(ctx), msg)
-	return err
+	if err := a.SlashingKeeper.AddPubkey(ctx, pubKey); err != nil {
+		return err
+	}
+	a.SlashingKeeper.AfterValidatorBonded(ctx, consAddr, v.GetOperator())
+	return nil
 }
 
 func shortenVoting(ctx sdk.Context, a *app.App, period time.Duration) {
