@@ -45,11 +45,10 @@ func (b *storeBucket) NewBatchWriter(ctx context.Context, batch BatchDescriptor)
 	return writer, nil
 }
 
-// Opens a reader over the batch file holding the provided batch, from the provided offset to its end.
+// Opens a reader over the whole batch file holding the provided batch.
 func (b *storeBucket) OpenBatch(
 	ctx context.Context,
 	batch BatchDescriptor,
-	offset uint64,
 ) (
 	stream io.ReadCloser,
 	// The size of the whole batch file.
@@ -58,8 +57,7 @@ func (b *storeBucket) OpenBatch(
 	found bool,
 	err error,
 ) {
-	//nolint:gosec // a batch file offset never nears 2^63
-	reader, err := b.bucket.NewRangeReader(ctx, b.batchFileKey(batch), int64(offset), -1, nil)
+	reader, err := b.bucket.NewReader(ctx, b.batchFileKey(batch), nil)
 	if gcerrors.Code(err) == gcerrors.NotFound {
 		return nil, 0, false, nil
 	}
@@ -68,48 +66,6 @@ func (b *storeBucket) OpenBatch(
 	}
 	//nolint:gosec // max() leaves no negative size
 	return reader, uint64(max(reader.Size(), 0)), true, nil
-}
-
-// Reads the provided range of the batch file holding the provided batch whole.
-func (b *storeBucket) ReadBatchRange(
-	ctx context.Context,
-	batch BatchDescriptor,
-	// The offset in the batch file of the first byte read.
-	offset uint64,
-	// The number of bytes read.
-	length uint64,
-) (
-	// The bytes read, fewer than length only if the batch file ends inside the range.
-	data []byte,
-	// The size of the whole batch file.
-	size uint64,
-	// False if the batch file does not exist.
-	found bool,
-	err error,
-) {
-	//nolint:gosec // a batch file offset or length never nears 2^63
-	reader, err := b.bucket.NewRangeReader(ctx, b.batchFileKey(batch), int64(offset), int64(length), nil)
-	if gcerrors.Code(err) == gcerrors.NotFound {
-		return nil, 0, false, nil
-	}
-	if err != nil {
-		return nil, 0, false, fmt.Errorf("open reader for batch %s: %w", batch.FileName(), err)
-	}
-	// The batch file is only read, so closing it cannot lose anything.
-	defer func() { _ = reader.Close() }()
-	//nolint:gosec // max() leaves no negative size
-	size = uint64(max(reader.Size(), 0))
-	if offset < size {
-		length = min(length, size-offset)
-	} else {
-		length = 0
-	}
-	data = make([]byte, length)
-	if _, err := io.ReadFull(reader, data); err != nil {
-		return nil, 0, false, fmt.Errorf("read %d bytes at offset %d of batch %s: %w",
-			length, offset, batch.FileName(), err)
-	}
-	return data, size, true, nil
 }
 
 // Reports whether the batch file holding the provided batch exists.

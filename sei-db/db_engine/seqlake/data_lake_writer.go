@@ -212,7 +212,7 @@ func NewDataLakeWriter(
 // batch file used.
 func (s *dataLakeWriter) restartPartialBatch(ctx context.Context) error {
 	batch, _ := s.history.BatchOf(s.committedWatermark - 1)
-	reader, found, err := openBatchFileReader(ctx, s.storeBucket, s.config, batch, batch.First, false)
+	reader, found, err := openBatchFileReader(ctx, s.storeBucket, s.config, batch, batch.First)
 	if err != nil {
 		return fmt.Errorf("open the partial batch %s: %w", batch.FileName(), err)
 	}

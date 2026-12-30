@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
@@ -78,8 +77,7 @@ type partialCommitOutcome struct {
 	err error
 }
 
-// newBatchPipeline returns a running pipeline. The first batch it starts replaces that batch's batch file, if one
-// exists; no later batch may have one. The caller must Close() it.
+// newBatchPipeline returns a running pipeline. The caller must Close() it.
 func newBatchPipeline(
 	storeBucket *storeBucket,
 	config DataLakeConfig,
@@ -177,8 +175,6 @@ func (p *batchPipeline) compressionGoroutine() {
 func (p *batchPipeline) writeGoroutine() {
 	// The writer of the batch being written, or nil between batches.
 	var writer *batchFileWriter
-	// True until the first batch starts.
-	firstBatch := true
 	for value := range p.compressed {
 		if value.partialCommit != nil {
 			value.partialCommit <- p.commitPartial(writer)
@@ -190,12 +186,11 @@ func (p *batchPipeline) writeGoroutine() {
 				// The previous batch is incomplete, which happens only when the pipeline is closing.
 				writer.Abort(errors.New("a new batch started before this one was complete"))
 			}
-			writer = p.openWriter(value.batch, value.result, firstBatch)
-			firstBatch = false
+			writer = openBatchFileWriter(p.ctx, p.storeBucket, value.batch, p.compression, value.result)
 			continue
 		}
 		if writer == nil {
-			// The batch's start failed, or was never received because the pipeline is closing.
+			// No batch is being written, so the value has no batch file to go into.
 			continue
 		}
 		writer.WriteNextValue(value.stored)
@@ -209,51 +204,6 @@ func (p *batchPipeline) writeGoroutine() {
 		writer.Abort(fmt.Errorf("abandoned: %w", p.ctx.Err()))
 		p.signalFinished()
 	}
-}
-
-// openWriter opens the writer of the batch file of batch. If the nonce of the batch file it replaces cannot be found,
-// it completes result with the failure and returns nil.
-func (p *batchPipeline) openWriter(
-	batch BatchDescriptor,
-	result *lakecommon.WriteResult,
-	// True for the first batch the pipeline starts, the only one that may replace a batch file.
-	firstBatch bool,
-) *batchFileWriter {
-	var nonce uint32
-	if firstBatch {
-		var err error
-		nonce, err = p.replacementNonce(batch)
-		if err != nil {
-			result.Complete(fmt.Errorf("start batch %s: %w", batch.FileName(), err))
-			p.signalFinished()
-			return nil
-		}
-	}
-	header := batchHeader{nonce: nonce, compression: p.compression}
-	return openBatchFileWriter(p.ctx, p.storeBucket, batch, header, result)
-}
-
-// replacementNonce returns the nonce of a new batch file of batch: one above the nonce of its existing batch file, or 0
-// if there is none.
-func (p *batchPipeline) replacementNonce(batch BatchDescriptor) (uint32, error) {
-	data, _, found, err := p.storeBucket.ReadBatchRange(p.ctx, batch, 0, batchHeaderSize)
-	if err != nil {
-		return 0, fmt.Errorf("read the header of the batch file it replaces: %w", err)
-	}
-	if !found {
-		return 0, nil
-	}
-	if len(data) < batchHeaderSize {
-		return 0, fmt.Errorf("the batch file it replaces is %d bytes, too few to hold its header", len(data))
-	}
-	header, err := parseBatchHeader(data)
-	if err != nil {
-		return 0, fmt.Errorf("parse the header of the batch file it replaces: %w", err)
-	}
-	if header.nonce == math.MaxUint32 {
-		return 0, errors.New("the batch file it replaces has no nonce left to write it again with")
-	}
-	return header.nonce + 1, nil
 }
 
 // commit closes writer, committing its batch file, and returns the file's size. It signals Finished() either way.

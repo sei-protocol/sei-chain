@@ -25,8 +25,8 @@ type batchFileWriter struct {
 	// The stream into the bucket the batch file is written to, or nil if opening it failed.
 	stream *blob.Writer
 
-	// The offset just past each value written so far, in key order. Close() writes them out.
-	valueEnds []uint64
+	// The number of values written so far.
+	valueCount uint64
 
 	// The number of bytes written to the stream so far.
 	bytesWritten int64
@@ -40,7 +40,8 @@ func openBatchFileWriter(
 	ctx context.Context,
 	storeBucket *storeBucket,
 	batch BatchDescriptor,
-	header batchHeader,
+	// The compression of the values handed to WriteNextValue().
+	compression lakecommon.CompressionSchema,
 	// Completed by Close() or Abort() with the outcome of the write.
 	result *lakecommon.WriteResult,
 ) *batchFileWriter {
@@ -52,7 +53,7 @@ func openBatchFileWriter(
 		return w
 	}
 	w.stream = stream
-	if err := w.write(serializeBatchHeader(header)); err != nil {
+	if err := w.write(serializeBatchHeader(compression)); err != nil {
 		w.err = fmt.Errorf("write the header of batch %s: %w", batch.FileName(), err)
 	}
 	return w
@@ -68,7 +69,7 @@ func (w *batchFileWriter) WriteNextValue(
 	if w.err != nil {
 		return
 	}
-	key := w.batch.First + uint64(len(w.valueEnds))
+	key := w.batch.First + w.valueCount
 	if err := w.write(binary.BigEndian.AppendUint64(nil, uint64(len(stored)))); err != nil {
 		w.err = fmt.Errorf("write the stored length of key %d into batch %s: %w",
 			key, w.batch.FileName(), err)
@@ -78,17 +79,12 @@ func (w *batchFileWriter) WriteNextValue(
 		w.err = fmt.Errorf("write the stored value of key %d into batch %s: %w", key, w.batch.FileName(), err)
 		return
 	}
-	w.valueEnds = append(w.valueEnds, uint64(w.bytesWritten)) //nolint:gosec // bytesWritten is never negative
+	w.valueCount++
 }
 
 // Close commits the batch file and returns its size, completing the result passed to openBatchFileWriter() with the
 // outcome. If any write failed, it discards the batch file and returns that failure.
 func (w *batchFileWriter) Close() (fileSize uint64, err error) {
-	if w.err == nil {
-		if err := w.write(serializeBatchIndex(w.valueEnds, w.batch.Len())); err != nil {
-			w.err = fmt.Errorf("write the index of batch %s: %w", w.batch.FileName(), err)
-		}
-	}
 	if w.err != nil {
 		w.discard()
 		w.result.Complete(w.err)

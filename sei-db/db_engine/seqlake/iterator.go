@@ -204,8 +204,7 @@ func (it *storeIterator) fetchBatch(first uint64, storedValues chan<- storedValu
 		return 0, fmt.Errorf("no batch holds key %d", first)
 	}
 	last := min(batch.Last, it.end-1)
-	reader, found, err := openBatchFileReader(it.ctx, it.storeBucket, it.config, batch, first,
-		mayBeRewritten(batch, it.end))
+	reader, found, err := openBatchFileReader(it.ctx, it.storeBucket, it.config, batch, first)
 	if err != nil {
 		return 0, fmt.Errorf("read key %d: %w", first, err)
 	}

@@ -96,8 +96,7 @@ func (l *dataLakeReader) GetHighestKey() (uint64, bool) {
 	return l.metadata.DurableWatermark() - 1, true
 }
 
-// Returns the value for the provided key, reading only the parts of the batch file that locate and hold it. See
-// datalaketypes.DataLakeReader.
+// Returns the value for the provided key, scanning its batch file from the start. See datalaketypes.DataLakeReader.
 func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok bool, err error) {
 	if key < l.metadata.ScheduledDeletionWatermark() || key >= l.metadata.DurableWatermark() {
 		return nil, false, nil
@@ -106,91 +105,26 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 	if !ok {
 		return nil, false, fmt.Errorf("get key %d: no batch holds it", key)
 	}
-	rewritable := mayBeRewritten(batch, l.metadata.DurableWatermark())
-	var lengthAndValue []byte
-	var location valueLocation
-	for settled := false; !settled; {
-		var found bool
-		lengthAndValue, location, found, settled, err = l.readStoredValue(ctx, batch, key, rewritable)
-		if err != nil {
-			return nil, false, fmt.Errorf("get key %d: %w", key, err)
-		}
-		if !found {
-			_, err := explainMissingBatchFile(ctx, l.storeBucket, key, l.metadata.SequenceNumber())
-			return nil, false, fmt.Errorf("get key %d: %w", key, err)
-		}
-	}
-	stored, err := parseValue(lengthAndValue, lakecommon.MaxStoredValueSize(l.config.MaxValueSize))
+	reader, found, err := openBatchFileReader(ctx, l.storeBucket, l.config, batch, key)
 	if err != nil {
-		return nil, false, fmt.Errorf("get key %d: parse its value at offset %d of batch %s: %w",
-			key, location.start, batch.FileName(), err)
+		return nil, false, fmt.Errorf("get key %d: %w", key, err)
 	}
-	value, err = decompressValue(l.decoder, location.header.compression, stored, l.config.MaxValueSize)
+	if !found {
+		_, err := explainMissingBatchFile(ctx, l.storeBucket, key, l.metadata.SequenceNumber())
+		return nil, false, fmt.Errorf("get key %d: %w", key, err)
+	}
+	// The batch file is only read, so closing it cannot lose anything.
+	defer func() { _ = reader.Close() }()
+	_, stored, _, err := reader.Next(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("get key %d: decode its value at offset %d of batch %s: %w",
-			key, location.start, batch.FileName(), err)
+		return nil, false, fmt.Errorf("get key %d: %w", key, err)
+	}
+	value, err = decompressValue(l.decoder, reader.Compression(), stored, l.config.MaxValueSize)
+	if err != nil {
+		return nil, false, fmt.Errorf("get key %d: decode its value in batch %s: %w",
+			key, batch.FileName(), err)
 	}
 	return value, true, nil
-}
-
-// Reads the value of the provided key from the batch file holding the provided batch, still stored with the batch
-// file's compression and preceded by its length, along with where the batch file holds it.
-func (l *dataLakeReader) readStoredValue(
-	ctx context.Context,
-	batch BatchDescriptor,
-	key uint64,
-	// True if the batch file may be rewritten during the read. See mayBeRewritten().
-	rewritable bool,
-) (
-	lengthAndValue []byte,
-	location valueLocation,
-	// False if the batch file does not exist.
-	found bool,
-	// False if a rewrite replaced the batch file during the read, which must then be made again.
-	settled bool,
-	err error,
-) {
-	location, found, replaced, err := locateValue(ctx, l.storeBucket, batch, key)
-	if err != nil {
-		return nil, valueLocation{}, false, false, fmt.Errorf("locate it in batch %s: %w",
-			batch.FileName(), err)
-	}
-	if !found {
-		return nil, valueLocation{}, false, false, nil
-	}
-	if replaced {
-		if !rewritable {
-			return nil, valueLocation{}, false, false, fmt.Errorf(
-				"batch %s changed size while its index was read", batch.FileName())
-		}
-		return nil, valueLocation{}, true, false, nil
-	}
-	length := location.end - location.start
-	err = checkValueSize(length-lengthPrefixSize, lakecommon.MaxStoredValueSize(l.config.MaxValueSize))
-	if err != nil {
-		return nil, valueLocation{}, false, false, fmt.Errorf(
-			"the index gives its value at offset %d of batch %s: %w", location.start, batch.FileName(), err)
-	}
-	lengthAndValue, _, found, err = l.storeBucket.ReadBatchRange(ctx, batch, location.start, length)
-	if err != nil {
-		return nil, valueLocation{}, false, false, fmt.Errorf("read its value: %w", err)
-	}
-	if !found {
-		return nil, valueLocation{}, false, false, nil
-	}
-	if !rewritable {
-		return lengthAndValue, location, true, true, nil
-	}
-	nonce, found, err := readBatchNonce(ctx, l.storeBucket, batch)
-	if err != nil {
-		return nil, valueLocation{}, false, false, fmt.Errorf("check the nonce of batch %s: %w",
-			batch.FileName(), err)
-	}
-	if !found {
-		return nil, valueLocation{}, false, false, nil
-	}
-	// An unchanged nonce means every read saw the same version of the batch file.
-	return lengthAndValue, location, true, nonce == location.header.nonce, nil
 }
 
 // Iterator returns an iterator over the reader's view from startKey, which reads up to config.IteratorQueueSize values
