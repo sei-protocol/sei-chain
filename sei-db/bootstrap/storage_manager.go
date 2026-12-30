@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/bud"
 	"github.com/sei-protocol/sei-chain/giga/apphash/builder"
@@ -24,6 +25,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/ss/undolog"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/seilog"
 )
 
@@ -58,6 +60,10 @@ type GigaStorageManager struct {
 
 	// gc runs the prune cycle over every store above.
 	gc *controller.StorageGarbageCollector
+
+	// localViewReferenceCounter holds the local reservations of the open read views, so that gc never prunes from
+	// the local stores a block an open read view may read. It does not cover the archive.
+	localViewReferenceCounter *controller.ViewReferenceCounter
 
 	// appHashBuilder builds the app hash of each block from the hashes reported to it.
 	appHashBuilder builder.AppHashBuilder
@@ -201,7 +207,8 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 
 	timer.SetPhase("receipt_store")
-	receiptDB, err := openReceiptStore(cfg)
+	// An empty receipt store starts at the block the node executes next, the first it will hold.
+	receiptDB, err := openReceiptStore(cfg, max(target+1, cfg.AppHashBuilderConfig.GigaActivationHeight))
 	if err != nil {
 		return nil, fmt.Errorf("open receipt store: %w", err)
 	}
@@ -218,8 +225,22 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	}
 
 	timer.SetPhase("gc")
+	firstLocalBlockHeight := uint64(blockStore.First())
+	if stateDB.HistoricalStateDB() != nil {
+		firstLocalBlockHeight = max(
+			firstLocalBlockHeight,
+			tmutils.Clamp[uint64](stateDB.HistoricalStateDB().GetEarliestVersion()))
+	}
+	if receiptDB != nil {
+		firstLocalBlockHeight = max(firstLocalBlockHeight, receiptDB.EarliestVersion())
+	}
+	localViewReferenceCounter := controller.NewViewReferenceCounter(
+		cfg.PruningConfig.StaleViewThreshold, firstLocalBlockHeight)
 	gc, err := controller.NewStorageGarbageCollector(
-		ctx, cfg.PruningConfig, gigaPrunableStores(stateDB, receiptDB, blockStore, hashVault, dataLake))
+		ctx,
+		cfg.PruningConfig,
+		gigaPrunableStores(stateDB, receiptDB, blockStore, hashVault, dataLake),
+		localViewReferenceCounter)
 	if err != nil {
 		return nil, fmt.Errorf("start storage garbage collector: %w", err)
 	}
@@ -230,19 +251,20 @@ func NewGigaStorageManager(ctx context.Context, cfg *config.GigaStorageConfig) (
 	timer.Log("Opened storage", "height", height)
 
 	return &GigaStorageManager{
-		cfg:            cfg,
-		openHeight:     height,
-		blockStore:     blockStore,
-		receiptDB:      receiptDB,
-		archive:        archiveStore,
-		archiveReader:  archiveReader,
-		dataLake:       dataLake,
-		stateDB:        stateDB,
-		gc:             gc,
-		appHashBuilder: appHashBuilder,
-		appHashVault:   hashVault,
-		receiptHasher:  receiptHasher,
-		budHasher:      budHasher,
+		cfg:                       cfg,
+		openHeight:                height,
+		blockStore:                blockStore,
+		receiptDB:                 receiptDB,
+		archive:                   archiveStore,
+		archiveReader:             archiveReader,
+		dataLake:                  dataLake,
+		stateDB:                   stateDB,
+		gc:                        gc,
+		localViewReferenceCounter: localViewReferenceCounter,
+		appHashBuilder:            appHashBuilder,
+		appHashVault:              hashVault,
+		receiptHasher:             receiptHasher,
+		budHasher:                 budHasher,
 	}, nil
 }
 
@@ -416,6 +438,8 @@ func (m *GigaStorageManager) ReceiptDB() receiptdb.GigaReceiptStore { return m.r
 
 // ChainReader returns the reader of the blocks, transactions, receipts and logs of the blocks this node has
 // executed, or nil when receipts are disabled.
+//
+// Deprecated: new readers use GetReadView() or GetReadViewRange().
 func (m *GigaStorageManager) ChainReader() *ChainReader {
 	if m.receiptDB == nil {
 		return nil
@@ -424,6 +448,8 @@ func (m *GigaStorageManager) ChainReader() *ChainReader {
 }
 
 // StateReader returns the reader of the EVM state after a committed block.
+//
+// Deprecated: new readers use GetReadView() or GetReadViewRange().
 func (m *GigaStorageManager) StateReader() *StateReader {
 	return NewStateReader(m.stateDB, m.archiveReader)
 }
@@ -439,6 +465,109 @@ func (m *GigaStorageManager) AppHashBuilder() builder.AppHashBuilder { return m.
 
 // ReceiptHasher returns the hasher that reports the receipt hash of each executed block to the app hash builder.
 func (m *GigaStorageManager) ReceiptHasher() *receipthash.ReceiptHasher { return m.receiptHasher }
+
+// GetReadView is equivalent to GetReadViewRange(FirstBlockHeightAvailable, LatestBlockHeightAvailable), except
+// that a status other than BlockFound is returned as an error.
+func (m *GigaStorageManager) GetReadView(
+	// Names the caller that opens the view, for reports of views held open too long.
+	callerName string,
+) (StorageReadView, error) {
+	view, status, err := m.GetReadViewRange(callerName, FirstBlockHeightAvailable, LatestBlockHeightAvailable)
+	if err != nil {
+		return nil, fmt.Errorf("open a read view over every available block: %w", err)
+	}
+	if status != BlockFound {
+		return nil, fmt.Errorf("open a read view over every available block: unexpected status %d", status)
+	}
+	return view, nil
+}
+
+// GetReadViewRange opens a read view over the provided range of blocks. It returns a view only when the status is
+// BlockFound. The caller is responsible for closing a non-nil view when it is done using it. Failure to do so may
+// lead to a fatal resource leak.
+func (m *GigaStorageManager) GetReadViewRange(
+	// Names the caller that opens the view, for reports of views held open too long.
+	callerName string,
+	// The first block of the view, inclusive, or FirstBlockHeightAvailable.
+	firstBlockHeight uint64,
+	// The last block of the view, inclusive, or LatestBlockHeightAvailable.
+	lastBlockHeight uint64,
+) (StorageReadView, BlockStatus, error) {
+	if m.receiptDB == nil {
+		return nil, 0, errors.New("open a read view: the receipt store is disabled")
+	}
+	if m.stateDB.HistoricalStateDB() == nil {
+		return nil, 0, errors.New("open a read view: the historical state DB is disabled")
+	}
+	if firstBlockHeight != FirstBlockHeightAvailable && lastBlockHeight != LatestBlockHeightAvailable &&
+		firstBlockHeight > lastBlockHeight {
+		return nil, 0, fmt.Errorf(
+			"open a read view: block range [%d, %d] is empty", firstBlockHeight, lastBlockHeight)
+	}
+
+	lastAvailableBlockHeight, err := m.lastLocalBlock()
+	if err != nil {
+		return nil, 0, fmt.Errorf("open a read view: %w", err)
+	}
+
+	localReservationSerial, firstLocalBlockHeight := m.localViewReferenceCounter.Reserve(callerName, time.Now())
+	// The archive extends the available blocks below the local stores when it holds every block up to them.
+	firstAvailableBlockHeight := firstLocalBlockHeight
+	if m.archiveReader != nil && m.archiveReader.FirstBlock() < firstLocalBlockHeight &&
+		m.archiveReader.LatestBlock()+1 >= firstLocalBlockHeight {
+		firstAvailableBlockHeight = m.archiveReader.FirstBlock()
+	}
+
+	resolvedFirstBlockHeight := firstBlockHeight
+	if firstBlockHeight == FirstBlockHeightAvailable {
+		resolvedFirstBlockHeight = firstAvailableBlockHeight
+	}
+	resolvedLastBlockHeight := lastBlockHeight
+	if lastBlockHeight == LatestBlockHeightAvailable {
+		resolvedLastBlockHeight = lastAvailableBlockHeight
+	}
+
+	// Both bounds must lie in [firstAvailableBlockHeight, lastAvailableBlockHeight]. Block 0 has no data, so a view
+	// may start at it whenever block 1 is available.
+	var status BlockStatus
+	switch {
+	case resolvedFirstBlockHeight > lastAvailableBlockHeight || resolvedLastBlockHeight > lastAvailableBlockHeight:
+		status = BlockAboveHead
+	case max(resolvedFirstBlockHeight, 1) < firstAvailableBlockHeight ||
+		resolvedLastBlockHeight < firstAvailableBlockHeight:
+		status = BlockPruned
+	default:
+		status = BlockFound
+	}
+	if status != BlockFound {
+		m.localViewReferenceCounter.Release(localReservationSerial)
+		return nil, status, nil
+	}
+
+	view := newStorageReadView(
+		resolvedFirstBlockHeight,
+		resolvedLastBlockHeight,
+		localReservationSerial,
+		m.localViewReferenceCounter,
+		m.stateDB,
+		m.receiptDB,
+		m.blockStore,
+		m.archiveReader)
+	return view, BlockFound, nil
+}
+
+// lastLocalBlock returns the last block that the block store, the receipt store and the historical state DB all
+// hold.
+func (m *GigaStorageManager) lastLocalBlock() (uint64, error) {
+	blockHead, err := m.blockStore.GetLatestBlock()
+	if err != nil {
+		return 0, fmt.Errorf("read the block store's latest block: %w", err)
+	}
+	return min(
+		blockHead,
+		m.receiptDB.LatestVersion(),
+		tmutils.Clamp[uint64](m.stateDB.HistoricalStateDB().GetLatestVersion())), nil
+}
 
 // Close brings every store to the same block, closes them, and records a clean shutdown if both succeed. No block
 // may be committed during or after the call.

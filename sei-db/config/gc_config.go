@@ -55,14 +55,18 @@ type StorageGarbageCollectorConfig struct {
 
 	// PruneInterval is how often the collector runs a prune cycle. Must be > 0.
 	PruneInterval time.Duration
+
+	// StaleViewThreshold is how long a read view may stay open before the collector reports it. Must be > 0.
+	StaleViewThreshold time.Duration
 }
 
 // DefaultStorageGarbageCollectorConfig returns the default collector config.
 func DefaultStorageGarbageCollectorConfig() *StorageGarbageCollectorConfig {
 	return &StorageGarbageCollectorConfig{
-		RollbackWindow: 1_000,
-		LookbackWindow: 12 * 60 * 60 * 100, // 12 hours at 100 blocks/s
-		PruneInterval:  5 * time.Minute,
+		RollbackWindow:     1_000,
+		LookbackWindow:     12 * 60 * 60 * 100, // 12 hours at 100 blocks/s
+		PruneInterval:      5 * time.Minute,
+		StaleViewThreshold: time.Minute,
 	}
 }
 
@@ -74,6 +78,9 @@ func (c *StorageGarbageCollectorConfig) Validate() error {
 	}
 	if c.PruneInterval <= 0 {
 		return fmt.Errorf("prune interval must be greater than 0")
+	}
+	if c.StaleViewThreshold <= 0 {
+		return fmt.Errorf("stale view threshold must be greater than 0")
 	}
 	if c.LookbackWindow < -1 {
 		return fmt.Errorf("lookback window must be >= 0, or -1 for infinite retention (got %d)", c.LookbackWindow)

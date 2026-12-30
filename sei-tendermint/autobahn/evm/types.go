@@ -48,8 +48,7 @@ func (e *PrunedError) Unwrap() error { return ErrPruned }
 
 // ResponseInfo describes the application's committed state.
 type ResponseInfo struct {
-	LastBlockHeight  int64
-	LastBlockAppHash []byte
+	LastBlockHeight int64
 }
 
 // CommitteeWeights maps Autobahn validator keys to voting weights.

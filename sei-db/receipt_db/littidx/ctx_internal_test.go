@@ -41,7 +41,7 @@ func setupLittCtxStore(t *testing.T) (*littReceiptStore, func()) {
 	cfg := dbconfig.DefaultReceiptStoreConfig()
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
-	store, err := NewReceiptStore(cfg)
+	store, err := NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	s, ok := store.(*littReceiptStore)
 	require.True(t, ok)

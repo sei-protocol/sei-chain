@@ -86,7 +86,7 @@ LIMIT 1`
 
 // blockHeaderSelect selects the header columns of a block.
 const blockHeaderSelect = `SELECT block_number, block_hash, parent_hash, toUInt64(toUnixTimestamp64Nano(block_time)) AS time, transaction_count,
-    gas_used, base_fee_per_gas
+    gas_used, gas_limit, base_fee_per_gas, scheduled_base_fees
 FROM ` + tableBlocks
 
 // blockByNumberQuery returns the header of block {number}.
@@ -802,13 +802,14 @@ func (r *Reader) findCommittedBlock(ctx context.Context, query string, params ma
 // and the number of transactions the block lists. It returns archive.ErrNotFound when query selects none.
 func (r *Reader) findBlock(ctx context.Context, query string, params map[string]any) (*archive.Block, uint32, error) {
 	var (
-		number, gasUsed proto.ColUInt64
-		hash, parent    proto.ColFixedStr32
-		blockTime       proto.ColUInt64
-		txCount         proto.ColUInt32
-		baseFee         proto.ColUInt256
-		block           *archive.Block
-		count           uint32
+		number, gasUsed, gasLimit proto.ColUInt64
+		hash, parent              proto.ColFixedStr32
+		blockTime                 proto.ColUInt64
+		txCount                   proto.ColUInt32
+		baseFee                   proto.ColUInt256
+		scheduled                 = proto.NewArray[proto.UInt256](new(proto.ColUInt256))
+		block                     *archive.Block
+		count                     uint32
 	)
 	err := r.client.Do(ctx, ch.Query{
 		Body:       query,
@@ -820,7 +821,9 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 			{Name: "time", Data: &blockTime},
 			{Name: "transaction_count", Data: &txCount},
 			{Name: "gas_used", Data: &gasUsed},
+			{Name: "gas_limit", Data: &gasLimit},
 			{Name: "base_fee_per_gas", Data: &baseFee},
+			{Name: "scheduled_base_fees", Data: scheduled},
 		},
 		OnResult: func(context.Context, proto.Block) error {
 			if block == nil && number.Rows() > 0 {
@@ -830,7 +833,11 @@ func (r *Reader) findBlock(ctx context.Context, query string, params map[string]
 					ParentHash: parent[0],
 					UnixNano:   blockTime[0],
 					GasUsed:    gasUsed[0],
+					GasLimit:   gasLimit[0],
 					BaseFee:    bigFromU256(baseFee[0]),
+				}
+				for _, fee := range scheduled.Row(0) {
+					block.ScheduledBaseFees = append(block.ScheduledBaseFees, bigFromU256(fee))
 				}
 				count = txCount[0]
 			}

@@ -117,7 +117,7 @@ func TestWriteFailureLatches(t *testing.T) {
 func TestInlineWriteFailureRefusesTheNextBlock(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
-	store, err := NewReceiptStore(cfg)
+	store, err := NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	s := store.(*littReceiptStore)

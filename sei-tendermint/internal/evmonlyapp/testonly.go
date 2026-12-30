@@ -29,7 +29,7 @@ func BlockInfoChangesForTesting(gasLimit uint64) []gigatypes.MiscChange {
 // ChainIDRowForTesting returns the module, key and value of the chain ID row that the application
 // commits with every block on chain chainID. Intended for use in tests only.
 func ChainIDRowForTesting(chainID uint64) (string, []byte, []byte) {
-	return evmOnlyCursorModule, []byte(evmOnlyChainIDKey), binary.BigEndian.AppendUint64(nil, chainID)
+	return evmOnlyModule, []byte(evmOnlyChainIDKey), binary.BigEndian.AppendUint64(nil, chainID)
 }
 
 // GenesisAllocRowForTesting returns the module, key and value of the row that records alloc as the

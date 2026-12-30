@@ -7,6 +7,8 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	crand "github.com/sei-protocol/sei-chain/sei-db/common/rand"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
 )
 
@@ -202,12 +204,20 @@ func newAccountModel(
 
 // readCounter reads an identifier counter from state, answering 0 when the key has never been written.
 func readCounter(state *executionState, key []byte) int64 {
-	encoded, found := state.view.Get(counterModule, key)
+	// The counters are benchmark bookkeeping outside the EVM, so they are read raw.
+	raw, found := state.view.(gigatypes.RawStateView).GetRaw(ktype.BuildPhysicalKey(counterModule, key))
 	if !found {
 		return 0
 	}
+	misc, err := vtype.DeserializeMiscData(raw)
+	if err != nil {
+		panic(fmt.Sprintf("gigasim: decode counter %x: %v", key, err))
+	}
+	if misc.IsDelete() {
+		return 0
+	}
 	//nolint:gosec // G115 - persisted benchmark counter, overflow acceptable
-	return int64(binary.BigEndian.Uint64(encoded))
+	return int64(binary.BigEndian.Uint64(misc.GetValue()))
 }
 
 // NextAccountID returns the identifier the next account created will take, which is also the number of

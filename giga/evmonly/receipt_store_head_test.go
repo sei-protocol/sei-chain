@@ -36,7 +36,7 @@ func TestHeadPublishesQueryableReceipts(t *testing.T) {
 					cfg.KeepRecent = 0
 					cfg.AsyncWriteBuffer = async
 					var err error
-					store, err = littidx.NewReceiptStore(cfg)
+					store, err = littidx.NewReceiptStore(cfg, 0)
 					require.NoError(t, err)
 				}
 				t.Cleanup(func() { require.NoError(t, store.Close()) })
@@ -78,7 +78,7 @@ func openTestReceiptStore(t *testing.T, backend string, async int, directory str
 	cfg.DBDirectory = directory
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = async
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	return store
 }

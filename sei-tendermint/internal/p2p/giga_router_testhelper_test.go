@@ -80,15 +80,9 @@ func (a *testApp) Info() *abevm.ResponseInfo {
 		}
 		if len(state.Blocks) == 0 {
 			// Initialization alone leaves LastBlockHeight=0.
-			return &abevm.ResponseInfo{
-				LastBlockHeight:  0,
-				LastBlockAppHash: slices.Clone(state.AppHash[:]),
-			}
+			return &abevm.ResponseInfo{LastBlockHeight: 0}
 		}
-		return &abevm.ResponseInfo{
-			LastBlockHeight:  int64(init.InitialHeight) + int64(len(state.Blocks)) - 1,
-			LastBlockAppHash: slices.Clone(state.AppHash[:]),
-		}
+		return &abevm.ResponseInfo{LastBlockHeight: int64(init.InitialHeight) + int64(len(state.Blocks)) - 1}
 	}
 	panic("unreachable")
 }

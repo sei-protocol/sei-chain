@@ -14,12 +14,12 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
 )
 
-var _ gigatypes.StateView = (*fakeStateView)(nil)
+var _ gigatypes.RawStateView = (*fakeStateView)(nil)
 
-// fakeStateView is a StateView over a fixed set of rows, keyed by physical key. Only the raw reads are supported.
+// fakeStateView is a RawStateView over a fixed set of rows, keyed by physical key.
 type fakeStateView struct {
 	// Left nil, so every read other than the raw reads panics.
-	gigatypes.StateView
+	gigatypes.RawStateView
 
 	// The block height the view reports.
 	height int64
@@ -250,7 +250,7 @@ func TestMutationsFromChangeSetsRejectsInvalidInput(t *testing.T) {
 	tests := []struct {
 		name       string
 		changeSets []*proto.NamedChangeSet
-		prior      gigatypes.StateView
+		prior      gigatypes.RawStateView
 	}{
 		{
 			name:  "prior state at the wrong height",

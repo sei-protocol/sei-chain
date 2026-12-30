@@ -38,7 +38,14 @@ func (e *Executor) EstimateGas(ctx context.Context, blockCtx BlockContext, msg *
 // successfully against the state view holds, with overrides applied. Like
 // CallAt it persists no state change; a revert's data is returned alongside
 // the error.
-func (e *Executor) EstimateGasAt(ctx context.Context, view gigatypes.EVMStateView, blockCtx BlockContext, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (e *Executor) EstimateGasAt(
+	ctx context.Context,
+	view gigatypes.StateView,
+	blockCtx BlockContext,
+	msg *core.Message,
+	gasCap uint64,
+	overrides abevm.CallOverrides,
+) (uint64, []byte, error) {
 	return e.EstimateGasAfterCallsAt(ctx, view, blockCtx, nil, msg, gasCap, overrides)
 }
 
@@ -56,7 +63,15 @@ func (e *Executor) EstimateGasAfterCalls(ctx context.Context, blockCtx BlockCont
 // EstimateGasAfterCallsAt returns what EstimateGasAt returns for msg against the state view holds,
 // with overrides applied and then calls applied, in order. A call that fails in the EVM leaves the
 // state as a failed transaction would; one that cannot be applied at all fails the estimate.
-func (e *Executor) EstimateGasAfterCallsAt(ctx context.Context, view gigatypes.EVMStateView, blockCtx BlockContext, calls []*core.Message, msg *core.Message, gasCap uint64, overrides abevm.CallOverrides) (uint64, []byte, error) {
+func (e *Executor) EstimateGasAfterCallsAt(
+	ctx context.Context,
+	view gigatypes.StateView,
+	blockCtx BlockContext,
+	calls []*core.Message,
+	msg *core.Message,
+	gasCap uint64,
+	overrides abevm.CallOverrides,
+) (uint64, []byte, error) {
 	chainConfig := e.chainConfig(blockCtx)
 	if err := validateBlockContext(chainConfig, blockCtx); err != nil {
 		return 0, nil, err

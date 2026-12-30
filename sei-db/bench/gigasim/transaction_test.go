@@ -3,6 +3,7 @@ package gigasim
 import (
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,7 +19,7 @@ func TestExecuteOnlyReads(t *testing.T) {
 
 	state, view := newTestState()
 	txn := &transaction{
-		erc20Contract:     []byte("erc20"),
+		erc20Contract:     contractCodeKey(make([]byte, keys.AddressLen)),
 		srcAccount:        testAccountKey(1),
 		dstAccount:        testAccountKey(2),
 		srcAccountSlot:    testSlotKey(1),

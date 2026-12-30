@@ -30,7 +30,7 @@ func TestGetLogsLittIdxLogIndexMatchesReceipt(t *testing.T) {
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -106,7 +106,7 @@ func TestGetLogsLittIdxRefusesBlocksBeforeFirstWrite(t *testing.T) {
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -135,7 +135,7 @@ func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	for h := uint64(4); h <= 6; h++ {
 		require.NoError(t, store.SetReceipts(ctx, h, nil, nil))
@@ -144,7 +144,7 @@ func TestGetLogsLittIdxRefusesRollbackTarget(t *testing.T) {
 
 	const target = 2
 	require.NoError(t, littidx.PruneAfter(cfg, target))
-	store, err = littidx.NewReceiptStore(cfg)
+	store, err = littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	require.NoError(t, store.SetReceipts(ctx, target+1, nil, nil))

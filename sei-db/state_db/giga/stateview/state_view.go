@@ -3,9 +3,11 @@ package stateview
 
 import (
 	"fmt"
+	"math/big"
 	"sync"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockinfo"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/ktype"
 	"github.com/sei-protocol/sei-chain/sei-db/state_db/sc/flatkv/vtype"
@@ -37,46 +39,6 @@ func (emptyView) GetRaw([]byte) ([]byte, bool) { return nil, false }
 func (emptyView) BatchGetRaw([][]byte) map[string][]byte { return map[string][]byte{} }
 
 func (emptyView) Close() {}
-
-func (v *stateView) Get(module string, key []byte) ([]byte, bool) {
-	if module != keys.EVMStoreKey {
-		return v.miscValue(module, key)
-	}
-
-	kind, keyBytes := keys.ParseEVMKey(key)
-	switch kind {
-	case keys.EVMKeyEmpty:
-		return nil, false
-
-	case keys.EVMKeyNonce, keys.EVMKeyCodeHash, keys.EVMKeyBalance:
-		account := v.accountData(keyBytes)
-		if account == nil {
-			return nil, false
-		}
-		return account.FieldValue(kind)
-
-	case keys.EVMKeyStorage:
-		storage := v.storageData(keyBytes)
-		if storage == nil {
-			return nil, false
-		}
-		value := storage.GetValue()
-		return value[:], true
-
-	case keys.EVMKeyCode:
-		code := v.codeData(keyBytes)
-		if code == nil {
-			return nil, false
-		}
-		return code.GetBytecode(), true
-
-	case keys.EVMKeyMisc:
-		return v.miscValue(keys.EVMStoreKey, keyBytes)
-
-	default:
-		panic(fmt.Sprintf("stateview: Get unsupported key type: %v", kind))
-	}
-}
 
 // AccountExists reports whether addr has an account in this block.
 func (v *stateView) AccountExists(addr gigatypes.Address) bool {
@@ -167,6 +129,65 @@ func (v *stateView) GetCodeSize(addr gigatypes.Address) int {
 	return len(v.GetCode(addr))
 }
 
+// BaseFee returns the base fee the block at the view's height ran at, or zero at height 0.
+func (v *stateView) BaseFee() *big.Int {
+	if v.GetBlockHeight() == 0 {
+		return new(big.Int)
+	}
+	baseFee, err := blockinfo.DeserializeBaseFee(v.blockInfoValue(blockinfo.BaseFeeKey))
+	if err != nil {
+		panic(fmt.Sprintf("stateview: parse the base fee at height %d: %v", v.GetBlockHeight(), err))
+	}
+	return baseFee
+}
+
+// GasUsed returns the gas the block at the view's height used, or zero at height 0.
+func (v *stateView) GasUsed() uint64 {
+	if v.GetBlockHeight() == 0 {
+		return 0
+	}
+	gasUsed, err := blockinfo.DeserializeGas(v.blockInfoValue(blockinfo.GasUsedKey))
+	if err != nil {
+		panic(fmt.Sprintf("stateview: parse the gas used at height %d: %v", v.GetBlockHeight(), err))
+	}
+	return gasUsed
+}
+
+// GasLimit returns the gas limit of the block at the view's height, or zero at height 0.
+func (v *stateView) GasLimit() uint64 {
+	if v.GetBlockHeight() == 0 {
+		return 0
+	}
+	gasLimit, err := blockinfo.DeserializeGas(v.blockInfoValue(blockinfo.GasLimitKey))
+	if err != nil {
+		panic(fmt.Sprintf("stateview: parse the gas limit at height %d: %v", v.GetBlockHeight(), err))
+	}
+	return gasLimit
+}
+
+// ScheduledBaseFees returns the base fees set for the blocks after the view's height, starting with the next
+// block, or none at height 0.
+func (v *stateView) ScheduledBaseFees() []*big.Int {
+	if v.GetBlockHeight() == 0 {
+		return nil
+	}
+	baseFees, err := blockinfo.DeserializeScheduledBaseFees(v.blockInfoValue(blockinfo.ScheduledBaseFeesKey))
+	if err != nil {
+		panic(fmt.Sprintf("stateview: parse the scheduled base fees at height %d: %v", v.GetBlockHeight(), err))
+	}
+	return baseFees
+}
+
+// blockInfoValue returns the value stored under a block info key. Every block above 0 writes each one, so a
+// missing key panics.
+func (v *stateView) blockInfoValue(key []byte) []byte {
+	value, found := v.miscValue(blockinfo.BlockInfoModule, key)
+	if !found {
+		panic(fmt.Sprintf("stateview: block info key %q is missing at height %d", key, v.GetBlockHeight()))
+	}
+	return value
+}
+
 // physKeyBufLen holds the longest EVM physical key: "evm/" + kind byte + address + slot.
 const physKeyBufLen = len(keys.EVMStoreKey) + 2 + ktype.AddressLen + ktype.SlotLen
 
@@ -188,33 +209,6 @@ func (v *stateView) storedAccount(addr gigatypes.Address) (vtype.AccountRow, boo
 		return vtype.AccountRow{}, false
 	}
 	return account, true
-}
-
-// accountData returns the account for the 20-byte address in keyBytes, or nil when no account exists in
-// this block.
-func (v *stateView) accountData(keyBytes []byte) *vtype.AccountData {
-	raw, found := v.readEVM(ktype.EVMKeyAccount, keyBytes)
-	account, err := decode(raw, found, vtype.DeserializeAccountData)
-	if err != nil {
-		panic(fmt.Sprintf("stateview: parse account %x at height %d: %v", keyBytes, v.GetBlockHeight(), err))
-	}
-	if account == nil || account.IsDelete() {
-		return nil
-	}
-	return account
-}
-
-// storageData returns the storage value for the addr||slot in keyBytes, or nil when the slot is unset.
-func (v *stateView) storageData(keyBytes []byte) *vtype.StorageData {
-	raw, found := v.readEVM(keys.EVMKeyStorage, keyBytes)
-	storage, err := decode(raw, found, vtype.DeserializeStorageData)
-	if err != nil {
-		panic(fmt.Sprintf("stateview: parse storage %x at height %d: %v", keyBytes, v.GetBlockHeight(), err))
-	}
-	if storage == nil || storage.IsDelete() {
-		return nil
-	}
-	return storage
 }
 
 // codeData returns the code for the 20-byte address in keyBytes, or nil when it has none.

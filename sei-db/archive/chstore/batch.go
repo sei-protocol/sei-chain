@@ -16,6 +16,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/sei-db/archive"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockinfo"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 )
 
@@ -67,7 +68,10 @@ type batch struct {
 
 func newBatch() *batch {
 	return &batch{
-		blockRows:   blockColumns{time: new(proto.ColDateTime64).WithPrecision(proto.PrecisionNano)},
+		blockRows: blockColumns{
+			time:      new(proto.ColDateTime64).WithPrecision(proto.PrecisionNano),
+			scheduled: proto.NewArray[proto.UInt256](new(proto.ColUInt256)),
+		},
 		txRows:      txColumns{sender: fixedString(20), contract: fixedString(20)},
 		logRows:     logColumns{address: fixedString(20), topics: proto.NewArray[[32]byte](new(proto.ColFixedStr32))},
 		accountRows: accountColumns{address: fixedString(20)},
@@ -83,10 +87,14 @@ func (b *batch) add(block *archive.ExecutedBlock) error {
 	if number >= 1<<(64-txIndexBits) || n >= 1<<txIndexBits {
 		return fmt.Errorf("block %d with %d transactions exceeds the transaction_hash_locator encoding", number, n)
 	}
+	scheduled, err := scheduledBaseFees(&block.Changes)
+	if err != nil {
+		return fmt.Errorf("block %d: %w", number, err)
+	}
 	if err := b.encodeTxs(block); err != nil {
 		return err
 	}
-	b.addHeader(block)
+	b.addHeader(block, scheduled)
 	for i := range block.Txs {
 		b.addTx(number, block.Hash, i, &block.Txs[i])
 	}
@@ -128,8 +136,34 @@ func (b *batch) encodeTxs(block *archive.ExecutedBlock) error {
 	return nil
 }
 
-// addHeader appends the header of block.
-func (b *batch) addHeader(block *archive.ExecutedBlock) {
+// scheduledBaseFees returns the base fees a block's state changes schedule for the blocks after it, or none when
+// they record no schedule.
+func scheduledBaseFees(changes *gigatypes.StateChangeSet) ([]proto.UInt256, error) {
+	for i := range changes.Misc {
+		change := &changes.Misc[i]
+		isSchedule := change.Module == blockinfo.BlockInfoModule &&
+			bytes.Equal(change.Key, blockinfo.ScheduledBaseFeesKey)
+		if !isSchedule {
+			continue
+		}
+		if change.Delete {
+			return nil, nil
+		}
+		baseFees, err := blockinfo.DeserializeScheduledBaseFees(change.Value)
+		if err != nil {
+			return nil, fmt.Errorf("decode the scheduled base fees: %w", err)
+		}
+		scheduled := make([]proto.UInt256, len(baseFees))
+		for j, baseFee := range baseFees {
+			scheduled[j] = u256(baseFee)
+		}
+		return scheduled, nil
+	}
+	return nil, nil
+}
+
+// addHeader appends the header of block, which schedules the given base fees for the blocks after it.
+func (b *batch) addHeader(block *archive.ExecutedBlock, scheduled []proto.UInt256) {
 	r := &b.blockRows
 	r.number.Append(block.Number)
 	r.hash.Append(block.Hash)
@@ -139,6 +173,7 @@ func (b *batch) addHeader(block *archive.ExecutedBlock) {
 	r.gasUsed.Append(block.GasUsed)
 	r.gasLimit.Append(block.GasLimit)
 	r.baseFee.Append(u256(block.BaseFee))
+	r.scheduled.Append(scheduled)
 	b.blockLocatorRows.append(block.Hash, block.Number)
 }
 
@@ -267,6 +302,7 @@ type blockColumns struct {
 	time                      *proto.ColDateTime64
 	txCount                   proto.ColUInt32
 	baseFee                   proto.ColUInt256
+	scheduled                 *proto.ColArr[proto.UInt256]
 }
 
 func (c *blockColumns) input() proto.Input {
@@ -279,6 +315,7 @@ func (c *blockColumns) input() proto.Input {
 		{Name: "gas_used", Data: &c.gasUsed},
 		{Name: "gas_limit", Data: &c.gasLimit},
 		{Name: "base_fee_per_gas", Data: &c.baseFee},
+		{Name: "scheduled_base_fees", Data: c.scheduled},
 	}
 }
 

@@ -34,7 +34,7 @@ func TestLittIdxSynchronousWriteBuffer(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -61,7 +61,7 @@ func setupLittIdxSync(t *testing.T) (receiptdb.GigaReceiptStore, sdk.Context) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store, ctx
@@ -133,7 +133,7 @@ func TestLittIdxWriteBufferBoundsLag(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 1
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -162,7 +162,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 4
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	addr := common.HexToAddress("0xabc")
 	topic := common.HexToHash("0xbeef")
@@ -175,7 +175,7 @@ func TestLittIdxPipelinedIndexCommitsKeepEveryBlock(t *testing.T) {
 		5*time.Second, time.Millisecond)
 	require.NoError(t, store.Close())
 
-	reopened, err := littidx.NewReceiptStore(cfg)
+	reopened, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	require.Equal(t, uint64(blocks), reopened.LatestVersion())
@@ -199,7 +199,7 @@ func setupLittIdxPar(t *testing.T, dir string, parallelism int) (receiptdb.GigaR
 	cfg.DBDirectory = dir
 	cfg.KeepRecent = 0
 	cfg.LogFilterParallelism = parallelism
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	return store, ctx
 }
@@ -311,7 +311,7 @@ func TestLittIdxWriteCache(t *testing.T) {
 	cfg.KeepRecent = 0
 	cfg.LittWriteCacheSize = 1 << 20
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 

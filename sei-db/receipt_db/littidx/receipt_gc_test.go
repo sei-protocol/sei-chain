@@ -33,7 +33,7 @@ func setupLittIdxForGC(
 	cfg.KeepRecent = keepRecent
 	cfg.ExternalPruning = true
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -56,7 +56,7 @@ func TestReceiptGCExternalPruningDefaultsOff(t *testing.T) {
 	cfg.DBDirectory = t.TempDir()
 	require.False(t, cfg.ExternalPruning, "the default must leave retention with the store")
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
@@ -85,7 +85,7 @@ func TestReceiptLocalPrunerAdvancesFloorWithoutCollector(t *testing.T) {
 	cfg.KeepRecent = 2
 	cfg.PruneIntervalSeconds = 1 // the shortest cadence there is; the pruner jitters to 1-2s
 
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 

@@ -53,7 +53,7 @@ func NewReceiptsim(ctx context.Context, config *ReceiptsimConfig, metrics *Recei
 	}
 	fmt.Printf("Opening the receipt store in %s.\n", config.DataDir)
 	// Giga opens the store with no legacy receipt store to fall back to, and so does the benchmark.
-	store, err := littidx.NewReceiptStore(config.ReceiptStoreConfig())
+	store, err := littidx.NewReceiptStore(config.ReceiptStoreConfig(), 0)
 	if err != nil {
 		return nil, fmt.Errorf("open the receipt store: %w", err)
 	}

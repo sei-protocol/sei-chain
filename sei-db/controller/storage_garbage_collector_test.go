@@ -110,18 +110,34 @@ func (f *fleet) stores() GigaPrunableStores {
 	}
 }
 
-// pruneOnce runs one prune cycle over stores.
+// pruneOnce runs one prune cycle over stores, with no read views open.
 func pruneOnce(cfg *config.StorageGarbageCollectorConfig, stores GigaPrunableStores) error {
-	collector := &StorageGarbageCollector{config: cfg, stores: stores, runnableStores: stores.runnableStores()}
+	return pruneOnceWithViews(cfg, stores, NewViewReferenceCounter(time.Minute, 0))
+}
+
+// pruneOnceWithViews runs one prune cycle over stores, with the read views whose local reservations
+// localViewReferenceCounter holds.
+func pruneOnceWithViews(
+	cfg *config.StorageGarbageCollectorConfig,
+	stores GigaPrunableStores,
+	localViewReferenceCounter *ViewReferenceCounter,
+) error {
+	collector := &StorageGarbageCollector{
+		config:                    cfg,
+		stores:                    stores,
+		runnableStores:            stores.runnableStores(),
+		localViewReferenceCounter: localViewReferenceCounter,
+	}
 	return collector.prune()
 }
 
 func testConfig(t *testing.T, rollbackWindow uint64, lookbackWindow int64) *config.StorageGarbageCollectorConfig {
 	t.Helper()
 	config := &config.StorageGarbageCollectorConfig{
-		RollbackWindow: rollbackWindow,
-		LookbackWindow: lookbackWindow,
-		PruneInterval:  time.Minute,
+		RollbackWindow:     rollbackWindow,
+		LookbackWindow:     lookbackWindow,
+		PruneInterval:      time.Minute,
+		StaleViewThreshold: time.Minute,
 	}
 	require.NoError(t, config.Validate())
 	return config
@@ -394,6 +410,26 @@ func TestPruneWithNoStores(t *testing.T) {
 	require.NoError(t, pruneOnce(testConfig(t, 10_000, 0), GigaPrunableStores{}))
 }
 
+// An open read view holds back the stores read views use, and only those.
+func TestOpenReadViewHoldsBackOnlyTheStoresReadViewsUse(t *testing.T) {
+	cfg := testConfig(t, 10_000, 5_000)
+	cfg.ReceiptDBLookbackWindow = utils.Some[int64](20_000)
+	require.NoError(t, cfg.Validate())
+	localViewReferenceCounter := NewViewReferenceCounter(time.Minute, 75_000)
+	_, reserved := localViewReferenceCounter.Reserve("view", time.Now())
+	require.Equal(t, uint64(75_000), reserved)
+
+	f := newFleet(100_000, 90_000)
+	require.NoError(t, pruneOnceWithViews(cfg, f.stores(), localViewReferenceCounter))
+
+	requireSnapshotsPrunedBelow(t, f.liveState, 90_000)
+	requireHistoryPrunedBelow(t, f.stateWAL, 85_000)
+	requireHistoryPrunedBelow(t, f.hashVault, 85_000)
+	requireHistoryPrunedBelow(t, f.historical, 75_000) // held back by the view
+	requireHistoryPrunedBelow(t, f.blocks, 75_000)     // held back by the view
+	requireHistoryPrunedBelow(t, f.receipts, 70_000)   // its own lookback window is below the view
+}
+
 // A store that fails to accept its height does not stop the rest, and every failure is reported.
 func TestPruneErrorContinuesRemainingStores(t *testing.T) {
 	snapshotErr := errors.New("boom1")
@@ -495,16 +531,18 @@ func TestValidate(t *testing.T) {
 
 	for _, windows := range [][2]int64{{0, 0}, {1, 0}, {0, 1}, {1_000, 50_000}, {50_000, 1_000}, {1_000, -1}} {
 		require.NoError(t, (&config.StorageGarbageCollectorConfig{
-			RollbackWindow: uint64(windows[0]),
-			LookbackWindow: windows[1],
-			PruneInterval:  time.Minute,
+			RollbackWindow:     uint64(windows[0]),
+			LookbackWindow:     windows[1],
+			PruneInterval:      time.Minute,
+			StaleViewThreshold: time.Minute,
 		}).Validate(), "windows %v", windows)
 	}
 
 	require.ErrorContains(t, (&config.StorageGarbageCollectorConfig{
-		RollbackWindow: 1,
-		LookbackWindow: -2,
-		PruneInterval:  time.Minute,
+		RollbackWindow:     1,
+		LookbackWindow:     -2,
+		PruneInterval:      time.Minute,
+		StaleViewThreshold: time.Minute,
 	}).Validate(), "lookback window")
 
 	require.ErrorContains(t, (&config.StorageGarbageCollectorConfig{
@@ -522,13 +560,15 @@ func TestNewStorageGarbageCollectorInvalidConfig(t *testing.T) {
 		context.Background(),
 		&config.StorageGarbageCollectorConfig{PruneInterval: 0},
 		newFleet(100, 100).stores(),
+		NewViewReferenceCounter(time.Minute, 0),
 	)
 	require.Error(t, err)
 	require.Nil(t, sm)
 }
 
 func TestNewStorageGarbageCollectorNilConfig(t *testing.T) {
-	sm, err := NewStorageGarbageCollector(context.Background(), nil, newFleet(100, 100).stores())
+	sm, err := NewStorageGarbageCollector(
+		context.Background(), nil, newFleet(100, 100).stores(), NewViewReferenceCounter(time.Minute, 0))
 	require.ErrorContains(t, err, "config is required")
 	require.Nil(t, sm)
 }
@@ -537,23 +577,35 @@ func TestNewStorageGarbageCollectorNilConfig(t *testing.T) {
 // panic is unrecoverable and takes the process down.
 func TestNewStorageGarbageCollectorNilContext(t *testing.T) {
 	//nolint:staticcheck // SA1012: passing a nil ctx is the case under test.
-	sm, err := NewStorageGarbageCollector(nil, config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores())
+	sm, err := NewStorageGarbageCollector(
+		nil, config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores(),
+		NewViewReferenceCounter(time.Minute, 0))
 	require.ErrorContains(t, err, "context is required")
 	require.Nil(t, sm)
 }
 
 func TestNewStorageGarbageCollectorConstructAndClose(t *testing.T) {
 	sm, err := NewStorageGarbageCollector(
-		context.Background(), config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores())
+		context.Background(), config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores(),
+		NewViewReferenceCounter(time.Minute, 0))
 	require.NoError(t, err)
 	require.NotNil(t, sm)
 
 	require.NoError(t, sm.Close())
 }
 
+func TestNewStorageGarbageCollectorNilViewReferenceCounter(t *testing.T) {
+	sm, err := NewStorageGarbageCollector(
+		context.Background(), config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores(), nil)
+	require.ErrorContains(t, err, "view reference counter is required")
+	require.Nil(t, sm)
+}
+
 func TestCloseAfterContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	sm, err := NewStorageGarbageCollector(ctx, config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores())
+	sm, err := NewStorageGarbageCollector(
+		ctx, config.DefaultStorageGarbageCollectorConfig(), newFleet(100, 100).stores(),
+		NewViewReferenceCounter(time.Minute, 0))
 	require.NoError(t, err)
 
 	cancel()
@@ -564,10 +616,15 @@ func TestCloseAfterContextCancelled(t *testing.T) {
 func startCollector(t *testing.T, interval time.Duration, stores GigaPrunableStores) {
 	t.Helper()
 
-	config := &config.StorageGarbageCollectorConfig{RollbackWindow: 10_000, PruneInterval: interval}
+	config := &config.StorageGarbageCollectorConfig{
+		RollbackWindow:     10_000,
+		PruneInterval:      interval,
+		StaleViewThreshold: time.Minute,
+	}
 	require.NoError(t, config.Validate())
 
-	sm, err := NewStorageGarbageCollector(context.Background(), config, stores)
+	sm, err := NewStorageGarbageCollector(
+		context.Background(), config, stores, NewViewReferenceCounter(time.Minute, 0))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sm.Close()) })
 }

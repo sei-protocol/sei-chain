@@ -120,7 +120,7 @@ func (txn *transaction) execute(state *executionState, feeAccount []byte, phaseT
 		txn.readErc20Transfer(state, phaseTimer)
 	}
 	phaseTimer.SetPhase("read_fee_account")
-	state.Get(feeAccount)
+	state.Read(feeAccount)
 	phaseTimer.Reset()
 }
 
@@ -128,23 +128,23 @@ func (txn *transaction) execute(state *executionState, feeAccount []byte, phaseT
 // sender's account and both balance slots in the token's storage.
 func (txn *transaction) readErc20Transfer(state *executionState, phaseTimer *metrics.PhaseTimer) {
 	phaseTimer.SetPhase("read_erc20")
-	state.Get(txn.erc20Contract)
+	state.Read(txn.erc20Contract)
 
 	phaseTimer.SetPhase("read_src_account")
-	state.Get(txn.srcAccount)
+	state.Read(txn.srcAccount)
 
 	phaseTimer.SetPhase("read_src_account_slot")
-	state.Get(txn.srcAccountSlot)
+	state.Read(txn.srcAccountSlot)
 
 	phaseTimer.SetPhase("read_dst_account_slot")
-	state.Get(txn.dstAccountSlot)
+	state.Read(txn.dstAccountSlot)
 }
 
 // readNativeTransfer reads what a native transfer reads before the fee account: both accounts.
 func (txn *transaction) readNativeTransfer(state *executionState, phaseTimer *metrics.PhaseTimer) {
 	phaseTimer.SetPhase("read_src_account")
-	state.Get(txn.srcAccount)
+	state.Read(txn.srcAccount)
 
 	phaseTimer.SetPhase("read_dst_account")
-	state.Get(txn.dstAccount)
+	state.Read(txn.dstAccount)
 }

@@ -25,7 +25,7 @@ func littIdxCfg(dir string) dbconfig.ReceiptStoreConfig {
 func writeLittIdxReceipts(t *testing.T, dir string, blocks uint64) {
 	t.Helper()
 	ctx, _ := newTestContext()
-	store, err := NewReceiptStore(littIdxCfg(dir))
+	store, err := NewReceiptStore(littIdxCfg(dir), 0)
 	require.NoError(t, err)
 
 	addr := common.HexToAddress("0xc0de")
@@ -83,7 +83,7 @@ func TestPruneAfterRejectsUnreadableEarliest(t *testing.T) {
 // recorded a version has nothing to roll back, which is not an error.
 func TestPruneAfterAcceptsAbsentMetadata(t *testing.T) {
 	dir := t.TempDir()
-	store, err := NewReceiptStore(littIdxCfg(dir))
+	store, err := NewReceiptStore(littIdxCfg(dir), 0)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 

@@ -203,13 +203,19 @@ func (s *littReceiptStore) gcFilter(key []byte, isPrimaryKey bool) (bool, error)
 }
 
 // NewReceiptStore opens the Giga receipt store in config.DBDirectory.
-func NewReceiptStore(config dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceiptStore, error) {
+func NewReceiptStore(
+	// The store's configuration.
+	config dbconfig.ReceiptStoreConfig,
+	// The block an empty store starts at: it reports holding nothing below it. With 0, the store's first write
+	// sets that block instead.
+	firstBlock uint64,
+) (receiptdb.GigaReceiptStore, error) {
 	start := time.Now()
 	logger.Info("Opening the receipt store")
 	if config.DBDirectory == "" {
 		return nil, errors.New("receipt store db directory not configured")
 	}
-	store, err := newLittReceiptStore(config)
+	store, err := newLittReceiptStore(config, firstBlock)
 	if err != nil {
 		return nil, fmt.Errorf("open the litt receipt store: %w", err)
 	}
@@ -218,7 +224,11 @@ func NewReceiptStore(config dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceiptS
 	return store, nil
 }
 
-func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceiptStore, error) {
+func newLittReceiptStore(
+	cfg dbconfig.ReceiptStoreConfig,
+	// The block an empty store starts at, or 0 to leave that to the first write.
+	firstBlock uint64,
+) (receiptdb.GigaReceiptStore, error) {
 	if err := os.MkdirAll(cfg.DBDirectory, 0o750); err != nil {
 		return nil, fmt.Errorf("failed to create receipt store directory: %w", err)
 	}
@@ -308,6 +318,12 @@ func newLittReceiptStore(cfg dbconfig.ReceiptStoreConfig) (receiptdb.GigaReceipt
 	s.latestVersion = tmutils.NewAtomicSend(s.readMeta(receiptLatestVersionKey))
 	s.stagedVersion.Store(s.latestVersion.Load())
 	s.earliestVersion.Store(s.readMeta(receiptEarliestVersionKey))
+	if firstBlock > 0 && s.latestVersion.Load() == 0 && s.earliestVersion.Load() == 0 {
+		if err := s.SetEarliestVersion(firstBlock); err != nil {
+			_ = s.Close()
+			return nil, fmt.Errorf("start the empty receipt store at block %d: %w", firstBlock, err)
+		}
+	}
 	s.startPruning()
 	s.startFlusher()
 	return s, nil

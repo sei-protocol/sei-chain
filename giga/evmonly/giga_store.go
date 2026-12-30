@@ -284,7 +284,7 @@ func (e *Executor) startPipelineCommit(blockNumber int64, misc []gigatypes.MiscC
 }
 
 type gigaSnapshotStateReader struct {
-	snapshot     gigatypes.EVMStateView
+	snapshot     gigatypes.StateView
 	missingState StateReader
 }
 

@@ -202,7 +202,7 @@ func TestOpenViewServesTheBlockCommittedToTheLiveStateDB(t *testing.T) {
 	defer view.Close()
 
 	require.Equal(t, int64(1), view.GetBlockHeight(), "the view must be of the block that was committed")
-	value, found := view.Get(testModule, []byte("key"))
+	value, found := miscValueAt(t, view, testModule, []byte("key"))
 	require.True(t, found)
 	require.Equal(t, []byte("value"), value)
 }
@@ -215,4 +215,19 @@ func TestOpenViewAtServesNoHeightWithoutAStateStore(t *testing.T) {
 	view, ok := stateDB.OpenViewAt(5)
 	require.False(t, ok)
 	require.Nil(t, view)
+}
+
+// miscValueAt returns the value view holds under key in the named module, and whether one is stored.
+func miscValueAt(t *testing.T, view gigatypes.StateView, module string, key []byte) ([]byte, bool) {
+	t.Helper()
+	raw, found := view.(gigatypes.RawStateView).GetRaw(ktype.BuildPhysicalKey(module, key))
+	if !found {
+		return nil, false
+	}
+	misc, err := vtype.DeserializeMiscData(raw)
+	require.NoError(t, err)
+	if misc.IsDelete() {
+		return nil, false
+	}
+	return misc.GetValue(), true
 }

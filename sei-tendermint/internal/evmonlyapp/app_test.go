@@ -1750,7 +1750,7 @@ func TestEVMOnlyApplicationRefusesToResumeWithoutARecordedChainID(t *testing.T) 
 	installEVMExecutorEncoder(app, func(block evmonly.BlockContext, state evmonly.StateReader, result *evmonly.BlockResult, after func() precompiles.State) ([]gigatypes.MiscChange, error) {
 		misc, err := app.encodeCursorChangeSet(block, state, result, after)
 		return slices.DeleteFunc(misc, func(change gigatypes.MiscChange) bool {
-			return change.Module == evmOnlyCursorModule && string(change.Key) == evmOnlyChainIDKey
+			return change.Module == evmOnlyModule && string(change.Key) == evmOnlyChainIDKey
 		}), err
 	})
 	finalizeEVMOnlyTestBlock(t, app, evmOnlyTestBlock(app, 1))

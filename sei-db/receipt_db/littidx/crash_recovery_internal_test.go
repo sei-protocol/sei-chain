@@ -43,7 +43,7 @@ func withIndex(t *testing.T, dir string, edit func(index dbtypes.KeyValueDB)) {
 // openStore opens the store at dir, closing it when the test ends.
 func openStore(t *testing.T, dir string) *littReceiptStore {
 	t.Helper()
-	store, err := NewReceiptStore(littIdxCfg(dir))
+	store, err := NewReceiptStore(littIdxCfg(dir), 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	return store.(*littReceiptStore)
@@ -268,7 +268,7 @@ func TestWriteRefusesABlockBelowTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
 	ctx, _ := newTestContext()
-	store, err := NewReceiptStore(cfg)
+	store, err := NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -286,7 +286,7 @@ func TestWriteRefusesAnOrphanedBlockAboveTheHead(t *testing.T) {
 	cfg := littIdxCfg(t.TempDir())
 	cfg.AsyncWriteBuffer = 0
 	ctx, _ := newTestContext()
-	store, err := NewReceiptStore(cfg)
+	store, err := NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	s := store.(*littReceiptStore)

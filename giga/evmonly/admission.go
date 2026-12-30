@@ -14,7 +14,12 @@ import (
 // CheckStatelessRules refuses p when the checks execution runs before charging gas would reject it in
 // a block at blockCtx, reading the sender's account from view. It does not check the nonce, or the gas
 // that other transactions in the block reserve.
-func CheckStatelessRules(view gigatypes.EVMStateView, chainConfig *params.ChainConfig, blockCtx BlockContext, p abevm.EvmTx) error {
+func CheckStatelessRules(
+	view gigatypes.StateView,
+	chainConfig *params.ChainConfig,
+	blockCtx BlockContext,
+	p abevm.EvmTx,
+) error {
 	if err := validateSupportedTx(p.Transaction()); err != nil {
 		return err
 	}

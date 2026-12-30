@@ -133,7 +133,7 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	}
 	bankPairs := []*proto.KVPair{{Key: []byte{'b', n}, Value: []byte{n}}}
 	registryPairs := []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}
-	cursorModule, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
+	evmOnlyModule, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
 	_, allocKey, allocValue := node.EVMOnlyGenesisAllocRowForTesting(testEVMAlloc, 1)
 	evmOnlyPairs := []*proto.KVPair{{Key: chainIDKey, Value: chainIDValue}, {Key: allocKey, Value: allocValue}}
 	var blockInfoPairs []*proto.KVPair
@@ -145,7 +145,7 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 		{Name: "evm", Changeset: proto.ChangeSet{Pairs: evmPairs}},
 		{Name: "bank", Changeset: proto.ChangeSet{Pairs: bankPairs}},
 		{Name: fixture.Module, Changeset: proto.ChangeSet{Pairs: registryPairs}},
-		{Name: cursorModule, Changeset: proto.ChangeSet{Pairs: evmOnlyPairs}},
+		{Name: evmOnlyModule, Changeset: proto.ChangeSet{Pairs: evmOnlyPairs}},
 		{Name: blockinfo.BlockInfoModule, Changeset: proto.ChangeSet{Pairs: blockInfoPairs}},
 	}))
 	v, err := p.store.Commit(p.store.Version() + 1)
@@ -159,7 +159,7 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	p.rows["bank/"+string(bankPairs[0].Key)] = bankPairs[0].Value
 	p.rows[fixture.Module+"/"+string(fixture.Key)] = fixture.Value
 	for _, kv := range evmOnlyPairs {
-		p.rows[cursorModule+"/"+string(kv.Key)] = kv.Value
+		p.rows[evmOnlyModule+"/"+string(kv.Key)] = kv.Value
 	}
 	for _, kv := range blockInfoPairs {
 		p.rows[blockinfo.BlockInfoModule+"/"+string(kv.Key)] = kv.Value

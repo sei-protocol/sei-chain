@@ -38,7 +38,12 @@ func (e *Executor) CreateAccessList(ctx context.Context, blockCtx BlockContext, 
 // CreateAccessListAt returns the access list msg touches when executed against the state view
 // holds, leaving out its sender, its recipient, the precompiles and its authorities, and the result
 // of executing msg with that list. Like CallAt it persists no state change.
-func (e *Executor) CreateAccessListAt(ctx context.Context, view gigatypes.EVMStateView, blockCtx BlockContext, msg *core.Message) (ethtypes.AccessList, *core.ExecutionResult, error) {
+func (e *Executor) CreateAccessListAt(
+	ctx context.Context,
+	view gigatypes.StateView,
+	blockCtx BlockContext,
+	msg *core.Message,
+) (ethtypes.AccessList, *core.ExecutionResult, error) {
 	chainConfig := e.chainConfig(blockCtx)
 	if err := validateBlockContext(chainConfig, blockCtx); err != nil {
 		return nil, nil, err

@@ -126,8 +126,20 @@ func (s *memoryGigaSnapshot) GetBlockHeight() int64 {
 	return s.height
 }
 
-func (s *memoryGigaSnapshot) Get(string, []byte) ([]byte, bool) {
-	return nil, false
+func (s *memoryGigaSnapshot) BaseFee() *big.Int {
+	panic("memory giga snapshot holds no block info")
+}
+
+func (s *memoryGigaSnapshot) GasUsed() uint64 {
+	panic("memory giga snapshot holds no block info")
+}
+
+func (s *memoryGigaSnapshot) GasLimit() uint64 {
+	panic("memory giga snapshot holds no block info")
+}
+
+func (s *memoryGigaSnapshot) ScheduledBaseFees() []*big.Int {
+	panic("memory giga snapshot holds no block info")
 }
 
 func (s *memoryGigaSnapshot) GetRaw([]byte) ([]byte, bool) {

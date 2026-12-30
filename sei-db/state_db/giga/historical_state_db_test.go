@@ -2,6 +2,7 @@ package giga
 
 import (
 	"encoding/binary"
+	"fmt"
 	"maps"
 	"math/big"
 	"math/rand/v2"
@@ -118,11 +119,34 @@ func (m *undoModel) requireHistory(t *testing.T, db *StateDB, from, to int64, ke
 		require.Equal(t, h, view.GetBlockHeight())
 		for _, key := range keyList {
 			want, wantFound := m.at(h, key)
-			got, found := view.Get(keys.EVMStoreKey, key)
+			got, found := evmValueAt(view, key)
 			require.Equal(t, wantFound, found, "key %x at %d", key, h)
 			require.Equal(t, want, got, "key %x at %d", key, h)
 		}
 		view.Close()
+	}
+}
+
+// evmValueAt returns the value view holds for a nonce or storage key, and whether one is set.
+func evmValueAt(view gigatypes.StateView, key []byte) ([]byte, bool) {
+	kind, keyBytes := keys.ParseEVMKey(key)
+	switch kind {
+	case keys.EVMKeyNonce:
+		nonce := view.GetNonce(common.BytesToAddress(keyBytes))
+		if nonce == 0 {
+			return nil, false
+		}
+		return nonceValue(nonce), true
+	case keys.EVMKeyStorage:
+		addressLength := len(common.Address{})
+		value := view.GetStorage(common.BytesToAddress(keyBytes[:addressLength]),
+			common.BytesToHash(keyBytes[addressLength:]))
+		if value == (common.Hash{}) {
+			return nil, false
+		}
+		return value.Bytes(), true
+	default:
+		panic(fmt.Sprintf("unsupported EVM key kind %v", kind))
 	}
 }
 
@@ -245,7 +269,7 @@ func TestUndoStateDBServesHistoryOutsideTheEVMModule(t *testing.T) {
 		view, ok := db.OpenViewAt(int64(height))
 		require.True(t, ok, "height %d", height)
 		require.Equal(t, want.nonce, view.GetNonce(addr), "height %d", height)
-		head, found := view.Get("cursor", []byte("head"))
+		head, found := miscValueAt(t, view, "cursor", []byte("head"))
 		require.Equal(t, want.head != nil, found, "height %d", height)
 		require.Equal(t, want.head, head, "height %d", height)
 		view.Close()
