@@ -35,6 +35,9 @@ type batchFileReader struct {
 
 	// The offset in the batch file of the value of nextKey.
 	valueOffset uint64
+
+	// True if the batch file may be rewritten while it is read.
+	mayBeRewritten bool
 }
 
 // valueLocation is where a batch file holds the value of one key.
@@ -60,13 +63,16 @@ func openBatchFileReader(
 	config DataLakeConfig,
 	batch BatchDescriptor,
 	startKey uint64,
+	// True if the batch file may be rewritten while it is read. See mayBeRewritten().
+	mayBeRewritten bool,
 ) (*batchFileReader, bool, error) {
 	r := &batchFileReader{
-		storeBucket: storeBucket,
-		config:      config,
-		batch:       batch,
-		nextKey:     startKey,
-		valueOffset: batchHeaderSize,
+		storeBucket:    storeBucket,
+		config:         config,
+		batch:          batch,
+		nextKey:        startKey,
+		valueOffset:    batchHeaderSize,
+		mayBeRewritten: mayBeRewritten,
 	}
 	found, err := r.open(ctx)
 	if err != nil {
@@ -86,17 +92,77 @@ func (r *batchFileReader) open(ctx context.Context) (
 	if r.nextKey == r.batch.First {
 		return r.readHeader(ctx)
 	}
-	location, found, err := locateValue(ctx, r.storeBucket, r.batch, r.nextKey)
+	for {
+		found, settled, err := r.openAtValue(ctx)
+		if err != nil || !found || settled {
+			return found, err
+		}
+	}
+}
+
+// openAtValue finds where the value of nextKey starts and opens a read of the batch file there. When the batch file may
+// be rewritten, the read is on the version it located.
+func (r *batchFileReader) openAtValue(ctx context.Context) (
+	// False if the batch file does not exist.
+	found bool,
+	// False if a rewrite replaced the batch file during the attempt, which must then be made again.
+	settled bool,
+	err error,
+) {
+	location, found, replaced, err := locateValue(ctx, r.storeBucket, r.batch, r.nextKey)
 	if err != nil {
-		return false, fmt.Errorf("locate the value of key %d: %w", r.nextKey, err)
+		return false, false, fmt.Errorf("locate the value of key %d: %w", r.nextKey, err)
 	}
 	if !found {
-		return false, nil
+		return false, false, nil
+	}
+	if replaced {
+		if !r.mayBeRewritten {
+			return false, false, errors.New("the batch file's size changed while its index was read")
+		}
+		return true, false, nil
 	}
 	r.fileSize = location.fileSize
 	r.header = location.header
 	r.valueOffset = location.start
-	return true, nil
+	stream, size, found, err := r.storeBucket.OpenBatch(ctx, r.batch, r.valueOffset)
+	if err != nil {
+		return false, false, fmt.Errorf("open at offset %d: %w", r.valueOffset, err)
+	}
+	if !found {
+		return false, false, nil
+	}
+	if size != r.fileSize {
+		_ = stream.Close()
+		if !r.mayBeRewritten {
+			return false, false, fmt.Errorf("the batch file's size changed from %d to %d while it was read",
+				r.fileSize, size)
+		}
+		return true, false, nil
+	}
+	if !r.mayBeRewritten {
+		r.stream = stream
+		return true, true, nil
+	}
+	// Since this file is capable of being rewritten (i.e. it is a partial file), we must do a final nonce check
+	// just in case a writer rewrote the file since the start of this function.
+	nonce, found, err := readBatchNonce(ctx, r.storeBucket, r.batch)
+	if err != nil {
+		_ = stream.Close()
+		return false, false, fmt.Errorf("check the nonce: %w", err)
+	}
+	if !found {
+		_ = stream.Close()
+		return false, false, nil
+	}
+	if nonce != r.header.nonce {
+		_ = stream.Close()
+		return true, false, nil
+	}
+	// The read opened between two reads of one version of the batch file, and an open read stays on the version it
+	// opened.
+	r.stream = stream
+	return true, true, nil
 }
 
 // readHeader opens a read of the batch file at its start and reads its header, leaving the read at the first value.
@@ -143,7 +209,7 @@ func (r *batchFileReader) Next(ctx context.Context) (
 	if r.nextKey > r.batch.Last {
 		return 0, nil, false, nil
 	}
-	stored, err = r.readNextValue(ctx)
+	stored, err = r.readNextValue()
 	if err != nil {
 		_ = r.Close()
 		return 0, nil, false, fmt.Errorf("read batch %s: %w", r.batch.FileName(), err)
@@ -173,9 +239,9 @@ func (r *batchFileReader) Close() error {
 	return nil
 }
 
-// readNextValue reads the value at valueOffset, still compressed, opening a read of the batch file there if none is
-// open. It does not move past the value.
-func (r *batchFileReader) readNextValue(ctx context.Context) ([]byte, error) {
+// readNextValue reads the value at valueOffset, still compressed, from the open read of the batch file. It does not
+// move past the value.
+func (r *batchFileReader) readNextValue() ([]byte, error) {
 	// The values end where the index starts.
 	indexSize := r.batch.Len() * indexEntrySize
 	if r.fileSize < indexSize || r.fileSize-indexSize < r.valueOffset ||
@@ -184,21 +250,6 @@ func (r *batchFileReader) readNextValue(ctx context.Context) ([]byte, error) {
 			"at offset %d and its index", r.fileSize, r.nextKey, r.valueOffset)
 	}
 	available := r.fileSize - indexSize - r.valueOffset - lengthPrefixSize
-	if r.stream == nil {
-		stream, size, found, err := r.storeBucket.OpenBatch(ctx, r.batch, r.valueOffset)
-		if err != nil {
-			return nil, fmt.Errorf("open at offset %d: %w", r.valueOffset, err)
-		}
-		if !found {
-			return nil, errors.New("the batch file disappeared while it was read")
-		}
-		if size != r.fileSize {
-			_ = stream.Close()
-			return nil, fmt.Errorf("the batch file's size changed from %d to %d while it was read",
-				r.fileSize, size)
-		}
-		r.stream = stream
-	}
 	lengthBytes := make([]byte, lengthPrefixSize)
 	if _, err := io.ReadFull(r.stream, lengthBytes); err != nil {
 		return nil, fmt.Errorf("read the stored length of the value at offset %d: %w",
@@ -220,50 +271,91 @@ func (r *batchFileReader) readNextValue(ctx context.Context) ([]byte, error) {
 }
 
 // Reads the header of the batch file holding the provided batch and the index entries that bound the value of the
-// provided key, which must lie in the batch. Returns false if the batch file does not exist.
+// provided key, which must lie in the batch.
 func locateValue(
 	ctx context.Context,
 	storeBucket *storeBucket,
 	batch BatchDescriptor,
 	key uint64,
-) (valueLocation, bool, error) {
+) (
+	location valueLocation,
+	// False if the batch file does not exist.
+	found bool,
+	// True if the batch file's size changed between the reads, as when a rewrite replaced it. The location is then
+	// unset.
+	replaced bool,
+	err error,
+) {
 	position := key - batch.First
 	header, size, found, err := storeBucket.ReadBatchRange(ctx, batch, 0, batchHeaderSize)
 	if err != nil {
-		return valueLocation{}, false, fmt.Errorf("read the header: %w", err)
+		return valueLocation{}, false, false, fmt.Errorf("read the header: %w", err)
 	}
 	if !found {
-		return valueLocation{}, false, nil
+		return valueLocation{}, false, false, nil
 	}
 	if len(header) < batchHeaderSize {
-		return valueLocation{}, false, fmt.Errorf(
+		return valueLocation{}, false, false, fmt.Errorf(
 			"the batch file is %d bytes, too few to hold its header", size)
 	}
 	parsed, err := parseBatchHeader(header)
 	if err != nil {
-		return valueLocation{}, false, fmt.Errorf("parse the header: %w", err)
+		return valueLocation{}, false, false, fmt.Errorf("parse the header: %w", err)
 	}
 	offset, length, err := locateIndexEntries(size, batch.Len(), position)
 	if err != nil {
-		return valueLocation{}, false, fmt.Errorf("find the index entries: %w", err)
+		return valueLocation{}, false, false, fmt.Errorf("find the index entries: %w", err)
 	}
 	entries, entriesFileSize, found, err := storeBucket.ReadBatchRange(ctx, batch, offset, length)
 	if err != nil {
-		return valueLocation{}, false, fmt.Errorf("read the index entries: %w", err)
+		return valueLocation{}, false, false, fmt.Errorf("read the index entries: %w", err)
 	}
 	if !found {
-		return valueLocation{}, false, nil
+		return valueLocation{}, false, false, nil
 	}
 	if entriesFileSize != size {
-		// A rewrite of the partial batch replaced the batch file between the reads, moving its index.
-		return valueLocation{}, false, fmt.Errorf(
-			"the batch file's size changed from %d to %d while its index was read", size, entriesFileSize)
+		return valueLocation{}, true, true, nil
 	}
 	start, end, err := parseValueBounds(entries, size, batch.Len(), position)
 	if err != nil {
-		return valueLocation{}, false, fmt.Errorf("parse the index entries: %w", err)
+		return valueLocation{}, false, false, fmt.Errorf("parse the index entries: %w", err)
 	}
-	return valueLocation{header: parsed, fileSize: size, start: start, end: end}, true, nil
+	return valueLocation{header: parsed, fileSize: size, start: start, end: end}, true, false, nil
+}
+
+// Reads the nonce from the header of the batch file holding the provided batch.
+func readBatchNonce(
+	ctx context.Context,
+	storeBucket *storeBucket,
+	batch BatchDescriptor,
+) (
+	nonce uint32,
+	// False if the batch file does not exist.
+	found bool,
+	err error,
+) {
+	header, size, found, err := storeBucket.ReadBatchRange(ctx, batch, 0, batchHeaderSize)
+	if err != nil {
+		return 0, false, fmt.Errorf("read the header: %w", err)
+	}
+	if !found {
+		return 0, false, nil
+	}
+	if len(header) < batchHeaderSize {
+		return 0, false, fmt.Errorf("the batch file is %d bytes, too few to hold its header", size)
+	}
+	parsed, err := parseBatchHeader(header)
+	if err != nil {
+		return 0, false, fmt.Errorf("parse the header: %w", err)
+	}
+	return parsed.nonce, true, nil
+}
+
+// Reports whether the batch file of the provided batch may be rewritten while a reader whose view ends at the provided
+// durable watermark reads it: true for the batch the view ends inside, whose batch file is the only one the writer may
+// rewrite.
+func mayBeRewritten(batch BatchDescriptor, durableWatermark uint64) bool {
+	return batch.First < durableWatermark && durableWatermark <= batch.Last
 }
 
 // Reads the store's current metadata to explain why the batch file holding the provided key, which a read expected to

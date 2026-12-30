@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -979,6 +980,104 @@ func TestDataLakeGetReadsOnlyTheKeysValue(t *testing.T) {
 	require.True(t, ok)
 	_, err = iterator.Next(ctx)
 	require.ErrorContains(t, err, "larger than the limit", "a read streaming past the value trips on it")
+}
+
+// setUpRewrittenPartialBatch leaves the store with keys 0 to 5, the last two in a partial batch file of batch 4 to 7
+// stored without compression. It returns that batch file's key in the bucket and the bytes of the rewrite of it the
+// next writer commits: zstd compressed, holding keys 4 to 6, under the next nonce.
+func setUpRewrittenPartialBatch(t *testing.T, config DataLakeConfig) (key string, rewritten []byte) {
+	ctx := context.Background()
+	storeBucket := openTestStoreBucket(t, config)
+	key = storeBucket.batchFileKey(BatchDescriptor{4, 7})
+	config.Compression = lakecommon.CompressionNone
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 5)
+	require.NoError(t, lake.Close())
+	original, err := storeBucket.bucket.ReadAll(ctx, key)
+	require.NoError(t, err)
+	metadata, found, err := storeBucket.ReadMetadata(ctx)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	config.Compression = lakecommon.CompressionZstd
+	rewriter := openTestDataLake(t, config)
+	putTestKeys(t, rewriter, 6, 6)
+	require.NoError(t, rewriter.Close())
+	rewritten, err = storeBucket.bucket.ReadAll(ctx, key)
+	require.NoError(t, err)
+	require.NotEqual(t, len(original), len(rewritten))
+
+	require.NoError(t, storeBucket.bucket.WriteAll(ctx, key, original, nil))
+	require.NoError(t, storeBucket.WriteMetadata(ctx, metadata))
+	return key, rewritten
+}
+
+// replaceOnRead makes the provided faulty bucket replace the object at key with the provided bytes just before the
+// read of it numbered read, counting from 1.
+func replaceOnRead(faulty *faultyBucket, key string, read int64, replacement []byte) {
+	var reads atomic.Int64
+	faulty.SetHook(func(ctx context.Context, op string, objectKey string) error {
+		if op == "read" && objectKey == key && reads.Add(1) == read {
+			return faulty.inner.WriteAll(ctx, key, replacement, nil)
+		}
+		return nil
+	})
+}
+
+func TestDataLakeGetSurvivesARewriteOfThePartialBatch(t *testing.T) {
+	// A Get of a key in the batch the view ends inside reads the header, the index, the value and the header again.
+	for _, read := range []int64{2, 3, 4} {
+		t.Run(fmt.Sprintf("before read %d", read), func(t *testing.T) {
+			faulty, config := newFaultyBucket(t)
+			key, rewritten := setUpRewrittenPartialBatch(t, config)
+			reader := openTestDataLakeReader(t, config)
+			replaceOnRead(faulty, key, read, rewritten)
+			requireValue(t, reader, 5, testValue(5))
+		})
+	}
+}
+
+func TestDataLakeGetOfAWholeBatchReadsItsHeaderOnce(t *testing.T) {
+	faulty, config := newFaultyBucket(t)
+	setUpRewrittenPartialBatch(t, config)
+	reader := openTestDataLakeReader(t, config)
+	wholeBatchKey := openTestStoreBucket(t, config).batchFileKey(BatchDescriptor{0, 3})
+	var reads atomic.Int64
+	faulty.SetHook(func(_ context.Context, op string, objectKey string) error {
+		if op == "read" && objectKey == wholeBatchKey {
+			reads.Add(1)
+		}
+		return nil
+	})
+	requireValue(t, reader, 1, testValue(1))
+	require.Equal(t, int64(3), reads.Load(), "the header, the index and the value")
+}
+
+func TestDataLakeIteratorSurvivesARewriteOfThePartialBatch(t *testing.T) {
+	ctx := context.Background()
+	// An iterator starting inside the batch the view ends inside reads the header and the index, opens its read of
+	// the values, then reads the header again.
+	for _, read := range []int64{2, 3, 4} {
+		t.Run(fmt.Sprintf("from key 5, before read %d", read), func(t *testing.T) {
+			faulty, config := newFaultyBucket(t)
+			key, rewritten := setUpRewrittenPartialBatch(t, config)
+			reader := openTestDataLakeReader(t, config)
+			replaceOnRead(faulty, key, read, rewritten)
+			iterator, err := reader.Iterator(ctx, 5)
+			require.NoError(t, err)
+			require.Equal(t, []uint64{5}, iterateTestKeys(t, iterator))
+		})
+	}
+	t.Run("from key 4, after its read opens", func(t *testing.T) {
+		faulty, config := newFaultyBucket(t)
+		key, rewritten := setUpRewrittenPartialBatch(t, config)
+		reader := openTestDataLakeReader(t, config)
+		// The read opened at the batch file's start stays on the version it opened.
+		replaceOnRead(faulty, key, 2, rewritten)
+		iterator, err := reader.Iterator(ctx, 4)
+		require.NoError(t, err)
+		require.Equal(t, []uint64{4, 5}, iterateTestKeys(t, iterator))
+	})
 }
 
 func TestDataLakeGetChecksTheValueSizeBeforeReadingIt(t *testing.T) {
