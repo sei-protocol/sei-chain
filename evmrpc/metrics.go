@@ -3,6 +3,7 @@ package evmrpc
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ethereum/go-ethereum/rpc"
@@ -34,6 +35,17 @@ const (
 	newHeadsDropMissed             = "missed"               // the event never reached the newHeads goroutine
 	newHeadsDropBaseFeeUnavailable = "base_fee_unavailable" // the parent's state could not be read
 	newHeadsDropStateUnavailable   = "state_unavailable"    // the block's own state could not be read
+	// skip reason values for replayCheckSkippedBlockCount.
+	replaySkipParallel    = "parallel"    // replayed through enable_parallelized_block_trace
+	replaySkipUpgrade     = "upgrade"     // the block ran an upgrade, which a replay leaves out
+	replaySkipCancelled   = "cancelled"   // the caller went away during the check
+	replaySkipDeadline    = "deadline"    // the trace had too little time left for the check
+	replaySkipUnavailable = "unavailable" // committed state, a receipt or the block's events could not be read
+	replaySkipPanic       = "panic"       // the check panicked
+	// kind values for replayCheckMismatchedBlockCount.
+	mismatchKindKey       = "kind"
+	replayMismatchBalance = "balance"
+	replayMismatchReceipt = "receipt"
 	// error_class values; empty string ("") means success.
 	errorClassPanic              = "panic"
 	errorClassExecutionReverted  = "execution_reverted"
@@ -64,6 +76,10 @@ var (
 		historicalDebugTraceAttemptCount metric.Int64Counter
 		requestRejectedCount             metric.Int64Counter
 		newHeadsDroppedBlockCount        metric.Int64Counter
+		replayCheckBlockCount            metric.Int64Counter
+		replayCheckMismatchedBlockCount  metric.Int64Counter
+		replayCheckSkippedBlockCount     metric.Int64Counter
+		replayCheckSeconds               metric.Float64Histogram
 	}{
 		requestLatencySeconds: must(rpcTelemetryMeter.Float64Histogram(
 			"evmrpc_request_latency_seconds",
@@ -98,6 +114,29 @@ var (
 			"evmrpc_newheads_dropped_blocks_total",
 			metric.WithDescription("Number of blocks eth_subscribe(\"newHeads\") sent no header for (labeled by reason: missed or base_fee_unavailable)"),
 			metric.WithUnit("{count}"),
+		)),
+		replayCheckBlockCount: must(rpcTelemetryMeter.Int64Counter(
+			"evmrpc_trace_replay_check_blocks_total",
+			metric.WithDescription("Number of traced blocks whose replay was compared in full with committed receipts and balances"),
+			metric.WithUnit("{count}"),
+		)),
+		replayCheckMismatchedBlockCount: must(rpcTelemetryMeter.Int64Counter(
+			"evmrpc_trace_replay_check_mismatched_blocks_total",
+			metric.WithDescription("Number of traced blocks whose replay differs from the chain (labeled by kind: balance or receipt)"),
+			metric.WithUnit("{count}"),
+		)),
+		replayCheckSkippedBlockCount: must(rpcTelemetryMeter.Int64Counter(
+			"evmrpc_trace_replay_check_skipped_blocks_total",
+			metric.WithDescription("Number of traced blocks whose replay was not compared in full (labeled by reason: parallel, upgrade, cancelled, deadline, unavailable or panic)"),
+			metric.WithUnit("{count}"),
+		)),
+		replayCheckSeconds: must(rpcTelemetryMeter.Float64Histogram(
+			"evmrpc_trace_replay_check_seconds",
+			metric.WithDescription("Time the replay check added to a block trace, in seconds"),
+			metric.WithUnit("s"),
+			metric.WithExplicitBucketBoundaries(
+				0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15,
+			),
 		)),
 	}
 )
@@ -204,6 +243,22 @@ func recordRequestRejected(ctx context.Context, reason string) {
 // newHeadsDropMissed or newHeadsDropBaseFeeUnavailable.
 func recordNewHeadsDroppedBlocks(ctx context.Context, count int64, reason string) {
 	metrics.newHeadsDroppedBlockCount.Add(ctx, count, metric.WithAttributes(attribute.String(rejectReasonKey, reason)))
+}
+
+// recordReplayCheck records a replay check that took elapsed. err is why the block was not compared in full,
+// nil if it was.
+func recordReplayCheck(ctx context.Context, elapsed time.Duration, mismatches []replayMismatch, err error) {
+	metrics.replayCheckSeconds.Record(ctx, elapsed.Seconds())
+	if reason := replaySkipReason(err); reason != "" {
+		metrics.replayCheckSkippedBlockCount.Add(ctx, 1, metric.WithAttributes(attribute.String(rejectReasonKey, reason)))
+	} else {
+		metrics.replayCheckBlockCount.Add(ctx, 1)
+	}
+	for _, kind := range []string{replayMismatchBalance, replayMismatchReceipt} {
+		if slices.ContainsFunc(mismatches, func(m replayMismatch) bool { return m.kind == kind }) {
+			metrics.replayCheckMismatchedBlockCount.Add(ctx, 1, metric.WithAttributes(attribute.String(mismatchKindKey, kind)))
+		}
+	}
 }
 
 // mapWSAdmissionRejectReason normalizes sei go-ethereum WS admission-hook reasons

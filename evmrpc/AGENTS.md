@@ -63,6 +63,24 @@ Legacy **`sei_*`** JSON-RPC (EVM HTTP only) are **gated** by the `[evm].enabled_
 
 `debug_traceCall` is a simulation and stays with `eth_call` and `eth_estimateGas` on `traceCallBackend`.
 
+**Replay check (`trace_replay_check.go`, off by default):** with `trace_replay_check_enabled = true` under `[evm]`, every block that `replayTracer.traceBlock` replays, for `debug_traceBlockBy*` or the trace baker, is compared with what the node committed for it: the status, gas used and EVM logs of each traced transaction with its stored receipt, and every bank balance the replay wrote with the state at that height. Differences that the block's own events account for (payments at the end of the block) are not reported, and module accounts that every block changes after its last transaction are left out. When changing it:
+- It only reports. It has no return value, runs once the traces are complete, turns its own panics into skips, and gets at most half of the time the request has left, because `resultUnlessExpired` drops a trace returned after the deadline.
+- `writeRecorder` is in the write path of the replay, so it must not do anything that can fail. With the check off it is not installed.
+- It does not cover `debug_traceTransaction`, blocks served from the trace cache, blocks traced through `enable_parallelized_block_trace`, or balances the replay did not write, which show up only through receipts.
+
+To run it over a range of blocks, set `trace_replay_check_enabled = true`, make sure `max_trace_lookback_blocks` reaches the first height (negative for no limit), restart, and request the blocks one by one with `noopTracer`, which is never served from the trace cache:
+
+```bash
+for h in $(seq "$FROM" "$TO"); do
+  curl -s localhost:8545 -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":$h,\"method\":\"debug_traceBlockByNumber\",\"params\":[\"$(printf '0x%x' "$h")\",{\"tracer\":\"noopTracer\"}]}" |
+    grep -q '"result"' || echo "$h was not traced"
+done
+```
+
+- Metrics (exported with the prefix `sei_chain_`): `evmrpc_trace_replay_check_blocks_total` counts blocks compared in full, `evmrpc_trace_replay_check_mismatched_blocks_total{kind}` blocks with a difference in a `balance` or `receipt`, `evmrpc_trace_replay_check_skipped_blocks_total{reason}` blocks not compared in full (`parallel`, `upgrade`, `cancelled`, `deadline`, `unavailable`, `panic`), and `evmrpc_trace_replay_check_seconds` the time spent. Compared and skipped blocks add up to the blocks replayed. A block traced twice counts twice.
+- Logs: logger `evmrpc/trace-replay-check` writes one warning per block with a difference, `block replay differs from committed state`, with the height, up to 20 differences and how many were left out. `tx` is the position among all transactions of the block, for a balance that of the last one to write it. Skips are logged at debug level.
+
 **Tracer gating (deviation from geth defaults):** caller-supplied `TraceConfig.Tracer` values on `debug_traceCall` / `debug_traceTransaction` / `debug_traceBlockBy*` / `debug_traceTransactionProfile` are gated by `[evm]` config in `app.toml`. `trace_allowed_tracers` lists the native geth tracer names callers may request (validated native-only at startup; `muxTracer` nested tracer names are validated recursively with a bounded depth). `trace_allow_js_tracers` (default `false`) is a separate explicit opt-in for request-supplied JavaScript tracer source — upstream geth accepts JS tracers by default, Sei does not. Enabling JS does **not** widen the native allowlist. Validation runs in `validateTraceTracer` (`tracers.go`) before trace-cache lookups and before any tracer is constructed; the default struct logger (no `tracer` field) is always available. `trace_bake_tracers` is held to the same native-only rule at startup.
 
 **Trace cache format version:** the trace baker's cache (`x/evm/keeper/trace_db.go`) is stamped with `traceDBFormatVersion`, and a node deletes every cached trace when it opens a cache stamped with any other version. A change that alters the trace a replay of an already committed block produces (the state `initializeBlock` rebuilds, transaction execution during replay, tracer output or its encoding) must increment `traceDBFormatVersion` in the same PR. Otherwise nodes that baked before the change keep serving the old traces, because cached results are served before any replay and are never pruned under the default `trace_bake_window_blocks = 0`.
