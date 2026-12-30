@@ -381,8 +381,6 @@ func (a *evmOnlyApplication) EvmGasLimit() uint64 {
 }
 
 func (a *evmOnlyApplication) CheckTx(tx abevm.EvmTx) (abevm.CheckTxResp, error) {
-	// TODO(evmonly-production): close the gap between admission and block validity
-	// before accepting arbitrary traffic; this test app assumes executable load-test transactions.
 	if err := a.checkAdmissionPolicy(tx); err != nil {
 		return abevm.CheckTxResp{}, err
 	}
