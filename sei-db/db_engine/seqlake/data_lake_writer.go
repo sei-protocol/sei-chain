@@ -95,6 +95,10 @@ type dataLakeWriter struct {
 	// The first key put into the store while it was empty, or 0 if there is none. Used only by the control loop.
 	restartKey uint64
 
+	// The highest bound a prune may take: one below the key most recently put since the store opened, or 0 before
+	// the first put. Used only by the control loop.
+	pruneLimit uint64
+
 	// Writes the store's metadata and tracks which metadata is durable. Used only by the control loop.
 	metadataManager *metadataManager
 

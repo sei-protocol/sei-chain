@@ -142,33 +142,32 @@ func (s *dataLakeWriter) currentBounds() storeBounds {
 // handlePut accepts or rejects a put. It hands an accepted put above the store's keys to the pipeline, and a put
 // below the durable watermark to the comparator, waiting while either's queue is full.
 func (s *dataLakeWriter) handlePut(request *putRequest) {
-	key := request.key
-	if key == math.MaxUint64 {
-		request.reply <- fmt.Errorf("key %d is not supported", key)
+	if request.key == math.MaxUint64 {
+		request.reply <- fmt.Errorf("key %d is not supported", request.key)
 		return
 	}
 	if s.isEmpty() {
-		if key < s.nextKey {
+		if request.key < s.nextKey {
 			request.reply <- fmt.Errorf("key %d is below a key the store once held, the next must be at "+
-				"least %d", key, s.nextKey)
+				"least %d", request.key, s.nextKey)
 			return
 		}
-		s.startStoreAt(key)
+		s.startStoreAt(request.key)
 	}
 	switch {
-	case key == s.nextKey:
+	case request.key == s.nextKey:
 		request.reply <- nil
-		// No reader has seen a batch file of a batch the store starts, since opening deleted every batch file
-		// past the durable watermark.
-		s.appendValue(key, request.value)
-	case key < s.durableWatermark():
+		s.pruneLimit = max(request.key, 1) - 1
+		s.appendValue(request.key, request.value)
+	case request.key < s.durableWatermark():
 		request.reply <- nil
-		s.compareValue(key, request.value)
-	case key < s.nextKey:
+		s.pruneLimit = max(request.key, 1) - 1
+		s.compareValue(request.key, request.value)
+	case request.key < s.nextKey:
 		request.reply <- fmt.Errorf(
-			"key %d was put and is not yet durable, the next key must be %d", key, s.nextKey)
+			"key %d was put and is not yet durable, the next key must be %d", request.key, s.nextKey)
 	default:
-		request.reply <- fmt.Errorf("key %d would leave a gap, the next key must be %d", key, s.nextKey)
+		request.reply <- fmt.Errorf("key %d would leave a gap, the next key must be %d", request.key, s.nextKey)
 	}
 }
 
@@ -217,14 +216,21 @@ func (s *dataLakeWriter) comparisonFailure() <-chan error {
 	return s.comparator.Failure()
 }
 
-// Validates a prune below the provided bound and raises the scheduled deletion watermark to the first key of the batch
-// holding it, or of the last committed batch if that is lower. A prune that leaves nothing to remove does nothing.
+// Validates a prune below the provided bound, lowers the bound to pruneLimit, and raises the scheduled deletion
+// watermark to the first key of the batch holding it, or of the last committed batch if that is lower. A prune that
+// leaves nothing to remove does nothing.
 func (s *dataLakeWriter) handlePrune(bound uint64) error {
 	if bound <= s.scheduledDeletionWatermark {
 		return nil
 	}
 	if s.isEmpty() || bound > s.nextKey-1 {
 		return fmt.Errorf("pruning below %d would remove the highest key", bound)
+	}
+	// A prune never reaches the keys this session has yet to write: those are the keys a value put again may still
+	// be compared with. Before the first put, that is every key.
+	bound = min(bound, s.pruneLimit)
+	if bound <= s.scheduledDeletionWatermark {
+		return nil
 	}
 	if s.committedWatermark <= s.scheduledDeletionWatermark {
 		// No batch file holds a key of the store yet.

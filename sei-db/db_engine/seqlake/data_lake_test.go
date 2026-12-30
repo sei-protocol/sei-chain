@@ -463,6 +463,7 @@ func TestDataLakeCatchUpSkipsPrunedKeys(t *testing.T) {
 	putTestKeys(t, lake, 0, 11)
 	require.NoError(t, lake.Close())
 	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 8))
 	require.NoError(t, pruned.Close())
 
@@ -495,7 +496,7 @@ func TestDataLakeCatchUpHoldsDeletesBelowTheKeysNotYetCompared(t *testing.T) {
 		return nil
 	})
 	reopened := openTestDataLake(t, config)
-	require.NoError(t, reopened.Put(ctx, 4, testValue(4)))
+	putTestKeys(t, reopened, 4, 10)
 	require.NoError(t, reopened.PruneBelow(ctx, 12))
 	require.Eventually(t, func() bool { return reopened.GetDeletionWatermark() == 4 },
 		5*time.Second, time.Millisecond, "the batch below the key waiting to be compared is deleted")
@@ -503,8 +504,46 @@ func TestDataLakeCatchUpHoldsDeletesBelowTheKeysNotYetCompared(t *testing.T) {
 		100*time.Millisecond, time.Millisecond, "the batch of the key waiting to be compared is kept")
 	releaseHold()
 	require.NoError(t, reopened.Close())
-	require.Equal(t, uint64(12), readTestMetadata(t, openTestStoreBucket(t, config)).deletionWatermark,
+	require.Equal(t, uint64(8), readTestMetadata(t, openTestStoreBucket(t, config)).deletionWatermark,
 		"the deletes resume once the comparison is made")
+}
+
+func TestDataLakePruneBeforeTheFirstPutRemovesNothing(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 11)
+	require.NoError(t, lake.Close())
+
+	reopened := openTestDataLake(t, config)
+	require.NoError(t, reopened.PruneBelow(ctx, 8))
+	first, ok := reopened.GetFirstKey()
+	require.True(t, ok)
+	require.Equal(t, uint64(0), first)
+	require.NoError(t, reopened.Close())
+	require.Equal(t, uint64(0), readTestMetadata(t, storeBucket).deletionWatermark)
+	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}, BatchDescriptor{8, 11}),
+		listTestFiles(t, storeBucket))
+}
+
+func TestDataLakeCatchUpPruneStopsBelowTheKeyLastPutAgain(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 23)
+	require.NoError(t, lake.Close())
+
+	reopened := openTestDataLake(t, config)
+	putTestKeys(t, reopened, 4, 9)
+	require.NoError(t, reopened.PruneBelow(ctx, 20))
+	require.Eventually(t, func() bool { return reopened.GetDeletionWatermark() == 8 },
+		5*time.Second, time.Millisecond, "the batches below the batch of the key last put again are deleted")
+	// By now the values put again are compared, so no comparison waiting in the queue holds the deletes back.
+	require.Never(t, func() bool { return reopened.GetDeletionWatermark() > 8 },
+		100*time.Millisecond, time.Millisecond, "the batch of the key last put again is kept")
+	putTestKeys(t, reopened, 10, 23)
+	require.NoError(t, reopened.Close(), "the comparator reads every batch file past the key last put again")
 }
 
 func TestDataLakeCatchUpFailsAKeyPutAgainOutOfOrder(t *testing.T) {
@@ -545,6 +584,7 @@ func TestDataLakePrunesWholeBatches(t *testing.T) {
 	putTestKeys(t, lake, 0, 11)
 	require.NoError(t, lake.Close())
 	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 6))
 	require.ErrorContains(t, pruned.PruneBelow(ctx, 12), "highest key")
 	require.NoError(t, pruned.Close())
@@ -564,6 +604,7 @@ func TestDataLakePrunesWholeBatches(t *testing.T) {
 	require.Equal(t, keyRange(4, 11), iterateTestKeys(t, iterator))
 
 	reopened := openTestDataLake(t, config)
+	putTestKeys(t, reopened, 11, 11)
 	require.NoError(t, reopened.PruneBelow(ctx, 9))
 	require.NoError(t, reopened.Close())
 	require.Equal(t, testFileNames(BatchDescriptor{8, 11}), listTestFiles(t, storeBucket))
@@ -644,6 +685,7 @@ func TestDataLakePrunesTheHistory(t *testing.T) {
 	require.Len(t, readTestMetadata(t, storeBucket).history.Changes(), 2)
 
 	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 10))
 	require.NoError(t, pruned.Close())
 	require.Equal(t, []BatchSizeChange{{start: 8, batchSize: 2}},
@@ -688,6 +730,7 @@ func TestDataLakeRollbackRestoresPrunedKeysWhoseFilesRemain(t *testing.T) {
 	putTestKeys(t, lake, 0, 27)
 	require.NoError(t, lake.Close())
 	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 27, 27)
 	require.NoError(t, pruned.PruneBelow(ctx, 20))
 	require.NoError(t, pruned.Close())
 	// The batch files of pruned keys that a lagging deleter has not yet deleted.
@@ -717,6 +760,7 @@ func TestDataLakeRollbackDeletesEveryFileOutsideTheKeptBatches(t *testing.T) {
 	putTestKeys(t, lake, 0, 27)
 	require.NoError(t, lake.Close())
 	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 27, 27)
 	require.NoError(t, pruned.PruneBelow(ctx, 20))
 	require.NoError(t, pruned.Close())
 	// Batch files below a missing one, as an earlier restart leaves, and one of a batch size since abandoned.
@@ -795,6 +839,7 @@ func TestDataLakeReaderExplainsMissingFiles(t *testing.T) {
 	reader := openTestDataLakeReader(t, config)
 
 	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 4))
 	require.NoError(t, pruned.Close())
 	_, _, err := reader.Get(ctx, 2)
