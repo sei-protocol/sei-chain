@@ -67,7 +67,9 @@ type FinalizeBlockReq struct {
 	// Road block timestamp.
 	Time time.Time
 	Hash common.Hash
-	Txs  []EvmTx
+	// The hash of the parent road block's header; zero for the chain's first road block.
+	ParentHash common.Hash
+	Txs        []EvmTx
 	// true if transactions have been already ordered,
 	// false if canonical ordering needs to be applied.
 	TxsOrdered bool

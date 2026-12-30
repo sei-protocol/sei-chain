@@ -192,8 +192,10 @@ func TestRewardsReachTheSameAppHashAcrossRestarts(t *testing.T) {
 
 	for height := int64(1); height <= 12; height++ {
 		req := evmOnlyTestBlock(steady.app, height, txs[height]...)
-		want := finalizeEVMOnlyTestBlock(t, steady.app, req)
-		require.Equal(t, want, finalizeEVMOnlyTestBlock(t, restarted.app, req), "block %d", height)
+		finalizeEVMOnlyTestBlock(t, steady.app, req)
+		finalizeEVMOnlyTestBlock(t, restarted.app, req)
+		require.Equal(t, committedStateHash(t, steady.app), committedStateHash(t, restarted.app),
+			"block %d", height)
 		switch height {
 		case 4, 9:
 			closeRestarted()
