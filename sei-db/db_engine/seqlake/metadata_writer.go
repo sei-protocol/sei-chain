@@ -37,8 +37,12 @@ type metadataWrite struct {
 }
 
 // newMetadataWriter returns a running writer. The caller must Close() it.
-func newMetadataWriter(storeBucket *storeBucket) *metadataWriter {
-	ctx, cancel := context.WithCancel(context.Background())
+func newMetadataWriter(
+	// Bounds the writer's lifetime: once it ends, every metadata write fails.
+	ctx context.Context,
+	storeBucket *storeBucket,
+) *metadataWriter {
+	ctx, cancel := context.WithCancel(ctx)
 	w := &metadataWriter{
 		storeBucket: storeBucket,
 		writes:      make(chan metadataWrite, 1),

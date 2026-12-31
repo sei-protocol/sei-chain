@@ -53,13 +53,15 @@ type catchUpItem struct {
 // Returns a running comparator that reads stored values through the provided iterator, which it takes ownership of.
 // Compare() and Barrier() block while bufferSize values are waiting. The caller must Close() it.
 func newCatchUpComparator(
+	// Bounds the comparator's lifetime: once it ends, the comparison fails.
+	ctx context.Context,
 	// Visits the stored values from startKey.
 	iterator *storeIterator,
 	// The first key that will be queued.
 	startKey uint64,
 	bufferSize int,
 ) *catchUpComparator {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	c := &catchUpComparator{
 		iterator:   iterator,
 		items:      make(chan catchUpItem, bufferSize),

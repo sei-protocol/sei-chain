@@ -13,6 +13,8 @@ import (
 // of every key at or above GetDurableWatermark(), and, after a crash, for rewriting every key from the reopened
 // writer's GetDurableWatermark() onward. Close() blocks until every accepted write is crash durable.
 //
+// Treat any error a method returns as fatal.
+//
 // There is no Flush(). Objects in the backing store can be replaced but not appended to, so each flush would rewrite
 // the open batch's file in full.
 //
@@ -38,21 +40,22 @@ type DataLakeWriter interface {
 	) error
 
 	// Returns the durable watermark: every key strictly less than it is crash durable.
-	GetDurableWatermark() uint64
+	GetDurableWatermark(ctx context.Context) (uint64, error)
 
 	// Returns the deletion watermark: the lowest key whose value may still exist in the backing store.
-	GetDeletionWatermark() uint64
+	GetDeletionWatermark(ctx context.Context) (uint64, error)
 
 	// Returns the lowest key in the data lake, whether or not it is crash durable yet.
-	GetFirstKey() (
+	GetFirstKey(ctx context.Context) (
 		key uint64,
 		// False if the data lake is empty.
 		ok bool,
+		err error,
 	)
 
 	// Makes every write accepted before the call crash durable, then releases the writer's resources. Closing is
 	// expensive: open a writer once and close it only when writing stops.
-	Close() error
+	Close(ctx context.Context) error
 }
 
 // This object can be used to read from a data lake. Its view of the data lake is fixed when it is opened: the keys

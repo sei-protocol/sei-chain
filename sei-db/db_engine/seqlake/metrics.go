@@ -110,13 +110,12 @@ func (m *dataLakeMetrics) NewQueueMeter(prefix string) *commonmetrics.QueueMeter
 }
 
 // RecordPutCall records how long a Put/PutStream call blocked.
-func (m *dataLakeMetrics) RecordPutCall(d time.Duration) {
-	m.putCallSeconds.Record(context.Background(), d.Seconds(), m.store)
+func (m *dataLakeMetrics) RecordPutCall(ctx context.Context, d time.Duration) {
+	m.putCallSeconds.Record(ctx, d.Seconds(), m.store)
 }
 
 // ReportWatermarks records the durable watermark and how many accepted puts are not yet durable.
-func (m *dataLakeMetrics) ReportWatermarks(nextKey uint64, durableWatermark uint64) {
-	ctx := context.Background()
+func (m *dataLakeMetrics) ReportWatermarks(ctx context.Context, nextKey uint64, durableWatermark uint64) {
 	inFlight := nextKey - min(durableWatermark, nextKey)
 	//nolint:gosec // a key never nears 2^63
 	m.durableWatermark.Record(ctx, int64(durableWatermark), m.store)
@@ -125,12 +124,12 @@ func (m *dataLakeMetrics) ReportWatermarks(nextKey uint64, durableWatermark uint
 }
 
 // ReportKeyCount records the number of keys in the store.
-func (m *dataLakeMetrics) ReportKeyCount(keyCount uint64) {
+func (m *dataLakeMetrics) ReportKeyCount(ctx context.Context, keyCount uint64) {
 	//nolint:gosec // a key never nears 2^63
-	m.keyCount.Record(context.Background(), int64(keyCount), m.store)
+	m.keyCount.Record(ctx, int64(keyCount), m.store)
 }
 
 // RecordBytesWritten records the size of a batch file committed.
-func (m *dataLakeMetrics) RecordBytesWritten(bytes int64) {
-	m.bytesWritten.Add(context.Background(), bytes, m.store)
+func (m *dataLakeMetrics) RecordBytesWritten(ctx context.Context, bytes int64) {
+	m.bytesWritten.Add(ctx, bytes, m.store)
 }

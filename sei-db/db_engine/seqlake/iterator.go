@@ -92,6 +92,8 @@ type fetchedValue struct {
 // Returns an iterator over the store's keys from startKey up to end, which starts reading ahead at once. The caller
 // must Close() it.
 func newStoreIterator(
+	// Bounds the iterator's background reads: once it ends, the iteration fails.
+	ctx context.Context,
 	// The store's part of the bucket.
 	storeBucket *storeBucket,
 	// Decompresses the batch files' zstd values.
@@ -106,7 +108,7 @@ func newStoreIterator(
 	// The first key visited.
 	startKey uint64,
 ) *storeIterator {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	it := &storeIterator{
 		storeBucket:       storeBucket,
 		decoder:           decoder,

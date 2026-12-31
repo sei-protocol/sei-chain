@@ -129,10 +129,10 @@ func (l *dataLakeReader) Get(ctx context.Context, key uint64) (value []byte, ok 
 
 // Iterator returns an iterator over the reader's view from startKey, which reads up to config.IteratorQueueSize values
 // ahead. See datalaketypes.DataLakeReader.
-func (l *dataLakeReader) Iterator(_ context.Context, startKey uint64) (datalaketypes.DataLakeIterator, error) {
+func (l *dataLakeReader) Iterator(ctx context.Context, startKey uint64) (datalaketypes.DataLakeIterator, error) {
 	startKey = max(startKey, l.metadata.ScheduledDeletionWatermark())
-	return newStoreIterator(l.storeBucket, l.decoder, l.config, l.metadata.History(), l.metadata.DurableWatermark(),
-		l.metadata.SequenceNumber(), startKey), nil
+	return newStoreIterator(ctx, l.storeBucket, l.decoder, l.config, l.metadata.History(),
+		l.metadata.DurableWatermark(), l.metadata.SequenceNumber(), startKey), nil
 }
 
 // Reports whether the batch file holding the provided key exists in the bucket. See datalaketypes.DataLakeReader.

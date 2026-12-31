@@ -79,6 +79,8 @@ type partialCommitOutcome struct {
 
 // newBatchPipeline returns a running pipeline. The caller must Close() it.
 func newBatchPipeline(
+	// Bounds the pipeline's lifetime: once it ends, every batch write fails.
+	ctx context.Context,
 	storeBucket *storeBucket,
 	config DataLakeConfig,
 	// Records the pipeline's measurements.
@@ -88,7 +90,7 @@ func newBatchPipeline(
 	if err != nil {
 		return nil, fmt.Errorf("create the zstd encoder: %w", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	p := &batchPipeline{
 		storeBucket: storeBucket,
 		compression: config.Compression,
@@ -213,7 +215,7 @@ func (p *batchPipeline) commit(writer *batchFileWriter) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("close the batch file: %w", err)
 	}
-	p.metrics.RecordBytesWritten(int64(size)) //nolint:gosec // a batch file never nears 2^63 bytes
+	p.metrics.RecordBytesWritten(p.ctx, int64(size)) //nolint:gosec // a batch file never nears 2^63 bytes
 	return size, nil
 }
 

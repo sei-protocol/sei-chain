@@ -27,6 +27,9 @@ func (s *dataLakeWriter) run() {
 		s.deleter.Permit(s.deletePermission())
 
 		select {
+		case <-s.ctx.Done():
+			s.failure = fmt.Errorf("the store's context ended: %w", s.ctx.Err())
+			return
 		case <-ticker.C:
 		case <-s.metadataWriter.Finished():
 		case <-s.pipeline.Finished():
@@ -200,9 +203,9 @@ func (s *dataLakeWriter) compareValue(key uint64, value []byte) {
 	}
 	if s.comparator == nil {
 		durable := s.metadataManager.DurableMetadata()
-		iterator := newStoreIterator(s.storeBucket, s.decoder, s.config, s.history, durable.DurableWatermark(),
-			durable.SequenceNumber(), key)
-		s.comparator = newCatchUpComparator(iterator, key, s.config.WorkBufferSize)
+		iterator := newStoreIterator(s.ctx, s.storeBucket, s.decoder, s.config, s.history,
+			durable.DurableWatermark(), durable.SequenceNumber(), key)
+		s.comparator = newCatchUpComparator(s.ctx, iterator, key, s.config.WorkBufferSize)
 	}
 	s.comparator.Compare(key, value)
 }

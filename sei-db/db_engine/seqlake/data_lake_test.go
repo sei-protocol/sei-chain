@@ -31,7 +31,7 @@ type testStoreState struct {
 
 // openTestDataLakeReader opens the store named "store" with config for reading, closed when the test ends.
 func openTestDataLakeReader(t *testing.T, config DataLakeConfig) datalaketypes.DataLakeReader {
-	lake, found, err := OpenDataLakeReader(context.Background(), "store", config)
+	lake, found, err := OpenDataLakeReader(t.Context(), "store", config)
 	require.NoError(t, err)
 	require.True(t, found)
 	t.Cleanup(func() { require.NoError(t, lake.Close()) })
@@ -47,17 +47,18 @@ func newTestConfig(t *testing.T) DataLakeConfig {
 
 // openTestDataLake opens the store named "store" with config, closed when the test ends.
 func openTestDataLake(t *testing.T, config DataLakeConfig) *dataLakeWriter {
-	opened, err := NewDataLakeWriter(context.Background(), "store", config)
+	opened, err := NewDataLakeWriter(t.Context(), "store", config)
 	require.NoError(t, err)
 	lake := opened.(*dataLakeWriter)
-	t.Cleanup(func() { _ = lake.Close() })
+	// t.Context() is cancelled before cleanups run, which fails the store; closing it waits for its goroutines.
+	t.Cleanup(func() { _ = lake.Close(context.WithoutCancel(t.Context())) })
 	return lake
 }
 
 // openTestStoreBucket opens a second handle on the store named "store" in the bucket config names, for reading and
 // writing its batch files without going through the store. The handle is closed when the test ends.
 func openTestStoreBucket(t *testing.T, config DataLakeConfig) *storeBucket {
-	bucket, err := blob.OpenBucket(context.Background(), config.BucketURL)
+	bucket, err := blob.OpenBucket(t.Context(), config.BucketURL)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, bucket.Close()) })
 	return newStoreBucket(bucket, "store")
@@ -71,7 +72,7 @@ func testValue(key uint64) []byte {
 // putTestKeys writes testValue() at each key from first to last.
 func putTestKeys(t *testing.T, lake datalaketypes.DataLakeWriter, first uint64, last uint64) {
 	for key := first; key <= last; key++ {
-		require.NoError(t, lake.Put(context.Background(), key, testValue(key)))
+		require.NoError(t, lake.Put(t.Context(), key, testValue(key)))
 	}
 }
 
@@ -88,7 +89,7 @@ func keyRange(first uint64, last uint64) []uint64 {
 func listTestFiles(t *testing.T, storeBucket *storeBucket) []string {
 	var names []string
 	for pageToken := blob.FirstPageToken; len(pageToken) > 0; {
-		page, nextPageToken, err := storeBucket.ListPage(context.Background(), "", pageToken)
+		page, nextPageToken, err := storeBucket.ListPage(t.Context(), "", pageToken)
 		require.NoError(t, err)
 		names = append(names, page...)
 		pageToken = nextPageToken
@@ -107,7 +108,7 @@ func testFileNames(batches ...BatchDescriptor) []string {
 
 // readTestMetadata reads the store's metadata file, bypassing the store.
 func readTestMetadata(t *testing.T, storeBucket *storeBucket) storeMetadata {
-	data, found, err := storeBucket.ReadMetadata(context.Background())
+	data, found, err := storeBucket.ReadMetadata(t.Context())
 	require.NoError(t, err)
 	require.True(t, found)
 	metadata, err := deserializeStoreMetadata(data)
@@ -120,7 +121,7 @@ func readTestStoreState(t *testing.T, config DataLakeConfig) testStoreState {
 	storeBucket := openTestStoreBucket(t, config)
 	files := make(map[string][]byte)
 	for _, name := range listTestFiles(t, storeBucket) {
-		data, err := storeBucket.bucket.ReadAll(context.Background(), storeBucket.prefix+name)
+		data, err := storeBucket.bucket.ReadAll(t.Context(), storeBucket.prefix+name)
 		require.NoError(t, err)
 		files[name] = data
 	}
@@ -138,7 +139,7 @@ func writeTestBatchFile(t *testing.T, config DataLakeConfig, storeBucket *storeB
 
 // iterateTestKeys returns the keys an iterator from startKey visits, checking each value.
 func iterateTestKeys(t *testing.T, iterator datalaketypes.DataLakeIterator) []uint64 {
-	ctx := context.Background()
+	ctx := t.Context()
 	defer func() { require.NoError(t, iterator.Close()) }()
 	var keys []uint64
 	for {
@@ -156,7 +157,7 @@ func iterateTestKeys(t *testing.T, iterator datalaketypes.DataLakeIterator) []ui
 
 // Checks the value Get() and Has() report for the provided key.
 func requireValue(t *testing.T, reader datalaketypes.DataLakeReader, key uint64, expected []byte) {
-	ctx := context.Background()
+	ctx := t.Context()
 	value, ok, err := reader.Get(ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, expected != nil, ok, "key %d", key)
@@ -170,7 +171,7 @@ func TestDataLakeWritesOneFilePerBatch(t *testing.T) {
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 10, 21)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	require.Equal(t, testFileNames(BatchDescriptor{10, 13}, BatchDescriptor{14, 17}, BatchDescriptor{18, 21}),
 		listTestFiles(t, openTestStoreBucket(t, config)))
@@ -189,12 +190,12 @@ func TestDataLakeWritesOneFilePerBatch(t *testing.T) {
 }
 
 func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}), listTestFiles(t, storeBucket))
 	metadata := readTestMetadata(t, storeBucket)
@@ -207,14 +208,16 @@ func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
 	requireValue(t, reader, 6, nil)
 
 	unchanged := openTestDataLake(t, config)
-	require.NoError(t, unchanged.Close())
+	require.NoError(t, unchanged.Close(t.Context()))
 	require.True(t, metadata.SameContent(readTestMetadata(t, storeBucket)), "closing a store not written again")
 
 	reopened := openTestDataLake(t, config)
-	require.Equal(t, uint64(6), reopened.GetDurableWatermark())
+	durable, err := reopened.GetDurableWatermark(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(6), durable)
 	require.ErrorContains(t, reopened.Put(ctx, 7, testValue(7)), "gap")
 	putTestKeys(t, reopened, 6, 9)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 
 	metadata = readTestMetadata(t, storeBucket)
 	require.Equal(t, uint64(10), metadata.durableWatermark)
@@ -227,16 +230,16 @@ func TestDataLakeCloseWritesThePartialBatch(t *testing.T) {
 }
 
 func TestDataLakeReaderSurvivesTheCompletionOfAPartialBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	reader := openTestDataLakeReader(t, config)
 
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 6, 7)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 
 	for key := uint64(0); key <= 5; key++ {
 		requireValue(t, reader, key, testValue(key))
@@ -250,12 +253,12 @@ func TestDataLakeReaderSurvivesTheCompletionOfAPartialBatch(t *testing.T) {
 }
 
 func TestDataLakeContinuationIsNotDuplicatedAfterACrash(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	partial, found, err := storeBucket.ReadMetadata(ctx)
 	require.NoError(t, err)
 	require.True(t, found)
@@ -264,30 +267,32 @@ func TestDataLakeContinuationIsNotDuplicatedAfterACrash(t *testing.T) {
 	// lands.
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 6, 9)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.NoError(t, storeBucket.WriteMetadata(ctx, partial))
 
 	recovered := openTestDataLake(t, config)
-	require.Equal(t, uint64(6), recovered.GetDurableWatermark())
+	durable, err := recovered.GetDurableWatermark(ctx)
+	require.NoError(t, err)
+	require.Equal(t, uint64(6), durable)
 	putTestKeys(t, recovered, 6, 9)
-	require.NoError(t, recovered.Close())
+	require.NoError(t, recovered.Close(t.Context()))
 	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(0, 9), iterateTestKeys(t, iterator))
 }
 
 func TestDataLakeBatchSizeChangeTakesEffectAfterThePartialBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	config.BatchSize = 3
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 6, 10)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	metadata := readTestMetadata(t, storeBucket)
 	require.Equal(t, []BatchSizeChange{{start: 0, batchSize: 4}, {start: 8, batchSize: 3}},
 		metadata.history.Changes())
@@ -300,12 +305,12 @@ func TestDataLakeBatchSizeChangeTakesEffectAfterThePartialBatch(t *testing.T) {
 }
 
 func TestDataLakeForkRollbackIntoThePartialBatchShortensIt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	partial := readTestStoreState(t, config)
 
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 6))
@@ -325,18 +330,18 @@ func TestDataLakeForkRollbackIntoThePartialBatchShortensIt(t *testing.T) {
 
 	forked := openTestDataLake(t, config)
 	require.NoError(t, forked.Put(ctx, 5, []byte("forked")))
-	require.NoError(t, forked.Close())
+	require.NoError(t, forked.Close(t.Context()))
 	reader = openTestDataLakeReader(t, config)
 	requireValue(t, reader, 4, testValue(4))
 	requireValue(t, reader, 5, []byte("forked"))
 }
 
 func TestDataLakeIteratesAcrossBatches(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 5, 42)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	for _, queueSize := range []int{1, 3, 50} {
 		config.IteratorQueueSize = queueSize
@@ -354,11 +359,11 @@ func TestDataLakeIteratesAcrossBatches(t *testing.T) {
 }
 
 func TestDataLakeIteratorStopsEarly(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 99)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	ok, err := iterator.Next(ctx)
@@ -368,12 +373,12 @@ func TestDataLakeIteratorStopsEarly(t *testing.T) {
 }
 
 func TestDataLakeBatchSizeChangeIsRecordedWithItsFirstBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 7)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	config.BatchSize = 3
 	reopened := openTestDataLake(t, config)
@@ -383,7 +388,7 @@ func TestDataLakeBatchSizeChangeIsRecordedWithItsFirstBatch(t *testing.T) {
 		"no batch of the new size is durable yet")
 
 	putTestKeys(t, reopened, 10, 13)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	metadata := readTestMetadata(t, storeBucket)
 	require.Equal(t, []BatchSizeChange{{start: 0, batchSize: 4}, {start: 8, batchSize: 3}},
 		metadata.history.Changes())
@@ -402,16 +407,18 @@ func TestDataLakeOpenSweepsFilesAboveTheDurableWatermark(t *testing.T) {
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 7)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	// Batch files left by crashes: one committed before its metadata write, one of a batch size since abandoned.
 	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{8, 11})
 	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{8, 9})
 	reopened := openTestDataLake(t, config)
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}), listTestFiles(t, storeBucket))
-	require.Equal(t, uint64(8), reopened.GetDurableWatermark())
+	durable, err := reopened.GetDurableWatermark(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, uint64(8), durable)
 	putTestKeys(t, reopened, 8, 11)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 }
 
 func TestDataLakeFirstOpenWritesGenesisMetadata(t *testing.T) {
@@ -422,11 +429,11 @@ func TestDataLakeFirstOpenWritesGenesisMetadata(t *testing.T) {
 	require.Equal(t, uint64(1), metadata.sequenceNumber)
 	require.True(t, metadata.IsEmpty())
 	require.Empty(t, metadata.history.Changes())
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 }
 
 func TestDataLakeOpenRefusesAStoreWithBatchFilesButNoMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	// A violation of the store's invariant: every store writes its metadata before its first batch file.
@@ -443,52 +450,52 @@ func TestDataLakeOpenRefusesAStoreWithBatchFilesButNoMetadata(t *testing.T) {
 func TestDataLakeOpenRefusesToSweepForeignFiles(t *testing.T) {
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
-	require.NoError(t, storeBucket.bucket.WriteAll(context.Background(), "store/12345", []byte("x"), nil))
-	_, err := NewDataLakeWriter(context.Background(), "store", config)
+	require.NoError(t, storeBucket.bucket.WriteAll(t.Context(), "store/12345", []byte("x"), nil))
+	_, err := NewDataLakeWriter(t.Context(), "store", config)
 	require.ErrorContains(t, err, "did not write")
 }
 
 func TestDataLakeCatchUpComparesValuesPutAgain(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	matching := openTestDataLake(t, config)
 	putTestKeys(t, matching, 2, 11)
 	putTestKeys(t, matching, 12, 15)
-	require.NoError(t, matching.Close())
+	require.NoError(t, matching.Close(t.Context()))
 	require.Equal(t, uint64(16), readTestMetadata(t, openTestStoreBucket(t, config)).durableWatermark)
 
 	mismatched := openTestDataLake(t, config)
 	require.NoError(t, mismatched.Put(ctx, 6, testValue(6)))
 	require.NoError(t, mismatched.Put(ctx, 7, []byte("a different value")), "a put is accepted before comparing")
-	require.ErrorContains(t, mismatched.Close(), "key 7 was put again")
+	require.ErrorContains(t, mismatched.Close(t.Context()), "key 7 was put again")
 }
 
 func TestDataLakeCatchUpSkipsPrunedKeys(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	pruned := openTestDataLake(t, config)
 	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 8))
-	require.NoError(t, pruned.Close())
+	require.NoError(t, pruned.Close(t.Context()))
 
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.Put(ctx, 1, []byte("anything")), "a pruned key is not compared")
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 }
 
 func TestDataLakeCatchUpHoldsDeletesBelowTheKeysNotYetCompared(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	faulty, config := newFaultyBucket(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 15)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	// Holds the comparison of key 4 until released, by holding every read of its batch file.
 	release := make(chan struct{})
@@ -509,69 +516,79 @@ func TestDataLakeCatchUpHoldsDeletesBelowTheKeysNotYetCompared(t *testing.T) {
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 4, 10)
 	require.NoError(t, reopened.PruneBelow(ctx, 12))
-	require.Eventually(t, func() bool { return reopened.GetDeletionWatermark() == 4 },
-		5*time.Second, time.Millisecond, "the batch below the key waiting to be compared is deleted")
-	require.Never(t, func() bool { return reopened.GetDeletionWatermark() > 4 },
-		100*time.Millisecond, time.Millisecond, "the batch of the key waiting to be compared is kept")
+	require.Eventually(t, func() bool {
+		watermark, err := reopened.GetDeletionWatermark(ctx)
+		return err == nil && watermark == 4
+	}, 5*time.Second, time.Millisecond, "the batch below the key waiting to be compared is deleted")
+	require.Never(t, func() bool {
+		watermark, err := reopened.GetDeletionWatermark(ctx)
+		return err != nil || watermark > 4
+	}, 100*time.Millisecond, time.Millisecond, "the batch of the key waiting to be compared is kept")
 	releaseHold()
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.Equal(t, uint64(8), readTestMetadata(t, openTestStoreBucket(t, config)).deletionWatermark,
 		"the deletes resume once the comparison is made")
 }
 
 func TestDataLakePruneBeforeTheFirstPutRemovesNothing(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.PruneBelow(ctx, 8))
-	first, ok := reopened.GetFirstKey()
+	first, ok, err := reopened.GetFirstKey(ctx)
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, uint64(0), first)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.Equal(t, uint64(0), readTestMetadata(t, storeBucket).deletionWatermark)
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}, BatchDescriptor{8, 11}),
 		listTestFiles(t, storeBucket))
 }
 
 func TestDataLakeCatchUpPruneStopsBelowTheKeyLastPutAgain(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 23)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 4, 9)
 	require.NoError(t, reopened.PruneBelow(ctx, 20))
-	require.Eventually(t, func() bool { return reopened.GetDeletionWatermark() == 8 },
-		5*time.Second, time.Millisecond, "the batches below the batch of the key last put again are deleted")
+	require.Eventually(t, func() bool {
+		watermark, err := reopened.GetDeletionWatermark(ctx)
+		return err == nil && watermark == 8
+	}, 5*time.Second, time.Millisecond, "the batches below the batch of the key last put again are deleted")
 	// By now the values put again are compared, so no comparison waiting in the queue holds the deletes back.
-	require.Never(t, func() bool { return reopened.GetDeletionWatermark() > 8 },
-		100*time.Millisecond, time.Millisecond, "the batch of the key last put again is kept")
+	require.Never(t, func() bool {
+		watermark, err := reopened.GetDeletionWatermark(ctx)
+		return err != nil || watermark > 8
+	}, 100*time.Millisecond, time.Millisecond, "the batch of the key last put again is kept")
 	putTestKeys(t, reopened, 10, 23)
-	require.NoError(t, reopened.Close(), "the comparator reads every batch file past the key last put again")
+	require.NoError(t, reopened.Close(t.Context()),
+		"the comparator reads every batch file past the key last put again")
 }
 
 func TestDataLakeCatchUpFailsAKeyPutAgainOutOfOrder(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.Put(ctx, 6, testValue(6)))
 	require.NoError(t, reopened.Put(ctx, 5, testValue(5)))
-	require.ErrorContains(t, reopened.Close(), "keys put again must ascend")
+	require.ErrorContains(t, reopened.Close(t.Context()), "keys put again must ascend")
 }
 
 func TestDataLakeValidatesPuts(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	config.MaxValueSize = 10
 	lake := openTestDataLake(t, config)
@@ -581,24 +598,24 @@ func TestDataLakeValidatesPuts(t *testing.T) {
 	require.ErrorContains(t, lake.Put(ctx, 55, nil), "gap")
 	putTestKeys(t, lake, 54, 55)
 	require.ErrorContains(t, lake.Put(ctx, 55, testValue(55)), "not yet durable")
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.Put(ctx, 51, testValue(51)), "a durable key is caught up")
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 }
 
 func TestDataLakePrunesWholeBatches(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	pruned := openTestDataLake(t, config)
 	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 6))
 	require.ErrorContains(t, pruned.PruneBelow(ctx, 12), "highest key")
-	require.NoError(t, pruned.Close())
+	require.NoError(t, pruned.Close(t.Context()))
 
 	require.Equal(t, testFileNames(BatchDescriptor{4, 7}, BatchDescriptor{8, 11}),
 		listTestFiles(t, storeBucket))
@@ -617,36 +634,37 @@ func TestDataLakePrunesWholeBatches(t *testing.T) {
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 11, 11)
 	require.NoError(t, reopened.PruneBelow(ctx, 9))
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.Equal(t, testFileNames(BatchDescriptor{8, 11}), listTestFiles(t, storeBucket))
 	require.Equal(t, uint64(8), readTestMetadata(t, storeBucket).deletionWatermark)
 }
 
 func TestDataLakePruneKeepsTheLastCommittedBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 6, 8)
 	// Batch 4 to 7 is the last committed batch whether or not its write has landed: until it does, the partial
 	// batch file of keys 4 and 5 is.
 	require.NoError(t, reopened.PruneBelow(ctx, 8))
-	first, ok := reopened.GetFirstKey()
+	first, ok, err := reopened.GetFirstKey(ctx)
+	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, uint64(4), first)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 }
 
 func TestDataLakeCrashAfterAPruneIntoThePartialBatchLeavesAWorkingStore(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 6, 6)
@@ -671,50 +689,50 @@ func TestDataLakeCrashAfterAPruneIntoThePartialBatchLeavesAWorkingStore(t *testi
 	require.Equal(t, uint64(6), metadata.durableWatermark)
 
 	// A crash before the batch completes, which leaves that metadata in place.
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.NoError(t, storeBucket.WriteMetadata(ctx, crashed))
 
 	recovered := openTestDataLake(t, config)
 	putTestKeys(t, recovered, 6, 9)
-	require.NoError(t, recovered.Close())
+	require.NoError(t, recovered.Close(t.Context()))
 	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, keyRange(4, 9), iterateTestKeys(t, iterator))
 }
 
 func TestDataLakePrunesTheHistory(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 7)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	config.BatchSize = 2
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 8, 11)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.Len(t, readTestMetadata(t, storeBucket).history.Changes(), 2)
 
 	pruned := openTestDataLake(t, config)
 	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 10))
-	require.NoError(t, pruned.Close())
+	require.NoError(t, pruned.Close(t.Context()))
 	require.Equal(t, []BatchSizeChange{{start: 8, batchSize: 2}},
 		readTestMetadata(t, storeBucket).history.Changes())
 	require.Equal(t, testFileNames(BatchDescriptor{10, 11}), listTestFiles(t, storeBucket))
 }
 
 func TestDataLakeForkRollback(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 7)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	config.BatchSize = 2
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 8, 11)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	sequence := readTestMetadata(t, storeBucket).sequenceNumber
 
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 6))
@@ -729,7 +747,7 @@ func TestDataLakeForkRollback(t *testing.T) {
 	for key := uint64(6); key <= 9; key++ {
 		require.NoError(t, forked.Put(ctx, key, []byte("forked")), "the rolled back keys take new values")
 	}
-	require.NoError(t, forked.Close())
+	require.NoError(t, forked.Close(t.Context()))
 	reader := openTestDataLakeReader(t, config)
 	requireValue(t, reader, 5, testValue(5))
 	requireValue(t, reader, 6, []byte("forked"))
@@ -739,16 +757,16 @@ func TestDataLakeForkRollback(t *testing.T) {
 }
 
 func TestDataLakeRollbackDeletesThePrunedFiles(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 27)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	pruned := openTestDataLake(t, config)
 	putTestKeys(t, pruned, 27, 27)
 	require.NoError(t, pruned.PruneBelow(ctx, 20))
-	require.NoError(t, pruned.Close())
+	require.NoError(t, pruned.Close(t.Context()))
 	// The batch files of pruned keys that the deleter has not yet deleted. Pruned keys may have any subset of their
 	// batch files left, gaps included.
 	for _, batch := range []BatchDescriptor{{8, 11}, {16, 19}} {
@@ -770,12 +788,12 @@ func TestDataLakeRollbackDeletesThePrunedFiles(t *testing.T) {
 }
 
 func TestDataLakeRollbackRefusesAMissingPartialBatchFile(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	// A violation of the store's invariant: the batch file of the partial batch is gone.
 	require.NoError(t, storeBucket.DeleteFile(ctx, BatchDescriptor{4, 7}.FileName()))
 	damaged := readTestStoreState(t, config)
@@ -790,16 +808,16 @@ func TestDataLakeRollbackRefusesAMissingPartialBatchFile(t *testing.T) {
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 4))
 	require.Equal(t, uint64(4), readTestMetadata(t, storeBucket).durableWatermark)
 	require.Equal(t, testFileNames(BatchDescriptor{0, 3}), listTestFiles(t, storeBucket))
-	require.NoError(t, openTestDataLake(t, config).Close())
+	require.NoError(t, openTestDataLake(t, config).Close(t.Context()))
 }
 
 func TestDataLakeRollbackRefusesAGapInTheKeptKeys(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 15)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	// A violation of the store's invariant: a batch file inside the store's keys is gone.
 	require.NoError(t, storeBucket.DeleteFile(ctx, BatchDescriptor{4, 7}.FileName()))
 	damaged := readTestStoreState(t, config)
@@ -819,11 +837,11 @@ func TestDataLakeRollbackRefusesAGapInTheKeptKeys(t *testing.T) {
 }
 
 func TestDataLakeRollbackRefusesATargetBelowTheFirstKey(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 20, 27)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	before := readTestStoreState(t, config)
 
 	require.ErrorContains(t, RollBackDataLake(ctx, "store", config, 3), "below the store's first key")
@@ -831,7 +849,7 @@ func TestDataLakeRollbackRefusesATargetBelowTheFirstKey(t *testing.T) {
 }
 
 func TestDataLakeRollbackRefusesAStoreWithBatchFilesButNoMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 3), "a store never written is left alone")
 
@@ -850,7 +868,7 @@ func TestDataLakeRollbackRefusesAStoreWithBatchFilesButNoMetadata(t *testing.T) 
 func setUpFourteenKeys(t *testing.T, config DataLakeConfig) {
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 13)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 }
 
 // Leaves the store of setUpFourteenKeys() with the keys below 8 pruned, and the batch file of batch 0 to 3 left behind
@@ -859,8 +877,8 @@ func setUpFourteenKeysWithPrunedFilesLeft(t *testing.T, config DataLakeConfig) {
 	setUpFourteenKeys(t, config)
 	pruned := openTestDataLake(t, config)
 	putTestKeys(t, pruned, 13, 13)
-	require.NoError(t, pruned.PruneBelow(context.Background(), 8))
-	require.NoError(t, pruned.Close())
+	require.NoError(t, pruned.PruneBelow(t.Context(), 8))
+	require.NoError(t, pruned.Close(t.Context()))
 	writeTestBatchFile(t, config, openTestStoreBucket(t, config), BatchDescriptor{0, 3})
 }
 
@@ -878,7 +896,7 @@ func crashAtOperation(faulty *faultyBucket, crash int64) *atomic.Int64 {
 }
 
 func TestDataLakeRollbackFinishesAfterACrashAnywhere(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	scenarios := []struct {
 		// Describes the scenario.
 		name string
@@ -923,7 +941,7 @@ func TestDataLakeRollbackFinishesAfterACrashAnywhere(t *testing.T) {
 }
 
 func TestDataLakeBatchWriteFailureFailsTheStore(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	faulty, config := newFaultyBucket(t)
 	lake := openTestDataLake(t, config)
 	faulty.SetHook(func(_ context.Context, op string, key string) error {
@@ -933,39 +951,95 @@ func TestDataLakeBatchWriteFailureFailsTheStore(t *testing.T) {
 		return nil
 	})
 	putTestKeys(t, lake, 0, 3)
-	require.ErrorContains(t, lake.Close(), "commit batch")
+	require.ErrorContains(t, lake.Close(t.Context()), "commit batch")
 	require.Error(t, lake.Put(ctx, 4, nil))
 	faulty.SetHook(nil)
 	require.Empty(t, listTestFiles(t, openTestStoreBucket(t, config)), "a failed batch leaves no batch file")
 }
 
+func TestDataLakeBlockingCallsReturnWhenTheirContextEnds(t *testing.T) {
+	faulty, config := newFaultyBucket(t)
+	config.WorkBufferSize = 1
+	config.RequestBufferSize = 1
+	lake := openTestDataLake(t, config)
+
+	// Stalls every batch file commit until released, as a bucket that never answers would.
+	release := make(chan struct{})
+	releaseHold := sync.OnceFunc(func() { close(release) })
+	// A failed assertion must release the hold too, or closing the store waits on the commit forever.
+	defer releaseHold()
+	faulty.SetHook(func(ctx context.Context, op string, key string) error {
+		if op == "commit" && !strings.HasSuffix(key, lakecommon.MetadataObjectName) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+
+	var putErr error
+	for key := uint64(0); key < 1000 && putErr == nil; key++ {
+		putCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		putErr = lake.Put(putCtx, key, testValue(key))
+		cancel()
+	}
+	require.ErrorIs(t, putErr, context.DeadlineExceeded, "a put waiting on the stalled commit gives up")
+
+	getCtx, cancelGet := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancelGet()
+	_, err := lake.GetDurableWatermark(getCtx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	closeCtx, cancelClose := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancelClose()
+	require.ErrorIs(t, lake.Close(closeCtx), context.DeadlineExceeded)
+}
+
+func TestDataLakeFailsWhenItsContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opened, err := NewDataLakeWriter(ctx, "store", newTestConfig(t))
+	require.NoError(t, err)
+	lake := opened.(*dataLakeWriter)
+	cancel()
+	select {
+	case <-lake.done:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the control loop did not exit once the store's context ended")
+	}
+	require.ErrorIs(t, lake.Close(t.Context()), context.Canceled)
+	require.Error(t, lake.Put(t.Context(), 0, testValue(0)))
+}
+
 func TestDataLakeReportsAMissingFileAsCorruption(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 7)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	require.NoError(t, openTestStoreBucket(t, config).DeleteFile(ctx, BatchDescriptor{4, 7}.FileName()))
 
 	_, _, err := openTestDataLakeReader(t, config).Get(ctx, 5)
 	require.ErrorContains(t, err, "possible data corruption")
 	reopened := openTestDataLake(t, config)
 	require.NoError(t, reopened.Put(ctx, 5, testValue(5)), "a put is accepted before comparing")
-	require.ErrorContains(t, reopened.Close(), "possible data corruption")
+	require.ErrorContains(t, reopened.Close(t.Context()), "possible data corruption")
 }
 
 func TestDataLakeReaderExplainsMissingFiles(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 11)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	reader := openTestDataLakeReader(t, config)
 
 	pruned := openTestDataLake(t, config)
 	putTestKeys(t, pruned, 11, 11)
 	require.NoError(t, pruned.PruneBelow(ctx, 4))
-	require.NoError(t, pruned.Close())
+	require.NoError(t, pruned.Close(t.Context()))
 	_, _, err := reader.Get(ctx, 2)
 	require.ErrorContains(t, err, "key 2 has been pruned")
 
@@ -983,7 +1057,7 @@ func TestDataLakeReaderExplainsMissingFiles(t *testing.T) {
 }
 
 func TestDataLakeReaderReadsTheDurableKeys(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	_, found, err := OpenDataLakeReader(ctx, "store", config)
 	require.NoError(t, err)
@@ -991,7 +1065,7 @@ func TestDataLakeReaderReadsTheDurableKeys(t *testing.T) {
 
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 3, 13)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	reader := openTestDataLakeReader(t, config)
 	first, ok := reader.GetFirstKey()
@@ -1017,7 +1091,7 @@ func TestDataLakeReaderReadsTheDurableKeys(t *testing.T) {
 }
 
 func TestReadBatchHistoryReportsTheRecordedBatches(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	_, found, err := ReadBatchHistory(ctx, "store", config)
 	require.NoError(t, err)
@@ -1025,7 +1099,7 @@ func TestReadBatchHistoryReportsTheRecordedBatches(t *testing.T) {
 
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 3, 13)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	history, found, err := ReadBatchHistory(ctx, "store", config)
 	require.NoError(t, err)
@@ -1045,16 +1119,16 @@ func TestDataLakeMetadataSequenceIncreasesWithEachWrite(t *testing.T) {
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 3)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	first := readTestMetadata(t, storeBucket).sequenceNumber
 	reopened := openTestDataLake(t, config)
 	putTestKeys(t, reopened, 4, 7)
-	require.NoError(t, reopened.Close())
+	require.NoError(t, reopened.Close(t.Context()))
 	require.Greater(t, readTestMetadata(t, storeBucket).sequenceNumber, first)
 }
 
 func TestDataLakeRefusesTheMetadataOfASparseStore(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	metadata := storeMetadata{sequenceNumber: 1}.Serialize()
 	metadata[7] = 2
@@ -1064,7 +1138,7 @@ func TestDataLakeRefusesTheMetadataOfASparseStore(t *testing.T) {
 }
 
 func TestDataLakeRefusesInvalidNamesAndDisabledConfigs(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	_, err := NewDataLakeWriter(ctx, "a/b", config)
 	require.ErrorContains(t, err, "invalid store name")
@@ -1077,24 +1151,24 @@ func TestDataLakeRefusesInvalidNamesAndDisabledConfigs(t *testing.T) {
 }
 
 func TestDataLakeCallsFailAfterClose(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	lake := openTestDataLake(t, newTestConfig(t))
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
-	require.NoError(t, lake.Close(), "closing again returns the same outcome")
+	require.NoError(t, lake.Close(t.Context()))
+	require.NoError(t, lake.Close(t.Context()), "closing again returns the same outcome")
 	require.ErrorContains(t, lake.Put(ctx, 6, nil), "closed")
 	require.ErrorContains(t, lake.PruneBelow(ctx, 1), "closed")
 }
 
 func TestDataLakeIteratorStartsInsideABatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	config.BatchSize = 64
 	lake := openTestDataLake(t, config)
 	for key := uint64(0); key < 64; key++ {
 		require.NoError(t, lake.Put(ctx, key, bytes.Repeat(testValue(key), 50)))
 	}
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 30)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, iterator.Close()) }()
@@ -1109,12 +1183,12 @@ func TestDataLakeIteratorStartsInsideABatch(t *testing.T) {
 }
 
 func TestDataLakeReadsTripOnACorruptStoredLength(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 3)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	// Corrupt the stored length of key 1's value, which every read of a later key in the batch scans past.
 	key := storeBucket.batchFileKey(BatchDescriptor{0, 3})
@@ -1144,13 +1218,13 @@ func TestDataLakeReadsTripOnACorruptStoredLength(t *testing.T) {
 // stored without compression. It returns that batch file's key in the bucket and the bytes of the rewrite of it the
 // next writer commits: zstd compressed, holding keys 4 to 6.
 func setUpRewrittenPartialBatch(t *testing.T, config DataLakeConfig) (key string, rewritten []byte) {
-	ctx := context.Background()
+	ctx := t.Context()
 	storeBucket := openTestStoreBucket(t, config)
 	key = storeBucket.batchFileKey(BatchDescriptor{4, 7})
 	config.Compression = lakecommon.CompressionNone
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 	original, err := storeBucket.bucket.ReadAll(ctx, key)
 	require.NoError(t, err)
 	metadata, found, err := storeBucket.ReadMetadata(ctx)
@@ -1160,7 +1234,7 @@ func setUpRewrittenPartialBatch(t *testing.T, config DataLakeConfig) (key string
 	config.Compression = lakecommon.CompressionZstd
 	rewriter := openTestDataLake(t, config)
 	putTestKeys(t, rewriter, 6, 6)
-	require.NoError(t, rewriter.Close())
+	require.NoError(t, rewriter.Close(t.Context()))
 	rewritten, err = storeBucket.bucket.ReadAll(ctx, key)
 	require.NoError(t, err)
 	require.NotEqual(t, len(original), len(rewritten))
@@ -1183,7 +1257,7 @@ func replaceOnFirstStream(faulty *faultyBucket, key string, replacement []byte) 
 }
 
 func TestDataLakeReadsOpenTheBatchFileOnce(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	faulty, config := newFaultyBucket(t)
 	key, _ := setUpRewrittenPartialBatch(t, config)
 	reader := openTestDataLakeReader(t, config)
@@ -1204,7 +1278,7 @@ func TestDataLakeReadsOpenTheBatchFileOnce(t *testing.T) {
 }
 
 func TestDataLakeReadsSurviveARewriteOfThePartialBatch(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	// An open read stays on the version of the batch file it opened.
 	t.Run("get", func(t *testing.T) {
 		faulty, config := newFaultyBucket(t)
@@ -1227,12 +1301,12 @@ func TestDataLakeReadsSurviveARewriteOfThePartialBatch(t *testing.T) {
 }
 
 func TestDataLakeGetChecksTheValueSizeBeforeReadingIt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	config.Compression = lakecommon.CompressionNone
 	lake := openTestDataLake(t, config)
 	require.NoError(t, lake.Put(ctx, 0, bytes.Repeat([]byte{1}, 1000)))
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	// The stored length is more than this reader's limit allows, as a corrupted length would be.
 	config.MaxValueSize = 100
@@ -1241,11 +1315,11 @@ func TestDataLakeGetChecksTheValueSizeBeforeReadingIt(t *testing.T) {
 }
 
 func TestDataLakeReadsCheckTheDecodedValueSize(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	require.NoError(t, lake.Put(ctx, 0, bytes.Repeat([]byte{1}, 1000)))
-	require.NoError(t, lake.Close())
+	require.NoError(t, lake.Close(t.Context()))
 
 	// The value compresses to fewer stored bytes than the limit allows, so only its decoded size exceeds it.
 	config.MaxValueSize = 100
@@ -1260,7 +1334,7 @@ func TestDataLakeReadsCheckTheDecodedValueSize(t *testing.T) {
 }
 
 func TestDataLakeMetadataIsCapped(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	oversized := make([]byte, lakecommon.MaxMetadataObjectSize+1)

@@ -2,7 +2,6 @@ package seqlake
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -34,7 +33,7 @@ func encodeTestBatch(t *testing.T, config DataLakeConfig, keyCount uint64, value
 	storeBucket := newStoreBucket(bucket, "store")
 	batch := BatchDescriptor{First: 0, Last: keyCount - 1}
 	size := writeTestBatchFileWithValues(t, config, storeBucket, batch, values)
-	file, err := bucket.ReadAll(context.Background(), storeBucket.batchFileKey(batch))
+	file, err := bucket.ReadAll(t.Context(), storeBucket.batchFileKey(batch))
 	require.NoError(t, err)
 	require.Equal(t, uint64(len(file)), size)
 	return file
@@ -52,7 +51,7 @@ func writeTestBatchFileWithValues(
 	compressor, err := zstd.NewWriter(nil, config.Zstd.EncoderOptions()...)
 	require.NoError(t, err)
 	result := lakecommon.NewWriteResult(batch.End())
-	writer := openBatchFileWriter(context.Background(), storeBucket, batch, config.Compression, result)
+	writer := openBatchFileWriter(t.Context(), storeBucket, batch, config.Compression, result)
 	for _, value := range values {
 		stored := value
 		if config.Compression == lakecommon.CompressionZstd {
@@ -307,7 +306,7 @@ func readTestBatchFile(
 	file []byte,
 	startKey uint64,
 ) error {
-	ctx := context.Background()
+	ctx := t.Context()
 	bucket := memblob.OpenBucket(nil)
 	t.Cleanup(func() { require.NoError(t, bucket.Close()) })
 	storeBucket := newStoreBucket(bucket, "store")

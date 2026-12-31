@@ -35,6 +35,9 @@ var _ datalaketypes.DataLakeWriter = (*dataLakeWriter)(nil)
 
 // dataLakeWriter is a datalaketypes.DataLakeWriter backed by a Go CDK blob bucket. Goroutine safe.
 type dataLakeWriter struct {
+	// Bounds the store's lifetime: once it ends, the store fails.
+	ctx context.Context
+
 	// The bucket named by the config. The control loop closes it when it exits.
 	bucket *blob.Bucket
 
@@ -119,6 +122,7 @@ type dataLakeWriter struct {
 // Opens a store for writing, creating it if it does not exist. Before returning, it deletes every batch file at or
 // above the durable watermark, which no reader of the store reads.
 func NewDataLakeWriter(
+	// Bounds the store's lifetime: once it ends, the store fails.
 	ctx context.Context,
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
@@ -166,15 +170,16 @@ func NewDataLakeWriter(
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
 	}
 
-	pipeline, err := newBatchPipeline(storeBucket, config, metrics)
+	pipeline, err := newBatchPipeline(ctx, storeBucket, config, metrics)
 	if err != nil {
 		return nil, fmt.Errorf("create the pipeline of store %q: %w", storeName, err)
 	}
-	metadataWriter := newMetadataWriter(storeBucket)
-	deleter := newBatchDeleter(storeBucket, metadata.DeletionWatermark())
+	metadataWriter := newMetadataWriter(ctx, storeBucket)
+	deleter := newBatchDeleter(ctx, storeBucket, metadata.DeletionWatermark())
 	requestQueue := metrics.NewQueueMeter("datalake_request")
-	metricsCtx, metricsCancel := context.WithCancel(context.Background())
+	metricsCtx, metricsCancel := context.WithCancel(ctx)
 	lake := &dataLakeWriter{
+		ctx:                        ctx,
 		bucket:                     bucket,
 		metadataWriter:             metadataWriter,
 		pipeline:                   pipeline,
@@ -206,9 +211,12 @@ func NewDataLakeWriter(
 	}
 	requestQueue.SampleDepth(metricsCtx, metricsSampleIntervalSeconds, func() int { return len(lake.requests) })
 	commonmetrics.StartPeriodicSampling(metricsCtx, metricsSampleIntervalSeconds, func() {
-		b := lake.bounds()
-		metrics.ReportWatermarks(b.nextKey, b.watermark)
-		metrics.ReportKeyCount(b.keyCount)
+		b, err := lake.bounds(metricsCtx)
+		if err != nil {
+			return
+		}
+		metrics.ReportWatermarks(metricsCtx, b.nextKey, b.watermark)
+		metrics.ReportKeyCount(metricsCtx, b.keyCount)
 	})
 	go lake.run()
 	return lake, nil
@@ -325,7 +333,7 @@ func openBucket(ctx context.Context, config DataLakeConfig) (*blob.Bucket, error
 // the value is larger than the configured limit.
 func (s *dataLakeWriter) Put(ctx context.Context, key uint64, value []byte) error {
 	started := time.Now()
-	defer func() { s.metrics.RecordPutCall(time.Since(started)) }()
+	defer func() { s.metrics.RecordPutCall(ctx, time.Since(started)) }()
 	if err := lakecommon.CheckValueSize(uint64(len(value)), s.config.MaxValueSize); err != nil {
 		return fmt.Errorf("put key %d: %w", key, err)
 	}
@@ -361,29 +369,44 @@ func (s *dataLakeWriter) PruneBelow(ctx context.Context, key uint64) error {
 }
 
 // GetDurableWatermark returns the durable watermark. See datalaketypes.DataLakeWriter.
-func (s *dataLakeWriter) GetDurableWatermark() uint64 {
-	return s.bounds().watermark
+func (s *dataLakeWriter) GetDurableWatermark(ctx context.Context) (uint64, error) {
+	bounds, err := s.bounds(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("get the durable watermark: %w", err)
+	}
+	return bounds.watermark, nil
 }
 
 // GetDeletionWatermark returns the lowest key whose batch file may still exist. See datalaketypes.DataLakeWriter.
-func (s *dataLakeWriter) GetDeletionWatermark() uint64 {
-	return s.bounds().deletionWatermark
+func (s *dataLakeWriter) GetDeletionWatermark(ctx context.Context) (uint64, error) {
+	bounds, err := s.bounds(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("get the deletion watermark: %w", err)
+	}
+	return bounds.deletionWatermark, nil
 }
 
 // GetFirstKey returns the lowest key in the store. See datalaketypes.DataLakeWriter.
-func (s *dataLakeWriter) GetFirstKey() (uint64, bool) {
-	bounds := s.bounds()
-	return bounds.firstKey, bounds.firstKeyOK
+func (s *dataLakeWriter) GetFirstKey(ctx context.Context) (uint64, bool, error) {
+	bounds, err := s.bounds(ctx)
+	if err != nil {
+		return 0, false, fmt.Errorf("get the first key: %w", err)
+	}
+	return bounds.firstKey, bounds.firstKeyOK, nil
 }
 
 // Close makes every accepted put crash durable, committing the batch not yet complete as a partial batch file, then
 // closes the store's bucket. A store that has failed is not flushed, and Close reports its failure. Close may be called
-// more than once, including concurrently; every call waits for the store to close and returns the same outcome. See
-// datalaketypes.DataLakeWriter.
-func (s *dataLakeWriter) Close() error {
-	// The send fails only once the control loop has exited, which the wait below covers.
-	_ = s.send(context.Background(), &closeRequest{})
-	<-s.done
+// more than once, including concurrently; every call that does not give up waits for the store to close and returns
+// the same outcome. See datalaketypes.DataLakeWriter.
+func (s *dataLakeWriter) Close(ctx context.Context) error {
+	if err := s.send(ctx, &closeRequest{}); err != nil && ctx.Err() != nil {
+		return fmt.Errorf("close: %w", err)
+	}
+	// Otherwise the send fails only once the control loop has exited, which the wait below covers.
+	if err := awaitDone(ctx, s); err != nil {
+		return fmt.Errorf("close: %w", err)
+	}
 	if s.metricsCancel != nil {
 		s.metricsCancel()
 	}
@@ -394,17 +417,32 @@ func (s *dataLakeWriter) Close() error {
 	return s.closeErr
 }
 
-// bounds returns the store's watermarks, first key and key count, or zero bounds once the control loop has exited.
-func (s *dataLakeWriter) bounds() storeBounds {
+// bounds returns the store's watermarks, first key and key count.
+func (s *dataLakeWriter) bounds(ctx context.Context) (storeBounds, error) {
 	request := &boundsRequest{reply: make(chan storeBounds, 1)}
-	if err := s.send(context.Background(), request); err != nil {
-		return storeBounds{}
+	if err := s.send(ctx, request); err != nil {
+		return storeBounds{}, err
 	}
-	bounds, err := awaitReply(context.Background(), s, request.reply)
+	bounds, err := awaitReply(ctx, s, request.reply)
 	if err != nil {
-		return storeBounds{}
+		return storeBounds{}, err
 	}
-	return bounds
+	return bounds, nil
+}
+
+// Waits for the provided data lake's control loop to exit.
+func awaitDone(ctx context.Context, lake *dataLakeWriter) error {
+	select {
+	case <-lake.done:
+		return nil
+	default:
+	}
+	select {
+	case <-lake.done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("wait for the control loop to exit: %w", ctx.Err())
+	}
 }
 
 // Queues the provided request for the control loop.

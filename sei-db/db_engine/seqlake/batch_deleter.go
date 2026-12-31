@@ -51,8 +51,13 @@ type deletePermission struct {
 
 // newBatchDeleter returns a running deleter of a store whose batch files below deletionWatermark are all deleted. It
 // deletes nothing until given a permission. The caller must Close() it.
-func newBatchDeleter(storeBucket *storeBucket, deletionWatermark uint64) *batchDeleter {
-	ctx, cancel := context.WithCancel(context.Background())
+func newBatchDeleter(
+	// Bounds the deleter's lifetime: once it ends, every delete fails.
+	ctx context.Context,
+	storeBucket *storeBucket,
+	deletionWatermark uint64,
+) *batchDeleter {
+	ctx, cancel := context.WithCancel(ctx)
 	d := &batchDeleter{
 		storeBucket: storeBucket,
 		permissions: make(chan deletePermission, 1),
