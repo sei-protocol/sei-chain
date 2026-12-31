@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockinfo"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
@@ -131,15 +133,20 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	}
 	bankPairs := []*proto.KVPair{{Key: []byte{'b', n}, Value: []byte{n}}}
 	registryPairs := []*proto.KVPair{{Key: fixture.Key, Value: fixture.Value}}
-	cursorModule, cursorKey, cursorValue := node.EVMOnlyCursorRowForTesting(p.store.Version() + 1)
-	_, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
+	cursorModule, chainIDKey, chainIDValue := node.EVMOnlyChainIDRowForTesting(testEVMChainID)
 	_, allocKey, allocValue := node.EVMOnlyGenesisAllocRowForTesting(testEVMAlloc, 1)
-	evmOnlyPairs := []*proto.KVPair{{Key: cursorKey, Value: cursorValue}, {Key: chainIDKey, Value: chainIDValue}, {Key: allocKey, Value: allocValue}}
+	evmOnlyPairs := []*proto.KVPair{{Key: chainIDKey, Value: chainIDValue}, {Key: allocKey, Value: allocValue}}
+	var blockInfoPairs []*proto.KVPair
+	for _, change := range node.EVMOnlyBlockInfoChangesForTesting(0) {
+		require.Equal(t, blockinfo.BlockInfoModule, change.Module)
+		blockInfoPairs = append(blockInfoPairs, &proto.KVPair{Key: change.Key, Value: change.Value})
+	}
 	require.NoError(t, p.store.ApplyChangeSets(p.store.Version()+1, []*proto.NamedChangeSet{
 		{Name: "evm", Changeset: proto.ChangeSet{Pairs: evmPairs}},
 		{Name: "bank", Changeset: proto.ChangeSet{Pairs: bankPairs}},
 		{Name: fixture.Module, Changeset: proto.ChangeSet{Pairs: registryPairs}},
 		{Name: cursorModule, Changeset: proto.ChangeSet{Pairs: evmOnlyPairs}},
+		{Name: blockinfo.BlockInfoModule, Changeset: proto.ChangeSet{Pairs: blockInfoPairs}},
 	}))
 	v, err := p.store.Commit(p.store.Version() + 1)
 	require.NoError(t, err)
@@ -153,6 +160,9 @@ func (p *producer) commit(t *testing.T, n byte) int64 {
 	p.rows[fixture.Module+"/"+string(fixture.Key)] = fixture.Value
 	for _, kv := range evmOnlyPairs {
 		p.rows[cursorModule+"/"+string(kv.Key)] = kv.Value
+	}
+	for _, kv := range blockInfoPairs {
+		p.rows[blockinfo.BlockInfoModule+"/"+string(kv.Key)] = kv.Value
 	}
 	rows := make(map[string][]byte, len(p.rows))
 	for k, v := range p.rows {
