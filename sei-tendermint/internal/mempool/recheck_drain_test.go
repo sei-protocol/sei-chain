@@ -191,7 +191,7 @@ func TestTxMempool_DescendingNonceDrain(t *testing.T) {
 	const maxBlocks = 5
 	totalMined := 0
 	for height := int64(1); txmp.Size() > 0 && height <= maxBlocks; height++ {
-		txs, _ := txmp.ReapTxs(ReapLimits{
+		txs, _ := txmp.ReapTxs(1, ReapLimits{
 			MaxTxs: utils.Some(uint64(N)),
 		}, true)
 		require.NotEmpty(t, txs, "PopTxs returned no txs at height %d (mempool stalled)", height)

@@ -364,12 +364,13 @@ func (txmp *TxMempool) CheckTx(ctx context.Context, tx types.Tx) (*abci.Response
 		estimatedGas = res.GasWanted
 	}
 	wtx := &WrappedTx{
-		hashedTx:     hTx,
-		timestamp:    time.Now().UTC(),
-		height:       txmp.height,
-		priority:     res.Priority,
-		estimatedGas: estimatedGas,
-		gasWanted:    res.GasWanted,
+		hashedTx:      hTx,
+		timestamp:     time.Now().UTC(),
+		height:        txmp.height,
+		priority:      res.Priority,
+		estimatedGas:  estimatedGas,
+		gasWanted:     res.GasWanted,
+		timeoutHeight: res.TimeoutHeight,
 	}
 	if res.IsEVM {
 		wtx.evm = utils.Some(evmTx{
@@ -416,7 +417,8 @@ func (txmp *TxMempool) Flush() {
 	Global.TotalTxsSizeBytesAt().Set(0)
 }
 
-// ReapTxs returns a list of transactions within the provided constraints and their total gas estimate.
+// ReapTxs returns a list of transactions that can execute in a block at height, within the provided
+// constraints, and their total gas estimate.
 // The returned list starts with EVM transactions (in priority order),
 // followed by non-EVM transactions (in priority order).
 // There are 4 types of constraints.
@@ -428,8 +430,8 @@ func (txmp *TxMempool) Flush() {
 //
 // NOTE: Transactions are removed from the mempool iff remove == true.
 // Either way, the transactions stay in the LRU cache.
-func (txmp *TxMempool) ReapTxs(limits ReapLimits, remove bool) (types.Txs, int64) {
-	txs, gasEstimate := txmp.txStore.Reap(limits, remove)
+func (txmp *TxMempool) ReapTxs(height int64, limits ReapLimits, remove bool) (types.Txs, int64) {
+	txs, gasEstimate := txmp.txStore.Reap(height, limits, remove)
 	if remove {
 		Global.SizeAt().Set(int64(txmp.NumTxsNotPending()))
 		Global.PendingSizeAt().Set(int64(txmp.PendingSize()))

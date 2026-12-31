@@ -64,7 +64,7 @@ func BenchmarkTxStore_ReapRemove(b *testing.B) {
 				b.StopTimer()
 				store := benchTxStore(b, tc.accounts, tc.per)
 				b.StartTimer()
-				store.Reap(ReapLimits{MaxTxs: utils.Some(uint64(100))}, true)
+				store.Reap(1, ReapLimits{MaxTxs: utils.Some(uint64(100))}, true)
 			}
 		})
 	}

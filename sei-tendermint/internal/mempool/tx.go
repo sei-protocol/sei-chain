@@ -55,6 +55,8 @@ type WrappedTx struct {
 	priority     int64               // ResponseCheckTx.priority
 	timestamp    time.Time           // time at which the transaction was received
 	evm          utils.Option[evmTx] // evm transaction info
+	// timeoutHeight is ResponseCheckTxV2.TimeoutHeight.
+	timeoutHeight utils.Option[uint64]
 
 	readyEl utils.Option[*clist.CElement[types.Tx]]
 }
@@ -67,6 +69,12 @@ func (wtx *WrappedTx) check(c TxConstraints) error {
 		return fmt.Errorf("gas wanted exceeds max gas: gas wanted %d is greater than max gas %d", wtx.gasWanted, c.MaxGas)
 	}
 	return nil
+}
+
+// pastTimeout reports whether wtx can no longer execute in a block at height.
+func (wtx *WrappedTx) pastTimeout(height int64) bool {
+	timeoutHeight, ok := wtx.timeoutHeight.Get()
+	return ok && uint64(height) > timeoutHeight //nolint:gosec // block height is always non-negative
 }
 
 type evmTx struct {
@@ -704,7 +712,8 @@ func (s *txStore) Update(spec updateSpec) {
 		state := inner.state.Load()
 		for txHash, wtx := range inner.byHash {
 			expired := isExpired(wtx)
-			invalid := spec.InvalidTxs[wtx.Hash()] || wtx.check(spec.Constraints) != nil
+			// The next block is the earliest one that can still include wtx.
+			invalid := spec.InvalidTxs[wtx.Hash()] || wtx.check(spec.Constraints) != nil || wtx.pastTimeout(spec.Height+1)
 			_, executed := spec.TxResults[wtx.Hash()]
 			// A tx removed for being executed or invalid is not attributed to expiry.
 			removedByExpiry := expired && !executed && !invalid && (s.config.RemoveExpiredTxsFromQueue || !inner.isReady(wtx))
@@ -747,11 +756,11 @@ type ReapLimits struct {
 	MaxGasEstimated utils.Option[int64]
 }
 
-// Reap returns a list of transactions within the provided tx,
-// byte, and gas constraints together with the total estimated gas for the
-// returned transactions. Reaped txs are removed iff remove == true.
+// Reap returns a list of transactions that can execute in a block at height,
+// within the provided tx, byte, and gas constraints, together with the total
+// estimated gas for the returned transactions. Reaped txs are removed iff remove == true.
 // O(m log m) where m is the size of the txStore.
-func (s *txStore) Reap(l ReapLimits, remove bool) (types.Txs, int64) {
+func (s *txStore) Reap(height int64, l ReapLimits, remove bool) (types.Txs, int64) {
 	maxTxs := l.MaxTxs.Or(utils.Max[uint64]())
 	maxBytes := l.MaxBytes.Or(utils.Max[int64]())
 	maxGasWanted := l.MaxGasWanted.Or(utils.Max[int64]())
@@ -775,6 +784,11 @@ func (s *txStore) Reap(l ReapLimits, remove bool) (types.Txs, int64) {
 			for _, wtx := range inner.inInclusionOrder() {
 				if uint64(len(wtxs)) >= maxTxs || !inner.isReady(wtx) {
 					break
+				}
+				// Execution fails such a tx before it charges the fee. It takes no space in the
+				// block, so the txs behind it stay eligible.
+				if wtx.pastTimeout(height) {
+					continue
 				}
 				if maxBytes-totalSize < wtx.protoSize {
 					break
