@@ -283,10 +283,26 @@ func TestLookupsOfAPrunedBlockAreReadFromTheArchive(t *testing.T) {
 	for i := range held.listed {
 		require.JSONEq(t, string(held.listed[i]), string(archived.listed[i]), "listed transaction %d", i)
 	}
-	require.JSONEq(t, string(held.block), string(archived.block), "the block, with its gas used and logs bloom")
+	heldBlock, heldSize := withoutSize(t, held.block)
+	archivedBlock, archivedSize := withoutSize(t, archived.block)
+	require.Equal(t, heldBlock, archivedBlock, "the block, with its gas used and logs bloom")
+	// This node measures the stored road block and the archive the block it serves, so only the size differs.
+	require.NotZero(t, heldSize, "the block's size on this node")
+	require.NotZero(t, archivedSize, "the block's size from the archive")
 	require.JSONEq(t, string(held.blockReceipts), string(archived.blockReceipts), "the block's receipts")
 	require.JSONEq(t, string(held.feeHistory), string(archived.feeHistory), "the block's fee history, with its rewards")
 	require.Equal(t, hexutil.Uint64(1), archived.earliest, "the earliest block is the archive's first")
+}
+
+// withoutSize returns block, a JSON block, without its size, and that size.
+func withoutSize(t *testing.T, block json.RawMessage) (map[string]any, hexutil.Uint64) {
+	t.Helper()
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(block, &fields))
+	var size hexutil.Uint64
+	require.NoError(t, size.UnmarshalText([]byte(fields["size"].(string))))
+	delete(fields, "size")
+	return fields, size
 }
 
 // dialEVMOnlyRPC returns a test client for app's EVM-only JSON-RPC server.
