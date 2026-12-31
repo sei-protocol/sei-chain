@@ -27,7 +27,7 @@ var ErrTxInCache = types.ErrTxInCache
 var ErrTxTooLarge = errors.New("tx too large")
 
 // ErrTxPastTimeout is returned when no later block can execute the transaction because of its timeout height.
-var ErrTxPastTimeout = errors.New("tx is past its timeout height")
+var ErrTxPastTimeout = types.ErrTxPastTimeout
 
 // MinTxsPerBlock is how many txs we will attempt to have in a block if there's still space.
 // MinGasEVMTx is the minimum the gas estimate can be for an EVM tx to be considered valid.
