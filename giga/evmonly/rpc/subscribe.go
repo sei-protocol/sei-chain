@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/eth/filters"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
+	"golang.org/x/sync/singleflight"
+
+	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
@@ -16,6 +20,8 @@ type subscribeAPI struct {
 	backend Backend
 	logs    *filterAPI
 	limits  *subscriptionLimiter
+	// heads holds the head renders in flight, so subscribers at one height share a single render.
+	heads singleflight.Group
 }
 
 // logsErrorNotification is what a logs subscription pushes for a poll that failed. BlockNumber is
@@ -208,12 +214,27 @@ func (api *subscribeAPI) streamHeads(
 	}
 }
 
-// header renders the header of an indexed block.
+// header renders the header of an indexed block. Subscribers that reach one height together render it once
+// and are handed the same result, which none of them may modify.
 func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]any, error) {
 	block, err := api.backend.EvmWaitForBlock(ctx, height)
 	if err != nil {
 		return nil, err
 	}
+	// Rendering reads stored data for a block that already exists, so it ends on its own. It runs under a
+	// context that outlives the subscriber who started it, so one client leaving does not fail the rest.
+	rendered, err, _ := api.heads.Do(strconv.FormatInt(height, 10), func() (any, error) {
+		return api.renderHeader(context.WithoutCancel(ctx), block)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rendered.(map[string]any), nil
+}
+
+// renderHeader renders the header of block: its totals, read from the receipt store, and its Ethereum header
+// fields, which commit to every transaction the block executed.
+func (api *subscribeAPI) renderHeader(ctx context.Context, block *abevm.EvmBlock) (map[string]any, error) {
 	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
