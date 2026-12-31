@@ -176,10 +176,11 @@ func DefaultEvidenceParams() EvidenceParams {
 }
 
 // DefaultValidatorParams returns a default ValidatorParams, which allows
-// only ed25519 pubkeys.
+// only ed25519 pubkeys and makes one draw per validator to pick the leader.
 func DefaultValidatorParams() ValidatorParams {
 	return ValidatorParams{
 		PubKeyTypes: []string{ABCIPubKeyTypeEd25519},
+		LeaderRule:  LeaderRuleValidatorDraws,
 	}
 }
 

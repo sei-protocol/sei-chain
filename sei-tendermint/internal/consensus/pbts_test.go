@@ -128,6 +128,9 @@ func newPBTSTestHarness(ctx context.Context, t *testing.T, tc pbtsTestConfigurat
 	consensusParams := factory.ConsensusParams()
 	consensusParams.Timeout.Propose = tc.timeoutPropose
 	consensusParams.Synchrony = tc.synchronyParams
+	// Under this rule the schedule depends on the validator powers only, so the random keys do not move
+	// the start of the pattern.
+	consensusParams.Validator.LeaderRule = types.LeaderRuleSingleDraw
 	state, privVals, leaderSchedule, patternStartHeight := findPBTSTestHarnessGenesisState(
 		ctx,
 		t,
