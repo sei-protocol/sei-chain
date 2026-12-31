@@ -122,3 +122,33 @@ func TestTotalsReadsCallerLeavesWithoutEndingTheRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 }
+
+func TestTotalsReadsJoinerOutlivesTheStartersDeadline(t *testing.T) {
+	backend, gated, block := newGatedTotalsBackend(t)
+	var reads totalsReads
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	left := make(chan error, 1)
+	go func() {
+		_, err := reads.read(ctx, backend, block)
+		left <- err
+	}()
+	require.Eventually(t, func() bool { return gated.reads.Load() == 1 }, 5*time.Second, time.Millisecond)
+	joined := make(chan error, 1)
+	var got receiptTotals
+	go func() {
+		var err error
+		got, err = reads.read(t.Context(), backend, block)
+		joined <- err
+	}()
+
+	// The caller that started the read runs out of time while the read is held open, so the read ends with its
+	// deadline. The caller that joined has no deadline, and gets the totals all the same.
+	require.ErrorIs(t, <-left, context.DeadlineExceeded)
+	close(gated.release)
+	require.NoError(t, <-joined)
+	want, err := blockTotals(t.Context(), backend, block)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}

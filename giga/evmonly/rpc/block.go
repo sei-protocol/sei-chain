@@ -416,22 +416,38 @@ type totalsReads struct {
 	inFlight singleflight.Group
 }
 
+// errSharedReadEnded reports that a shared read ended with the deadline of the caller that started it.
+var errSharedReadEnded = errors.New("shared read ended with its starting caller's deadline")
+
 // read returns blockTotals for block, joining a read of the same block already in flight instead of starting
-// another. It returns when ctx ends, while the read goes on for the callers still waiting on it.
+// another. It returns when ctx ends, while the read goes on for the callers still waiting on it. A read that
+// ends with the deadline of the caller that started it is started again for a caller whose ctx has not ended.
 func (t *totalsReads) read(ctx context.Context, backend Backend, block *abevm.EvmBlock) (receiptTotals, error) {
-	done := t.inFlight.DoChan(strconv.FormatUint(uint64(block.Height), 10), func() (any, error) {
-		readCtx, cancel := sharedReadContext(ctx)
-		defer cancel()
-		return blockTotals(readCtx, backend, block)
-	})
-	select {
-	case <-ctx.Done():
-		return receiptTotals{}, ctx.Err()
-	case result := <-done:
-		if result.Err != nil {
-			return receiptTotals{}, result.Err
+	for {
+		done := t.inFlight.DoChan(strconv.FormatUint(uint64(block.Height), 10), func() (any, error) {
+			readCtx, cancel := sharedReadContext(ctx)
+			defer cancel()
+			totals, err := blockTotals(readCtx, backend, block)
+			if err != nil && readCtx.Err() != nil {
+				return nil, fmt.Errorf("%w: %w", errSharedReadEnded, err)
+			}
+			return totals, err
+		})
+		select {
+		case <-ctx.Done():
+			return receiptTotals{}, ctx.Err()
+		case result := <-done:
+			switch {
+			case errors.Is(result.Err, errSharedReadEnded):
+				if err := ctx.Err(); err != nil {
+					return receiptTotals{}, err
+				}
+				continue
+			case result.Err != nil:
+				return receiptTotals{}, result.Err
+			}
+			return result.Val.(receiptTotals), nil
 		}
-		return result.Val.(receiptTotals), nil
 	}
 }
 
