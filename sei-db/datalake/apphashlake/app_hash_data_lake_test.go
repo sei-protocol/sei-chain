@@ -37,6 +37,7 @@ func testRecord(block uint64) *apphash.AppHashData {
 	return apphash.NewAppHashData(
 		testChainID,
 		block,
+		0,
 		testHash(block, 1),
 		testHash(block, 2),
 		apphash.BUDHash(testHash(block, 3)),

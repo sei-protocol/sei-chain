@@ -21,7 +21,7 @@ func TestBUDTreeRejectsUnsortedBudlets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := ComputeBUDTreeHash(budlets)
 			require.Error(t, err)
-			_, _, err = NewBUDProof(budlets, []byte("evm/a"))
+			_, _, err = NewBUDProof(budlets, []byte("evm/a"), RawValue, RawValue)
 			require.Error(t, err)
 		})
 	}
@@ -39,7 +39,7 @@ func TestBUDTreeRejectsNilAndInvalidBudlets(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := ComputeBUDTreeHash(budlets)
 			require.Error(t, err)
-			_, _, err = NewBUDProof(budlets, []byte("evm/a"))
+			_, _, err = NewBUDProof(budlets, []byte("evm/a"), RawValue, RawValue)
 			require.Error(t, err)
 		})
 	}

@@ -67,7 +67,8 @@ func proofOf(t *testing.T, fixture StateSyncProofFixture, record *apphash.AppHas
 
 // testRecord returns an app hash record of height on the test EVM chain.
 func testRecord(height uint64) *apphash.AppHashData {
-	return apphash.NewAppHashData(testEVMChainID, height, [32]byte{1}, [32]byte{2}, [32]byte{3}, [32]byte{4}, [32]byte{5})
+	return apphash.NewAppHashData(
+		testEVMChainID, height, 0, [32]byte{1}, [32]byte{2}, [32]byte{3}, [32]byte{4}, [32]byte{5})
 }
 
 func TestVerifyRestoreProofReturnsTheSignedAppHashRecord(t *testing.T) {

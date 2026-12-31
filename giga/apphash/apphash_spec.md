@@ -26,22 +26,23 @@ appHash(N) = SHA-256("sei-apphash" ‖ serialize(appHashData(N)))
 `"sei-apphash"` is a domain separation tag: its 11 ASCII bytes, with no terminator or length prefix. It is part of
 the hash input only, not of the serialization.
 
-`appHashData(N)` holds eight fields. Its serialization is the fields in the order below, with no padding,
-separators, or length prefixes, for a fixed total of 177 bytes.
+`appHashData(N)` holds nine fields. Its serialization is the fields in the order below, with no padding,
+separators, or length prefixes, for a fixed total of 185 bytes.
 
 | Offset | Size | Field             | Encoding  |
 |-------:|-----:|-------------------|-----------|
 |      0 |    1 | `version`         | `u8`      |
 |      1 |    8 | `chainID`         | `u64be`   |
 |      9 |    8 | `blockHeight`     | `u64be`   |
-|     17 |   32 | `blockHash`       | raw bytes |
-|     49 |   32 | `stateHash`       | raw bytes |
-|     81 |   32 | `budHash`         | raw bytes |
-|    113 |   32 | `receiptHash`     | raw bytes |
-|    145 |   32 | `previousAppHash` | raw bytes |
+|     17 |    8 | `epoch`           | `u64be`   |
+|     25 |   32 | `blockHash`       | raw bytes |
+|     57 |   32 | `stateHash`       | raw bytes |
+|     89 |   32 | `budHash`         | raw bytes |
+|    121 |   32 | `receiptHash`     | raw bytes |
+|    153 |   32 | `previousAppHash` | raw bytes |
 
 A decoder reads `version` from the first byte and rejects any version it does not support. It then rejects
-any input that is not exactly the length that version defines, which is 177 bytes for version 2.
+any input that is not exactly the length that version defines, which is 185 bytes for version 2.
 
 ### Versioning
 
@@ -64,6 +65,10 @@ The EVM chain ID of the chain the block belongs to.
 ### `blockHeight`
 
 The Autobahn global block number of the block.
+
+### `epoch`
+
+The Autobahn epoch the block belongs to: the `epoch_index` of the app votes validators sign for the block.
 
 ### `blockHash`
 
@@ -225,18 +230,20 @@ The giga activation height is the first block whose app hash is computed under t
 | `version`         | `2`                                 |
 | `chainID`         | `0x1112131415161718`                |
 | `blockHeight`     | `0x0102030405060708`                |
+| `epoch`           | `0x2122232425262728`                |
 | `blockHash`       | 32 bytes of `0xa1`                  |
 | `stateHash`       | 32 bytes of `0xb2`                  |
 | `budHash`         | 32 bytes of `0xc3`                  |
 | `receiptHash`     | 32 bytes of `0xd4`                  |
 | `previousAppHash` | 32 bytes of `0xe5`                  |
 
-Serialization (177 bytes, hex, wrapped for readability):
+Serialization (185 bytes, hex, wrapped for readability):
 
 ```
 02
 1112131415161718
 0102030405060708
+2122232425262728
 a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
 b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
 c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3
@@ -247,7 +254,7 @@ e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5
 App hash, i.e. SHA-256 of `"sei-apphash"` followed by the serialization:
 
 ```
-7c3fa46d663fba4e7de80b648d7829533f5daa67fb4330a29799d8625aaf2ca9
+d5408253f0eb419bdf9f9f15e349430ebd52c91744afaa3758e81fae73aaddb4
 ```
 
 Verified by [`TestSerializeLayout`](app_hash_test.go) (serialization) and

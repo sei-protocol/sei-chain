@@ -35,5 +35,5 @@ func genAppHashData(rng utils.Rng, height types.RoadHeight) *apphash.AppHashData
 // genAppHashDataOnChain returns a random app hash record of road height on chainID.
 func genAppHashDataOnChain(rng utils.Rng, chainID types.ChainID, height types.RoadHeight) *apphash.AppHashData {
 	hash := func() [32]byte { return [32]byte(utils.GenBytes(rng, 32)) }
-	return apphash.NewAppHashData(uint64(chainID), uint64(height), hash(), hash(), hash(), hash(), hash())
+	return apphash.NewAppHashData(uint64(chainID), uint64(height), 0, hash(), hash(), hash(), hash(), hash())
 }

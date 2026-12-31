@@ -12,7 +12,8 @@ const (
 	versionOffset         = 0
 	chainIDOffset         = versionOffset + 1
 	blockHeightOffset     = chainIDOffset + 8
-	blockHashOffset       = blockHeightOffset + 8
+	epochOffset           = blockHeightOffset + 8
+	blockHashOffset       = epochOffset + 8
 	stateHashOffset       = blockHashOffset + 32
 	budHashOffset         = stateHashOffset + 32
 	receiptHashOffset     = budHashOffset + 32
@@ -37,6 +38,7 @@ func (ahd *AppHashData) canonicalBytes() []byte {
 	data = append(data, byte(ahd.version))
 	data = binary.BigEndian.AppendUint64(data, ahd.chainID)
 	data = binary.BigEndian.AppendUint64(data, ahd.blockHeight)
+	data = binary.BigEndian.AppendUint64(data, ahd.epoch)
 	data = append(data, ahd.blockHash[:]...)
 	data = append(data, ahd.stateHash[:]...)
 	data = append(data, ahd.budHash[:]...)
@@ -59,7 +61,8 @@ func Deserialize(data []byte) (*AppHashData, error) {
 	}
 	return NewAppHashData(
 		binary.BigEndian.Uint64(data[chainIDOffset:blockHeightOffset]),
-		binary.BigEndian.Uint64(data[blockHeightOffset:blockHashOffset]),
+		binary.BigEndian.Uint64(data[blockHeightOffset:epochOffset]),
+		binary.BigEndian.Uint64(data[epochOffset:blockHashOffset]),
 		[32]byte(data[blockHashOffset:stateHashOffset]),
 		[32]byte(data[stateHashOffset:budHashOffset]),
 		BUDHash(data[budHashOffset:receiptHashOffset]),

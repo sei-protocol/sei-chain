@@ -17,7 +17,7 @@ func testRecord(blockHeight uint64) *apphash.AppHashData {
 	var hash [32]byte
 	hash[0] = byte(blockHeight)
 	hash[1] = byte(blockHeight >> 8)
-	return apphash.NewAppHashData(testChainID, blockHeight, hash, hash, hash, hash, hash)
+	return apphash.NewAppHashData(testChainID, blockHeight, 0, hash, hash, hash, hash, hash)
 }
 
 // testRecords returns testRecord() for every height from first through last.

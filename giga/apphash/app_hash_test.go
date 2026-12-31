@@ -23,6 +23,7 @@ func goldenData() *AppHashData {
 	return NewAppHashData(
 		0x1112131415161718,
 		0x0102030405060708,
+		0x2122232425262728,
 		filledHash(0xa1),
 		filledHash(0xb2),
 		filledHash(0xc3),
@@ -43,6 +44,7 @@ func mustSerialize(t testing.TB, ahd *AppHashData) []byte {
 var goldenSerialization = "02" +
 	"1112131415161718" +
 	"0102030405060708" +
+	"2122232425262728" +
 	strings.Repeat("a1", 32) +
 	strings.Repeat("b2", 32) +
 	strings.Repeat("c3", 32) +
@@ -50,7 +52,7 @@ var goldenSerialization = "02" +
 	strings.Repeat("e5", 32)
 
 // goldenHash is SHA-256 of "sei-apphash" followed by goldenSerialization, computed independently of this package.
-const goldenHash = "7c3fa46d663fba4e7de80b648d7829533f5daa67fb4330a29799d8625aaf2ca9"
+const goldenHash = "d5408253f0eb419bdf9f9f15e349430ebd52c91744afaa3758e81fae73aaddb4"
 
 func TestConstructorAndGetters(t *testing.T) {
 	ahd := goldenData()
@@ -58,6 +60,7 @@ func TestConstructorAndGetters(t *testing.T) {
 	require.Equal(t, AppHashVersion(2), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, uint64(0x0102030405060708), ahd.BlockHeight())
+	require.Equal(t, uint64(0x2122232425262728), ahd.Epoch())
 	require.Equal(t, filledHash(0xa1), ahd.BlockHash())
 	require.Equal(t, filledHash(0xb2), ahd.StateHash())
 	require.Equal(t, BUDHash(filledHash(0xc3)), ahd.BUDHash())
@@ -68,7 +71,7 @@ func TestConstructorAndGetters(t *testing.T) {
 func TestSerializeLayout(t *testing.T) {
 	serialized := mustSerialize(t, goldenData())
 
-	require.Len(t, serialized, 177)
+	require.Len(t, serialized, 185)
 	require.Equal(t, goldenSerialization, hex.EncodeToString(serialized))
 }
 
@@ -102,6 +105,7 @@ func TestRoundTrip(t *testing.T) {
 	require.Equal(t, original.Version(), decoded.Version())
 	require.Equal(t, original.ChainID(), decoded.ChainID())
 	require.Equal(t, original.BlockHeight(), decoded.BlockHeight())
+	require.Equal(t, original.Epoch(), decoded.Epoch())
 	require.Equal(t, original.BlockHash(), decoded.BlockHash())
 	require.Equal(t, original.StateHash(), decoded.StateHash())
 	require.Equal(t, original.BUDHash(), decoded.BUDHash())
@@ -116,20 +120,22 @@ func TestEveryFieldAffectsHash(t *testing.T) {
 	other := filledHash(0x00)
 
 	variants := map[string]*AppHashData{
-		"chainID": NewAppHashData(0, 0x0102030405060708, filledHash(0xa1), filledHash(0xb2), filledHash(0xc3),
-			filledHash(0xd4), filledHash(0xe5)),
-		"blockHeight": NewAppHashData(0x1112131415161718, 0, filledHash(0xa1), filledHash(0xb2),
+		"chainID": NewAppHashData(0, 0x0102030405060708, 0x2122232425262728, filledHash(0xa1), filledHash(0xb2),
 			filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
-		"blockHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, other, filledHash(0xb2),
+		"blockHeight": NewAppHashData(0x1112131415161718, 0, 0x2122232425262728, filledHash(0xa1),
+			filledHash(0xb2), filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
+		"epoch": NewAppHashData(0x1112131415161718, 0x0102030405060708, 0, filledHash(0xa1), filledHash(0xb2),
 			filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
-		"stateHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, filledHash(0xa1), other,
-			filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
-		"budHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, filledHash(0xa1), filledHash(0xb2),
-			other, filledHash(0xd4), filledHash(0xe5)),
-		"receiptHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, filledHash(0xa1),
-			filledHash(0xb2), filledHash(0xc3), other, filledHash(0xe5)),
-		"previousAppHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, filledHash(0xa1),
-			filledHash(0xb2), filledHash(0xc3), filledHash(0xd4), other),
+		"blockHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, 0x2122232425262728, other,
+			filledHash(0xb2), filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
+		"stateHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, 0x2122232425262728,
+			filledHash(0xa1), other, filledHash(0xc3), filledHash(0xd4), filledHash(0xe5)),
+		"budHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, 0x2122232425262728,
+			filledHash(0xa1), filledHash(0xb2), other, filledHash(0xd4), filledHash(0xe5)),
+		"receiptHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, 0x2122232425262728,
+			filledHash(0xa1), filledHash(0xb2), filledHash(0xc3), other, filledHash(0xe5)),
+		"previousAppHash": NewAppHashData(0x1112131415161718, 0x0102030405060708, 0x2122232425262728,
+			filledHash(0xa1), filledHash(0xb2), filledHash(0xc3), filledHash(0xd4), other),
 	}
 
 	for name, variant := range variants {
@@ -174,6 +180,7 @@ func TestZeroAppHashData(t *testing.T) {
 	require.Equal(t, AppHashVersion(2), ahd.Version())
 	require.Equal(t, uint64(0x1112131415161718), ahd.ChainID())
 	require.Equal(t, uint64(4), ahd.BlockHeight())
+	require.Equal(t, uint64(0), ahd.Epoch())
 	require.Equal(t, [32]byte{}, ahd.BlockHash())
 	require.Equal(t, [32]byte{}, ahd.StateHash())
 	require.Equal(t, BUDHash{}, ahd.BUDHash())

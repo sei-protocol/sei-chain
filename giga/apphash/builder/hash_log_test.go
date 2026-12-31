@@ -108,6 +108,7 @@ func TestChangedAppHashIsFlushedToHashLogBeforeCrash(t *testing.T) {
 	changed := apphash.NewAppHashData(
 		testChainID,
 		4,
+		0,
 		inputValue(blockHashInput, 4, 0),
 		inputValue(stateHashInput, 4, 0),
 		inputValue(budHashInput, 4, 1),

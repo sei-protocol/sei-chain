@@ -35,7 +35,7 @@ func TestBUDProofVerifiesEveryLeaf(t *testing.T) {
 }
 
 func TestNewBUDProofOfAbsentKey(t *testing.T) {
-	proof, found, err := NewBUDProof(threeBudlets(t), []byte("evm/bb"))
+	proof, found, err := NewBUDProof(threeBudlets(t), []byte("evm/bb"), RawValue, RawValue)
 	require.NoError(t, err)
 	require.False(t, found)
 	require.Nil(t, proof)
@@ -51,7 +51,12 @@ func TestBUDProofRejectsTampering(t *testing.T) {
 
 		for index, budlet := range budlets {
 			proof := mustNewBUDProof(t, budlets, budlet.Key())
-			for name, tampered := range tamperedBUDProofClaims(budHash, proof) {
+			claims := tamperedBUDProofClaims(budHash, proof)
+			hashedProof := mustNewHashedBUDProof(t, budlets, budlet.Key())
+			for name, claim := range tamperedBUDProofClaims(budHash, hashedProof) {
+				claims["hashed "+name] = claim
+			}
+			for name, tampered := range claims {
 				deserialized, err := DeserializeBUDProof(tampered.proof.Serialize())
 				if err != nil {
 					continue
@@ -80,8 +85,8 @@ func tamperedBUDProofClaims(budHash apphash.BUDHash, proof *BUDProof) map[string
 	alter := func(name string, change func(claim *budProofClaim)) {
 		proofCopy := *proof
 		proofCopy.budlet.key = bytes.Clone(proof.budlet.key)
-		proofCopy.budlet.value = bytes.Clone(proof.budlet.value)
-		proofCopy.budlet.previousValue = bytes.Clone(proof.budlet.previousValue)
+		proofCopy.budlet.value.payload = bytes.Clone(proof.budlet.value.payload)
+		proofCopy.budlet.previousValue.payload = bytes.Clone(proof.budlet.previousValue.payload)
 		proofCopy.siblings = append([][32]byte(nil), proof.siblings...)
 		claim := budProofClaim{budHash: budHash, proof: &proofCopy}
 		change(&claim)
@@ -91,10 +96,8 @@ func tamperedBUDProofClaims(budHash apphash.BUDHash, proof *BUDProof) map[string
 	alter("BUD hash", func(claim *budProofClaim) { claim.budHash[0] ^= 1 })
 	alter("key", func(claim *budProofClaim) { claim.proof.budlet.key[0] ^= 1 })
 	alter("not-modified-since height", func(claim *budProofClaim) { claim.proof.budlet.notModifiedSince ^= 1 })
-	alter("value", func(claim *budProofClaim) { claim.proof.budlet.value = append(claim.proof.budlet.value, 0) })
-	alter("previous value", func(claim *budProofClaim) {
-		claim.proof.budlet.previousValue = append(claim.proof.budlet.previousValue, 0)
-	})
+	alter("value", func(claim *budProofClaim) { tamperBudletValue(&claim.proof.budlet.value) })
+	alter("previous value", func(claim *budProofClaim) { tamperBudletValue(&claim.proof.budlet.previousValue) })
 	alter("count up", func(claim *budProofClaim) { claim.proof.count++ })
 	if proof.count > proof.index+1 {
 		alter("count down", func(claim *budProofClaim) { claim.proof.count-- })
@@ -115,6 +118,15 @@ func tamperedBUDProofClaims(budHash apphash.BUDHash, proof *BUDProof) map[string
 		})
 	}
 	return claims
+}
+
+// tamperBudletValue changes a budlet value: it extends a payload by one byte, or flips a bit of a hash.
+func tamperBudletValue(value *budletValue) {
+	if value.form == HashedValue {
+		value.hash[0] ^= 1
+		return
+	}
+	value.payload = append(value.payload, 0)
 }
 
 func TestDeserializeBUDProofRejectsMalformedInput(t *testing.T) {

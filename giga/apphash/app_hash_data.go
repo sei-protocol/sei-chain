@@ -24,6 +24,9 @@ type AppHashData struct {
 	// app hash.
 	blockHeight uint64
 
+	// The Autobahn epoch the block belongs to.
+	epoch uint64
+
 	// The hash of the block.
 	blockHash [32]byte
 
@@ -63,6 +66,8 @@ func NewAppHashData(
 	chainID uint64,
 	// The block height corresponding to this app hash.
 	blockHeight uint64,
+	// The Autobahn epoch the block belongs to.
+	epoch uint64,
 	// The hash of the block.
 	blockHash [32]byte,
 	// The hash of the state lattice hash.
@@ -79,6 +84,7 @@ func NewAppHashData(
 		version:         appHashVersion,
 		chainID:         chainID,
 		blockHeight:     blockHeight,
+		epoch:           epoch,
 		blockHash:       blockHash,
 		stateHash:       stateHash,
 		budHash:         budHash,
@@ -118,6 +124,11 @@ func (ahd *AppHashData) ChainID() uint64 {
 // BlockHeight returns the block height corresponding to this app hash.
 func (ahd *AppHashData) BlockHeight() uint64 {
 	return ahd.blockHeight
+}
+
+// Epoch returns the Autobahn epoch the block belongs to.
+func (ahd *AppHashData) Epoch() uint64 {
+	return ahd.epoch
 }
 
 // BlockHash returns the hash of the block.

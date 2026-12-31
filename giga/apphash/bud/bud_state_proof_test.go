@@ -47,7 +47,7 @@ func newTestWrite(
 		return bytes.Compare(a.Key(), b.Key())
 	})
 	proof := mustNewBUDProof(t, budlets, budlet.Key())
-	appHashData := apphash.NewAppHashData(testChainID, height, [32]byte{0xa1}, [32]byte{0xb2},
+	appHashData := apphash.NewAppHashData(testChainID, height, 0, [32]byte{0xa1}, [32]byte{0xb2},
 		budHashOf(t, budlets), [32]byte{0xd4}, [32]byte{0xe5})
 	return appHashData, proof
 }
@@ -148,8 +148,8 @@ func TestNewBUDStateProofRejectsWrongBUDHash(t *testing.T) {
 	wrongBUDHash := appHashData.BUDHash()
 	wrongBUDHash[0] ^= 1
 	wrongAppHashData := apphash.NewAppHashData(appHashData.ChainID(), appHashData.BlockHeight(),
-		appHashData.BlockHash(), appHashData.StateHash(), wrongBUDHash, appHashData.ReceiptHash(),
-		appHashData.PreviousAppHash())
+		appHashData.Epoch(), appHashData.BlockHash(), appHashData.StateHash(), wrongBUDHash,
+		appHashData.ReceiptHash(), appHashData.PreviousAppHash())
 
 	_, err := NewBUDStateProof(wrongAppHashData, budProof)
 	require.Error(t, err)

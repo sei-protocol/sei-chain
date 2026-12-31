@@ -44,6 +44,7 @@ func expectedChain(gigaActivationHeight uint64, first uint64, last uint64) []*ap
 		record := apphash.NewAppHashData(
 			testChainID,
 			height,
+			0,
 			inputValue(blockHashInput, height, 0),
 			inputValue(stateHashInput, height, 0),
 			inputValue(budHashInput, height, 0),
