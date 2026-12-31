@@ -51,6 +51,8 @@ type replayTracer struct {
 	backend *Backend
 	// workers is how many transactions of a block the struct logger traces at once.
 	workers int
+	// checkReplay is whether to compare each replayed block with the chain.
+	checkReplay bool
 }
 
 // replayedTx is a transaction of a block being replayed.
@@ -149,7 +151,7 @@ func (r replayTracer) traceBlock(ctx context.Context, block *ethtypes.Block, txs
 	if err != nil {
 		return nil, err
 	}
-	sdkCtx, _, release, err := r.backend.initializeBlock(ctx, height, r.backend.traceCtxProvider)
+	sdkCtx, tmBlock, release, err := r.backend.initializeBlock(ctx, height, r.backend.traceCtxProvider)
 	if err != nil {
 		return nil, err
 	}
@@ -166,14 +168,17 @@ func (r replayTracer) traceBlock(ctx context.Context, block *ethtypes.Block, txs
 		}
 		jobs = append(jobs, job)
 	}
-	if r.workers > 1 && spec.config.Tracer == nil {
+	parallel := r.workers > 1 && spec.config.Tracer == nil
+	check := r.startCheck(sdkCtx, tmBlock, parallel)
+	if parallel {
 		err = r.backend.runTraceJobsParallel(ctx, sdkCtx, jobs, spec, r.workers)
 	} else {
-		err = r.backend.runTraceJobs(ctx, sdkCtx, jobs, spec)
+		err = r.backend.runTraceJobs(ctx, sdkCtx, jobs, spec, check)
 	}
 	if err != nil {
 		return nil, err
 	}
+	check.finish(ctx, sdkCtx, jobs)
 	return results, nil
 }
 
@@ -202,12 +207,13 @@ func (j blockTraceJob) trace(ctx context.Context, b *Backend, sdkCtx sdk.Context
 	j.result.Result = result
 }
 
-// runTraceJobs executes the jobs of a block in order on sdkCtx.
-func (b *Backend) runTraceJobs(ctx context.Context, sdkCtx sdk.Context, jobs []blockTraceJob, spec traceSpec) error {
+// runTraceJobs executes the jobs of a block in order on sdkCtx, telling check which one is next.
+func (b *Backend) runTraceJobs(ctx context.Context, sdkCtx sdk.Context, jobs []blockTraceJob, spec traceSpec, check *replayCheck) error {
 	for _, job := range jobs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		check.beginTx(job.tx.index)
 		if job.result == nil {
 			b.replayTx(sdkCtx, job.tx)
 			continue

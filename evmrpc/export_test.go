@@ -3,6 +3,7 @@ package evmrpc
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math/big"
 	"sync"
 	"testing"
@@ -171,6 +172,18 @@ func (b *Backend) BlockToReplayForTest(ctx context.Context, number rpc.BlockNumb
 // TraceBlockForTest traces a block by replaying it on backend's executor.
 func TraceBlockForTest(ctx context.Context, backend *Backend, number rpc.BlockNumber) ([]*tracers.TxTraceResult, error) {
 	return replayTracer{backend: backend}.TraceBlockByNumber(ctx, number, nil)
+}
+
+// CheckedTraceBlockForTest is TraceBlockForTest with the replay check on if checked is set.
+func CheckedTraceBlockForTest(ctx context.Context, backend *Backend, number rpc.BlockNumber, checked bool) ([]*tracers.TxTraceResult, error) {
+	return replayTracer{backend: backend, checkReplay: checked}.TraceBlockByNumber(ctx, number, nil)
+}
+
+// SetReplayCheckLoggerForTest makes the replay check log to logger until the returned function is called.
+func SetReplayCheckLoggerForTest(logger *slog.Logger) (restore func()) {
+	previous := replayCheckLogger
+	replayCheckLogger = logger
+	return func() { replayCheckLogger = previous }
 }
 
 // GasPriceHelperForTest exposes gasPriceHelper for integration tests in evmrpc_test.

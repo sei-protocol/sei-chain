@@ -244,7 +244,7 @@ func NewDebugAPI(
 	watermarks *WatermarkManager,
 ) *DebugAPI {
 	backend := NewBackend(ctxProvider, k, beginBlockKeepers, txConfigProvider, tmClient, config, app, globalBlockCache, cacheCreationMutex, watermarks)
-	replay := replayTracer{backend: backend}
+	replay := replayTracer{backend: backend, checkReplay: debugCfg.TraceReplayCheckEnabled}
 	if debugCfg.EnableParallelizedBlockTrace {
 		replay.workers = min(runtime.NumCPU(), maxBlockTraceWorkers)
 	}

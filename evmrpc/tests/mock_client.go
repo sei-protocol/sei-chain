@@ -122,6 +122,7 @@ func (c *MockClient) BlockResults(_ context.Context, height *int64) (*coretypes.
 	}
 	return &coretypes.ResultBlockResults{
 		TxsResults:            c.txResults[*height-1],
+		FinalizeBlockEvents:   c.events[*height-1],
 		ConsensusParamUpdates: c.consParamUpdates[*height-1],
 	}, nil
 }

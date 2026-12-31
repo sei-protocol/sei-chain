@@ -30,7 +30,7 @@ func TestRunTraceJobsStopsOnceContextEnds(t *testing.T) {
 		{
 			name: "sequential",
 			run: func(b *Backend, ctx context.Context, jobs []blockTraceJob) error {
-				return b.runTraceJobs(ctx, sdk.Context{}, jobs, traceSpec{})
+				return b.runTraceJobs(ctx, sdk.Context{}, jobs, traceSpec{}, nil)
 			},
 		},
 		{

@@ -222,6 +222,11 @@ type Config struct {
 	// EnableParallelizedBlockTrace enables the parallelized default debug_traceBlock* path.
 	EnableParallelizedBlockTrace bool `mapstructure:"enable_parallelized_block_trace"`
 
+	// TraceReplayCheckEnabled compares each block replayed for debug_traceBlock* or the
+	// trace baker with the node's receipts and committed balances, and reports
+	// differences in logs and metrics. Trace responses are unaffected.
+	TraceReplayCheckEnabled bool `mapstructure:"trace_replay_check_enabled"`
+
 	// RPCStatsInterval for how often to report stats
 	RPCStatsInterval time.Duration `mapstructure:"rpc_stats_interval"`
 
@@ -387,6 +392,7 @@ var DefaultConfig = Config{
 	TraceAllowedTracers:          DefaultTraceAllowedTracers(),
 	TraceAllowJSTracers:          false,
 	EnableParallelizedBlockTrace: false,
+	TraceReplayCheckEnabled:      false,
 	RPCStatsInterval:             10 * time.Second,
 	WorkerPoolSize:               min(MaxWorkerPoolSize, runtime.NumCPU()*2), // Default: min(64, CPU cores × 2)
 	WorkerQueueSize:              DefaultWorkerQueueSize,                     // Default: 1000 tasks
@@ -457,6 +463,7 @@ const (
 	flagTraceAllowedTracers          = "evm.trace_allowed_tracers"
 	flagTraceAllowJSTracers          = "evm.trace_allow_js_tracers"
 	flagEnableParallelizedBlockTrace = "evm.enable_parallelized_block_trace"
+	flagTraceReplayCheckEnabled      = "evm.trace_replay_check_enabled"
 	flagRPCStatsInterval             = "evm.rpc_stats_interval"
 	flagWorkerPoolSize               = "evm.worker_pool_size"
 	flagWorkerQueueSize              = "evm.worker_queue_size"
@@ -680,6 +687,11 @@ func ReadConfig(opts servertypes.AppOptions) (Config, error) {
 	}
 	if v := opts.Get(flagEnableParallelizedBlockTrace); v != nil {
 		if cfg.EnableParallelizedBlockTrace, err = cast.ToBoolE(v); err != nil {
+			return cfg, err
+		}
+	}
+	if v := opts.Get(flagTraceReplayCheckEnabled); v != nil {
+		if cfg.TraceReplayCheckEnabled, err = cast.ToBoolE(v); err != nil {
 			return cfg, err
 		}
 	}
@@ -1081,6 +1093,13 @@ trace_allow_js_tracers = {{ .EVM.TraceAllowJSTracers }}
 
 # Enable the parallelized default debug_traceBlock* path.
 enable_parallelized_block_trace = {{ .EVM.EnableParallelizedBlockTrace }}
+
+# TraceReplayCheckEnabled, when true, compares each block replayed for debug_traceBlock*
+# or the trace baker with the receipts and balances this node committed, and reports
+# differences in logs and in the evmrpc_trace_replay_check_* metrics. Trace responses
+# are the same either way. Blocks traced through enable_parallelized_block_trace are
+# not compared.
+trace_replay_check_enabled = {{ .EVM.TraceReplayCheckEnabled }}
 
 # WorkerPoolSize defines the number of workers in the worker pool.
 # Default: min(64, CPU cores × 2). Capped at 64 to prevent excessive goroutines on high-core machines.

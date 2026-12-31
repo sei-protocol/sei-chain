@@ -1,10 +1,13 @@
 package config_test
 
 import (
+	"bytes"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/sei-protocol/sei-chain/evmrpc/config"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,6 +70,7 @@ type opts struct {
 	rpcDefaultTimeout            interface{}
 	rpcMethodTimeouts            interface{}
 	largeLogQueryRPS             interface{}
+	traceReplayCheckEnabled      interface{}
 }
 
 func (o *opts) Get(k string) interface{} {
@@ -168,6 +172,9 @@ func (o *opts) Get(k string) interface{} {
 	}
 	if k == "evm.enable_parallelized_block_trace" {
 		return o.enableParallelizedBlockTrace
+	}
+	if k == "evm.trace_replay_check_enabled" {
+		return o.traceReplayCheckEnabled
 	}
 	if k == "evm.rpc_stats_interval" {
 		return o.rpcStatsInterval
@@ -307,6 +314,7 @@ func getDefaultOpts() opts {
 		30 * time.Second,
 		[]string{"eth_estimateGasAfterCalls=5m"},
 		45,
+		false,
 	}
 }
 
@@ -435,6 +443,11 @@ func TestReadConfig(t *testing.T) {
 
 	badOpts = goodOpts
 	badOpts.enableParallelizedBlockTrace = "bad"
+	_, err = config.ReadConfig(&badOpts)
+	require.NotNil(t, err)
+
+	badOpts = goodOpts
+	badOpts.traceReplayCheckEnabled = "bad"
 	_, err = config.ReadConfig(&badOpts)
 	require.NotNil(t, err)
 
@@ -743,6 +756,41 @@ func TestReadConfigEnableParallelizedBlockTrace(t *testing.T) {
 	cfg, err := config.ReadConfig(&opts)
 	require.NoError(t, err)
 	require.True(t, cfg.EnableParallelizedBlockTrace)
+}
+
+func TestReadConfigTraceReplayCheckEnabled(t *testing.T) {
+	require.False(t, config.DefaultConfig.TraceReplayCheckEnabled)
+
+	cfg, err := config.ReadConfig(&opts{})
+	require.NoError(t, err)
+	require.False(t, cfg.TraceReplayCheckEnabled, "an absent key must leave the check off")
+
+	opts := getDefaultOpts()
+	opts.traceReplayCheckEnabled = true
+	cfg, err = config.ReadConfig(&opts)
+	require.NoError(t, err)
+	require.True(t, cfg.TraceReplayCheckEnabled)
+}
+
+// TestTemplateTraceReplayCheckEnabled holds the key app.toml ships to the key ReadConfig reads.
+func TestTemplateTraceReplayCheckEnabled(t *testing.T) {
+	tmpl, err := template.New("evm").Parse(config.ConfigTemplate)
+	require.NoError(t, err)
+
+	for _, enabled := range []bool{false, true} {
+		cfg := config.DefaultConfig
+		cfg.TraceReplayCheckEnabled = enabled
+		var rendered bytes.Buffer
+		require.NoError(t, tmpl.Execute(&rendered, struct{ EVM config.Config }{cfg}))
+
+		v := viper.New()
+		v.SetConfigType("toml")
+		require.NoError(t, v.ReadConfig(&rendered))
+		require.Equal(t, enabled, v.GetBool("evm.trace_replay_check_enabled"))
+		read, err := config.ReadConfig(v)
+		require.NoError(t, err)
+		require.Equal(t, enabled, read.TraceReplayCheckEnabled)
+	}
 }
 
 func TestReadConfigTraceAllowedTracers(t *testing.T) {
