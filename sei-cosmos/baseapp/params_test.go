@@ -59,6 +59,8 @@ func TestValidateValidatorParams(t *testing.T) {
 		{tmproto.ValidatorParams{}, true},
 		{tmproto.ValidatorParams{PubKeyTypes: []string{}}, true},
 		{tmproto.ValidatorParams{PubKeyTypes: []string{"secp256k1"}}, false},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519"}, LeaderRule: 1}, false},
+		{tmproto.ValidatorParams{PubKeyTypes: []string{"ed25519"}, LeaderRule: 2}, true},
 	}
 
 	for _, tc := range testCases {

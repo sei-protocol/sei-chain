@@ -634,6 +634,7 @@ func (cs *State) updateToState(state sm.State) {
 	}
 
 	cs.roundState.SetValidators(validators)
+	cs.roundState.SetLeaderRule(state.ConsensusParams.Validator.LeaderRule)
 	cs.roundState.SetProposal(nil)
 	cs.roundState.SetProposalReceiveTime(time.Time{})
 	cs.roundState.SetProposalBlock(nil)

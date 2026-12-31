@@ -86,10 +86,30 @@ type EvidenceParams struct {
 	MaxBytes        int64         `json:"max_bytes,string"`
 }
 
-// ValidatorParams restrict the public key types validators can use.
-// NOTE: uses ABCI pubkey naming, not Amino names.
+// ValidatorParams restrict the public key types validators can use, and name
+// the rule that picks the leader among the validators.
 type ValidatorParams struct {
-	PubKeyTypes []string `json:"pub_key_types"`
+	// NOTE: uses ABCI pubkey naming, not Amino names.
+	PubKeyTypes []string   `json:"pub_key_types"`
+	LeaderRule  LeaderRule `json:"leader_rule,omitempty"`
+}
+
+// LeaderRule names the rule that picks the leader of each height and round.
+type LeaderRule uint32
+
+const (
+	// LeaderRuleSingleDraw makes one draw over the total voting power.
+	LeaderRuleSingleDraw LeaderRule = 0
+	// LeaderRuleValidatorDraws makes one draw per validator, weighted by its voting power.
+	LeaderRuleValidatorDraws LeaderRule = 1
+)
+
+// Validate returns an error if r is not a known leader rule.
+func (r LeaderRule) Validate() error {
+	if r > LeaderRuleValidatorDraws {
+		return fmt.Errorf("unknown leader rule %d, the highest is %d", r, LeaderRuleValidatorDraws)
+	}
+	return nil
 }
 
 type VersionParams struct {
@@ -364,6 +384,10 @@ func (params ConsensusParams) ValidateConsensusParams() error {
 		}
 	}
 
+	if err := params.Validator.LeaderRule.Validate(); err != nil {
+		return fmt.Errorf("validator.LeaderRule: %w", err)
+	}
+
 	return nil
 }
 
@@ -419,7 +443,8 @@ func (params *ConsensusParams) Equals(params2 *ConsensusParams) bool {
 		params.Synchrony == params2.Synchrony &&
 		params.Timeout == params2.Timeout &&
 		params.ABCI == params2.ABCI &&
-		tmstrings.StringSliceEqual(params.Validator.PubKeyTypes, params2.Validator.PubKeyTypes)
+		tmstrings.StringSliceEqual(params.Validator.PubKeyTypes, params2.Validator.PubKeyTypes) &&
+		params.Validator.LeaderRule == params2.Validator.LeaderRule
 }
 
 // Update returns a copy of the params with updates from the non-zero fields of p2.
@@ -447,6 +472,7 @@ func (params ConsensusParams) UpdateConsensusParams(params2 *tmproto.ConsensusPa
 		// Copy params2.Validator.PubkeyTypes, and set result's value to the copy.
 		// This avoids having to initialize the slice to 0 values, and then write to it again.
 		res.Validator.PubKeyTypes = append([]string{}, params2.Validator.PubKeyTypes...)
+		res.Validator.LeaderRule = LeaderRule(params2.Validator.LeaderRule)
 	}
 	if params2.Version != nil {
 		res.Version.AppVersion = params2.Version.AppVersion
@@ -499,6 +525,7 @@ func (params *ConsensusParams) ToProto() tmproto.ConsensusParams {
 		},
 		Validator: &tmproto.ValidatorParams{
 			PubKeyTypes: params.Validator.PubKeyTypes,
+			LeaderRule:  uint32(params.Validator.LeaderRule),
 		},
 		Version: &tmproto.VersionParams{
 			AppVersion: params.Version.AppVersion,
@@ -537,6 +564,7 @@ func ConsensusParamsFromProto(pbParams tmproto.ConsensusParams) ConsensusParams 
 		},
 		Validator: ValidatorParams{
 			PubKeyTypes: pbParams.Validator.PubKeyTypes,
+			LeaderRule:  LeaderRule(pbParams.Validator.LeaderRule),
 		},
 		Version: VersionParams{
 			AppVersion: pbParams.Version.AppVersion,

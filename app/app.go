@@ -2299,6 +2299,7 @@ func cloneConsensusParams(params *tmproto.ConsensusParams) *tmproto.ConsensusPar
 	if params.Validator != nil {
 		cp.Validator = &tmproto.ValidatorParams{
 			PubKeyTypes: append([]string(nil), params.Validator.PubKeyTypes...),
+			LeaderRule:  params.Validator.LeaderRule,
 		}
 	}
 	if params.Version != nil {
