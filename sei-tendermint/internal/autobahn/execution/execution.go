@@ -176,9 +176,10 @@ func (e *Executor) executeBlock(ctx context.Context, b *atypes.RoadBlock) (execu
 	resp, err := app.FinalizeBlock(ctx, abevm.FinalizeBlockReq{
 		Txs: txs,
 		// The road block hash identifies the block before execution and is fed as the block hash to EVM contracts.
-		Hash:   common.Hash(header.Hash()),
-		Height: header.Height(),
-		Time:   header.Timestamp(),
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
+		Height:     header.Height(),
+		Time:       header.Timestamp(),
 	})
 	if err != nil {
 		return executedBlock{}, fmt.Errorf("app.FinalizeBlock(): %w", err)

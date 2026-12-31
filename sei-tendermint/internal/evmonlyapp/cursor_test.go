@@ -1,72 +1,111 @@
 package evmonlyapp
 
 import (
-	"encoding/binary"
-	"math"
 	"math/big"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
 	chainparams "github.com/sei-protocol/sei-chain/giga/evmonly/precompiles/params"
+	"github.com/sei-protocol/sei-chain/sei-db/state_db/giga/blockinfo"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils/require"
 )
 
-func TestEVMOnlyCursorRoundTrip(t *testing.T) {
-	cursor := evmOnlyCursor{
-		height:    0x0102030405060708,
-		appHash:   common.HexToHash("0xaa"),
-		blockHash: common.HexToHash("0xbb"),
-		gasLimit:  0x1112131415161718,
-		baseFees:  evmOnlyBaseFees{*uint256.NewInt(0x21), *uint256.NewInt(0x22), *uint256.NewInt(0x23)},
-	}
-	raw := cursor.encode()
-	require.Equal(t, evmOnlyCursorHeaderSize+3*32, len(raw))
-	require.Equal(t, uint64(cursor.height), binary.BigEndian.Uint64(raw[:8])) //nolint:gosec // G115: fixture height is non-negative.
-	require.Equal(t, cursor.appHash, common.BytesToHash(raw[8:40]))
-	require.Equal(t, cursor.blockHash, common.BytesToHash(raw[40:72]))
-	require.Equal(t, cursor.gasLimit, binary.BigEndian.Uint64(raw[72:80]))
-	for i, fee := range cursor.baseFees {
-		require.Equal(t, fee.Bytes32(), [32]byte(raw[80+32*i:80+32*(i+1)]))
-	}
-
-	decoded, err := decodeEVMOnlyCursor(raw)
-	require.NoError(t, err)
-	require.Equal(t, cursor, decoded)
+// fakeBlockInfoStore is a live state store at version holding the block info values in values. It embeds
+// LiveStateStore without implementing it, so any other method panics.
+type fakeBlockInfoStore struct {
+	gigatypes.LiveStateStore
+	version int64
+	// The block info values, keyed by string(key).
+	values map[string][]byte
 }
 
-// A cursor holds as many base fees as the lag it was written under needs, from the fewest to the
-// most any lag needs.
-func TestEVMOnlyCursorRoundTripsEveryLag(t *testing.T) {
+func (s fakeBlockInfoStore) Version() int64 { return s.version }
+
+func (s fakeBlockInfoStore) Get(module string, key []byte) ([]byte, bool) {
+	if module != blockinfo.BlockInfoModule {
+		return nil, false
+	}
+	value, found := s.values[string(key)]
+	return value, found
+}
+
+// storeOf returns a store at the cursor's height holding the block info it records for a block that used gasUsed.
+func storeOf(t *testing.T, cursor evmOnlyCursor, gasUsed uint64) fakeBlockInfoStore {
+	t.Helper()
+	info := cursor.blockInfo(gasUsed)
+	changes, err := info.MiscChanges()
+	require.NoError(t, err)
+	values := map[string][]byte{}
+	for _, change := range changes {
+		require.Equal(t, blockinfo.BlockInfoModule, change.Module)
+		values[string(change.Key)] = change.Value
+	}
+	return fakeBlockInfoStore{version: cursor.height, values: values}
+}
+
+// A cursor resumes from the block info its block records, for every lag from the fewest base fees to the most.
+func TestEVMOnlyCursorResumesFromItsBlockInfo(t *testing.T) {
 	for _, fees := range []int{2, int(chainparams.MaxBaseFeeLag) + 1} {
-		cursor := evmOnlyCursor{height: 1, baseFees: make(evmOnlyBaseFees, fees)}
+		cursor := evmOnlyCursor{height: 7, gasLimit: 0x1112131415161718, baseFees: make(evmOnlyBaseFees, fees)}
 		for i := range cursor.baseFees {
 			cursor.baseFees[i].SetUint64(uint64(i) + 1) //nolint:gosec // G115: i is a small index.
 		}
 
-		decoded, err := decodeEVMOnlyCursor(cursor.encode())
+		loaded, err := loadEVMOnlyCursor(storeOf(t, cursor, 21_000))
 
 		require.NoError(t, err)
-		require.Equal(t, cursor, decoded)
+		require.Equal(t, utils.Some(cursor), loaded)
 	}
 }
 
-func TestEVMOnlyCursorDecodeRejectsMalformed(t *testing.T) {
-	valid := evmOnlyCursor{height: 1, baseFees: make(evmOnlyBaseFees, 3)}.encode()
-	negativeHeight := make([]byte, len(valid))
-	binary.BigEndian.PutUint64(negativeHeight, math.MaxUint64)
-	for name, raw := range map[string][]byte{
-		"empty":                nil,
-		"header only":          valid[:evmOnlyCursorHeaderSize],
-		"truncated":            valid[:len(valid)-1],
-		"oversized":            append(append([]byte(nil), valid...), 0),
-		"one base fee":         valid[:evmOnlyCursorHeaderSize+32],
-		"too many base fees":   make([]byte, evmOnlyCursorHeaderSize+(int(chainparams.MaxBaseFeeLag)+2)*32),
-		"height exceeds int64": negativeHeight,
+// A store with no block committed has no cursor to resume.
+func TestEVMOnlyCursorIsNoneBeforeTheFirstBlock(t *testing.T) {
+	for name, store := range map[string]fakeBlockInfoStore{
+		"empty":          {version: 0},
+		"no block info":  {version: 3, values: map[string][]byte{}},
+		"version 0 info": storeOf(t, evmOnlyCursor{height: 0, baseFees: make(evmOnlyBaseFees, 2)}, 0),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := decodeEVMOnlyCursor(raw)
+			loaded, err := loadEVMOnlyCursor(store)
+			require.NoError(t, err)
+			require.False(t, loaded.IsPresent())
+		})
+	}
+}
+
+func TestEVMOnlyCursorRejectsMalformedBlockInfo(t *testing.T) {
+	valid := evmOnlyCursor{height: 1, baseFees: make(evmOnlyBaseFees, 3)}
+	noScheduledFees, err := blockinfo.SerializeScheduledBaseFees(nil)
+	require.NoError(t, err)
+	tooManyFees := make([]*big.Int, int(chainparams.MaxBaseFeeLag)+1)
+	for i := range tooManyFees {
+		tooManyFees[i] = big.NewInt(1)
+	}
+	tooManyScheduledFees, err := blockinfo.SerializeScheduledBaseFees(tooManyFees)
+	require.NoError(t, err)
+	validBaseFee := storeOf(t, valid, 0).values[string(blockinfo.BaseFeeKey)]
+
+	for name, override := range map[string]struct {
+		key []byte
+		// The value stored under key, or nil to remove it.
+		value []byte
+	}{
+		"no gas limit":                 {key: blockinfo.GasLimitKey},
+		"no scheduled base fees":       {key: blockinfo.ScheduledBaseFeesKey},
+		"zero scheduled base fees":     {key: blockinfo.ScheduledBaseFeesKey, value: noScheduledFees},
+		"too many scheduled base fees": {key: blockinfo.ScheduledBaseFeesKey, value: tooManyScheduledFees},
+		"truncated base fee":           {key: blockinfo.BaseFeeKey, value: validBaseFee[:len(validBaseFee)-1]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := storeOf(t, valid, 0)
+			delete(store.values, string(override.key))
+			if override.value != nil {
+				store.values[string(override.key)] = override.value
+			}
+			_, err := loadEVMOnlyCursor(store)
 			require.Error(t, err)
 		})
 	}
