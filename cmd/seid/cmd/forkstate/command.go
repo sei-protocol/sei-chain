@@ -59,10 +59,10 @@ hold. It calls the account's 0x address, which makes the call it is given:
 The target sees the account as msg.sender, and the precompiles act for its sei1 address.
 The transaction is still the controller's, which is what tx.origin returns.
 
-Run it with the same inputs on every node, or run it once and copy the home's data
-directory and genesis.json. Use a seid of the release that produced the state. To start
-the fork on a newer release, pass that release's upgrade as --upgrade-name; the first
-block then applies it.
+Run it with the same inputs on every node, or run it once and copy genesis.json and the
+home's data and wasm directories. Use a seid of the release that produced the state. To
+start the fork on a newer release, pass that release's upgrade as --upgrade-name; the
+first block then applies it.
 
 The home must not hold blocks or consensus state. The new chain must not use the chain ID
 of a live network, so that nothing signed for it is valid there.`,
