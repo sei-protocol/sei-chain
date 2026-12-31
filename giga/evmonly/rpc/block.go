@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -15,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 	ethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/ethereum/go-ethereum/trie"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash/receipthash"
 	"github.com/sei-protocol/sei-chain/giga/evmonly"
@@ -62,6 +64,7 @@ func TranslateBlockError(err error, height utils.Option[int64]) error {
 
 type blockAPI struct {
 	backend Backend
+	totals  totalsReads
 }
 
 // GetBlockByNumber returns the block for number, nil for a future height, or an
@@ -297,7 +300,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 			transactions[i] = ethtx.Hash()
 		}
 	}
-	totals, err := blockTotals(ctx, api.backend, block)
+	totals, err := api.totals.read(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
@@ -405,6 +408,41 @@ type receiptTotals struct {
 	// The receipt hash that the block's app hash commits to, reported as receiptsRoot. It is not the root of an
 	// Ethereum receipt trie, and no RPC serves a proof against it.
 	receiptHash common.Hash
+}
+
+// totalsReads holds the receipt totals reads in flight, so concurrent callers that render one block's header
+// share a single read.
+type totalsReads struct {
+	inFlight singleflight.Group
+}
+
+// read returns blockTotals for block, joining a read of the same block already in flight instead of starting
+// another. It returns when ctx ends, while the read goes on for the callers still waiting on it.
+func (t *totalsReads) read(ctx context.Context, backend Backend, block *abevm.EvmBlock) (receiptTotals, error) {
+	done := t.inFlight.DoChan(strconv.FormatUint(uint64(block.Height), 10), func() (any, error) {
+		readCtx, cancel := sharedReadContext(ctx)
+		defer cancel()
+		return blockTotals(readCtx, backend, block)
+	})
+	select {
+	case <-ctx.Done():
+		return receiptTotals{}, ctx.Err()
+	case result := <-done:
+		if result.Err != nil {
+			return receiptTotals{}, result.Err
+		}
+		return result.Val.(receiptTotals), nil
+	}
+}
+
+// sharedReadContext returns a context for a read that callers other than ctx's may wait on: one that keeps ctx's
+// values and deadline, but is not cancelled when ctx is.
+func sharedReadContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	detached := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(detached, deadline)
+	}
+	return context.WithCancel(detached)
 }
 
 // blockTotals returns the totals of block's receipts, reading them once. All of them are zero when block's receipts

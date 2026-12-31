@@ -16,6 +16,7 @@ type subscribeAPI struct {
 	backend Backend
 	logs    *filterAPI
 	limits  *subscriptionLimiter
+	totals  totalsReads
 }
 
 // logsErrorNotification is what a logs subscription pushes for a poll that failed. BlockNumber is
@@ -214,7 +215,7 @@ func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	totals, err := blockTotals(ctx, api.backend, block)
+	totals, err := api.totals.read(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
