@@ -785,8 +785,8 @@ func (s *txStore) Reap(height int64, l ReapLimits, remove bool) (types.Txs, int6
 				if uint64(len(wtxs)) >= maxTxs || !inner.isReady(wtx) {
 					break
 				}
-				// Execution fails such a tx before it charges the fee. It takes no space in the
-				// block, so the txs behind it stay eligible.
+				// Such a tx cannot execute in this block. It takes no space in the block, so the txs
+				// behind it stay eligible.
 				if wtx.pastTimeout(height) {
 					continue
 				}

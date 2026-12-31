@@ -43,8 +43,7 @@ func TestCheckTxReportsTimeoutHeight(t *testing.T) {
 }
 
 // TestExecutionEnforcesTimeoutHeight executes a transaction at its timeout height and another one
-// a height too late. Execution refuses the late one without a fee although CheckTx accepts it, so
-// the proposer has to leave it out of the block.
+// a height too late. Execution refuses the late one, so the proposer has to leave it out of the block.
 func TestExecutionEnforcesTimeoutHeight(t *testing.T) {
 	a, sender, msg := newTimeoutHeightApp(t)
 	timeoutHeight := uint64(a.LastBlockHeight() + 1)
