@@ -756,7 +756,7 @@ type ReapLimits struct {
 	MaxGasEstimated utils.Option[int64]
 }
 
-// Reap returns a list of transactions that can execute in a block at height,
+// Reap returns a list of transactions that are not past their timeout height in a block at height,
 // within the provided tx, byte, and gas constraints, together with the total
 // estimated gas for the returned transactions. Reaped txs are removed iff remove == true.
 // O(m log m) where m is the size of the txStore.

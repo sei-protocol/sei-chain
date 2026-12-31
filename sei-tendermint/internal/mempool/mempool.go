@@ -428,8 +428,8 @@ func (txmp *TxMempool) Flush() {
 	Global.TotalTxsSizeBytesAt().Set(0)
 }
 
-// ReapTxs returns a list of transactions that can execute in a block at height, within the provided
-// constraints, and their total gas estimate.
+// ReapTxs returns a list of transactions that are not past their timeout height in a block at height,
+// within the provided constraints, and their total gas estimate.
 // The returned list starts with EVM transactions (in priority order),
 // followed by non-EVM transactions (in priority order).
 // There are 4 types of constraints.
