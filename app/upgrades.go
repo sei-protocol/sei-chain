@@ -10,6 +10,7 @@ import (
 	"github.com/sei-protocol/sei-chain/app/retiredoracle"
 	"github.com/sei-protocol/sei-chain/app/retiredtokenfactory"
 	"github.com/sei-protocol/sei-chain/app/upgradenames"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/module"
@@ -17,6 +18,8 @@ import (
 	govtypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/gov/types"
 	paramstypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/params/types"
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -186,6 +189,7 @@ func (app *App) RegisterUpgradeHandlers() {
 				}
 				app.EvmKeeper.ActivateEVMForks(ctx)
 				app.EvmKeeper.DeleteCWPointers(ctx)
+				app.setLeaderRule(ctx, tmtypes.LeaderRuleValidatorDraws)
 				return newVM, nil
 			}
 
@@ -201,6 +205,17 @@ func (app *App) deleteRetiredModuleVersions(ctx sdk.Context) {
 		app.UpgradeKeeper.DeleteModuleVersion(ctx, name)
 	}
 	app.UpgradeKeeper.DeleteModuleVersion(ctx, feegrantModuleName)
+}
+
+// setLeaderRule stores rule in the validator consensus parameters and keeps their other fields.
+func (app *App) setLeaderRule(ctx sdk.Context, rule tmtypes.LeaderRule) {
+	// StoreConsensusParams would also rewrite every other consensus parameter, and it would change the
+	// stored bytes of each one that is null.
+	subspace := app.GetSubspace(baseapp.Paramspace)
+	var params tmproto.ValidatorParams
+	subspace.Get(ctx, baseapp.ParamStoreKeyValidatorParams, &params)
+	params.LeaderRule = uint32(rule)
+	subspace.Set(ctx, baseapp.ParamStoreKeyValidatorParams, &params)
 }
 
 // requireStoresDeleted returns an error if the state commitment store may still hold data for any of
