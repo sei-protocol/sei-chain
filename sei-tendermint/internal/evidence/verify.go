@@ -76,7 +76,10 @@ func (evpool *Pool) verify(ctx context.Context, evidence types.Evidence) error {
 			return fmt.Errorf("validator %v not in committee", ev.VoteA.ValidatorAddress)
 		}
 		if err := ev.ValidateABCI(val, valSet, evTime); err != nil {
-			return err
+			// No honest node builds evidence with a wrong ABCI field, because every node
+			// derives these fields from the committed block and validator set at the
+			// evidence height.
+			return types.NewErrInvalidEvidence(evidence, err)
 		}
 
 		return nil

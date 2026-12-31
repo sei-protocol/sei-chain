@@ -166,7 +166,11 @@ func finalizeRoadBlock(t *testing.T, app *evmOnlyApplication, keys []atypes.Secr
 	parsed, err := newTestSigner(evmOnlyTestChainID, 0).ParseTxs(txs)
 	require.NoError(t, err)
 	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Height: header.Height(), Time: header.Timestamp(), Hash: common.Hash(header.Hash()), Txs: parsed,
+		Height:     header.Height(),
+		Time:       header.Timestamp(),
+		Hash:       common.Hash(header.Hash()),
+		ParentHash: common.Hash(header.ParentHash().Or(atypes.RoadBlockHeaderHash{})),
+		Txs:        parsed,
 	})
 	require.NoError(t, err)
 }

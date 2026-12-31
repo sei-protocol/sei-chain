@@ -287,12 +287,12 @@ func GenPayload(rng utils.Rng) *Payload {
 	}.Build())
 }
 
-// GenEthPayload generates a payload of signed Ethereum transfers on chain ID 1.
-func GenEthPayload(rng utils.Rng) *Payload {
+// GenEthPayload generates a payload of signed Ethereum transfers on chainID.
+func GenEthPayload(rng utils.Rng, chainID ChainID) *Payload {
 	payload := GenPayload(rng).ToBuilder()
 	payload.TotalGasWanted = 0
 	payload.TotalGasEstimated = 0
-	signer := ethtypes.LatestSignerForChainID(big.NewInt(1))
+	signer := ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(uint64(chainID)))
 	for i := range payload.Txs {
 		key := utils.OrPanic1(crypto.ToECDSA(utils.GenBytes(rng, 32)))
 		recipient := common.Address(utils.GenBytes(rng, len(common.Address{})))

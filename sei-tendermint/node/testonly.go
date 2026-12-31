@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
 	"github.com/sei-protocol/sei-chain/giga/apphash/vault"
 	gigaconfig "github.com/sei-protocol/sei-chain/giga/config"
+	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
 	ablockstore "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/statesyncproof"
@@ -105,7 +104,7 @@ func BuildFullnodeRouterForTesting(
 		return none, 0, err
 	}
 	defer func() { retErr = errors.Join(retErr, manager.Close()) }()
-	signer := abevm.NewSigner(ethtypes.LatestSignerForChainID(new(big.Int).SetUint64(app.EvmChainID())), 1024, giga.Execution.ParseWorkers)
+	signer := abevm.NewChainSigner(app.EvmChainID(), 1024, giga.Execution.ParseWorkers)
 	_, err = buildGigaRouter(
 		ctx, conf, types.GenNodeKey(), utils.None[atypes.SecretKey](), abevm.NewProxy(app), signer, genDoc,
 		manager.BlockStore(), manager.AppHashBuilder(), nil, start,
@@ -116,10 +115,10 @@ func BuildFullnodeRouterForTesting(
 	return manager.BlockStore().Status(), app.LastBlockHeight(), nil
 }
 
-// EVMOnlyCursorRowForTesting returns the module, key and value of the cursor row that the
-// EVM-only application commits with block height. Intended for use in tests only.
-func EVMOnlyCursorRowForTesting(height int64) (string, []byte, []byte) {
-	return evmonlyapp.CursorRowForTesting(height)
+// EVMOnlyBlockInfoChangesForTesting returns the block info writes the EVM-only application commits with a block
+// that ran at the genesis base fees with gasLimit and used no gas. Intended for use in tests only.
+func EVMOnlyBlockInfoChangesForTesting(gasLimit uint64) []gigatypes.MiscChange {
+	return evmonlyapp.BlockInfoChangesForTesting(gasLimit)
 }
 
 // EVMOnlyChainIDRowForTesting returns the module, key and value of the chain ID row that the
