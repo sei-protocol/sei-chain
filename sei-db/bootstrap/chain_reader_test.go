@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -411,31 +412,30 @@ func TestChainReaderSharesABlockReadInFlight(t *testing.T) {
 			block := writeBlock(t, blocks, 1, encoded(tx))
 			receipts := evmonly.NewMemoryReceiptStore()
 			storeReceipts(t, receipts, 1, storedReceipt(t, tx))
-			gated := &gatedTxHashes{MemoryReceiptStore: receipts, release: make(chan struct{})}
+			gated := &gatedTxHashes{MemoryReceiptStore: receipts}
 			reader := bootstrap.NewChainReader(blocks, gated, nil)
 			want := evmBlockOf(block, encoded(tx))
 
-			var started, finished sync.WaitGroup
-			started.Add(readers)
-			finished.Add(readers)
 			found := make([]utils.Option[*abevm.EvmBlock], readers)
 			errs := make([]error, readers)
-			for i := range readers {
-				go func() {
-					defer finished.Done()
-					started.Done()
-					found[i], errs[i] = tc.read(reader, want.Hash)
-				}()
-			}
-			// Every reader has reached its call, and the one holding the rebuild cannot return until the gate
-			// opens, so a reader that reaches the rebuild before then joins it rather than starting its own.
-			// A reader still on its way when the gate opens starts its own, which is why the count below
-			// allows stragglers rather than demanding exactly one rebuild.
-			started.Wait()
-			close(gated.release)
-			finished.Wait()
+			synctest.Test(t, func(*testing.T) {
+				// The gate is created here so that waiting on it counts as blocked inside the bubble.
+				gated.release = make(chan struct{})
+				var finished sync.WaitGroup
+				finished.Add(readers)
+				for i := range readers {
+					go func() {
+						defer finished.Done()
+						found[i], errs[i] = tc.read(reader, want.Hash)
+					}()
+				}
+				// Every reader is blocked: one holding the rebuild open, and the rest waiting on it.
+				synctest.Wait()
+				close(gated.release)
+				finished.Wait()
+			})
 
-			require.Less(t, gated.reads.Load(), int64(readers), "readers that each rebuilt the block")
+			require.Equal(t, int64(1), gated.reads.Load(), "rebuilds of one block for %d readers", readers)
 			for i := range readers {
 				require.NoError(t, errs[i])
 				require.Equal(t, utils.Some(want), found[i])

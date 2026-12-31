@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
@@ -50,34 +51,33 @@ func (s *gatedBlockReceipts) GetBlockReceipts(blockNumber uint64) (utils.Option[
 func TestNewHeadsRendersOneHeightOnceForEverySubscriber(t *testing.T) {
 	const subscribers = 8
 	block, _, _, store := multiTxBlock(t, 7, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
-	gated := &gatedBlockReceipts{GigaReceiptStore: store, release: make(chan struct{})}
+	gated := &gatedBlockReceipts{GigaReceiptStore: store}
 	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
 		return block, nil
 	})
 	backend.waitForEvmBlock = func(context.Context, int64) (*abevm.EvmBlock, error) { return block, nil }
 	api := &subscribeAPI{backend: withStore(backend, gated)}
 
-	var started, finished sync.WaitGroup
-	started.Add(subscribers)
-	finished.Add(subscribers)
 	heads := make([]map[string]any, subscribers)
 	errs := make([]error, subscribers)
-	for i := range subscribers {
-		go func() {
-			defer finished.Done()
-			started.Done()
-			heads[i], errs[i] = api.header(t.Context(), 7)
-		}()
-	}
-	// Every subscriber has reached its call, and the one holding the render cannot return until the gate
-	// opens, so a subscriber that reaches the render before then waits on it rather than starting its own.
-	// A subscriber still on its way when the gate opens renders its own, which is why the count below allows
-	// stragglers rather than demanding exactly one render.
-	started.Wait()
-	close(gated.release)
-	finished.Wait()
+	synctest.Test(t, func(t *testing.T) {
+		// The gate is created here so that waiting on it counts as blocked inside the bubble.
+		gated.release = make(chan struct{})
+		var finished sync.WaitGroup
+		finished.Add(subscribers)
+		for i := range subscribers {
+			go func() {
+				defer finished.Done()
+				heads[i], errs[i] = api.header(t.Context(), 7)
+			}()
+		}
+		// Every subscriber is blocked: one holding the render open, and the rest waiting on it.
+		synctest.Wait()
+		close(gated.release)
+		finished.Wait()
+	})
 
-	require.Less(t, gated.reads.Load(), int64(subscribers), "subscribers that each rendered the head")
+	require.Equal(t, int64(1), gated.reads.Load(), "renders of one height for %d subscribers", subscribers)
 	for i := range subscribers {
 		require.NoError(t, errs[i])
 		require.Equal(t, heads[0], heads[i])
