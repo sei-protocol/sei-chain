@@ -26,6 +26,9 @@ var ErrTxInCache = types.ErrTxInCache
 // ErrTxTooLarge defines an error when a transaction is too big to be sent to peers.
 var ErrTxTooLarge = errors.New("tx too large")
 
+// ErrTxPastTimeout is returned when no later block can execute the transaction because of its timeout height.
+var ErrTxPastTimeout = errors.New("tx is past its timeout height")
+
 // MinTxsPerBlock is how many txs we will attempt to have in a block if there's still space.
 // MinGasEVMTx is the minimum the gas estimate can be for an EVM tx to be considered valid.
 const (
@@ -388,6 +391,14 @@ func (txmp *TxMempool) CheckTx(ctx context.Context, tx types.Tx) (*abci.Response
 		txmp.txStore.MarkInvalid(hTx.Hash())
 		Global.FailedTxsAt().Add(1)
 		return nil, err
+	}
+
+	// The app checks the timeout against the last committed height, but the next block is the
+	// earliest one that can include wtx.
+	if nextHeight := txmp.height + 1; wtx.pastTimeout(nextHeight) {
+		txmp.txStore.MarkInvalid(hTx.Hash())
+		Global.FailedTxsAt().Add(1)
+		return nil, fmt.Errorf("%w: next block height is %d", ErrTxPastTimeout, nextHeight)
 	}
 
 	if err := txmp.txStore.Insert(wtx); err != nil {

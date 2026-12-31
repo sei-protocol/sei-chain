@@ -151,3 +151,18 @@ func TestTxMempool_UpdateFreesPoolFullOfTxsPastTimeout(t *testing.T) {
 	got, _ := txmp.ReapTxs(height+1, ReapLimits{}, false)
 	require.NoError(t, utils.TestDiff(types.Txs{tx}, got))
 }
+
+// CheckTx refuses a tx that the next block can no longer execute.
+func TestTxMempool_CheckTx_RefusesTxPastTimeout(t *testing.T) {
+	const height = 10
+	txmp := newTimeoutTestMempool(TestConfig())
+	commitEmptyBlock(t, txmp, height)
+
+	_, err := txmp.CheckTx(t.Context(), timeoutTx(0, 1, utils.Some[uint64](height)))
+	require.ErrorIs(t, err, ErrTxPastTimeout)
+	require.Equal(t, 0, txmp.Size())
+
+	_, err = txmp.CheckTx(t.Context(), timeoutTx(1, 1, utils.Some[uint64](height+1)))
+	require.NoError(t, err)
+	require.Equal(t, 1, txmp.Size())
+}
