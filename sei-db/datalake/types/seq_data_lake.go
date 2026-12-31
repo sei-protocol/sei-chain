@@ -8,6 +8,14 @@ import (
 // This object can be used to write to a data lake, whose keys form one contiguous range. A DataLakeReader reads the
 // values back.
 //
+// A writer is meant to stay open for as long as keys are written to it. Put() may return before its write is crash
+// durable. Every key below GetDurableWatermark() is crash durable. The caller is responsible for the crash durability
+// of every key at or above GetDurableWatermark(), and, after a crash, for rewriting every key from the reopened
+// writer's GetDurableWatermark() onward. Close() blocks until every accepted write is crash durable.
+//
+// There is no Flush(). Objects in the backing store can be replaced but not appended to, so each flush would rewrite
+// the open batch's file in full.
+//
 // All methods are safe to call concurrently. Byte slices passed to its methods are not safe to modify.
 type DataLakeWriter interface {
 	// Writes the value for the provided key. Keys must be written sequentially without gaps. At restart, it is

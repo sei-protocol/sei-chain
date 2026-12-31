@@ -116,12 +116,13 @@ type dataLakeWriter struct {
 	metricsCancel context.CancelFunc
 }
 
-// Opens the store named storeName in the bucket the provided config names, for writing. Before returning, it deletes
-// every batch file at or above the durable watermark, which no reader of the store reads.
+// Opens a store for writing, creating it if it does not exist. Before returning, it deletes every batch file at or
+// above the durable watermark, which no reader of the store reads.
 func NewDataLakeWriter(
 	ctx context.Context,
 	// Names the store within the bucket. Must match ^[a-zA-Z0-9_-]+$.
 	storeName string,
+	// Names the bucket holding the store.
 	config DataLakeConfig,
 ) (_ datalaketypes.DataLakeWriter, err error) {
 	if !lakecommon.StoreNameRegex.MatchString(storeName) {
@@ -146,9 +147,15 @@ func NewDataLakeWriter(
 	}
 	storeBucket := newStoreBucket(bucket, storeName)
 
-	metadata, _, err := loadStoreMetadata(ctx, storeBucket)
+	metadata, found, err := loadStoreMetadata(ctx, storeBucket)
 	if err != nil {
 		return nil, fmt.Errorf("open store %q: %w", storeName, err)
+	}
+	if !found {
+		metadata, err = writeGenesisMetadata(ctx, storeBucket)
+		if err != nil {
+			return nil, fmt.Errorf("create store %q: %w", storeName, err)
+		}
 	}
 	metrics, err := newDataLakeMetrics(storeName)
 	if err != nil {
@@ -250,6 +257,35 @@ func openingHistory(metadata storeMetadata, batchSize uint64) BatchHistory {
 		start = partial.End()
 	}
 	return metadata.History().WithBatchSizeFrom(start, batchSize)
+}
+
+// Writes the metadata of a new, empty store, and returns it. Errors if the store holds any batch file.
+func writeGenesisMetadata(ctx context.Context, storeBucket *storeBucket) (storeMetadata, error) {
+	if err := requireNoBatchFiles(ctx, storeBucket); err != nil {
+		return storeMetadata{}, err
+	}
+	genesis := storeMetadata{}.WithSequenceNumber(1)
+	if err := storeBucket.WriteMetadata(ctx, genesis.Serialize()); err != nil {
+		return storeMetadata{}, fmt.Errorf("write the genesis metadata: %w", err)
+	}
+	return genesis, nil
+}
+
+// Returns an error if the store holds any file. Called for a store without a metadata file, which never holds one.
+func requireNoBatchFiles(ctx context.Context, storeBucket *storeBucket) error {
+	names, err := storeBucket.ListFilesFrom(ctx, 0)
+	if err != nil {
+		return fmt.Errorf("list the batch files: %w", err)
+	}
+	for _, name := range names {
+		if _, err := parseBatchFileName(name); err != nil {
+			return fmt.Errorf("the store holds a file this package did not write: %w", err)
+		}
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("the store has batch files but no metadata, the first being %s", names[0])
+	}
+	return nil
 }
 
 // Deletes every batch file of the store whose first key is at or above the provided key.

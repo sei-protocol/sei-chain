@@ -20,6 +20,15 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/seqlake/lakecommon"
 )
 
+// The persisted state of a store: its metadata and the bytes of each of its batch files.
+type testStoreState struct {
+	// The store's metadata.
+	metadata storeMetadata
+
+	// The bytes of each batch file, keyed by name.
+	files map[string][]byte
+}
+
 // openTestDataLakeReader opens the store named "store" with config for reading, closed when the test ends.
 func openTestDataLakeReader(t *testing.T, config DataLakeConfig) datalaketypes.DataLakeReader {
 	lake, found, err := OpenDataLakeReader(context.Background(), "store", config)
@@ -104,6 +113,18 @@ func readTestMetadata(t *testing.T, storeBucket *storeBucket) storeMetadata {
 	metadata, err := deserializeStoreMetadata(data)
 	require.NoError(t, err)
 	return metadata
+}
+
+// Reads the persisted state of the store named "store" in the bucket the provided config names, bypassing the store.
+func readTestStoreState(t *testing.T, config DataLakeConfig) testStoreState {
+	storeBucket := openTestStoreBucket(t, config)
+	files := make(map[string][]byte)
+	for _, name := range listTestFiles(t, storeBucket) {
+		data, err := storeBucket.bucket.ReadAll(context.Background(), storeBucket.prefix+name)
+		require.NoError(t, err)
+		files[name] = data
+	}
+	return testStoreState{metadata: readTestMetadata(t, storeBucket), files: files}
 }
 
 // writeTestBatchFile writes a batch file holding testValue() at each key of batch, bypassing the store.
@@ -278,28 +299,36 @@ func TestDataLakeBatchSizeChangeTakesEffectAfterThePartialBatch(t *testing.T) {
 	require.Equal(t, keyRange(0, 10), iterateTestKeys(t, iterator))
 }
 
-func TestDataLakeForkRollbackIntoThePartialBatchDropsIt(t *testing.T) {
+func TestDataLakeForkRollbackIntoThePartialBatchShortensIt(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 0, 5)
 	require.NoError(t, lake.Close())
-	partial := readTestMetadata(t, storeBucket)
+	partial := readTestStoreState(t, config)
 
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 6))
-	require.Equal(t, partial, readTestMetadata(t, storeBucket), "a rollback above every key changes nothing")
+	require.Equal(t, partial, readTestStoreState(t, config), "a rollback at the durable watermark changes nothing")
+	require.NoError(t, RollBackDataLake(ctx, "store", config, 100))
+	require.Equal(t, partial, readTestStoreState(t, config), "a rollback above every key changes nothing")
 
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 5))
 	metadata := readTestMetadata(t, storeBucket)
-	require.Equal(t, uint64(4), metadata.durableWatermark)
-	require.Zero(t, metadata.partialBatchFileSize)
-	require.Equal(t, testFileNames(BatchDescriptor{0, 3}), listTestFiles(t, storeBucket))
+	require.Equal(t, uint64(5), metadata.durableWatermark, "every key below the rollback watermark is kept")
+	require.NotZero(t, metadata.partialBatchFileSize)
+	require.Less(t, metadata.partialBatchFileSize, partial.metadata.partialBatchFileSize)
+	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}), listTestFiles(t, storeBucket))
+	reader := openTestDataLakeReader(t, config)
+	requireValue(t, reader, 4, testValue(4))
+	requireValue(t, reader, 5, nil)
 
 	forked := openTestDataLake(t, config)
-	require.NoError(t, forked.Put(ctx, 4, []byte("forked")))
+	require.NoError(t, forked.Put(ctx, 5, []byte("forked")))
 	require.NoError(t, forked.Close())
-	requireValue(t, openTestDataLakeReader(t, config), 4, []byte("forked"))
+	reader = openTestDataLakeReader(t, config)
+	requireValue(t, reader, 4, testValue(4))
+	requireValue(t, reader, 5, []byte("forked"))
 }
 
 func TestDataLakeIteratesAcrossBatches(t *testing.T) {
@@ -385,14 +414,30 @@ func TestDataLakeOpenSweepsFilesAboveTheDurableWatermark(t *testing.T) {
 	require.NoError(t, reopened.Close())
 }
 
-func TestDataLakeOpenSweepsTheFilesOfAStoreWithoutMetadata(t *testing.T) {
+func TestDataLakeFirstOpenWritesGenesisMetadata(t *testing.T) {
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
-	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{100, 103})
 	lake := openTestDataLake(t, config)
-	require.Empty(t, listTestFiles(t, storeBucket))
-	_, ok := lake.GetFirstKey()
-	require.False(t, ok)
+	metadata := readTestMetadata(t, storeBucket)
+	require.Equal(t, uint64(1), metadata.sequenceNumber)
+	require.True(t, metadata.IsEmpty())
+	require.Empty(t, metadata.history.Changes())
+	require.NoError(t, lake.Close())
+}
+
+func TestDataLakeOpenRefusesAStoreWithBatchFilesButNoMetadata(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	// A violation of the store's invariant: every store writes its metadata before its first batch file.
+	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{100, 103})
+
+	_, err := NewDataLakeWriter(ctx, "store", config)
+	require.ErrorContains(t, err, "batch files but no metadata")
+	require.Equal(t, testFileNames(BatchDescriptor{100, 103}), listTestFiles(t, storeBucket))
+	_, found, err := storeBucket.ReadMetadata(ctx)
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestDataLakeOpenRefusesToSweepForeignFiles(t *testing.T) {
@@ -674,21 +719,26 @@ func TestDataLakeForkRollback(t *testing.T) {
 
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 6))
 	metadata := readTestMetadata(t, storeBucket)
-	require.Equal(t, uint64(4), metadata.durableWatermark, "the keys below the start of the batch are kept")
+	require.Equal(t, uint64(6), metadata.durableWatermark, "every key below the rollback watermark is kept")
+	require.NotZero(t, metadata.partialBatchFileSize)
 	require.Equal(t, sequence+1, metadata.sequenceNumber)
 	require.Equal(t, []BatchSizeChange{{start: 0, batchSize: 4}}, metadata.history.Changes())
-	require.Equal(t, testFileNames(BatchDescriptor{0, 3}), listTestFiles(t, storeBucket))
+	require.Equal(t, testFileNames(BatchDescriptor{0, 3}, BatchDescriptor{4, 7}), listTestFiles(t, storeBucket))
 
 	forked := openTestDataLake(t, config)
-	require.NoError(t, forked.Put(ctx, 4, []byte("forked")), "the rolled back keys take new values")
-	require.NoError(t, forked.Put(ctx, 5, []byte("forked")))
+	for key := uint64(6); key <= 9; key++ {
+		require.NoError(t, forked.Put(ctx, key, []byte("forked")), "the rolled back keys take new values")
+	}
 	require.NoError(t, forked.Close())
-	requireValue(t, openTestDataLakeReader(t, config), 4, []byte("forked"))
-	require.Equal(t, []BatchSizeChange{{start: 0, batchSize: 4}, {start: 4, batchSize: 2}},
+	reader := openTestDataLakeReader(t, config)
+	requireValue(t, reader, 5, testValue(5))
+	requireValue(t, reader, 6, []byte("forked"))
+	requireValue(t, reader, 9, []byte("forked"))
+	require.Equal(t, []BatchSizeChange{{start: 0, batchSize: 4}, {start: 8, batchSize: 2}},
 		readTestMetadata(t, storeBucket).history.Changes())
 }
 
-func TestDataLakeRollbackRestoresPrunedKeysWhoseFilesRemain(t *testing.T) {
+func TestDataLakeRollbackDeletesThePrunedFiles(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
@@ -699,69 +749,177 @@ func TestDataLakeRollbackRestoresPrunedKeysWhoseFilesRemain(t *testing.T) {
 	putTestKeys(t, pruned, 27, 27)
 	require.NoError(t, pruned.PruneBelow(ctx, 20))
 	require.NoError(t, pruned.Close())
-	// The batch files of pruned keys that a lagging deleter has not yet deleted.
-	for _, batch := range []BatchDescriptor{{8, 11}, {12, 15}, {16, 19}} {
+	// The batch files of pruned keys that the deleter has not yet deleted. Pruned keys may have any subset of their
+	// batch files left, gaps included.
+	for _, batch := range []BatchDescriptor{{8, 11}, {16, 19}} {
 		writeTestBatchFile(t, config, storeBucket, batch)
 	}
 
 	require.NoError(t, RollBackDataLake(ctx, "store", config, 26))
 	metadata := readTestMetadata(t, storeBucket)
-	require.Equal(t, uint64(24), metadata.durableWatermark)
-	require.Equal(t, uint64(8), metadata.scheduledDeletionWatermark)
-	require.Equal(t, uint64(8), metadata.deletionWatermark, "no batch file is left pending deletion")
-	require.Equal(t, testFileNames(BatchDescriptor{8, 11}, BatchDescriptor{12, 15}, BatchDescriptor{16, 19},
-		BatchDescriptor{20, 23}), listTestFiles(t, storeBucket))
+	require.Equal(t, uint64(26), metadata.durableWatermark)
+	require.Equal(t, uint64(20), metadata.scheduledDeletionWatermark, "pruned keys stay pruned")
+	require.Equal(t, uint64(20), metadata.deletionWatermark, "no batch file is left pending deletion")
+	require.Equal(t, testFileNames(BatchDescriptor{20, 23}, BatchDescriptor{24, 27}), listTestFiles(t, storeBucket))
 	reader := openTestDataLakeReader(t, config)
-	requireValue(t, reader, 7, nil)
+	requireValue(t, reader, 19, nil)
+	requireValue(t, reader, 26, nil)
 	iterator, err := reader.Iterator(ctx, 0)
 	require.NoError(t, err)
-	require.Equal(t, keyRange(8, 23), iterateTestKeys(t, iterator))
+	require.Equal(t, keyRange(20, 25), iterateTestKeys(t, iterator))
 }
 
-func TestDataLakeRollbackDeletesEveryFileOutsideTheKeptBatches(t *testing.T) {
+func TestDataLakeRollbackRefusesAMissingPartialBatchFile(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
 	storeBucket := openTestStoreBucket(t, config)
 	lake := openTestDataLake(t, config)
-	putTestKeys(t, lake, 0, 27)
+	putTestKeys(t, lake, 0, 5)
 	require.NoError(t, lake.Close())
-	pruned := openTestDataLake(t, config)
-	putTestKeys(t, pruned, 27, 27)
-	require.NoError(t, pruned.PruneBelow(ctx, 20))
-	require.NoError(t, pruned.Close())
-	// Batch files below a missing one, as an earlier restart leaves, and one of a batch size since abandoned.
-	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{8, 11})
-	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{4, 5})
+	// A violation of the store's invariant: the batch file of the partial batch is gone.
+	require.NoError(t, storeBucket.DeleteFile(ctx, BatchDescriptor{4, 7}.FileName()))
+	damaged := readTestStoreState(t, config)
 
-	require.NoError(t, RollBackDataLake(ctx, "store", config, 17))
-	metadata := readTestMetadata(t, storeBucket)
-	require.Equal(t, uint64(16), metadata.durableWatermark)
-	require.Equal(t, uint64(16), metadata.scheduledDeletionWatermark)
-	require.Equal(t, uint64(16), metadata.deletionWatermark)
-	require.Empty(t, listTestFiles(t, storeBucket))
+	for _, rollbackWatermark := range []uint64{5, 6, 100} {
+		err := RollBackDataLake(ctx, "store", config, rollbackWatermark)
+		require.ErrorContains(t, err, "has a gap", "rollback watermark %d", rollbackWatermark)
+		require.ErrorContains(t, err, "a rollback to key 4", "rollback watermark %d", rollbackWatermark)
+		require.Equal(t, damaged, readTestStoreState(t, config), "rollback watermark %d", rollbackWatermark)
+	}
 
-	restarted := openTestDataLake(t, config)
-	putTestKeys(t, restarted, 16, 19)
-	require.NoError(t, restarted.Close())
-	require.Equal(t, testFileNames(BatchDescriptor{16, 19}), listTestFiles(t, storeBucket))
-	require.Equal(t, uint64(16), readTestMetadata(t, storeBucket).deletionWatermark)
+	require.NoError(t, RollBackDataLake(ctx, "store", config, 4))
+	require.Equal(t, uint64(4), readTestMetadata(t, storeBucket).durableWatermark)
+	require.Equal(t, testFileNames(BatchDescriptor{0, 3}), listTestFiles(t, storeBucket))
+	require.NoError(t, openTestDataLake(t, config).Close())
 }
 
-func TestDataLakeForkRollbackBelowTheFirstKeyEmptiesTheStore(t *testing.T) {
+func TestDataLakeRollbackRefusesAGapInTheKeptKeys(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	storeBucket := openTestStoreBucket(t, config)
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 15)
+	require.NoError(t, lake.Close())
+	// A violation of the store's invariant: a batch file inside the store's keys is gone.
+	require.NoError(t, storeBucket.DeleteFile(ctx, BatchDescriptor{4, 7}.FileName()))
+	damaged := readTestStoreState(t, config)
+
+	err := RollBackDataLake(ctx, "store", config, 9)
+	require.ErrorContains(t, err, "has a gap")
+	require.ErrorContains(t, err, BatchDescriptor{4, 7}.FileName())
+	require.ErrorContains(t, err, "a rollback to key 4")
+	require.Equal(t, damaged, readTestStoreState(t, config))
+
+	require.NoError(t, RollBackDataLake(ctx, "store", config, 4))
+	require.Equal(t, uint64(4), readTestMetadata(t, storeBucket).durableWatermark)
+	require.Equal(t, testFileNames(BatchDescriptor{0, 3}), listTestFiles(t, storeBucket))
+	iterator, err := openTestDataLakeReader(t, config).Iterator(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, keyRange(0, 3), iterateTestKeys(t, iterator))
+}
+
+func TestDataLakeRollbackRefusesATargetBelowTheFirstKey(t *testing.T) {
 	ctx := context.Background()
 	config := newTestConfig(t)
 	lake := openTestDataLake(t, config)
 	putTestKeys(t, lake, 20, 27)
 	require.NoError(t, lake.Close())
+	before := readTestStoreState(t, config)
 
-	require.NoError(t, RollBackDataLake(ctx, "store", config, 3))
-	emptied := openTestDataLake(t, config)
-	_, ok := emptied.GetFirstKey()
-	require.False(t, ok)
-	putTestKeys(t, emptied, 5, 8)
-	require.NoError(t, emptied.Close())
-	requireValue(t, openTestDataLakeReader(t, config), 5, testValue(5))
-	require.NoError(t, RollBackDataLake(ctx, "missing", config, 3), "a store never written is left alone")
+	require.ErrorContains(t, RollBackDataLake(ctx, "store", config, 3), "below the store's first key")
+	require.Equal(t, before, readTestStoreState(t, config))
+}
+
+func TestDataLakeRollbackRefusesAStoreWithBatchFilesButNoMetadata(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig(t)
+	require.NoError(t, RollBackDataLake(ctx, "store", config, 3), "a store never written is left alone")
+
+	storeBucket := openTestStoreBucket(t, config)
+	// A violation of the store's invariant: every store writes its metadata before its first batch file.
+	writeTestBatchFile(t, config, storeBucket, BatchDescriptor{100, 103})
+	require.ErrorContains(t, RollBackDataLake(ctx, "store", config, 3), "batch files but no metadata")
+	require.Equal(t, testFileNames(BatchDescriptor{100, 103}), listTestFiles(t, storeBucket))
+	_, found, err := storeBucket.ReadMetadata(ctx)
+	require.NoError(t, err)
+	require.False(t, found)
+}
+
+// Leaves the store with keys 0 to 13: three full batches, and a partial batch file of batch 12 to 15 holding keys 12
+// and 13.
+func setUpFourteenKeys(t *testing.T, config DataLakeConfig) {
+	lake := openTestDataLake(t, config)
+	putTestKeys(t, lake, 0, 13)
+	require.NoError(t, lake.Close())
+}
+
+// Leaves the store of setUpFourteenKeys() with the keys below 8 pruned, and the batch file of batch 0 to 3 left behind
+// by the deleter.
+func setUpFourteenKeysWithPrunedFilesLeft(t *testing.T, config DataLakeConfig) {
+	setUpFourteenKeys(t, config)
+	pruned := openTestDataLake(t, config)
+	putTestKeys(t, pruned, 13, 13)
+	require.NoError(t, pruned.PruneBelow(context.Background(), 8))
+	require.NoError(t, pruned.Close())
+	writeTestBatchFile(t, config, openTestStoreBucket(t, config), BatchDescriptor{0, 3})
+}
+
+// Makes every operation of the provided faulty bucket from the crash-th on fail, counting from 1, as a crash at that
+// operation would. Returns the count of operations attempted.
+func crashAtOperation(faulty *faultyBucket, crash int64) *atomic.Int64 {
+	var operations atomic.Int64
+	faulty.SetHook(func(context.Context, string, string) error {
+		if operations.Add(1) >= crash {
+			return &injectedError{code: gcerrors.Unknown}
+		}
+		return nil
+	})
+	return &operations
+}
+
+func TestDataLakeRollbackFinishesAfterACrashAnywhere(t *testing.T) {
+	ctx := context.Background()
+	scenarios := []struct {
+		// Describes the scenario.
+		name string
+		// Writes the store the scenario rolls back.
+		setUp func(t *testing.T, config DataLakeConfig)
+		// The rollback watermark the scenario rolls back to.
+		rollbackWatermark uint64
+	}{
+		{name: "target inside a batch", setUp: setUpFourteenKeys, rollbackWatermark: 6},
+		{name: "target on a batch boundary", setUp: setUpFourteenKeys, rollbackWatermark: 8},
+		{name: "target at the durable watermark", setUp: setUpFourteenKeys, rollbackWatermark: 14},
+		{name: "pruned files left", setUp: setUpFourteenKeysWithPrunedFilesLeft, rollbackWatermark: 10},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			faulty, config := newFaultyBucket(t)
+			scenario.setUp(t, config)
+			operations := crashAtOperation(faulty, math.MaxInt64)
+			require.NoError(t, RollBackDataLake(ctx, "store", config, scenario.rollbackWatermark))
+			faulty.SetHook(nil)
+			finished := readTestStoreState(t, config)
+			total := operations.Load()
+
+			for crash := int64(1); crash <= total; crash++ {
+				crashed, crashedConfig := newFaultyBucket(t)
+				scenario.setUp(t, crashedConfig)
+				crashAtOperation(crashed, crash)
+				_ = RollBackDataLake(ctx, "store", crashedConfig, scenario.rollbackWatermark)
+				crashed.SetHook(nil)
+
+				err := RollBackDataLake(ctx, "store", crashedConfig, scenario.rollbackWatermark)
+				require.NoError(t, err, "crash at operation %d", crash)
+				// The writer's periodic metadata writes make the sequence number vary from one setup to
+				// the next.
+				state := readTestStoreState(t, crashedConfig)
+				require.True(t, finished.metadata.SameContent(state.metadata),
+					"crash at operation %d", crash)
+				require.Equal(t, finished.files, state.files, "crash at operation %d", crash)
+			}
+		})
+	}
 }
 
 func TestDataLakeBatchWriteFailureFailsTheStore(t *testing.T) {
