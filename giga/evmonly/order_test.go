@@ -3,6 +3,7 @@ package evmonly
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"math/big"
 	"testing"
 
@@ -185,4 +186,59 @@ func TestExecutorOrderTxsCanceledContext(t *testing.T) {
 	cancel()
 	_, err := executor.orderTxs(ctx, block, NewMemoryState())
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestExecutorOrderTxsBaseFeeBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		baseFee *big.Int
+		valid   bool
+	}{
+		{name: "nil", valid: true},
+		{name: "zero", baseFee: new(big.Int), valid: true},
+		{name: "positive", baseFee: big.NewInt(10), valid: true},
+		{name: "negative", baseFee: big.NewInt(-1)},
+		{name: "overflow", baseFee: new(big.Int).Lsh(big.NewInt(1), 256)},
+		{name: "overflow with low bits", baseFee: new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(10))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const senders = occParallelNoncePrefetchThreshold + 1
+			txs := make([]abevm.EvmTx, 0, 2*senders)
+			preferred := make(map[common.Hash]bool, senders)
+			for i := range senders {
+				var sender common.Address
+				binary.BigEndian.PutUint64(sender[12:], uint64(i+1))
+				// The lower fee cap must still lose when a nil base fee becomes zero.
+				capped := makeOrderTestTx(sender, 0, 10, 1, int64(i))
+				uncapped := makeOrderTestTx(sender, 0, 3, 100, int64(i))
+				txs = append(txs, capped, uncapped)
+				preferred[uncapped.Hash()] = true
+			}
+			block := PreparedBlock{Context: BlockContext{Number: 2, BaseFee: tc.baseFee}, Txs: txs}
+			source := NewMemoryState()
+			var original *big.Int
+			if tc.baseFee != nil {
+				original = new(big.Int).Set(tc.baseFee)
+			}
+			sequential := block.orderTxs(source)
+			wantCount := 0
+			if tc.valid {
+				wantCount = senders
+			}
+			require.Len(t, sequential.Txs, wantCount)
+			for _, tx := range sequential.Txs {
+				require.True(t, preferred[tx.Hash()])
+			}
+			for _, workers := range []int{1, 4} {
+				t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
+					executor := NewExecutor(Config{OCCWorkers: workers})
+					defer executor.Close()
+					ordered, err := executor.orderTxs(t.Context(), block, source)
+					require.NoError(t, err)
+					require.Equal(t, txHashes(sequential.Txs), txHashes(ordered.Txs))
+					require.Equal(t, original, tc.baseFee)
+				})
+			}
+		})
+	}
 }

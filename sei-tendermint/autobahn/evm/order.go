@@ -3,7 +3,6 @@ package evm
 import (
 	"cmp"
 	"encoding/binary"
-	"math/big"
 	"math/bits"
 	"slices"
 	"unsafe"
@@ -12,6 +11,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm/metrics"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 /*
@@ -77,10 +77,29 @@ has (nonce 0, tip 4) followed by (nonce 1, tip 10), the tip sequence is
 `5, 4, 10, 1`.
 */
 type CanonicalOrder struct {
-	BaseFee *big.Int
-	// Nonces that will be used for execution.
-	GetNonce func(common.Address) uint64
-	Txs      []EvmTx
+	BaseFee uint256.Int
+	// Nonces contains the parent-state nonce for every sender in Txs.
+	Nonces map[common.Address]uint64
+	Txs    []EvmTx
+	// OnPhase observes phase transitions synchronously on the ordering goroutine.
+	OnPhase utils.Option[func(OrderPhase)]
+}
+
+// OrderPhase identifies a stage of canonical transaction ordering.
+type OrderPhase string
+
+const (
+	OrderMetadata     OrderPhase = "order_metadata"
+	OrderNonceSort    OrderPhase = "order_nonce_sort"
+	OrderFilter       OrderPhase = "order_filter"
+	OrderPrioritySort OrderPhase = "order_priority_sort"
+	OrderOutput       OrderPhase = "order_output"
+)
+
+func (o CanonicalOrder) setPhase(phase OrderPhase) {
+	if observe, ok := o.OnPhase.Get(); ok {
+		observe(phase)
+	}
 }
 
 // nTipHash orders tips descending and transaction hashes ascending.
@@ -111,6 +130,7 @@ func (a nTipHash) Cmp(b nTipHash) int {
 }
 
 func (o CanonicalOrder) Run() []EvmTx {
+	o.setPhase(OrderMetadata)
 	keys := make([]nTipHash, len(o.Txs))
 	ord := make([]int, 0, len(o.Txs))
 	for i, tx := range o.Txs {
@@ -123,6 +143,7 @@ func (o CanonicalOrder) Run() []EvmTx {
 		ord = append(ord, i)
 	}
 	// Sort by (nonce,-tip,hash).
+	o.setPhase(OrderNonceSort)
 	slices.SortFunc(ord, func(a, b int) int {
 		if x := cmp.Compare(o.Txs[a].Nonce(), o.Txs[b].Nonce()); x != 0 {
 			return x
@@ -131,6 +152,7 @@ func (o CanonicalOrder) Run() []EvmTx {
 	})
 	// Filter out txs with non-continuous nonces (by previous sort higher tip, lower hash are preferred).
 	// Clamp the (-tip,hash) values by sender.
+	o.setPhase(OrderFilter)
 	last := map[common.Address]int{}
 	next := 0
 	var previousHash common.Hash
@@ -155,7 +177,7 @@ func (o CanonicalOrder) Run() []EvmTx {
 			if keys[i].Cmp(keys[j]) < 0 {
 				keys[i] = keys[j]
 			}
-		} else if parentNonce := o.GetNonce(s); parentNonce != o.Txs[i].Nonce() {
+		} else if parentNonce := o.Nonces[s]; parentNonce != o.Txs[i].Nonce() {
 			if o.Txs[i].Nonce() < parentNonce {
 				metrics.TxsRejectedNonceTooLow.Add(1)
 			} else {
@@ -170,12 +192,14 @@ func (o CanonicalOrder) Run() []EvmTx {
 	ord = ord[:next]
 	// Sort by (-tip,hash,nonce). This is the core property of this implementation:
 	// thanks to clamping this produces the canonical ordering.
+	o.setPhase(OrderPrioritySort)
 	slices.SortFunc(ord, func(a, b int) int {
 		if x := keys[a].Cmp(keys[b]); x != 0 {
 			return x
 		}
 		return cmp.Compare(o.Txs[a].Nonce(), o.Txs[b].Nonce())
 	})
+	o.setPhase(OrderOutput)
 	txs := make([]EvmTx, next)
 	for pos, i := range ord {
 		txs[pos] = o.Txs[i]

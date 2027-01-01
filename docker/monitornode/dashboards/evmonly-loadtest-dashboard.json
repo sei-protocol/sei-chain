@@ -232,7 +232,7 @@
             "uid": "PBFA97CFB590B2093"
           },
           "editorMode": "code",
-          "expr": "sum by (stage) (\n  label_replace(label_replace(label_replace(\n    rate(evmonly_block_phase_duration_seconds_total[$__rate_interval]),\n    \"stage\",\"waiting for upstream\",\"phase\",\"waiting_for_block\"),\n    \"stage\",\"execution\",\"phase\",\"open_view|execute|occ_.*\"),\n    \"stage\",\"storage write\",\"phase\",\"encode_.*|write_receipts|await_commit|commit_state\")\n)",
+          "expr": "sum by (stage) (\n  label_replace(label_replace(label_replace(\n    rate(evmonly_block_phase_duration_seconds_total[$__rate_interval]),\n    \"stage\",\"waiting for upstream\",\"phase\",\"waiting_for_block\"),\n    \"stage\",\"execution\",\"phase\",\"open_view|overlay_wait|order|order_.*|begin_block|execute|early_speculation|occ_.*|merge_begin_block|end_block|finalize_receipts\"),\n    \"stage\",\"storage write\",\"phase\",\"encode_.*|write_receipts|submit_receipt_hash|await_commit|commit_state\")\n)",
           "legendFormat": "{{stage}}",
           "refId": "A",
           "instant": false,
@@ -330,7 +330,7 @@
             "uid": "PBFA97CFB590B2093"
           },
           "editorMode": "code",
-          "expr": "1000 * (sum by (stage) (\n  label_replace(label_replace(label_replace(\n    rate(evmonly_block_phase_duration_seconds_total[$__rate_interval]),\n    \"stage\",\"waiting for upstream\",\"phase\",\"waiting_for_block\"),\n    \"stage\",\"execution\",\"phase\",\"open_view|execute|occ_.*\"),\n    \"stage\",\"storage write\",\"phase\",\"encode_.*|write_receipts|await_commit|commit_state\")\n))\n/ on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
+          "expr": "1000 * (sum by (stage) (\n  label_replace(label_replace(label_replace(\n    rate(evmonly_block_phase_duration_seconds_total[$__rate_interval]),\n    \"stage\",\"waiting for upstream\",\"phase\",\"waiting_for_block\"),\n    \"stage\",\"execution\",\"phase\",\"open_view|overlay_wait|order|order_.*|begin_block|execute|early_speculation|occ_.*|merge_begin_block|end_block|finalize_receipts\"),\n    \"stage\",\"storage write\",\"phase\",\"encode_.*|write_receipts|submit_receipt_hash|await_commit|commit_state\")\n))\n/ on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
           "legendFormat": "{{stage}}",
           "refId": "A",
           "instant": false,
@@ -927,6 +927,17 @@
           "legendFormat": "write_receipts (handoff only)",
           "range": true,
           "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "PBFA97CFB590B2093"
+          },
+          "editorMode": "code",
+          "expr": "1000 * rate(evmonly_block_phase_duration_seconds_total{phase=\"submit_receipt_hash\"}[$__rate_interval]) / on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
+          "legendFormat": "submit_receipt_hash (handoff)",
+          "range": true,
+          "refId": "D"
         }
       ],
       "title": "Commit Pipelining — Blocked vs Handoff",
@@ -937,7 +948,7 @@
         "type": "prometheus",
         "uid": "PBFA97CFB590B2093"
       },
-      "description": "Execution split into its OCC stages. occ_speculate is parallel across executor workers; occ_merge is serial, so it does not shrink with more workers.",
+      "description": "Begin blockers, sequential execution or OCC setup, early speculation, OCC speculation/validation/merge, merging begin-block writes, end blockers, and receipt finalization. These are successive wall-clock phases on the executor goroutine. Speculation runs across workers; OCC merge is serial.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1020,13 +1031,13 @@
             "uid": "PBFA97CFB590B2093"
           },
           "editorMode": "code",
-          "expr": "1000 * rate(evmonly_block_phase_duration_seconds_total{phase=~\"occ_.*|execute\"}[$__rate_interval]) / on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
+          "expr": "1000 * rate(evmonly_block_phase_duration_seconds_total{phase=~\"begin_block|execute|early_speculation|occ_.*|merge_begin_block|end_block|finalize_receipts\"}[$__rate_interval]) / on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
           "legendFormat": "{{phase}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Execute — OCC Stages Per Block",
+      "title": "Execution and block hooks per block",
       "type": "timeseries"
     },
     {
@@ -1034,7 +1045,7 @@
         "type": "prometheus",
         "uid": "PBFA97CFB590B2093"
       },
-      "description": "Encoding and view setup per block.",
+      "description": "State view and overlay setup, ordering setup and its sender collection, nonce fetch, metadata, nonce sort, filter, priority sort and output phases, plus changeset and receipt encoding.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1117,13 +1128,13 @@
             "uid": "PBFA97CFB590B2093"
           },
           "editorMode": "code",
-          "expr": "1000 * rate(evmonly_block_phase_duration_seconds_total{phase=~\"encode_.*|open_view\"}[$__rate_interval]) / on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
+          "expr": "1000 * rate(evmonly_block_phase_duration_seconds_total{phase=~\"encode_.*|open_view|overlay_wait|order|order_.*\"}[$__rate_interval]) / on() group_left() rate(evmonly_loadtest_block_finished_total[$__rate_interval])",
           "legendFormat": "{{phase}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Encode and View Per Block",
+      "title": "Ordering, view and encoding per block",
       "type": "timeseries"
     },
     {

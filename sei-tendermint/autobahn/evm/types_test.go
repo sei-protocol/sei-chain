@@ -15,7 +15,7 @@ func TestEvmTxEffectiveGasTip(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		tx      ethtypes.TxData
-		baseFee int64
+		baseFee uint64
 		want    uint64
 	}{
 		{
@@ -46,11 +46,11 @@ func TestEvmTxEffectiveGasTip(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx := TestEvmTx(ethtypes.NewTx(tc.tx), common.Address{})
-			baseFee := big.NewInt(tc.baseFee)
+			baseFee := *uint256.NewInt(tc.baseFee)
 			tip, ok := tx.EffectiveGasTip(baseFee)
 			require.True(t, ok)
 			require.Equal(t, *uint256.NewInt(tc.want), tip)
-			require.Equal(t, tc.baseFee, baseFee.Int64())
+			require.Equal(t, tc.baseFee, baseFee.Uint64())
 		})
 	}
 }
@@ -60,7 +60,7 @@ func TestEvmTxEffectiveGasTipMaxUint256(t *testing.T) {
 	tx := TestEvmTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{
 		GasFeeCap: maxFee, GasTipCap: maxFee,
 	}), common.Address{})
-	tip, ok := tx.EffectiveGasTip(new(big.Int))
+	tip, ok := tx.EffectiveGasTip(uint256.Int{})
 	require.True(t, ok)
 	require.Equal(t, *new(uint256.Int).SetAllOne(), tip)
 }
@@ -72,13 +72,11 @@ func TestEvmTxEffectiveGasTipInvalid(t *testing.T) {
 		name    string
 		feeCap  *big.Int
 		tipCap  *big.Int
-		baseFee *big.Int
+		baseFee uint256.Int
 	}{
-		{name: "negative effective tip", feeCap: big.NewInt(9), tipCap: big.NewInt(3), baseFee: big.NewInt(10)},
-		{name: "oversized base fee", feeCap: maxFee, tipCap: big.NewInt(3), baseFee: overflow},
-		{name: "negative base fee", feeCap: maxFee, tipCap: big.NewInt(3), baseFee: big.NewInt(-1)},
-		{name: "oversized fee cap", feeCap: overflow, tipCap: big.NewInt(3), baseFee: new(big.Int)},
-		{name: "oversized tip cap", feeCap: maxFee, tipCap: overflow, baseFee: new(big.Int)},
+		{name: "negative effective tip", feeCap: big.NewInt(9), tipCap: big.NewInt(3), baseFee: *uint256.NewInt(10)},
+		{name: "oversized fee cap", feeCap: overflow, tipCap: big.NewInt(3)},
+		{name: "oversized tip cap", feeCap: maxFee, tipCap: overflow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tx := TestEvmTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{
@@ -91,11 +89,13 @@ func TestEvmTxEffectiveGasTipInvalid(t *testing.T) {
 	}
 }
 
-func TestEvmTxEffectiveGasTipNilBaseFee(t *testing.T) {
+func TestEvmTxEffectiveGasTipMaxBaseFee(t *testing.T) {
+	baseFee := *new(uint256.Int).SetAllOne()
 	tx := TestEvmTx(ethtypes.NewTx(&ethtypes.DynamicFeeTx{
-		GasFeeCap: big.NewInt(12), GasTipCap: big.NewInt(3),
+		GasFeeCap: baseFee.ToBig(), GasTipCap: big.NewInt(3),
 	}), common.Address{})
-	tip, ok := tx.EffectiveGasTip(nil)
+	tip, ok := tx.EffectiveGasTip(baseFee)
 	require.True(t, ok)
-	require.Equal(t, *uint256.NewInt(3), tip)
+	require.Equal(t, uint256.Int{}, tip)
+	require.Equal(t, *new(uint256.Int).SetAllOne(), baseFee)
 }
