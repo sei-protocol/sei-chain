@@ -15,6 +15,7 @@ import (
 	"github.com/sei-protocol/sei-chain/admin"
 	"github.com/sei-protocol/sei-chain/app"
 	"github.com/sei-protocol/sei-chain/app/params"
+	"github.com/sei-protocol/sei-chain/cmd/seid/cmd/forkstate"
 	"github.com/sei-protocol/sei-chain/cmd/seid/cmd/statesync"
 	"github.com/sei-protocol/sei-chain/cosmosmetrics"
 	evmrpcconfig "github.com/sei-protocol/sei-chain/evmrpc/config"
@@ -140,6 +141,7 @@ func initRootCmd(
 		SnapshotCmd(),
 		LogLevelCmd(),
 		statesync.Cmd(),
+		forkstate.Cmd(newApp, app.DefaultNodeHome),
 	)
 
 	tracingProviderOpts, err := tracing.GetTracerProviderOptions(tracing.DefaultTracingURL)
