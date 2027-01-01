@@ -93,7 +93,17 @@ func (f *rotationFixture) commitAll(t *testing.T, h int64) []cryptotypes.PubKey 
 
 // delegate delegates from the first validator's operator account to val.
 func (f *rotationFixture) delegate(val sdk.ValAddress) error {
-	msg := types.NewMsgDelegate(sdk.AccAddress(f.vals[0]), val, sdk.NewInt64Coin(f.sh.Denom, 1))
+	return f.delegateCoin(val, sdk.NewInt64Coin(f.sh.Denom, 1))
+}
+
+// delegatePower delegates power of consensus power from the first validator's
+// operator account to val.
+func (f *rotationFixture) delegatePower(val sdk.ValAddress, power int64) error {
+	return f.delegateCoin(val, sdk.NewCoin(f.sh.Denom, f.app.StakingKeeper.TokensFromConsensusPower(f.sh.Ctx, power)))
+}
+
+func (f *rotationFixture) delegateCoin(val sdk.ValAddress, coin sdk.Coin) error {
+	msg := types.NewMsgDelegate(sdk.AccAddress(f.vals[0]), val, coin)
 	_, err := f.msgs().Delegate(sdk.WrapSDKContext(f.sh.Ctx), msg)
 	return err
 }
@@ -390,10 +400,11 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	switchTime := f.now().Add(f.notice())
 	require.NoError(t, f.pass([]string{pq}, switchTime))
 
-	// The validators of powers 30 and 40 withdraw their keys before the switch.
+	// The validator without an ML-DSA-44 key gains stake before the switch,
+	// leaving the others 90 of 140.
 	f.atHeight(25)
-	require.NoError(t, f.decommit(t, f.vals[2], pqPks[1]))
-	require.NoError(t, f.decommit(t, f.vals[3], pqPks[2]))
+	require.NoError(t, f.delegatePower(f.vals[0], 40))
+	require.Len(t, f.endBlock(t, 25), 1)
 
 	f.sh.Ctx = f.sh.Ctx.WithBlockTime(switchTime)
 	require.Empty(t, f.endBlock(t, 30))
@@ -404,6 +415,7 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	for _, v := range f.vals {
 		f.sh.CheckValidator(v, types.Bonded, false)
 	}
+	require.NoError(t, f.decommit(t, f.vals[3], pqPks[2]), "a cancelled transition no longer distrusts ed25519")
 
 	events := f.sh.Ctx.EventManager().Events()
 	requireKeyEventLayouts(t, events)
@@ -413,9 +425,9 @@ func TestKeyTransitionCancelledAtSwitch(t *testing.T) {
 	require.Equal(t, strings.Join(f.storedKeyTypes(), ","), cancelled[0][types.AttributeKeyAllowedKeyTypes])
 }
 
-// TestKeyTransitionCancelledAfterWidening cancels a transition when validators
-// withdraw their keys between the widening block and the switch, leaving both
-// schemes allowed.
+// TestKeyTransitionCancelledAfterWidening cancels a transition when a validator
+// without a key of the new scheme gains stake between the widening block and
+// the switch, leaving both schemes allowed.
 func TestKeyTransitionCancelledAfterWidening(t *testing.T) {
 	f := newTransitionFixture(t)
 	k := f.app.StakingKeeper
@@ -429,12 +441,13 @@ func TestKeyTransitionCancelledAfterWidening(t *testing.T) {
 	widened, found := k.GetKeyTransition(f.sh.Ctx)
 	require.True(t, found)
 	require.True(t, widened.Widened)
-
-	// The validators of powers 30 and 40 withdraw their keys in the next block.
 	f.atHeight(31)
-	require.NoError(t, f.decommit(t, f.vals[2], pqPks[1]))
-	require.NoError(t, f.decommit(t, f.vals[3], pqPks[2]))
-	require.Empty(t, f.endBlock(t, 31))
+	require.ErrorIs(t, f.decommit(t, f.vals[3], pqPks[2]), types.ErrConsPubKeyNotEligible, "a switching transition distrusts ed25519")
+
+	// The validator without an ML-DSA-44 key gains stake in the next block,
+	// leaving the others 90 of 140.
+	require.NoError(t, f.delegatePower(f.vals[0], 40))
+	require.Equal(t, map[string]int64{tmPk(t, f.oldPks[0]): 50}, f.endBlock(t, 31), "only the delegation changes the validator set")
 	_, found = k.GetKeyTransition(f.sh.Ctx)
 	require.False(t, found)
 	require.Equal(t, []string{string(tmcrypto.KeyTypeEd25519), pq}, f.storedKeyTypes())
@@ -447,6 +460,45 @@ func TestKeyTransitionCancelledAfterWidening(t *testing.T) {
 	require.Len(t, cancelled, 1)
 	require.Equal(t, string(tmcrypto.KeyTypeEd25519)+","+pq, cancelled[0][types.AttributeKeyAllowedKeyTypes],
 		"the event names both schemes, which the cancellation leaves allowed")
+	require.NoError(t, f.decommit(t, f.vals[3], pqPks[2]), "a cancelled transition no longer distrusts ed25519")
+}
+
+// TestDecommitRefusedForASchemeApprovedForRemoval refuses a decommitment
+// signed by an active key of a scheme a scheduled key transition removes, from
+// the block that schedules it until it is withdrawn.
+func TestDecommitRefusedForASchemeApprovedForRemoval(t *testing.T) {
+	f := newTransitionFixture(t)
+	val := f.vals[1]
+	standby := f.commitAt(t, 8, val, "standby")
+	spare := f.commitAt(t, 8, val, "spare")
+	f.atHeight(15)
+	require.NoError(t, f.decommit(t, val, spare), "nothing is scheduled")
+	spare = f.commitAt(t, 15, val, "spare")
+
+	require.NoError(t, f.pass([]string{pq}, f.now().Add(f.notice())))
+	require.ErrorIs(t, f.decommit(t, val, spare), types.ErrConsPubKeyNotEligible, "the approval block distrusts ed25519")
+	f.atHeight(16)
+	require.ErrorIs(t, f.decommit(t, val, spare), types.ErrConsPubKeyNotEligible)
+	migrate, err := f.commit(t, val, pq, "migrate")
+	require.NoError(t, err, "a distrusted active key may still commit")
+
+	require.NoError(t, f.pass(nil, time.Time{}))
+	require.NoError(t, f.decommit(t, val, spare), "a withdrawn transition no longer distrusts ed25519")
+
+	require.NoError(t, f.pass([]string{pq}, f.now().Add(f.notice())))
+	require.NoError(t, f.activate(t, val, standby))
+	require.NoError(t, f.decommit(t, val, migrate), "a kept scheme's key may decommit")
+}
+
+// TestDecommitRefusedForASchemeRemovedAtGenesis refuses a decommitment signed
+// by an active key of a scheme the genesis's scheduled key transition removes.
+func TestDecommitRefusedForASchemeRemovedAtGenesis(t *testing.T) {
+	f := newTransitionFixture(t)
+	val := f.vals[1]
+	standby := f.commitAt(t, 8, val, "standby")
+	scheduled := types.KeyTransition{PubKeyTypes: []string{pq}, SwitchTime: f.now().Add(f.notice()).UTC()}
+	f.app.StakingKeeper.InitKeyTransitionGenesis(f.sh.Ctx, &types.GenesisState{KeyTransition: &scheduled})
+	require.ErrorIs(t, f.decommit(t, val, standby), types.ErrConsPubKeyNotEligible)
 }
 
 // noValidatorParams is a consensus parameters store without validator parameters.

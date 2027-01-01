@@ -106,7 +106,7 @@ func (k Keeper) logKeyTransitionReadiness(ctx sdk.Context, t types.KeyTransition
 	case outlookSwitchHeld:
 		logger.Info("key transition will switch this node's validator automatically to a committed key this node holds", fields...)
 	case outlookSwitchNotHeld:
-		logger.Error("key transition will switch this node's validator automatically to a committed key this node does not hold; install it as priv_validator_key_next.json and restart before the switch time, or decommit it", fields...)
+		logger.Error("key transition will switch this node's validator automatically to a committed key this node does not hold; install it as priv_validator_key_next.json and restart before the switch time", fields...)
 	case outlookJailCutoff:
 		logger.Error("key transition will jail this node's validator: its activatable committed key was committed at or after the key commit cutoff",
 			append(fields, "cutoff", k.KeyCommitCutoffHeight(ctx))...)
