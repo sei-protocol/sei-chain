@@ -1,6 +1,7 @@
 package statesync
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -82,6 +83,62 @@ func runCmd(t *testing.T, sctx *server.Context, args ...string) error {
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	return cmd.ExecuteContext(context.WithValue(t.Context(), server.ServerContextKey, sctx))
+}
+
+// runCmdOutput runs `statesync args...` in the server context sctx and returns its error and
+// everything it printed.
+func runCmdOutput(t *testing.T, sctx *server.Context, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	cmd := Cmd()
+	cmd.SetArgs(args)
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err := cmd.ExecuteContext(context.WithValue(t.Context(), server.ServerContextKey, sctx))
+	return out.String(), err
+}
+
+func TestCommandsPrintNoUsageOnARunError(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want error
+	}{
+		{[]string{"import", "--from", filepath.Join(t.TempDir(), "missing.tar")}, os.ErrNotExist},
+		{[]string{"check", "--bucket", ""}, errNoBucket},
+	} {
+		t.Run(tc.args[0], func(t *testing.T) {
+			sctx, _ := commandHome(t)
+			sctx.Viper.Set("giga.state_sync.snapshot_bucket", "")
+
+			out, err := runCmdOutput(t, sctx, tc.args...)
+
+			require.ErrorIs(t, err, tc.want)
+			require.NotContains(t, out, "Usage:")
+		})
+	}
+}
+
+func TestResolveTargetNamesTheNodeDirs(t *testing.T) {
+	sctx, _ := commandHome(t)
+
+	tg, err := resolveTargetFromConfig(sctx.Config, sctx.Viper)
+
+	require.NoError(t, err)
+	home := sctx.Config.RootDir
+	require.Equal(t, []string{home, filepath.Join(home, "config"), filepath.Join(home, "data")}, tg.nodeDirs)
+}
+
+func TestCommandsPrintUsageOnAFlagError(t *testing.T) {
+	for _, sub := range []string{"import", "check"} {
+		t.Run(sub, func(t *testing.T) {
+			sctx, _ := commandHome(t)
+
+			out, err := runCmdOutput(t, sctx, sub, "--no-such-flag")
+
+			require.Error(t, err)
+			require.Contains(t, out, "Usage:")
+		})
+	}
 }
 
 func TestImportCommandImportsALocalArchive(t *testing.T) {

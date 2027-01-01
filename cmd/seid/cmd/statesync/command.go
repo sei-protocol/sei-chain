@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -41,8 +42,25 @@ func Cmd() *cobra.Command {
 		Use:   "statesync",
 		Short: "Import giga state sync archives and check the archive bucket",
 	}
-	cmd.AddCommand(importCmd(), checkCmd())
+	for _, sub := range []*cobra.Command{importCmd(), checkCmd()} {
+		cmd.AddCommand(silenceUsageOnRunErrors(sub))
+	}
 	return cmd
+}
+
+// silenceUsageOnRunErrors makes sub print its usage on a flag or argument error, and not on an
+// error that its RunE returns. It panics when sub has no RunE.
+func silenceUsageOnRunErrors(sub *cobra.Command) *cobra.Command {
+	run := sub.RunE
+	if run == nil {
+		panic(fmt.Sprintf("statesync %s has no RunE", sub.Name()))
+	}
+	sub.RunE = func(cmd *cobra.Command, args []string) error {
+		// Cobra checks flags and arguments before RunE, so usage is still printed for those.
+		cmd.SilenceUsage = true
+		return run(cmd, args)
+	}
+	return sub
 }
 
 func importCmd() *cobra.Command {
@@ -98,6 +116,8 @@ type target struct {
 	genDoc     *tmtypes.GenesisDoc
 	storage    gigaconfig.StorageConfig
 	stateSync  gigaconfig.StateSyncConfig
+	// nodeDirs are the home, config and data dirs of the node, which hold more than Autobahn state.
+	nodeDirs []string
 }
 
 func resolveTarget(cmd *cobra.Command) (target, error) {
@@ -138,6 +158,7 @@ func resolveTargetFromConfig(cfg *tmcfg.Config, opts gigaconfig.AppOptions) (tar
 		genDoc:     genDoc,
 		storage:    gigaCfg.Storage,
 		stateSync:  gigaCfg.StateSync,
+		nodeDirs:   []string{filepath.Clean(cfg.RootDir), filepath.Dir(cfg.NodeKeyFile()), cfg.DBDir()},
 	}, nil
 }
 
