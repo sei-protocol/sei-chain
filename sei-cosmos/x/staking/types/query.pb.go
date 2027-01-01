@@ -9,6 +9,10 @@ import (
 	_ "github.com/gogo/protobuf/gogoproto"
 	grpc1 "github.com/gogo/protobuf/grpc"
 	proto "github.com/gogo/protobuf/proto"
+	_ "github.com/gogo/protobuf/types"
+	github_com_gogo_protobuf_types "github.com/gogo/protobuf/types"
+	_ "github.com/regen-network/cosmos-proto"
+	types1 "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	query "github.com/sei-protocol/sei-chain/sei-cosmos/types/query"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	grpc "google.golang.org/grpc"
@@ -17,12 +21,14 @@ import (
 	io "io"
 	math "math"
 	math_bits "math/bits"
+	time "time"
 )
 
 // Reference imports to suppress errors if they are not otherwise used.
 var _ = proto.Marshal
 var _ = fmt.Errorf
 var _ = math.Inf
+var _ = time.Kitchen
 
 // This is a compile-time assertion to ensure that this generated file
 // is compatible with the proto package it is being compiled against.
@@ -1389,6 +1395,396 @@ func (m *QueryParamsResponse) GetParams() Params {
 	return Params{}
 }
 
+// QueryKeyTransitionRequest is request type for the Query/KeyTransition RPC
+// method.
+type QueryKeyTransitionRequest struct {
+}
+
+func (m *QueryKeyTransitionRequest) Reset()         { *m = QueryKeyTransitionRequest{} }
+func (m *QueryKeyTransitionRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryKeyTransitionRequest) ProtoMessage()    {}
+func (*QueryKeyTransitionRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_f270127f442bbcd8, []int{28}
+}
+func (m *QueryKeyTransitionRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryKeyTransitionRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryKeyTransitionRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryKeyTransitionRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryKeyTransitionRequest.Merge(m, src)
+}
+func (m *QueryKeyTransitionRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryKeyTransitionRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryKeyTransitionRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryKeyTransitionRequest proto.InternalMessageInfo
+
+// QueryKeyTransitionResponse is response type for the Query/KeyTransition RPC
+// method.
+type QueryKeyTransitionResponse struct {
+	// scheduled is the scheduled key transition, unset when there is none.
+	Scheduled *KeyTransition `protobuf:"bytes,1,opt,name=scheduled,proto3" json:"scheduled,omitempty"`
+	// allowed_pub_key_types are the consensus key schemes allowed now.
+	AllowedPubKeyTypes []string `protobuf:"bytes,2,rep,name=allowed_pub_key_types,json=allowedPubKeyTypes,proto3" json:"allowed_pub_key_types,omitempty"`
+	// effective_notice is the notice a new key transition must give before
+	// removing a scheme.
+	EffectiveNotice time.Duration `protobuf:"bytes,3,opt,name=effective_notice,json=effectiveNotice,proto3,stdduration" json:"effective_notice"`
+	// earliest_removal_time is the earliest switch time of a new key transition
+	// that removes a scheme, if its proposal passed at the latest block's time,
+	// whatever height is queried.
+	EarliestRemovalTime time.Time `protobuf:"bytes,4,opt,name=earliest_removal_time,json=earliestRemovalTime,proto3,stdtime" json:"earliest_removal_time"`
+	// key_commit_cutoff_height is the height at and after which committed keys
+	// are not eligible, or 0 when there is no cutoff.
+	KeyCommitCutoffHeight int64 `protobuf:"varint,5,opt,name=key_commit_cutoff_height,json=keyCommitCutoffHeight,proto3" json:"key_commit_cutoff_height,omitempty"`
+}
+
+func (m *QueryKeyTransitionResponse) Reset()         { *m = QueryKeyTransitionResponse{} }
+func (m *QueryKeyTransitionResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryKeyTransitionResponse) ProtoMessage()    {}
+func (*QueryKeyTransitionResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_f270127f442bbcd8, []int{29}
+}
+func (m *QueryKeyTransitionResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryKeyTransitionResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryKeyTransitionResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryKeyTransitionResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryKeyTransitionResponse.Merge(m, src)
+}
+func (m *QueryKeyTransitionResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryKeyTransitionResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryKeyTransitionResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryKeyTransitionResponse proto.InternalMessageInfo
+
+func (m *QueryKeyTransitionResponse) GetScheduled() *KeyTransition {
+	if m != nil {
+		return m.Scheduled
+	}
+	return nil
+}
+
+func (m *QueryKeyTransitionResponse) GetAllowedPubKeyTypes() []string {
+	if m != nil {
+		return m.AllowedPubKeyTypes
+	}
+	return nil
+}
+
+func (m *QueryKeyTransitionResponse) GetEffectiveNotice() time.Duration {
+	if m != nil {
+		return m.EffectiveNotice
+	}
+	return 0
+}
+
+func (m *QueryKeyTransitionResponse) GetEarliestRemovalTime() time.Time {
+	if m != nil {
+		return m.EarliestRemovalTime
+	}
+	return time.Time{}
+}
+
+func (m *QueryKeyTransitionResponse) GetKeyCommitCutoffHeight() int64 {
+	if m != nil {
+		return m.KeyCommitCutoffHeight
+	}
+	return 0
+}
+
+// QueryValidatorConsKeysRequest is request type for the
+// Query/ValidatorConsKeys RPC method.
+type QueryValidatorConsKeysRequest struct {
+	// validator_addr defines the validator address to query for.
+	ValidatorAddr string `protobuf:"bytes,1,opt,name=validator_addr,json=validatorAddr,proto3" json:"validator_addr,omitempty"`
+}
+
+func (m *QueryValidatorConsKeysRequest) Reset()         { *m = QueryValidatorConsKeysRequest{} }
+func (m *QueryValidatorConsKeysRequest) String() string { return proto.CompactTextString(m) }
+func (*QueryValidatorConsKeysRequest) ProtoMessage()    {}
+func (*QueryValidatorConsKeysRequest) Descriptor() ([]byte, []int) {
+	return fileDescriptor_f270127f442bbcd8, []int{30}
+}
+func (m *QueryValidatorConsKeysRequest) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryValidatorConsKeysRequest) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryValidatorConsKeysRequest.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryValidatorConsKeysRequest) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryValidatorConsKeysRequest.Merge(m, src)
+}
+func (m *QueryValidatorConsKeysRequest) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryValidatorConsKeysRequest) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryValidatorConsKeysRequest.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryValidatorConsKeysRequest proto.InternalMessageInfo
+
+func (m *QueryValidatorConsKeysRequest) GetValidatorAddr() string {
+	if m != nil {
+		return m.ValidatorAddr
+	}
+	return ""
+}
+
+// QueryValidatorConsKeysResponse is response type for the
+// Query/ValidatorConsKeys RPC method.
+type QueryValidatorConsKeysResponse struct {
+	// keys are the validator's committed keys, earliest first, its active key
+	// included.
+	Keys []ConsKeyStatus `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys"`
+	// at_switch is what the scheduled key transition does to the validator with
+	// its current keys, unset when none is scheduled.
+	AtSwitch *KeyTransitionOutcome `protobuf:"bytes,2,opt,name=at_switch,json=atSwitch,proto3" json:"at_switch,omitempty"`
+}
+
+func (m *QueryValidatorConsKeysResponse) Reset()         { *m = QueryValidatorConsKeysResponse{} }
+func (m *QueryValidatorConsKeysResponse) String() string { return proto.CompactTextString(m) }
+func (*QueryValidatorConsKeysResponse) ProtoMessage()    {}
+func (*QueryValidatorConsKeysResponse) Descriptor() ([]byte, []int) {
+	return fileDescriptor_f270127f442bbcd8, []int{31}
+}
+func (m *QueryValidatorConsKeysResponse) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *QueryValidatorConsKeysResponse) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_QueryValidatorConsKeysResponse.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *QueryValidatorConsKeysResponse) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_QueryValidatorConsKeysResponse.Merge(m, src)
+}
+func (m *QueryValidatorConsKeysResponse) XXX_Size() int {
+	return m.Size()
+}
+func (m *QueryValidatorConsKeysResponse) XXX_DiscardUnknown() {
+	xxx_messageInfo_QueryValidatorConsKeysResponse.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_QueryValidatorConsKeysResponse proto.InternalMessageInfo
+
+func (m *QueryValidatorConsKeysResponse) GetKeys() []ConsKeyStatus {
+	if m != nil {
+		return m.Keys
+	}
+	return nil
+}
+
+func (m *QueryValidatorConsKeysResponse) GetAtSwitch() *KeyTransitionOutcome {
+	if m != nil {
+		return m.AtSwitch
+	}
+	return nil
+}
+
+// ConsKeyStatus is a validator's committed consensus key and whether it may be
+// the active key.
+type ConsKeyStatus struct {
+	Pubkey *types1.Any `protobuf:"bytes,1,opt,name=pubkey,proto3" json:"pubkey,omitempty"`
+	// cons_address is the key's consensus address.
+	ConsAddress string `protobuf:"bytes,2,opt,name=cons_address,json=consAddress,proto3" json:"cons_address,omitempty"`
+	// pub_key_type is the key's scheme.
+	PubKeyType string `protobuf:"bytes,3,opt,name=pub_key_type,json=pubKeyType,proto3" json:"pub_key_type,omitempty"`
+	// height is the height the key was committed at, or 0 for an active key that
+	// predates commitments.
+	Height int64 `protobuf:"varint,4,opt,name=height,proto3" json:"height,omitempty"`
+	// active is whether this is the validator's active key.
+	Active bool `protobuf:"varint,5,opt,name=active,proto3" json:"active,omitempty"`
+	// usable is whether the key may stay active, if it is active, or be activated
+	// now, if it is not.
+	Usable bool `protobuf:"varint,6,opt,name=usable,proto3" json:"usable,omitempty"`
+	// usable_after_switch is usable once the scheduled key transition applies,
+	// and equals usable when none is scheduled.
+	UsableAfterSwitch bool `protobuf:"varint,7,opt,name=usable_after_switch,json=usableAfterSwitch,proto3" json:"usable_after_switch,omitempty"`
+}
+
+func (m *ConsKeyStatus) Reset()         { *m = ConsKeyStatus{} }
+func (m *ConsKeyStatus) String() string { return proto.CompactTextString(m) }
+func (*ConsKeyStatus) ProtoMessage()    {}
+func (*ConsKeyStatus) Descriptor() ([]byte, []int) {
+	return fileDescriptor_f270127f442bbcd8, []int{32}
+}
+func (m *ConsKeyStatus) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *ConsKeyStatus) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_ConsKeyStatus.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *ConsKeyStatus) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_ConsKeyStatus.Merge(m, src)
+}
+func (m *ConsKeyStatus) XXX_Size() int {
+	return m.Size()
+}
+func (m *ConsKeyStatus) XXX_DiscardUnknown() {
+	xxx_messageInfo_ConsKeyStatus.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_ConsKeyStatus proto.InternalMessageInfo
+
+func (m *ConsKeyStatus) GetPubkey() *types1.Any {
+	if m != nil {
+		return m.Pubkey
+	}
+	return nil
+}
+
+func (m *ConsKeyStatus) GetConsAddress() string {
+	if m != nil {
+		return m.ConsAddress
+	}
+	return ""
+}
+
+func (m *ConsKeyStatus) GetPubKeyType() string {
+	if m != nil {
+		return m.PubKeyType
+	}
+	return ""
+}
+
+func (m *ConsKeyStatus) GetHeight() int64 {
+	if m != nil {
+		return m.Height
+	}
+	return 0
+}
+
+func (m *ConsKeyStatus) GetActive() bool {
+	if m != nil {
+		return m.Active
+	}
+	return false
+}
+
+func (m *ConsKeyStatus) GetUsable() bool {
+	if m != nil {
+		return m.Usable
+	}
+	return false
+}
+
+func (m *ConsKeyStatus) GetUsableAfterSwitch() bool {
+	if m != nil {
+		return m.UsableAfterSwitch
+	}
+	return false
+}
+
+// KeyTransitionOutcome is what a key transition does to a validator.
+type KeyTransitionOutcome struct {
+	// result is keeps_key, switches, jailed, or tombstoned for a tombstoned
+	// validator, which a key transition leaves as it is.
+	Result string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	// switches_to is the consensus address of the key the validator switches to,
+	// empty unless result is switches.
+	SwitchesTo string `protobuf:"bytes,2,opt,name=switches_to,json=switchesTo,proto3" json:"switches_to,omitempty"`
+}
+
+func (m *KeyTransitionOutcome) Reset()         { *m = KeyTransitionOutcome{} }
+func (m *KeyTransitionOutcome) String() string { return proto.CompactTextString(m) }
+func (*KeyTransitionOutcome) ProtoMessage()    {}
+func (*KeyTransitionOutcome) Descriptor() ([]byte, []int) {
+	return fileDescriptor_f270127f442bbcd8, []int{33}
+}
+func (m *KeyTransitionOutcome) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *KeyTransitionOutcome) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_KeyTransitionOutcome.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *KeyTransitionOutcome) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_KeyTransitionOutcome.Merge(m, src)
+}
+func (m *KeyTransitionOutcome) XXX_Size() int {
+	return m.Size()
+}
+func (m *KeyTransitionOutcome) XXX_DiscardUnknown() {
+	xxx_messageInfo_KeyTransitionOutcome.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_KeyTransitionOutcome proto.InternalMessageInfo
+
+func (m *KeyTransitionOutcome) GetResult() string {
+	if m != nil {
+		return m.Result
+	}
+	return ""
+}
+
+func (m *KeyTransitionOutcome) GetSwitchesTo() string {
+	if m != nil {
+		return m.SwitchesTo
+	}
+	return ""
+}
+
 func init() {
 	proto.RegisterType((*QueryValidatorsRequest)(nil), "cosmos.staking.v1beta1.QueryValidatorsRequest")
 	proto.RegisterType((*QueryValidatorsResponse)(nil), "cosmos.staking.v1beta1.QueryValidatorsResponse")
@@ -1418,6 +1814,12 @@ func init() {
 	proto.RegisterType((*QueryPoolResponse)(nil), "cosmos.staking.v1beta1.QueryPoolResponse")
 	proto.RegisterType((*QueryParamsRequest)(nil), "cosmos.staking.v1beta1.QueryParamsRequest")
 	proto.RegisterType((*QueryParamsResponse)(nil), "cosmos.staking.v1beta1.QueryParamsResponse")
+	proto.RegisterType((*QueryKeyTransitionRequest)(nil), "cosmos.staking.v1beta1.QueryKeyTransitionRequest")
+	proto.RegisterType((*QueryKeyTransitionResponse)(nil), "cosmos.staking.v1beta1.QueryKeyTransitionResponse")
+	proto.RegisterType((*QueryValidatorConsKeysRequest)(nil), "cosmos.staking.v1beta1.QueryValidatorConsKeysRequest")
+	proto.RegisterType((*QueryValidatorConsKeysResponse)(nil), "cosmos.staking.v1beta1.QueryValidatorConsKeysResponse")
+	proto.RegisterType((*ConsKeyStatus)(nil), "cosmos.staking.v1beta1.ConsKeyStatus")
+	proto.RegisterType((*KeyTransitionOutcome)(nil), "cosmos.staking.v1beta1.KeyTransitionOutcome")
 }
 
 func init() {
@@ -1425,89 +1827,123 @@ func init() {
 }
 
 var fileDescriptor_f270127f442bbcd8 = []byte{
-	// 1310 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xd4, 0x59, 0xcd, 0x6f, 0x1b, 0x55,
-	0x10, 0xf7, 0x6b, 0x43, 0x44, 0xa7, 0x6a, 0x55, 0x9e, 0x93, 0x34, 0x6c, 0x83, 0xed, 0xae, 0x42,
-	0x49, 0xd3, 0xd4, 0x4b, 0x92, 0x92, 0x86, 0x12, 0x15, 0x12, 0x4a, 0x4b, 0xd4, 0x03, 0x89, 0x11,
-	0xe1, 0xeb, 0x10, 0xad, 0xed, 0xed, 0x7a, 0x85, 0xb3, 0xcf, 0xdd, 0xdd, 0x44, 0x09, 0x51, 0x0e,
-	0x70, 0x82, 0x1b, 0x88, 0x13, 0x70, 0xe9, 0x01, 0x09, 0x09, 0x8e, 0xf0, 0x0f, 0x70, 0xa2, 0xdc,
-	0x82, 0xe0, 0x00, 0x97, 0x82, 0x12, 0x0e, 0x15, 0x27, 0x6e, 0x88, 0x1b, 0xf2, 0xdb, 0xd9, 0xf5,
-	0xae, 0xf7, 0xd3, 0x8e, 0xa3, 0xa8, 0x37, 0xfb, 0x79, 0x3e, 0x7e, 0xbf, 0x99, 0x37, 0xf3, 0x66,
-	0x64, 0x10, 0x2b, 0xcc, 0x5c, 0x63, 0xa6, 0x64, 0x5a, 0xf2, 0x7b, 0x9a, 0xae, 0x4a, 0x1b, 0x93,
-	0x65, 0xc5, 0x92, 0x27, 0xa5, 0xbb, 0xeb, 0x8a, 0xb1, 0x55, 0x6c, 0x18, 0xcc, 0x62, 0x74, 0xc8,
-	0x96, 0x29, 0xa2, 0x4c, 0x11, 0x65, 0x84, 0x71, 0xd4, 0x2d, 0xcb, 0xa6, 0x62, 0x2b, 0xb8, 0xea,
-	0x0d, 0x59, 0xd5, 0x74, 0xd9, 0xd2, 0x98, 0x6e, 0xdb, 0x10, 0x46, 0x23, 0xfc, 0x38, 0x36, 0x6d,
-	0xa9, 0x01, 0x95, 0xa9, 0x8c, 0x7f, 0x94, 0x9a, 0x9f, 0xf0, 0x74, 0x44, 0x65, 0x4c, 0xad, 0x2b,
-	0x92, 0xdc, 0xd0, 0x24, 0x59, 0xd7, 0x99, 0xc5, 0x0d, 0x9b, 0xf6, 0xaf, 0xe2, 0x26, 0x0c, 0x2d,
-	0x37, 0x7d, 0xaf, 0xc8, 0x75, 0xad, 0x2a, 0x5b, 0xcc, 0x30, 0x4b, 0xca, 0xdd, 0x75, 0xc5, 0xb4,
-	0xe8, 0x10, 0xf4, 0x9b, 0x96, 0x6c, 0xad, 0x9b, 0xc3, 0xa4, 0x40, 0xc6, 0x4e, 0x94, 0xf0, 0x1b,
-	0xbd, 0x09, 0xd0, 0xc2, 0x37, 0x7c, 0xac, 0x40, 0xc6, 0x4e, 0x4e, 0x5d, 0x28, 0x22, 0xc9, 0x26,
-	0x99, 0xa2, 0xcd, 0x1e, 0x31, 0x16, 0x97, 0x64, 0x55, 0x41, 0x9b, 0x25, 0x8f, 0xa6, 0xf8, 0x2d,
-	0x81, 0xb3, 0x01, 0xd7, 0x66, 0x83, 0xe9, 0xa6, 0x42, 0x6f, 0x01, 0x6c, 0xb8, 0xa7, 0xc3, 0xa4,
-	0x70, 0x7c, 0xec, 0xe4, 0xd4, 0xf9, 0x62, 0x78, 0x20, 0x8b, 0xae, 0xfe, 0x42, 0xdf, 0xfd, 0x07,
-	0xf9, 0x4c, 0xc9, 0xa3, 0xda, 0x34, 0x14, 0x00, 0xfb, 0x4c, 0x22, 0x58, 0x1b, 0x85, 0x0f, 0xed,
-	0x75, 0x18, 0xf4, 0x83, 0x75, 0xc2, 0xf4, 0x34, 0x9c, 0x76, 0xfd, 0xad, 0xca, 0xd5, 0xaa, 0x81,
-	0xe1, 0x3a, 0xe5, 0x9e, 0xce, 0x57, 0xab, 0x86, 0xb8, 0xda, 0x1e, 0x67, 0x97, 0xeb, 0x2b, 0x70,
-	0xc2, 0x15, 0xe5, 0xba, 0x1d, 0x50, 0x6d, 0x69, 0x8a, 0x9f, 0x12, 0x28, 0xf8, 0x3d, 0xdc, 0x50,
-	0xea, 0x8a, 0x6a, 0x27, 0xbb, 0x33, 0xb0, 0x3d, 0x4b, 0xf1, 0x43, 0x02, 0xe7, 0x63, 0x30, 0x61,
-	0x00, 0xde, 0x87, 0x81, 0xaa, 0x7b, 0xbc, 0x6a, 0xe0, 0xb1, 0x93, 0xf6, 0xf1, 0xa8, 0x58, 0xb4,
-	0x4c, 0x39, 0x96, 0x16, 0xce, 0x35, 0x83, 0xf2, 0xcd, 0x1f, 0xf9, 0x6c, 0xf0, 0x37, 0xb3, 0x94,
-	0xad, 0x06, 0x0f, 0x7b, 0x77, 0x3f, 0xbe, 0x20, 0x70, 0xd1, 0x4f, 0xf5, 0x0d, 0xbd, 0xcc, 0xf4,
-	0xaa, 0xa6, 0xab, 0x47, 0x9f, 0x87, 0xdf, 0x09, 0x8c, 0xa7, 0x01, 0x87, 0x09, 0x29, 0x43, 0x76,
-	0xdd, 0xf9, 0x3d, 0x90, 0x8f, 0x4b, 0x51, 0xf9, 0x08, 0x31, 0x89, 0xb7, 0x94, 0xba, 0xd6, 0x0e,
-	0x21, 0xf0, 0x0d, 0x2c, 0x2c, 0x6f, 0xca, 0xdd, 0x20, 0x63, 0xca, 0xdb, 0x82, 0xec, 0x9e, 0xf2,
-	0x20, 0x07, 0x73, 0x71, 0x2c, 0x24, 0x17, 0xd7, 0x1e, 0xff, 0xe8, 0x5e, 0x3e, 0xf3, 0xf0, 0x5e,
-	0x3e, 0x23, 0x6e, 0xc0, 0xd9, 0x80, 0x47, 0x8c, 0xdc, 0xbb, 0x90, 0x0d, 0xb9, 0xca, 0x58, 0xd5,
-	0x1d, 0xdc, 0xe4, 0x12, 0x0d, 0x5e, 0x56, 0x71, 0x0b, 0xf2, 0xdc, 0x6f, 0x48, 0xa0, 0x0f, 0x9b,
-	0xf2, 0x1a, 0x14, 0xa2, 0x5d, 0x23, 0xf7, 0x45, 0xe8, 0xb7, 0xf3, 0x8c, 0x74, 0xbb, 0xb8, 0x28,
-	0x68, 0x40, 0xfc, 0xd2, 0xe9, 0x65, 0x37, 0x1c, 0xd8, 0xe1, 0x35, 0x94, 0x86, 0x6b, 0x8f, 0x6a,
-	0xc8, 0x13, 0x8c, 0x9f, 0x9d, 0xae, 0x16, 0x8e, 0x0e, 0xc3, 0x51, 0xe9, 0x59, 0x57, 0xb3, 0x63,
-	0x73, 0xb8, 0xed, 0xeb, 0x2b, 0xa7, 0x7d, 0xb9, 0x9c, 0x12, 0xda, 0xd7, 0xd1, 0x84, 0xde, 0x6d,
-	0x64, 0x09, 0x30, 0x1f, 0xc5, 0x46, 0xf6, 0x0f, 0x81, 0x27, 0x39, 0xb7, 0x92, 0x52, 0xed, 0x3a,
-	0xe4, 0x13, 0x40, 0x4d, 0xa3, 0xb2, 0x1a, 0x5a, 0xdd, 0x67, 0x4c, 0xa3, 0xb2, 0xe2, 0x7b, 0x5f,
-	0x26, 0x80, 0x56, 0x4d, 0xab, 0x5d, 0xfa, 0xb8, 0x2d, 0x5d, 0x35, 0xad, 0x95, 0x98, 0xd7, 0xa8,
-	0xaf, 0x07, 0xe9, 0xdc, 0x25, 0x20, 0x84, 0x51, 0xc6, 0xf4, 0x69, 0x30, 0x64, 0x28, 0x31, 0x45,
-	0x34, 0x11, 0x95, 0x41, 0xaf, 0xb9, 0xb6, 0x32, 0x1a, 0x34, 0x94, 0xc3, 0x9e, 0x03, 0xf2, 0xfe,
-	0x1b, 0x1a, 0x9c, 0xac, 0x8f, 0xac, 0x7c, 0xbe, 0x0f, 0xf4, 0xd5, 0x47, 0x62, 0xf6, 0xde, 0x84,
-	0x5c, 0x04, 0xea, 0xc3, 0x7e, 0xf7, 0x6a, 0x91, 0xc9, 0xec, 0xf5, 0xf8, 0x7e, 0x05, 0x2b, 0xe1,
-	0x55, 0xcd, 0xb4, 0x98, 0xa1, 0x55, 0xe4, 0xfa, 0xa2, 0x7e, 0x87, 0x79, 0x76, 0xb1, 0x9a, 0xa2,
-	0xa9, 0x35, 0x8b, 0x7b, 0x38, 0x5e, 0xc2, 0x6f, 0xe2, 0xdb, 0x70, 0x2e, 0x54, 0x0b, 0xb1, 0x5d,
-	0x83, 0xbe, 0x9a, 0x66, 0x5a, 0xc3, 0xc4, 0x7f, 0x77, 0xda, 0x61, 0xb5, 0x69, 0x73, 0x1d, 0x91,
-	0xc2, 0x19, 0x6e, 0x7a, 0x89, 0xb1, 0x3a, 0xc2, 0x10, 0x6f, 0xc3, 0x13, 0x9e, 0x33, 0x74, 0x32,
-	0x03, 0x7d, 0x0d, 0xc6, 0xea, 0xe8, 0x64, 0x24, 0xca, 0x49, 0x53, 0x07, 0x69, 0x73, 0x79, 0x71,
-	0x00, 0xa8, 0x6d, 0x4c, 0x36, 0xe4, 0x35, 0xa7, 0x36, 0xc4, 0xd7, 0x21, 0xeb, 0x3b, 0x45, 0x27,
-	0x73, 0xd0, 0xdf, 0xe0, 0x27, 0xe8, 0x26, 0x17, 0xe9, 0x86, 0x4b, 0x39, 0xf3, 0x84, 0xad, 0x33,
-	0xf5, 0xf7, 0x20, 0x3c, 0xc6, 0xad, 0xd2, 0xcf, 0x09, 0x40, 0xeb, 0xce, 0xd3, 0x62, 0x94, 0x99,
-	0xf0, 0x9d, 0x58, 0x90, 0x52, 0xcb, 0xe3, 0xcc, 0x36, 0xfe, 0xe1, 0x2f, 0x7f, 0x7d, 0x76, 0x6c,
-	0x94, 0x8a, 0x52, 0xc4, 0x06, 0xef, 0xa9, 0x97, 0xaf, 0x09, 0x9c, 0x70, 0x4d, 0xd0, 0xcb, 0xe9,
-	0x5c, 0x39, 0xc8, 0x8a, 0x69, 0xc5, 0x11, 0xd8, 0x0b, 0x1c, 0xd8, 0x73, 0x74, 0x3a, 0x19, 0x98,
-	0xb4, 0xed, 0x2f, 0x9a, 0x1d, 0xfa, 0x2b, 0x81, 0x81, 0xb0, 0x95, 0x8e, 0xce, 0xa6, 0x43, 0x11,
-	0x1c, 0x29, 0x84, 0xe7, 0xbb, 0xd0, 0x44, 0x2a, 0xb7, 0x38, 0x95, 0x79, 0xfa, 0x62, 0x17, 0x54,
-	0x24, 0xcf, 0xbb, 0x43, 0xff, 0x23, 0xf0, 0x54, 0xec, 0x86, 0x44, 0xe7, 0xd3, 0xa1, 0x8c, 0x99,
-	0x9d, 0x84, 0x85, 0x83, 0x98, 0x40, 0xc6, 0xcb, 0x9c, 0xf1, 0x6d, 0xba, 0xd8, 0x0d, 0xe3, 0xd6,
-	0x44, 0xe4, 0xe5, 0xfe, 0x23, 0x01, 0x68, 0xb9, 0x4a, 0x28, 0x8c, 0xc0, 0xe2, 0x21, 0x48, 0xa9,
-	0xe5, 0x91, 0xc2, 0x5b, 0x9c, 0x42, 0x89, 0x2e, 0x1d, 0x30, 0x69, 0xd2, 0xb6, 0xbf, 0xf1, 0xef,
-	0xd0, 0x7f, 0x09, 0x64, 0x43, 0xa2, 0x47, 0xaf, 0xc6, 0x42, 0x8c, 0x5e, 0xaa, 0x84, 0xd9, 0xce,
-	0x15, 0x91, 0xe4, 0x1a, 0x27, 0xa9, 0x52, 0xa5, 0xd7, 0x24, 0x43, 0x93, 0x48, 0x7f, 0x22, 0x30,
-	0x10, 0xb6, 0x93, 0x24, 0x94, 0x65, 0xcc, 0x92, 0x95, 0x50, 0x96, 0x71, 0x0b, 0x90, 0x38, 0xc7,
-	0xc9, 0xcf, 0xd0, 0x2b, 0x51, 0xe4, 0x63, 0xb3, 0xd8, 0xac, 0xc5, 0xd8, 0x21, 0x3f, 0xa1, 0x16,
-	0xd3, 0xec, 0x31, 0x09, 0xb5, 0x98, 0x6a, 0xc7, 0x48, 0xae, 0x45, 0x97, 0x59, 0xca, 0x34, 0x9a,
-	0xf4, 0x07, 0x02, 0xa7, 0x7c, 0x13, 0x31, 0x9d, 0x8c, 0x05, 0x1a, 0xb6, 0x30, 0x08, 0x53, 0x9d,
-	0xa8, 0x20, 0x97, 0x45, 0xce, 0xe5, 0x65, 0x3a, 0xdf, 0x0d, 0x17, 0xc3, 0x87, 0x78, 0x97, 0x40,
-	0x36, 0x64, 0xca, 0x4c, 0xa8, 0xc2, 0xe8, 0xa1, 0x59, 0x98, 0xed, 0x5c, 0x11, 0x59, 0xdd, 0xe4,
-	0xac, 0x5e, 0xa2, 0xd7, 0xbb, 0x61, 0xe5, 0x79, 0x9f, 0x1f, 0x10, 0xa0, 0x41, 0x3f, 0x74, 0xa6,
-	0x43, 0x60, 0x0e, 0xa1, 0xab, 0x1d, 0xeb, 0x21, 0x9f, 0x37, 0x39, 0x9f, 0x65, 0xfa, 0xda, 0xc1,
-	0xf8, 0x04, 0x9f, 0xf5, 0xef, 0x08, 0x9c, 0xf6, 0xcf, 0x82, 0x34, 0xfe, 0x16, 0x85, 0x0e, 0xab,
-	0xc2, 0x74, 0x47, 0x3a, 0x48, 0x6a, 0x96, 0x93, 0x9a, 0xa2, 0xcf, 0x46, 0x91, 0xaa, 0xb9, 0x7a,
-	0xab, 0x9a, 0x7e, 0x87, 0x49, 0xdb, 0xf6, 0x08, 0xbc, 0x43, 0x3f, 0x20, 0xd0, 0xd7, 0x1c, 0x2e,
-	0xe9, 0x58, 0xac, 0x5f, 0xcf, 0x1c, 0x2b, 0x5c, 0x4c, 0x21, 0x89, 0xb8, 0x46, 0x39, 0xae, 0x1c,
-	0x1d, 0x89, 0xc2, 0xd5, 0x9c, 0x65, 0xe9, 0xc7, 0x04, 0xfa, 0xed, 0xc9, 0x93, 0x8e, 0xc7, 0xdb,
-	0xf6, 0x0e, 0xbb, 0xc2, 0xa5, 0x54, 0xb2, 0x88, 0xe4, 0x02, 0x47, 0x52, 0xa0, 0xb9, 0x48, 0x24,
-	0xf6, 0xe8, 0xbb, 0x72, 0x7f, 0x2f, 0x47, 0x76, 0xf7, 0x72, 0xe4, 0xcf, 0xbd, 0x1c, 0xf9, 0x64,
-	0x3f, 0x97, 0xd9, 0xdd, 0xcf, 0x65, 0x7e, 0xdb, 0xcf, 0x65, 0xde, 0x99, 0x53, 0x35, 0xab, 0xb6,
-	0x5e, 0x2e, 0x56, 0xd8, 0x9a, 0x64, 0x2a, 0xda, 0x65, 0xfe, 0x0f, 0x50, 0x85, 0xd5, 0xf9, 0x97,
-	0x4a, 0x4d, 0xd6, 0x74, 0xfb, 0x93, 0x6d, 0x7e, 0xd3, 0x75, 0x60, 0x6d, 0x35, 0x14, 0xb3, 0xdc,
-	0xcf, 0xc5, 0xa7, 0xff, 0x1f, 0x00, 0x6b, 0x89, 0x7b, 0xe0, 0xf4, 0x1a, 0x00, 0x00,
+	// 1853 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xd4, 0x58, 0xcd, 0x73, 0x1c, 0x47,
+	0x15, 0xd7, 0xc8, 0x8a, 0xb0, 0x9e, 0xe2, 0x60, 0xf7, 0x4a, 0xce, 0x7a, 0xec, 0xec, 0xca, 0x53,
+	0x8e, 0x51, 0x14, 0x7b, 0x16, 0xcb, 0x89, 0x6d, 0x82, 0x89, 0x91, 0xe4, 0x38, 0x51, 0xb9, 0x2a,
+	0xb6, 0xd7, 0xc6, 0x04, 0x38, 0x4c, 0xcd, 0xce, 0xb6, 0x76, 0xa7, 0xb4, 0x3b, 0xbd, 0x99, 0xee,
+	0x55, 0xbc, 0xb8, 0x7c, 0x80, 0x13, 0xdc, 0x42, 0xc1, 0x81, 0x8f, 0x4b, 0x0e, 0x14, 0x54, 0x01,
+	0x37, 0xf2, 0x0f, 0x70, 0x22, 0xe1, 0x24, 0x0a, 0x0e, 0x70, 0x89, 0x29, 0x9b, 0x43, 0x8e, 0xdc,
+	0x52, 0xdc, 0x52, 0xd3, 0xfd, 0x66, 0x34, 0xb3, 0x33, 0xb3, 0x1f, 0xb2, 0x54, 0x2e, 0xdf, 0x66,
+	0xba, 0xfb, 0xbd, 0xf7, 0xfb, 0xbd, 0x8f, 0xee, 0x7e, 0x0d, 0x86, 0xc3, 0x78, 0x9b, 0xf1, 0x0a,
+	0x17, 0xf6, 0xa6, 0xeb, 0x35, 0x2a, 0x5b, 0xe7, 0x6a, 0x54, 0xd8, 0xe7, 0x2a, 0xef, 0x77, 0xa9,
+	0xdf, 0x33, 0x3b, 0x3e, 0x13, 0x8c, 0x1c, 0x55, 0x6b, 0x4c, 0x5c, 0x63, 0xe2, 0x1a, 0x7d, 0x09,
+	0x65, 0x6b, 0x36, 0xa7, 0x4a, 0x20, 0x12, 0xef, 0xd8, 0x0d, 0xd7, 0xb3, 0x85, 0xcb, 0x3c, 0xa5,
+	0x43, 0x3f, 0x95, 0x63, 0x27, 0xd4, 0xa9, 0x56, 0x1d, 0x53, 0xab, 0x2c, 0xf9, 0x57, 0x41, 0xb3,
+	0x6a, 0x6a, 0xae, 0xc1, 0x1a, 0x4c, 0x8d, 0x07, 0x5f, 0x38, 0x7a, 0xa2, 0xc1, 0x58, 0xa3, 0x45,
+	0x2b, 0x76, 0xc7, 0xad, 0xd8, 0x9e, 0xc7, 0x84, 0xb4, 0x19, 0xca, 0x1c, 0xc3, 0x59, 0xf9, 0x57,
+	0xeb, 0x6e, 0x54, 0x6c, 0x0f, 0x39, 0xe9, 0xa5, 0xfe, 0xa9, 0x7a, 0xd7, 0x8f, 0xe3, 0x2d, 0xf7,
+	0xcf, 0x0b, 0xb7, 0x4d, 0xb9, 0xb0, 0xdb, 0x1d, 0xb5, 0xc0, 0xb8, 0x07, 0x47, 0x6f, 0x05, 0x94,
+	0xef, 0xda, 0x2d, 0xb7, 0x6e, 0x0b, 0xe6, 0xf3, 0x2a, 0x7d, 0xbf, 0x4b, 0xb9, 0x20, 0x47, 0x61,
+	0x9a, 0x0b, 0x5b, 0x74, 0x79, 0x51, 0x5b, 0xd0, 0x16, 0x67, 0xaa, 0xf8, 0x47, 0xae, 0x01, 0xec,
+	0xb8, 0xa5, 0x38, 0xb9, 0xa0, 0x2d, 0xce, 0x2e, 0x9f, 0x36, 0x91, 0x64, 0xe0, 0x43, 0x53, 0x39,
+	0x1d, 0x5d, 0x63, 0xde, 0xb4, 0x1b, 0x14, 0x75, 0x56, 0x63, 0x92, 0xc6, 0x1f, 0x35, 0x78, 0x31,
+	0x65, 0x9a, 0x77, 0x98, 0xc7, 0x29, 0x79, 0x1b, 0x60, 0x2b, 0x1a, 0x2d, 0x6a, 0x0b, 0x07, 0x16,
+	0x67, 0x97, 0x4f, 0x9a, 0xd9, 0xf1, 0x33, 0x23, 0xf9, 0xd5, 0xa9, 0x4f, 0x3e, 0x2b, 0x4f, 0x54,
+	0x63, 0xa2, 0x81, 0xa2, 0x14, 0xd8, 0xaf, 0x0d, 0x05, 0xab, 0x50, 0x24, 0xd0, 0xbe, 0x09, 0xf3,
+	0x49, 0xb0, 0xa1, 0x9b, 0x5e, 0x86, 0x17, 0x22, 0x7b, 0x96, 0x5d, 0xaf, 0xfb, 0xe8, 0xae, 0x43,
+	0xd1, 0xe8, 0x4a, 0xbd, 0xee, 0x1b, 0x56, 0xbf, 0x9f, 0x23, 0xae, 0x6f, 0xc1, 0x4c, 0xb4, 0x54,
+	0xca, 0x8e, 0x41, 0x75, 0x47, 0xd2, 0xf8, 0x99, 0x06, 0x0b, 0x49, 0x0b, 0x57, 0x69, 0x8b, 0x36,
+	0x54, 0x22, 0x8d, 0x07, 0x76, 0xcf, 0x42, 0xfc, 0xb9, 0x06, 0x27, 0x07, 0x60, 0x42, 0x07, 0xfc,
+	0x10, 0xe6, 0xea, 0xd1, 0xb0, 0xe5, 0xe3, 0x70, 0x18, 0xf6, 0xa5, 0x3c, 0x5f, 0xec, 0xa8, 0x0a,
+	0x35, 0xad, 0x1e, 0x0f, 0x9c, 0xf2, 0x87, 0x87, 0xe5, 0x42, 0x7a, 0x8e, 0x57, 0x0b, 0xf5, 0xf4,
+	0xe0, 0xde, 0xe5, 0xc7, 0xaf, 0x35, 0x78, 0x25, 0x49, 0xf5, 0x3b, 0x5e, 0x8d, 0x79, 0x75, 0xd7,
+	0x6b, 0x3c, 0xfd, 0x38, 0xfc, 0x5b, 0x83, 0xa5, 0x51, 0xc0, 0x61, 0x40, 0x6a, 0x50, 0xe8, 0x86,
+	0xf3, 0xa9, 0x78, 0xbc, 0x9a, 0x17, 0x8f, 0x0c, 0x95, 0x98, 0xa5, 0x24, 0xd2, 0xb6, 0x0f, 0x8e,
+	0xef, 0x60, 0x61, 0xc5, 0x43, 0x1e, 0x39, 0x19, 0x43, 0xde, 0xe7, 0xe4, 0x68, 0x54, 0x3a, 0x39,
+	0x1d, 0x8b, 0xc9, 0x8c, 0x58, 0xbc, 0x71, 0xf0, 0x27, 0x1f, 0x95, 0x27, 0x3e, 0xff, 0xa8, 0x3c,
+	0x61, 0x6c, 0xc1, 0x8b, 0x29, 0x8b, 0xe8, 0xb9, 0x1f, 0x40, 0x21, 0x23, 0x95, 0xb1, 0xaa, 0xc7,
+	0xc8, 0xe4, 0x2a, 0x49, 0x27, 0xab, 0xd1, 0x83, 0xb2, 0xb4, 0x9b, 0xe1, 0xe8, 0xfd, 0xa6, 0xdc,
+	0x86, 0x85, 0x7c, 0xd3, 0xc8, 0x7d, 0x1d, 0xa6, 0x55, 0x9c, 0x91, 0xee, 0x2e, 0x12, 0x05, 0x15,
+	0x18, 0xbf, 0x09, 0xf7, 0xb2, 0xab, 0x21, 0xec, 0xec, 0x1a, 0x1a, 0x85, 0xeb, 0x1e, 0xd5, 0x50,
+	0xcc, 0x19, 0x7f, 0x0f, 0x77, 0xb5, 0x6c, 0x74, 0xe8, 0x0e, 0x67, 0xcf, 0x76, 0x35, 0xe5, 0x9b,
+	0xfd, 0xdd, 0xbe, 0x7e, 0x1b, 0x6e, 0x5f, 0x11, 0xa7, 0x21, 0xdb, 0xd7, 0xd3, 0x71, 0x7d, 0xb4,
+	0x91, 0x0d, 0x81, 0xf9, 0x2c, 0x6e, 0x64, 0xff, 0xd3, 0xe0, 0x98, 0xe4, 0x56, 0xa5, 0xf5, 0x5d,
+	0xbb, 0xfc, 0x0c, 0x10, 0xee, 0x3b, 0x56, 0x66, 0x75, 0x1f, 0xe6, 0xbe, 0x73, 0x37, 0x71, 0xbe,
+	0x9c, 0x01, 0x52, 0xe7, 0xa2, 0x7f, 0xf5, 0x01, 0xb5, 0xba, 0xce, 0xc5, 0xdd, 0x01, 0xa7, 0xd1,
+	0xd4, 0x1e, 0x84, 0x73, 0x5b, 0x03, 0x3d, 0x8b, 0x32, 0x86, 0xcf, 0x85, 0xa3, 0x3e, 0x1d, 0x50,
+	0x44, 0x67, 0xf2, 0x22, 0x18, 0x57, 0xd7, 0x57, 0x46, 0xf3, 0x3e, 0xdd, 0xef, 0x7b, 0x40, 0x39,
+	0x99, 0xa1, 0xe9, 0x9b, 0xf5, 0x53, 0x2b, 0x9f, 0x8f, 0x53, 0xfb, 0xea, 0x33, 0x71, 0xf7, 0xbe,
+	0x07, 0xa5, 0x1c, 0xd4, 0xfb, 0x7d, 0xee, 0x35, 0x73, 0x83, 0xb9, 0xd7, 0xd7, 0xf7, 0xd7, 0xb0,
+	0x12, 0xde, 0x71, 0xb9, 0x60, 0xbe, 0xeb, 0xd8, 0xad, 0x75, 0x6f, 0x83, 0xc5, 0x7a, 0xb1, 0x26,
+	0x75, 0x1b, 0x4d, 0x21, 0x2d, 0x1c, 0xa8, 0xe2, 0x9f, 0xf1, 0x3d, 0x38, 0x9e, 0x29, 0x85, 0xd8,
+	0xde, 0x80, 0xa9, 0xa6, 0xcb, 0x45, 0x51, 0x4b, 0xe6, 0x4e, 0x3f, 0xac, 0x3e, 0x69, 0x29, 0x63,
+	0x10, 0x38, 0x2c, 0x55, 0xdf, 0x64, 0xac, 0x85, 0x30, 0x8c, 0xeb, 0x70, 0x24, 0x36, 0x86, 0x46,
+	0x2e, 0xc0, 0x54, 0x87, 0xb1, 0x16, 0x1a, 0x39, 0x91, 0x67, 0x24, 0x90, 0x41, 0xda, 0x72, 0xbd,
+	0x31, 0x07, 0x44, 0x29, 0xb3, 0x7d, 0xbb, 0x1d, 0xd6, 0x86, 0x71, 0x1b, 0x0a, 0x89, 0x51, 0x34,
+	0x72, 0x19, 0xa6, 0x3b, 0x72, 0x04, 0xcd, 0x94, 0x72, 0xcd, 0xc8, 0x55, 0xe1, 0x7d, 0x42, 0xc9,
+	0x18, 0xc7, 0x71, 0x67, 0xbd, 0x4e, 0x7b, 0x77, 0x7c, 0xdb, 0xe3, 0x6e, 0xec, 0xce, 0x64, 0x7c,
+	0x31, 0x09, 0x7a, 0xd6, 0x2c, 0x5a, 0x5e, 0x83, 0x19, 0xee, 0x34, 0x69, 0xbd, 0xdb, 0xa2, 0xe1,
+	0xcd, 0xe6, 0xe5, 0x3c, 0xe3, 0x49, 0x0d, 0x3b, 0x72, 0xe4, 0x1c, 0xcc, 0xdb, 0xad, 0x16, 0xfb,
+	0x80, 0xd6, 0xad, 0x4e, 0xb7, 0x66, 0x6d, 0xd2, 0x9e, 0x25, 0x7a, 0x1d, 0xca, 0x8b, 0x93, 0x0b,
+	0x07, 0x16, 0x67, 0xaa, 0x04, 0x27, 0x6f, 0x76, 0x6b, 0x81, 0x8a, 0x60, 0x86, 0xbc, 0x0b, 0x87,
+	0xe9, 0xc6, 0x06, 0x75, 0x84, 0xbb, 0x45, 0x2d, 0x8f, 0x09, 0xd7, 0xa1, 0x72, 0x67, 0x9e, 0x5d,
+	0x3e, 0x66, 0xaa, 0xa6, 0xde, 0x0c, 0x9b, 0x7a, 0xf3, 0x2a, 0x36, 0xfd, 0xab, 0x07, 0x03, 0xda,
+	0xbf, 0x7c, 0x58, 0xd6, 0xaa, 0x5f, 0x8d, 0x84, 0xdf, 0x95, 0xb2, 0xe4, 0x3d, 0x98, 0xa7, 0xb6,
+	0xdf, 0x72, 0x29, 0x17, 0x96, 0x4f, 0xdb, 0x6c, 0xcb, 0x6e, 0x59, 0xc2, 0x6d, 0x53, 0xdc, 0xc8,
+	0xf5, 0x94, 0xd2, 0x3b, 0xe1, 0x4b, 0x81, 0xd2, 0xfa, 0x61, 0xa0, 0xb5, 0x10, 0xaa, 0xa8, 0x2a,
+	0x0d, 0xc1, 0x1a, 0x72, 0x11, 0x8a, 0x01, 0x21, 0x87, 0xb5, 0xdb, 0xae, 0xb0, 0x9c, 0xae, 0x60,
+	0x1b, 0x1b, 0x16, 0xa6, 0xeb, 0x73, 0x32, 0x5d, 0xe7, 0x37, 0x69, 0x6f, 0x4d, 0x4e, 0xaf, 0xc9,
+	0xd9, 0x77, 0x54, 0xf6, 0x5e, 0x83, 0x97, 0x92, 0x5d, 0xc9, 0x1a, 0xf3, 0xf8, 0x75, 0xda, 0x1b,
+	0xb3, 0x4d, 0x32, 0xfe, 0xa4, 0x41, 0x29, 0x4f, 0x11, 0x46, 0xf1, 0x0a, 0x4c, 0x6d, 0xd2, 0x5e,
+	0xb8, 0x9d, 0xe5, 0x06, 0x10, 0xe5, 0x6e, 0xcb, 0x97, 0x8e, 0x30, 0x5b, 0x03, 0x41, 0xb2, 0x0e,
+	0x33, 0xb6, 0xb0, 0xf8, 0x07, 0xae, 0x70, 0x9a, 0xb8, 0x97, 0x9d, 0x19, 0x29, 0x0d, 0x6e, 0x74,
+	0x85, 0xc3, 0xda, 0xb4, 0x7a, 0xd0, 0x16, 0xb7, 0xa5, 0xb4, 0xf1, 0x8b, 0x49, 0x38, 0x94, 0x30,
+	0x44, 0xae, 0xc1, 0x74, 0xa7, 0x5b, 0xdb, 0xa4, 0x3d, 0x4c, 0xb0, 0xb9, 0x54, 0x30, 0x56, 0xbc,
+	0xde, 0x6a, 0xf1, 0x6f, 0x1f, 0x9f, 0x9d, 0x43, 0x93, 0x8e, 0xdf, 0xeb, 0x08, 0x66, 0xaa, 0x84,
+	0xa9, 0xa2, 0x34, 0x39, 0x09, 0xcf, 0x3b, 0xcc, 0xe3, 0xd2, 0x55, 0x94, 0x73, 0xdc, 0xdd, 0x66,
+	0x83, 0xb1, 0x15, 0x35, 0x44, 0x16, 0xe0, 0xf9, 0x78, 0x06, 0xe2, 0x61, 0x0f, 0x9d, 0x28, 0xf3,
+	0x62, 0x7b, 0xcd, 0x54, 0x7c, 0xaf, 0x09, 0xc6, 0x6d, 0x99, 0x50, 0x32, 0xa8, 0x07, 0xab, 0xf8,
+	0x17, 0x8c, 0x77, 0xb9, 0x5d, 0x6b, 0xd1, 0xe2, 0xb4, 0x1a, 0x57, 0x7f, 0xc4, 0x84, 0x82, 0xfa,
+	0xb2, 0xec, 0x0d, 0x41, 0xfd, 0xd0, 0x77, 0x5f, 0x91, 0x8b, 0x8e, 0xa8, 0xa9, 0x95, 0x60, 0x06,
+	0xdd, 0x72, 0x03, 0xe6, 0xb2, 0x1c, 0x17, 0xe8, 0xf7, 0x29, 0xef, 0xb6, 0x44, 0xf8, 0x0e, 0xa5,
+	0xfe, 0x48, 0x19, 0x66, 0x95, 0x4a, 0xca, 0x2d, 0xc1, 0x90, 0x2b, 0x84, 0x43, 0x77, 0xd8, 0xf2,
+	0xc3, 0x22, 0x3c, 0x27, 0xd3, 0x82, 0xfc, 0x4a, 0x03, 0xd8, 0x39, 0xe9, 0x88, 0x99, 0x17, 0xb8,
+	0xec, 0x97, 0x30, 0xbd, 0x32, 0xf2, 0x7a, 0xec, 0xd4, 0x96, 0x7e, 0xfc, 0x8f, 0xff, 0xfe, 0x7c,
+	0xf2, 0x14, 0x31, 0x2a, 0x39, 0xcf, 0x85, 0xb1, 0x53, 0xf2, 0xf7, 0x1a, 0xcc, 0x44, 0x2a, 0xc8,
+	0xd9, 0xd1, 0x4c, 0x85, 0xc8, 0xcc, 0x51, 0x97, 0x23, 0xb0, 0x6f, 0x4a, 0x60, 0xaf, 0x93, 0xf3,
+	0xc3, 0x81, 0x55, 0xee, 0x27, 0x4b, 0xef, 0x01, 0xf9, 0xa7, 0x06, 0x73, 0x59, 0x0f, 0x39, 0xe4,
+	0xd2, 0x68, 0x28, 0xd2, 0x8d, 0x84, 0xfe, 0x8d, 0x5d, 0x48, 0x22, 0x95, 0xb7, 0x25, 0x95, 0x15,
+	0x72, 0x65, 0x17, 0x54, 0x2a, 0xb1, 0xdb, 0x26, 0xf9, 0xbf, 0x06, 0x2f, 0x0d, 0x7c, 0x17, 0x21,
+	0x2b, 0xa3, 0xa1, 0x1c, 0xd0, 0x31, 0xe9, 0xab, 0x4f, 0xa2, 0x02, 0x19, 0xdf, 0x92, 0x8c, 0xaf,
+	0x93, 0xf5, 0xdd, 0x30, 0xde, 0xe9, 0x83, 0xe2, 0xdc, 0xff, 0xaa, 0x01, 0xec, 0x98, 0x1a, 0x52,
+	0x18, 0xa9, 0xe7, 0x06, 0xbd, 0x32, 0xf2, 0x7a, 0xa4, 0xf0, 0x9e, 0xa4, 0x50, 0x25, 0x37, 0x9f,
+	0x30, 0x68, 0x95, 0xfb, 0xc9, 0xeb, 0xde, 0x03, 0xf2, 0x85, 0x06, 0x85, 0x0c, 0xef, 0x91, 0x8b,
+	0x03, 0x21, 0xe6, 0x3f, 0xa5, 0xe8, 0x97, 0xc6, 0x17, 0x44, 0x92, 0x6d, 0x49, 0xb2, 0x41, 0xe8,
+	0x5e, 0x93, 0xcc, 0x0c, 0x22, 0xf9, 0x54, 0x83, 0xb9, 0xac, 0x97, 0x88, 0x21, 0x65, 0x39, 0xe0,
+	0x69, 0x65, 0x48, 0x59, 0x0e, 0x7a, 0xf6, 0x30, 0x2e, 0x4b, 0xf2, 0x17, 0xc8, 0x6b, 0x79, 0xe4,
+	0x07, 0x46, 0x31, 0xa8, 0xc5, 0x81, 0xad, 0xfd, 0x90, 0x5a, 0x1c, 0xe5, 0xf5, 0x62, 0x48, 0x2d,
+	0x8e, 0xf4, 0xb2, 0x30, 0xbc, 0x16, 0x23, 0x66, 0x23, 0x86, 0x91, 0x93, 0xbf, 0x68, 0x70, 0x28,
+	0xd1, 0x07, 0x93, 0x73, 0x03, 0x81, 0x66, 0x3d, 0x13, 0xe8, 0xcb, 0xe3, 0x88, 0x20, 0x97, 0x75,
+	0xc9, 0x65, 0x8d, 0xac, 0xec, 0x86, 0x8b, 0x9f, 0x40, 0xbc, 0xad, 0x41, 0x21, 0xa3, 0xb7, 0x1c,
+	0x52, 0x85, 0xf9, 0xad, 0xb2, 0x7e, 0x69, 0x7c, 0x41, 0x64, 0x75, 0x4d, 0xb2, 0xfa, 0x36, 0x79,
+	0x73, 0x37, 0xac, 0x62, 0xe7, 0xf3, 0x67, 0x1a, 0x90, 0xb4, 0x1d, 0x72, 0x61, 0x4c, 0x60, 0x21,
+	0xa1, 0x8b, 0x63, 0xcb, 0x21, 0x9f, 0xef, 0x4a, 0x3e, 0xb7, 0xc8, 0x8d, 0x27, 0xe3, 0x93, 0x3e,
+	0xd6, 0xff, 0xac, 0xc1, 0x0b, 0xc9, 0x0e, 0x90, 0x0c, 0xce, 0xa2, 0xcc, 0x16, 0x55, 0x3f, 0x3f,
+	0x96, 0x0c, 0x92, 0xba, 0x24, 0x49, 0x2d, 0x93, 0xaf, 0xe7, 0x91, 0x6a, 0x46, 0x72, 0x96, 0xeb,
+	0x6d, 0xb0, 0xca, 0x7d, 0x75, 0x19, 0x7d, 0x40, 0x7e, 0xa4, 0xc1, 0x54, 0xd0, 0x52, 0x92, 0xc5,
+	0x81, 0x76, 0x63, 0xdd, 0xab, 0xfe, 0xca, 0x08, 0x2b, 0x11, 0xd7, 0x29, 0x89, 0xab, 0x44, 0x4e,
+	0xe4, 0xe1, 0x0a, 0x3a, 0x58, 0xf2, 0x53, 0x0d, 0xa6, 0x55, 0xbf, 0x49, 0x96, 0x06, 0xeb, 0x8e,
+	0xb7, 0xb8, 0xfa, 0xab, 0x23, 0xad, 0x45, 0x24, 0xa7, 0x25, 0x92, 0x05, 0x52, 0xca, 0x45, 0xa2,
+	0x00, 0xfc, 0x4e, 0x83, 0x43, 0x89, 0xeb, 0xf3, 0x90, 0xdd, 0x23, 0xab, 0x15, 0xd6, 0x97, 0xc7,
+	0x11, 0x41, 0x80, 0xa6, 0x04, 0xb8, 0x48, 0x4e, 0xe7, 0x01, 0x94, 0xad, 0xc6, 0x0e, 0xac, 0x4f,
+	0x35, 0x38, 0x92, 0xea, 0xd3, 0xc8, 0xeb, 0xa3, 0xdd, 0x8f, 0xfa, 0x1a, 0x44, 0xfd, 0xc2, 0xb8,
+	0x62, 0x08, 0xfa, 0x2d, 0x09, 0xfa, 0x0a, 0xf9, 0xd6, 0x6e, 0x8e, 0x68, 0xd9, 0x62, 0x05, 0x4d,
+	0xe1, 0xea, 0xdd, 0x4f, 0x1e, 0x95, 0xb4, 0xed, 0x47, 0x25, 0xed, 0x3f, 0x8f, 0x4a, 0xda, 0x87,
+	0x8f, 0x4b, 0x13, 0xdb, 0x8f, 0x4b, 0x13, 0xff, 0x7a, 0x5c, 0x9a, 0xf8, 0xfe, 0xe5, 0x86, 0x2b,
+	0x9a, 0xdd, 0x9a, 0xe9, 0xb0, 0x76, 0x85, 0x53, 0xf7, 0xac, 0x6c, 0xe4, 0x1c, 0xd6, 0x92, 0x3f,
+	0x4e, 0xd3, 0x76, 0x3d, 0xf5, 0xa5, 0xac, 0xdf, 0x8b, 0xec, 0xcb, 0x57, 0x81, 0xda, 0xb4, 0x5c,
+	0x7e, 0xfe, 0xcb, 0x01, 0x00, 0x79, 0x37, 0x49, 0x83, 0xd6, 0x20, 0x00, 0x00,
 }
 
 // Reference imports to suppress errors if they are not otherwise used.
@@ -1554,6 +1990,12 @@ type QueryClient interface {
 	Pool(ctx context.Context, in *QueryPoolRequest, opts ...grpc.CallOption) (*QueryPoolResponse, error)
 	// Parameters queries the staking parameters.
 	Params(ctx context.Context, in *QueryParamsRequest, opts ...grpc.CallOption) (*QueryParamsResponse, error)
+	// KeyTransition queries the scheduled consensus key transition and the notice
+	// a new one must give.
+	KeyTransition(ctx context.Context, in *QueryKeyTransitionRequest, opts ...grpc.CallOption) (*QueryKeyTransitionResponse, error)
+	// ValidatorConsKeys queries a validator's committed consensus keys and what
+	// the scheduled key transition does to it.
+	ValidatorConsKeys(ctx context.Context, in *QueryValidatorConsKeysRequest, opts ...grpc.CallOption) (*QueryValidatorConsKeysResponse, error)
 }
 
 type queryClient struct {
@@ -1690,6 +2132,24 @@ func (c *queryClient) Params(ctx context.Context, in *QueryParamsRequest, opts .
 	return out, nil
 }
 
+func (c *queryClient) KeyTransition(ctx context.Context, in *QueryKeyTransitionRequest, opts ...grpc.CallOption) (*QueryKeyTransitionResponse, error) {
+	out := new(QueryKeyTransitionResponse)
+	err := c.cc.Invoke(ctx, "/cosmos.staking.v1beta1.Query/KeyTransition", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *queryClient) ValidatorConsKeys(ctx context.Context, in *QueryValidatorConsKeysRequest, opts ...grpc.CallOption) (*QueryValidatorConsKeysResponse, error) {
+	out := new(QueryValidatorConsKeysResponse)
+	err := c.cc.Invoke(ctx, "/cosmos.staking.v1beta1.Query/ValidatorConsKeys", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // QueryServer is the server API for Query service.
 type QueryServer interface {
 	// Validators queries all validators that match the given status.
@@ -1724,6 +2184,12 @@ type QueryServer interface {
 	Pool(context.Context, *QueryPoolRequest) (*QueryPoolResponse, error)
 	// Parameters queries the staking parameters.
 	Params(context.Context, *QueryParamsRequest) (*QueryParamsResponse, error)
+	// KeyTransition queries the scheduled consensus key transition and the notice
+	// a new one must give.
+	KeyTransition(context.Context, *QueryKeyTransitionRequest) (*QueryKeyTransitionResponse, error)
+	// ValidatorConsKeys queries a validator's committed consensus keys and what
+	// the scheduled key transition does to it.
+	ValidatorConsKeys(context.Context, *QueryValidatorConsKeysRequest) (*QueryValidatorConsKeysResponse, error)
 }
 
 // UnimplementedQueryServer can be embedded to have forward compatible implementations.
@@ -1771,6 +2237,12 @@ func (*UnimplementedQueryServer) Pool(ctx context.Context, req *QueryPoolRequest
 }
 func (*UnimplementedQueryServer) Params(ctx context.Context, req *QueryParamsRequest) (*QueryParamsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Params not implemented")
+}
+func (*UnimplementedQueryServer) KeyTransition(ctx context.Context, req *QueryKeyTransitionRequest) (*QueryKeyTransitionResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method KeyTransition not implemented")
+}
+func (*UnimplementedQueryServer) ValidatorConsKeys(ctx context.Context, req *QueryValidatorConsKeysRequest) (*QueryValidatorConsKeysResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ValidatorConsKeys not implemented")
 }
 
 func RegisterQueryServer(s grpc1.Server, srv QueryServer) {
@@ -2029,6 +2501,42 @@ func _Query_Params_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Query_KeyTransition_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryKeyTransitionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).KeyTransition(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/cosmos.staking.v1beta1.Query/KeyTransition",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).KeyTransition(ctx, req.(*QueryKeyTransitionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Query_ValidatorConsKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryValidatorConsKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).ValidatorConsKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/cosmos.staking.v1beta1.Query/ValidatorConsKeys",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).ValidatorConsKeys(ctx, req.(*QueryValidatorConsKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 var _Query_serviceDesc = grpc.ServiceDesc{
 	ServiceName: "cosmos.staking.v1beta1.Query",
 	HandlerType: (*QueryServer)(nil),
@@ -2088,6 +2596,14 @@ var _Query_serviceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Params",
 			Handler:    _Query_Params_Handler,
+		},
+		{
+			MethodName: "KeyTransition",
+			Handler:    _Query_KeyTransition_Handler,
+		},
+		{
+			MethodName: "ValidatorConsKeys",
+			Handler:    _Query_ValidatorConsKeys_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
@@ -3195,6 +3711,294 @@ func (m *QueryParamsResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *QueryKeyTransitionRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryKeyTransitionRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryKeyTransitionRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryKeyTransitionResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryKeyTransitionResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryKeyTransitionResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.KeyCommitCutoffHeight != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.KeyCommitCutoffHeight))
+		i--
+		dAtA[i] = 0x28
+	}
+	n22, err22 := github_com_gogo_protobuf_types.StdTimeMarshalTo(m.EarliestRemovalTime, dAtA[i-github_com_gogo_protobuf_types.SizeOfStdTime(m.EarliestRemovalTime):])
+	if err22 != nil {
+		return 0, err22
+	}
+	i -= n22
+	i = encodeVarintQuery(dAtA, i, uint64(n22))
+	i--
+	dAtA[i] = 0x22
+	n23, err23 := github_com_gogo_protobuf_types.StdDurationMarshalTo(m.EffectiveNotice, dAtA[i-github_com_gogo_protobuf_types.SizeOfStdDuration(m.EffectiveNotice):])
+	if err23 != nil {
+		return 0, err23
+	}
+	i -= n23
+	i = encodeVarintQuery(dAtA, i, uint64(n23))
+	i--
+	dAtA[i] = 0x1a
+	if len(m.AllowedPubKeyTypes) > 0 {
+		for iNdEx := len(m.AllowedPubKeyTypes) - 1; iNdEx >= 0; iNdEx-- {
+			i -= len(m.AllowedPubKeyTypes[iNdEx])
+			copy(dAtA[i:], m.AllowedPubKeyTypes[iNdEx])
+			i = encodeVarintQuery(dAtA, i, uint64(len(m.AllowedPubKeyTypes[iNdEx])))
+			i--
+			dAtA[i] = 0x12
+		}
+	}
+	if m.Scheduled != nil {
+		{
+			size, err := m.Scheduled.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintQuery(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryValidatorConsKeysRequest) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryValidatorConsKeysRequest) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryValidatorConsKeysRequest) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.ValidatorAddr) > 0 {
+		i -= len(m.ValidatorAddr)
+		copy(dAtA[i:], m.ValidatorAddr)
+		i = encodeVarintQuery(dAtA, i, uint64(len(m.ValidatorAddr)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *QueryValidatorConsKeysResponse) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *QueryValidatorConsKeysResponse) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *QueryValidatorConsKeysResponse) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.AtSwitch != nil {
+		{
+			size, err := m.AtSwitch.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintQuery(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.Keys) > 0 {
+		for iNdEx := len(m.Keys) - 1; iNdEx >= 0; iNdEx-- {
+			{
+				size, err := m.Keys[iNdEx].MarshalToSizedBuffer(dAtA[:i])
+				if err != nil {
+					return 0, err
+				}
+				i -= size
+				i = encodeVarintQuery(dAtA, i, uint64(size))
+			}
+			i--
+			dAtA[i] = 0xa
+		}
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *ConsKeyStatus) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *ConsKeyStatus) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *ConsKeyStatus) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.UsableAfterSwitch {
+		i--
+		if m.UsableAfterSwitch {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x38
+	}
+	if m.Usable {
+		i--
+		if m.Usable {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x30
+	}
+	if m.Active {
+		i--
+		if m.Active {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x28
+	}
+	if m.Height != 0 {
+		i = encodeVarintQuery(dAtA, i, uint64(m.Height))
+		i--
+		dAtA[i] = 0x20
+	}
+	if len(m.PubKeyType) > 0 {
+		i -= len(m.PubKeyType)
+		copy(dAtA[i:], m.PubKeyType)
+		i = encodeVarintQuery(dAtA, i, uint64(len(m.PubKeyType)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.ConsAddress) > 0 {
+		i -= len(m.ConsAddress)
+		copy(dAtA[i:], m.ConsAddress)
+		i = encodeVarintQuery(dAtA, i, uint64(len(m.ConsAddress)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Pubkey != nil {
+		{
+			size, err := m.Pubkey.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintQuery(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *KeyTransitionOutcome) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *KeyTransitionOutcome) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *KeyTransitionOutcome) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.SwitchesTo) > 0 {
+		i -= len(m.SwitchesTo)
+		copy(dAtA[i:], m.SwitchesTo)
+		i = encodeVarintQuery(dAtA, i, uint64(len(m.SwitchesTo)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.Result) > 0 {
+		i -= len(m.Result)
+		copy(dAtA[i:], m.Result)
+		i = encodeVarintQuery(dAtA, i, uint64(len(m.Result)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintQuery(dAtA []byte, offset int, v uint64) int {
 	offset -= sovQuery(v)
 	base := offset
@@ -3638,6 +4442,123 @@ func (m *QueryParamsResponse) Size() (n int) {
 	_ = l
 	l = m.Params.Size()
 	n += 1 + l + sovQuery(uint64(l))
+	return n
+}
+
+func (m *QueryKeyTransitionRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	return n
+}
+
+func (m *QueryKeyTransitionResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Scheduled != nil {
+		l = m.Scheduled.Size()
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	if len(m.AllowedPubKeyTypes) > 0 {
+		for _, s := range m.AllowedPubKeyTypes {
+			l = len(s)
+			n += 1 + l + sovQuery(uint64(l))
+		}
+	}
+	l = github_com_gogo_protobuf_types.SizeOfStdDuration(m.EffectiveNotice)
+	n += 1 + l + sovQuery(uint64(l))
+	l = github_com_gogo_protobuf_types.SizeOfStdTime(m.EarliestRemovalTime)
+	n += 1 + l + sovQuery(uint64(l))
+	if m.KeyCommitCutoffHeight != 0 {
+		n += 1 + sovQuery(uint64(m.KeyCommitCutoffHeight))
+	}
+	return n
+}
+
+func (m *QueryValidatorConsKeysRequest) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.ValidatorAddr)
+	if l > 0 {
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	return n
+}
+
+func (m *QueryValidatorConsKeysResponse) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if len(m.Keys) > 0 {
+		for _, e := range m.Keys {
+			l = e.Size()
+			n += 1 + l + sovQuery(uint64(l))
+		}
+	}
+	if m.AtSwitch != nil {
+		l = m.AtSwitch.Size()
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	return n
+}
+
+func (m *ConsKeyStatus) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Pubkey != nil {
+		l = m.Pubkey.Size()
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	l = len(m.ConsAddress)
+	if l > 0 {
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	l = len(m.PubKeyType)
+	if l > 0 {
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	if m.Height != 0 {
+		n += 1 + sovQuery(uint64(m.Height))
+	}
+	if m.Active {
+		n += 2
+	}
+	if m.Usable {
+		n += 2
+	}
+	if m.UsableAfterSwitch {
+		n += 2
+	}
+	return n
+}
+
+func (m *KeyTransitionOutcome) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.Result)
+	if l > 0 {
+		n += 1 + l + sovQuery(uint64(l))
+	}
+	l = len(m.SwitchesTo)
+	if l > 0 {
+		n += 1 + l + sovQuery(uint64(l))
+	}
 	return n
 }
 
@@ -6535,6 +7456,804 @@ func (m *QueryParamsResponse) Unmarshal(dAtA []byte) error {
 			if err := m.Params.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
 				return err
 			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryKeyTransitionRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryKeyTransitionRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryKeyTransitionRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryKeyTransitionResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryKeyTransitionResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryKeyTransitionResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Scheduled", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Scheduled == nil {
+				m.Scheduled = &KeyTransition{}
+			}
+			if err := m.Scheduled.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AllowedPubKeyTypes", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.AllowedPubKeyTypes = append(m.AllowedPubKeyTypes, string(dAtA[iNdEx:postIndex]))
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EffectiveNotice", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := github_com_gogo_protobuf_types.StdDurationUnmarshal(&m.EffectiveNotice, dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 4:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EarliestRemovalTime", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if err := github_com_gogo_protobuf_types.StdTimeUnmarshal(&m.EarliestRemovalTime, dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field KeyCommitCutoffHeight", wireType)
+			}
+			m.KeyCommitCutoffHeight = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.KeyCommitCutoffHeight |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryValidatorConsKeysRequest) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryValidatorConsKeysRequest: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryValidatorConsKeysRequest: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ValidatorAddr", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ValidatorAddr = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *QueryValidatorConsKeysResponse) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: QueryValidatorConsKeysResponse: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: QueryValidatorConsKeysResponse: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Keys", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Keys = append(m.Keys, ConsKeyStatus{})
+			if err := m.Keys[len(m.Keys)-1].Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AtSwitch", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.AtSwitch == nil {
+				m.AtSwitch = &KeyTransitionOutcome{}
+			}
+			if err := m.AtSwitch.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *ConsKeyStatus) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: ConsKeyStatus: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: ConsKeyStatus: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Pubkey", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Pubkey == nil {
+				m.Pubkey = &types1.Any{}
+			}
+			if err := m.Pubkey.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ConsAddress", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ConsAddress = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field PubKeyType", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.PubKeyType = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Height", wireType)
+			}
+			m.Height = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Height |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Active", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Active = bool(v != 0)
+		case 6:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Usable", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.Usable = bool(v != 0)
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field UsableAfterSwitch", wireType)
+			}
+			var v int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				v |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			m.UsableAfterSwitch = bool(v != 0)
+		default:
+			iNdEx = preIndex
+			skippy, err := skipQuery(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *KeyTransitionOutcome) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowQuery
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: KeyTransitionOutcome: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: KeyTransitionOutcome: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Result", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Result = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SwitchesTo", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowQuery
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthQuery
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthQuery
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.SwitchesTo = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

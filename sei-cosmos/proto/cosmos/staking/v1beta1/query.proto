@@ -3,8 +3,12 @@ package cosmos.staking.v1beta1;
 
 import "cosmos/base/query/v1beta1/pagination.proto";
 import "cosmos/staking/v1beta1/staking.proto";
+import "cosmos_proto/cosmos.proto";
 import "gogoproto/gogo.proto";
 import "google/api/annotations.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/sei-protocol/sei-chain/sei-cosmos/x/staking/types";
 
@@ -92,6 +96,18 @@ service Query {
   // Parameters queries the staking parameters.
   rpc Params(QueryParamsRequest) returns (QueryParamsResponse) {
     option (google.api.http).get = "/cosmos/staking/v1beta1/params";
+  }
+
+  // KeyTransition queries the scheduled consensus key transition and the notice
+  // a new one must give.
+  rpc KeyTransition(QueryKeyTransitionRequest) returns (QueryKeyTransitionResponse) {
+    option (google.api.http).get = "/cosmos/staking/v1beta1/key_transition";
+  }
+
+  // ValidatorConsKeys queries a validator's committed consensus keys and what
+  // the scheduled key transition does to it.
+  rpc ValidatorConsKeys(QueryValidatorConsKeysRequest) returns (QueryValidatorConsKeysResponse) {
+    option (google.api.http).get = "/cosmos/staking/v1beta1/validators/{validator_addr}/cons_keys";
   }
 }
 
@@ -350,4 +366,94 @@ message QueryParamsRequest {}
 message QueryParamsResponse {
   // params holds all the parameters of this module.
   Params params = 1 [(gogoproto.nullable) = false];
+}
+
+// QueryKeyTransitionRequest is request type for the Query/KeyTransition RPC
+// method.
+message QueryKeyTransitionRequest {}
+
+// QueryKeyTransitionResponse is response type for the Query/KeyTransition RPC
+// method.
+message QueryKeyTransitionResponse {
+  // scheduled is the scheduled key transition, unset when there is none.
+  KeyTransition scheduled = 1;
+
+  // allowed_pub_key_types are the consensus key schemes allowed now.
+  repeated string allowed_pub_key_types = 2;
+
+  // effective_notice is the notice a new key transition must give before
+  // removing a scheme.
+  google.protobuf.Duration effective_notice = 3 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdduration) = true
+  ];
+
+  // earliest_removal_time is the earliest switch time of a new key transition
+  // that removes a scheme, if its proposal passed at the latest block's time,
+  // whatever height is queried.
+  google.protobuf.Timestamp earliest_removal_time = 4 [
+    (gogoproto.nullable) = false,
+    (gogoproto.stdtime) = true
+  ];
+
+  // key_commit_cutoff_height is the height at and after which committed keys
+  // are not eligible, or 0 when there is no cutoff.
+  int64 key_commit_cutoff_height = 5;
+}
+
+// QueryValidatorConsKeysRequest is request type for the
+// Query/ValidatorConsKeys RPC method.
+message QueryValidatorConsKeysRequest {
+  // validator_addr defines the validator address to query for.
+  string validator_addr = 1;
+}
+
+// QueryValidatorConsKeysResponse is response type for the
+// Query/ValidatorConsKeys RPC method.
+message QueryValidatorConsKeysResponse {
+  // keys are the validator's committed keys, earliest first, its active key
+  // included.
+  repeated ConsKeyStatus keys = 1 [(gogoproto.nullable) = false];
+
+  // at_switch is what the scheduled key transition does to the validator with
+  // its current keys, unset when none is scheduled.
+  KeyTransitionOutcome at_switch = 2;
+}
+
+// ConsKeyStatus is a validator's committed consensus key and whether it may be
+// the active key.
+message ConsKeyStatus {
+  google.protobuf.Any pubkey = 1 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+
+  // cons_address is the key's consensus address.
+  string cons_address = 2;
+
+  // pub_key_type is the key's scheme.
+  string pub_key_type = 3;
+
+  // height is the height the key was committed at, or 0 for an active key that
+  // predates commitments.
+  int64 height = 4;
+
+  // active is whether this is the validator's active key.
+  bool active = 5;
+
+  // usable is whether the key may stay active, if it is active, or be activated
+  // now, if it is not.
+  bool usable = 6;
+
+  // usable_after_switch is usable once the scheduled key transition applies,
+  // and equals usable when none is scheduled.
+  bool usable_after_switch = 7;
+}
+
+// KeyTransitionOutcome is what a key transition does to a validator.
+message KeyTransitionOutcome {
+  // result is keeps_key, switches, jailed, or tombstoned for a tombstoned
+  // validator, which a key transition leaves as it is.
+  string result = 1;
+
+  // switches_to is the consensus address of the key the validator switches to,
+  // empty unless result is switches.
+  string switches_to = 2;
 }
