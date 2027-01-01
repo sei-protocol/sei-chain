@@ -41,8 +41,8 @@ func newLeaderDraw(height int64, round int32, val *types.Validator) leaderDraw {
 	return leaderDraw{val: val, logUnits: negLog2(sha256.Sum256(input))}
 }
 
-// beats reports whether d leads when only d and o take part. The higher voting power per
-// log unit leads, and the lower public key leads on a tie.
+// beats reports whether d leads when only d and o take part. The draw with the higher voting
+// power per log unit leads. If both are equal, the order of the public keys decides.
 func (d leaderDraw) beats(o leaderDraw) bool {
 	// -log2 of a uniform hash is exponentially distributed, so each validator has the highest
 	// quotient with a probability proportional to its voting power.
@@ -55,6 +55,7 @@ func (d leaderDraw) beats(o leaderDraw) bool {
 	if dLo != oLo {
 		return dLo > oLo
 	}
+	// The direction is arbitrary. Every node only has to break the tie in the same way.
 	return d.val.PubKey.Compare(o.val.PubKey) < 0
 }
 
