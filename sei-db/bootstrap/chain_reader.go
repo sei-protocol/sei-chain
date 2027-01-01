@@ -437,6 +437,7 @@ func (r *ChainReader) evmBlock(block *types.RoadBlock) (tmutils.Option[*abevm.Ev
 		Height:     header.Height(),
 		Time:       header.Timestamp(),
 		Txs:        txs,
+		Size:       tmutils.Some(block.ExecutionSize()),
 	}), nil
 }
 

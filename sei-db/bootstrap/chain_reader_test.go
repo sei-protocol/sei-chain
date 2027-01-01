@@ -251,6 +251,7 @@ func evmBlockOf(block *atypes.RoadBlock, txs ...[]byte) *abevm.EvmBlock {
 		Height:     header.Height(),
 		Time:       blockTime(block),
 		Txs:        served,
+		Size:       utils.Some(block.ExecutionSize()),
 	}
 }
 

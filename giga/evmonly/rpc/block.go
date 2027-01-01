@@ -141,8 +141,16 @@ func (api *blockAPI) transactionAtIndex(ctx context.Context, block *abevm.EvmBlo
 	if err != nil {
 		return nil, err
 	}
+	number, ok := utils.SafeCast[int64](block.Height)
+	if !ok {
+		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
+	}
+	ethtx, err := decodeBlockTx(block.Txs[i], number, i)
+	if err != nil {
+		return nil, err
+	}
 	chainConfig := api.backend.EvmChainConfig()
-	return api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+	return api.rpcTransaction(ctx, block, i, ethtx, blockUnix, baseFee, chainConfig)
 }
 
 // transactionCount returns the number of transactions in block, counting every
@@ -276,23 +284,24 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	}
 	blockUnix, baseFee := header.Time, header.BaseFee
 
-	txs := block.Txs
+	txs := make([]*ethtypes.Transaction, len(block.Txs))
+	for i, raw := range block.Txs {
+		if txs[i], err = decodeBlockTx(raw, number, i); err != nil {
+			return nil, err
+		}
+	}
 	transactions := make([]any, len(txs))
 	if fullTx {
 		chainConfig := api.backend.EvmChainConfig()
-		for i := range txs {
-			result, err := api.rpcTransaction(ctx, block, i, blockUnix, baseFee, chainConfig)
+		for i, ethtx := range txs {
+			result, err := api.rpcTransaction(ctx, block, i, ethtx, blockUnix, baseFee, chainConfig)
 			if err != nil {
 				return nil, err
 			}
 			transactions[i] = result
 		}
 	} else {
-		for i, raw := range txs {
-			ethtx, err := decodeBlockTx(raw, number, i)
-			if err != nil {
-				return nil, err
-			}
+		for i, ethtx := range txs {
 			transactions[i] = ethtx.Hash()
 		}
 	}
@@ -302,11 +311,7 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	}
 
 	result := headerFields(block, header, gasUsed, logsBloom)
-	var size uint64
-	for _, raw := range txs {
-		size += uint64(len(raw)) //nolint:gosec // G115: transaction lengths are non-negative.
-	}
-	result["size"] = hexutil.Uint64(size)
+	result["size"] = hexutil.Uint64(blockSize(block, header, gasUsed, logsBloom, txs))
 	result["uncles"] = []common.Hash{} // inapplicable to Sei
 	result["transactions"] = transactions
 	if fullTx {
@@ -315,17 +320,27 @@ func (api *blockAPI) encodeBlock(ctx context.Context, block *abevm.EvmBlock, ful
 	return result, nil
 }
 
-// rpcTransaction renders the transaction at index in block as a full
+// blockSize returns the size of block in bytes: the encoded size of its road block header and lane
+// blocks when block holds it, and otherwise the length of the RLP encoding of the block
+// eth_getBlockBy* serves (header, with gasUsed and logsBloom, txs, and an empty uncle list).
+func blockSize(block *abevm.EvmBlock, header *ethtypes.Header, gasUsed uint64, logsBloom ethtypes.Bloom, txs []*ethtypes.Transaction) uint64 {
+	if size, ok := block.Size.Get(); ok {
+		return size
+	}
+	served := *header
+	served.UncleHash = ethtypes.EmptyUncleHash
+	served.GasUsed = gasUsed
+	served.Bloom = logsBloom
+	return ethtypes.NewBlockWithHeader(&served).WithBody(ethtypes.Body{Transactions: txs}).Size()
+}
+
+// rpcTransaction renders ethtx, the decoded transaction at index in block, as a full
 // eth_getBlockBy* transaction entry, taking its sender from the chain's record
 // of the transaction when the signature does not resolve one.
-func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, index int, blockUnix uint64, baseFee *big.Int, chainConfig *params.ChainConfig) (*export.RPCTransaction, error) {
+func (api *blockAPI) rpcTransaction(ctx context.Context, block *abevm.EvmBlock, index int, ethtx *ethtypes.Transaction, blockUnix uint64, baseFee *big.Int, chainConfig *params.ChainConfig) (*export.RPCTransaction, error) {
 	number, ok := utils.SafeCast[int64](block.Height)
 	if !ok {
 		return nil, fmt.Errorf("block height %d exceeds int64 range", block.Height)
-	}
-	ethtx, err := decodeBlockTx(block.Txs[index], number, index)
-	if err != nil {
-		return nil, err
 	}
 	result := export.NewRPCTransaction(ethtx, block.Hash, uint64(number), blockUnix, uint64(index), baseFee, chainConfig) //nolint:gosec // G115: number is a validated block height.
 	if result.From == (common.Address{}) {

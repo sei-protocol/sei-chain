@@ -230,6 +230,16 @@ func (b *RoadBlock) QC() *FullCommitQC { return b.qc }
 // LaneBlocks returns the lane blocks in header order.
 func (b *RoadBlock) LaneBlocks() []*LaneBlock { return b.blocks }
 
+// ExecutionSize returns the encoded size in bytes of the block's header and lane blocks, leaving
+// out the commit QC's signatures and the lane block headers the QC repeats.
+func (b *RoadBlock) ExecutionSize() uint64 {
+	size := protoutils.Size(RoadBlockHeaderConv.Encode(b.Header()))
+	for _, block := range b.blocks {
+		size += protoutils.Size(LaneBlockConv.Encode(block))
+	}
+	return uint64(size) //nolint:gosec // G115: an encoded size is non-negative.
+}
+
 // Txs returns the transactions in lane-block header order.
 func (b *RoadBlock) Txs() [][]byte {
 	var txs [][]byte

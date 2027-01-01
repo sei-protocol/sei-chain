@@ -380,3 +380,25 @@ func TestRoadBlockHeaderUnmarshalRejectsAParentHashLongerThanTheHash(t *testing.
 	_, err := protoutils.Unmarshal[*pb.RoadBlockHeader](protoutils.Marshal(m))
 	require.Error(t, err)
 }
+
+func TestRoadBlockExecutionSize(t *testing.T) {
+	rng := utils.TestRng()
+	committee, keys := GenCommittee(rng, 3)
+	ep := GenEpochWithCommittee(rng, committee)
+	proposal, blocks := ProposalAtBlocks(ep, View{Height: ep.RoadRange().First}, 2)
+	headers := make([]*LaneBlockHeader, len(blocks))
+	want := len(RoadBlockHeaderConv.Marshal(proposal.Header()))
+	for i, block := range blocks {
+		headers[i] = block.Header()
+		want += len(LaneBlockConv.Marshal(block))
+	}
+	votes := make([]*Signed[*CommitVote], len(keys))
+	for i, key := range keys {
+		votes[i] = key.Sign(NewCommitVote(BuildPrepareQC(keys, proposal)))
+	}
+	full := NewFullCommitQC(NewCommitQC(votes), headers)
+
+	// The size counts the header and the lane blocks, not the commit QC's signatures or its copy of the
+	// lane block headers.
+	require.Equal(t, uint64(want), NewRoadBlock(full, blocks).ExecutionSize())
+}

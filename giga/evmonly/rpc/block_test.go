@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"math/big"
@@ -116,7 +117,7 @@ func TestBlockHeightOverflow(t *testing.T) {
 	require.Nil(t, encoded)
 	require.EqualError(t, err, wantErr)
 
-	tx, err := api.rpcTransaction(t.Context(), block, 0, 1, nil, nil)
+	tx, err := api.rpcTransaction(t.Context(), block, 0, nil, 1, nil, nil)
 	require.Nil(t, tx)
 	require.EqualError(t, err, wantErr)
 
@@ -294,6 +295,52 @@ func TestEncodeBlockHashOnlyListMatchesGetTransactionByHash(t *testing.T) {
 	byHash2, err := txAPI.GetTransactionByHash(t.Context(), tx2.Hash())
 	require.NoError(t, err)
 	require.Equal(t, tx2.Hash(), byHash2.Hash)
+}
+
+// A block that holds no road block size, such as one read from the archive, reports the length of the
+// A block that holds its road block size reports it, whatever the served header and transactions add up to.
+func TestEncodeBlockSizeIsTheRoadBlockSize(t *testing.T) {
+	block, _, _, store := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	block.Size = utils.Some[uint64](12_345)
+	backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+		return block, nil
+	})
+	for _, fullTx := range []bool{false, true} {
+		got, err := (&blockAPI{backend: withStore(backend, store)}).GetBlockByNumber(t.Context(), ethrpc.BlockNumber(9), fullTx)
+		require.NoError(t, err)
+		require.Equal(t, hexutil.Uint64(12_345), got["size"], "fullTx %v", fullTx)
+	}
+}
+
+// RLP encoding a go-ethereum client computes from the served header and transactions.
+func TestEncodeBlockSizeIsTheServedBlocksRLPLength(t *testing.T) {
+	block, tx1, tx2, store := multiTxBlock(t, 9, common.HexToHash("0xabcd"), time.Unix(1_700_000_000, 0))
+	empty := &abevm.EvmBlock{Hash: common.HexToHash("0xabce"), Height: 9, Time: time.Unix(1_700_000_000, 0)}
+	for _, tc := range []struct {
+		name  string
+		block *abevm.EvmBlock
+		txs   []*ethtypes.Transaction
+	}{
+		{name: "transactions", block: block, txs: []*ethtypes.Transaction{tx1, tx2}},
+		{name: "empty", block: empty},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := fixedGasLimitBackend(t, 35_000_000, func(context.Context, *coretypes.RequestBlockInfo) (*abevm.EvmBlock, error) {
+				return tc.block, nil
+			})
+			for _, fullTx := range []bool{false, true} {
+				got, err := (&blockAPI{backend: withStore(backend, store)}).GetBlockByNumber(t.Context(), ethrpc.BlockNumber(9), fullTx)
+				require.NoError(t, err)
+				encoded, err := json.Marshal(got)
+				require.NoError(t, err)
+				var header ethtypes.Header
+				require.NoError(t, json.Unmarshal(encoded, &header))
+
+				want := ethtypes.NewBlockWithHeader(&header).WithBody(ethtypes.Body{Transactions: tc.txs}).Size()
+				require.Equal(t, hexutil.Uint64(want), got["size"], "fullTx %v", fullTx)
+			}
+		})
+	}
 }
 
 func TestEncodeBlockFullTxIncludesDecodedTransactionsInOrder(t *testing.T) {
