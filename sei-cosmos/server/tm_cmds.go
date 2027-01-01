@@ -99,7 +99,7 @@ Restart the node once after generating the key so it loads it.`,
 			return printConsPubKey(cmd, key.PubKey)
 		},
 	}
-	cmd.Flags().String(flagKeyType, string(tmcrypto.KeyTypeMLDSA44), fmt.Sprintf("Key type, one of %v", tmcrypto.KeyTypes))
+	cmd.Flags().String(flagKeyType, string(tmcrypto.KeyTypeMLDSA65), fmt.Sprintf("Key type, one of %v", tmcrypto.KeyTypes))
 	return cmd
 }
 

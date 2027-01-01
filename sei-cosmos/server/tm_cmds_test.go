@@ -140,6 +140,29 @@ func TestGenNextValidatorKeyAndShowValidator(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestGenNextValidatorKeyType checks the key type generated without --key, and
+// that every other type can still be asked for.
+func TestGenNextValidatorKeyType(t *testing.T) {
+	type testCase struct {
+		args []string
+		want tmcrypto.KeyType
+	}
+	cases := map[string]testCase{"default": {want: tmcrypto.KeyTypeMLDSA65}}
+	for _, keyType := range tmcrypto.KeyTypes {
+		cases[string(keyType)] = testCase{args: []string{"--key", string(keyType)}, want: keyType}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, _, ctx := newValidatorHome(t)
+			_, err := runCmd(ctx, GenNextValidatorKeyCmd(), tc.args...)
+			require.NoError(t, err)
+			next, err := pvm.LoadFilePVKey(pvm.NextKeyFilePath(cfg.PrivValidator.KeyFile()))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, next.PubKey.Type())
+		})
+	}
+}
+
 func TestPromoteNextValidatorKeyNeedsANextKey(t *testing.T) {
 	cfg, pv, ctx := newValidatorHome(t)
 	_, err := runCmd(ctx, PromoteNextValidatorKeyCmd())
