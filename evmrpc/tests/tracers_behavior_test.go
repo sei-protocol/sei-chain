@@ -627,3 +627,76 @@ func TestBehaviorTraceBlockMixedCosmosCoinbaseParity(t *testing.T) {
 		}
 	})
 }
+
+// TestBehaviorTraceBlockIncompleteTraceParity ensures debug_traceBlockByNumber traces the
+// transactions after one whose own trace fails the way debug_traceTransaction does.
+func TestBehaviorTraceBlockIncompleteTraceParity(t *testing.T) {
+	loopAddr := common.HexToAddress("0x00000000000000000000000000000000000d0005")
+	callerBalanceAddr := common.HexToAddress("0x00000000000000000000000000000000000d0006")
+	initContracts := func(ctx sdk.Context, a *app.App) {
+		a.EvmKeeper.SetCode(ctx, loopAddr, []byte{0x5b, 0x60, 0x00, 0x56}) // JUMPDEST PUSH1 0 JUMP
+		a.EvmKeeper.SetCode(ctx, callerBalanceAddr, []byte{
+			0x33, 0x31, 0x60, 0x00, 0x52, // CALLER BALANCE PUSH1 0 MSTORE
+			0x60, 0x20, 0x60, 0x00, 0xf3, // RETURN(0, 32)
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		failing  *ethtypes.DynamicFeeTx
+		timeout  string
+		timesOut bool
+		tracers  []map[string]any
+	}{
+		{
+			name: "rejected by the state transition",
+			// Covers the intrinsic gas of its calldata but not the calldata floor.
+			failing: &ethtypes.DynamicFeeTx{Gas: 40_000, To: &behaviorRecipient, Data: bytes.Repeat([]byte{1}, 1000)},
+			timeout: "60s",
+			tracers: []map[string]any{
+				{},
+				{"tracer": "callTracer"},
+				{"tracer": "flatCallTracer"},
+				{"tracer": "prestateTracer"},
+				{"tracer": "prestateTracer", "tracerConfig": map[string]any{"diffMode": true}},
+			},
+		},
+		{
+			name:    "trace timeout",
+			failing: &ethtypes.DynamicFeeTx{Gas: 16_000_000, To: &loopAddr},
+			// Logging the loop's steps takes far longer than this, tracing the next transaction far less.
+			timeout:  "100ms",
+			timesOut: true,
+			tracers:  []map[string]any{{}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.failing.ChainID, tc.failing.GasFeeCap, tc.failing.Value = chainId, big.NewInt(1000000000), big.NewInt(0)
+			d1 := behaviorCallTx(1, callerBalanceAddr, nil)
+			tx0, tx1 := signTxWithMnemonic(tc.failing, mnemonic1), signTxWithMnemonic(d1, mnemonic1)
+			block := [][]byte{encodeEvmTx(tc.failing, tx0), encodeEvmTx(d1, tx1)}
+
+			ts := SetupTestServer(t, [][][]byte{block}, mnemonicInitializer(mnemonic1), initContracts)
+			ts.Run(func(port int) {
+				require.NotZero(t, ts.mockClient.txResults[1][0].Code)
+				ts.RequireTxSucceeded(t, 2, 1)
+
+				for _, config := range tc.tracers {
+					config["timeout"] = tc.timeout
+					var blockTraces []struct {
+						TxHash string          `json:"txHash"`
+						Result json.RawMessage `json:"result"`
+						Error  string          `json:"error"`
+					}
+					require.NoError(t, json.Unmarshal(requireRPCResult(t, port, "debug_traceBlockByNumber", "0x2", config), &blockTraces))
+					require.Len(t, blockTraces, 2)
+					require.Equal(t, tc.timesOut, strings.Contains(blockTraces[0].Error, "timeout"), blockTraces[0].Error)
+					require.Equal(t, tx1.Hash().Hex(), blockTraces[1].TxHash)
+					require.Empty(t, blockTraces[1].Error, "%v", config)
+					single := requireRPCResult(t, port, "debug_traceTransaction", tx1.Hash().Hex(), config)
+					require.JSONEq(t, string(single), string(blockTraces[1].Result), "%v", config)
+				}
+			})
+		})
+	}
+}

@@ -531,23 +531,27 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 				}
 				TraceReceiptIfApplicable(ctx, receipt)
 				shouldTrace = true
-				metadata = append(metadata, tracersutils.TraceBlockMetadata{
-					ShouldIncludeInTraceResult: true,
-					IdxInEthBlock:              len(txs),
-				})
+				metadata = append(metadata,
+					tracersutils.TraceBlockMetadata{
+						ShouldIncludeInTraceResult: true,
+						IdxInEthBlock:              len(txs),
+					},
+					tracersutils.TraceBlockMetadata{
+						IdxInEthBlock: -1,
+						TraceRunnable: b.settleTracedTx(i, tmBlock.Block.Txs[i], decoded),
+					},
+				)
 				txs = append(txs, ethtx)
 			}
 		}
 		if !shouldTrace {
 			txIdx := i
 			txBytes := tmBlock.Block.Txs[i]
-			txHash := sha256.Sum256(txBytes)
 			metadata = append(metadata, tracersutils.TraceBlockMetadata{
 				ShouldIncludeInTraceResult: false,
 				IdxInEthBlock:              -1,
 				TraceRunnable: func(sd vm.StateDB) {
-					typedStateDB := state.GetDBImpl(sd)
-					_ = b.app.DeliverTx(typedStateDB.Ctx().WithTxIndex(txIdx).WithIsEVM(false).WithEVMEntryViaWasmdPrecompile(false), abci.RequestDeliverTxV2{Tx: txBytes}, decoded, txHash)
+					b.replayTx(state.GetDBImpl(sd).Ctx(), txIdx, txBytes, decoded)
 				},
 			})
 		}
@@ -562,6 +566,22 @@ func (b Backend) BlockWithTraceMetadataByNumber(ctx context.Context, bn rpc.Bloc
 		return nil, nil, ctxErr
 	}
 	return block, metadata, nil
+}
+
+// settleTracedTx returns the step that follows the trace of the EVM transaction at index. It
+// executes the transaction with DeliverTx when the trace left none of its effects behind.
+func (b *Backend) settleTracedTx(index int, txBytes tmtypes.Tx, decoded sdk.Tx) func(vm.StateDB) {
+	return func(sd vm.StateDB) {
+		if statedb := state.GetDBImpl(sd); statedb.DiscardUnfinalisedForTracer() {
+			b.replayTx(statedb.Ctx(), index, txBytes, decoded)
+		}
+	}
+}
+
+// replayTx executes the block's transaction at index on ctx, writing its effects to ctx's store.
+func (b *Backend) replayTx(ctx sdk.Context, index int, txBytes tmtypes.Tx, decoded sdk.Tx) {
+	ctx = ctx.WithTxIndex(index).WithIsEVM(false).WithEVMEntryViaWasmdPrecompile(false)
+	_ = b.app.DeliverTx(ctx, abci.RequestDeliverTxV2{Tx: txBytes}, decoded, sha256.Sum256(txBytes))
 }
 
 func (b Backend) BlockWithTraceMetadataByHash(ctx context.Context, hash common.Hash) (*ethtypes.Block, []tracersutils.TraceBlockMetadata, error) {
@@ -735,7 +755,7 @@ func (b *Backend) replayTransactionTillIndex(ctx context.Context, block *ethtype
 		if utils.IsTxPrioritized(sdkTx) {
 			continue
 		}
-		_ = b.app.DeliverTx(sdkCtx.WithTxIndex(idx).WithIsEVM(false).WithEVMEntryViaWasmdPrecompile(false), abci.RequestDeliverTxV2{Tx: tx}, sdkTx, sha256.Sum256(tx))
+		b.replayTx(sdkCtx, idx, tx, sdkTx)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, emptyRelease, err
