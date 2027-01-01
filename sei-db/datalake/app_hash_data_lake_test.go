@@ -31,6 +31,7 @@ func appHashDataOf(block uint64) *apphash.AppHashData {
 	return apphash.NewAppHashData(
 		testAppHashChainID,
 		block,
+		0,
 		appHashInput(block, 1),
 		appHashInput(block, 2),
 		apphash.BUDHash(appHashInput(block, 3)),

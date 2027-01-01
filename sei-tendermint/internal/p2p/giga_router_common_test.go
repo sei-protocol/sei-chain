@@ -91,7 +91,7 @@ func newPublishingAppHashBuilder() *manualAppHashBuilder {
 func (b *manualAppHashBuilder) ReportBlockHash(_ context.Context, blockHeight uint64, blockHash [32]byte) error {
 	if b.publishOnReport {
 		b.add(apphash.NewAppHashData(
-			0, blockHeight, blockHash, [32]byte{}, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{}))
+			0, blockHeight, 0, blockHash, [32]byte{}, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{}))
 	}
 	return nil
 }
@@ -119,7 +119,8 @@ func testAppHashData(height atypes.RoadHeight) *apphash.AppHashData {
 	var blockHash [32]byte
 	blockHash[0] = byte(height)
 	sum := [32]byte{byte(height)}
-	return apphash.NewAppHashData(0, uint64(height), blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
+	return apphash.NewAppHashData(
+		0, uint64(height), 0, blockHash, sum, apphash.BUDHash{}, apphash.ReceiptHash{}, [32]byte{})
 }
 
 // newAppHashTestRouter returns a single-validator router over an in-memory

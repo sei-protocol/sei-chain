@@ -47,6 +47,9 @@ type goldenRecord struct {
 	// The block height, as a decimal string so readers without exact 64-bit JSON numbers keep every digit.
 	BlockHeight string `json:"blockHeight"`
 
+	// The Autobahn epoch, as a decimal string so readers without exact 64-bit JSON numbers keep every digit.
+	Epoch string `json:"epoch"`
+
 	// The hash of the block.
 	BlockHash string `json:"blockHash"`
 
@@ -110,6 +113,8 @@ func verifyGoldenRecord(t *testing.T, index int, version AppHashVersion, record 
 	require.NoError(t, err, "record %d chainID", index)
 	blockHeight, err := strconv.ParseUint(record.BlockHeight, 10, 64)
 	require.NoError(t, err, "record %d blockHeight", index)
+	epoch, err := strconv.ParseUint(record.Epoch, 10, 64)
+	require.NoError(t, err, "record %d epoch", index)
 	blockHash := decodeGoldenHash(t, index, "blockHash", record.BlockHash)
 	stateHash := decodeGoldenHash(t, index, "stateHash", record.StateHash)
 	budHash := decodeGoldenHash(t, index, "budHash", record.BUDHash)
@@ -124,6 +129,7 @@ func verifyGoldenRecord(t *testing.T, index int, version AppHashVersion, record 
 	require.Equal(t, version, decoded.Version(), "record %d", index)
 	require.Equal(t, chainID, decoded.ChainID(), "record %d", index)
 	require.Equal(t, blockHeight, decoded.BlockHeight(), "record %d", index)
+	require.Equal(t, epoch, decoded.Epoch(), "record %d", index)
 	require.Equal(t, blockHash, decoded.BlockHash(), "record %d", index)
 	require.Equal(t, stateHash, decoded.StateHash(), "record %d", index)
 	require.Equal(t, BUDHash(budHash), decoded.BUDHash(), "record %d", index)
@@ -134,7 +140,7 @@ func verifyGoldenRecord(t *testing.T, index int, version AppHashVersion, record 
 
 	if version == appHashVersion {
 		constructed := NewAppHashData(
-			chainID, blockHeight, blockHash, stateHash, budHash, receiptHash, previousAppHash)
+			chainID, blockHeight, epoch, blockHash, stateHash, budHash, receiptHash, previousAppHash)
 		require.Equal(t, serialization, mustSerialize(t, constructed), "record %d", index)
 		require.Equal(t, appHash, constructed.AppHash(), "record %d", index)
 	}
@@ -189,9 +195,9 @@ func recordGoldenFile(t *testing.T) {
 	t.Logf("recorded %d records into %s; review the diff before committing", len(chain), path)
 }
 
-// buildGoldenChain returns goldenChainLength records of one random chain ID at consecutive heights with random
-// hashes, each chained to the one before it through previousAppHash. The first record's previousAppHash is all
-// zeros.
+// buildGoldenChain returns goldenChainLength records of one random chain ID at consecutive heights, with an epoch
+// that advances every third record and random hashes, each chained to the one before it through previousAppHash.
+// The first record's previousAppHash is all zeros.
 func buildGoldenChain() []*AppHashData {
 	rng := rand.New(rand.NewSource(goldenSeed))
 	randomHash := func() [32]byte {
@@ -202,6 +208,7 @@ func buildGoldenChain() []*AppHashData {
 
 	chainID := rng.Uint64()
 	startHeight := rng.Uint64() >> 1
+	startEpoch := rng.Uint64() >> 1
 	chain := make([]*AppHashData, 0, goldenChainLength)
 	var previousAppHash [32]byte
 	for i := uint64(0); i < goldenChainLength; i++ {
@@ -211,7 +218,8 @@ func buildGoldenChain() []*AppHashData {
 		receiptHash := randomHash()
 
 		ahd := NewAppHashData(
-			chainID, startHeight+i, blockHash, stateHash, budHash, receiptHash, previousAppHash)
+			chainID, startHeight+i, startEpoch+i/3, blockHash, stateHash, budHash, receiptHash,
+			previousAppHash)
 		chain = append(chain, ahd)
 		previousAppHash = ahd.AppHash()
 	}
@@ -230,6 +238,7 @@ func newGoldenRecord(t *testing.T, ahd *AppHashData) goldenRecord {
 	return goldenRecord{
 		ChainID:         strconv.FormatUint(ahd.ChainID(), 10),
 		BlockHeight:     strconv.FormatUint(ahd.BlockHeight(), 10),
+		Epoch:           strconv.FormatUint(ahd.Epoch(), 10),
 		BlockHash:       hex.EncodeToString(blockHash[:]),
 		StateHash:       hex.EncodeToString(stateHash[:]),
 		BUDHash:         hex.EncodeToString(budHash[:]),

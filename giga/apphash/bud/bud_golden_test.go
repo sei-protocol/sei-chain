@@ -85,8 +85,11 @@ type budGoldenRecord struct {
 	// The block's BUD hash.
 	BUDHash string `json:"budHash"`
 
-	// The serialized BUD proof of each budlet, in budlet order.
+	// The serialized BUD proof of each budlet, carrying both values as payloads, in budlet order.
 	Proofs []string `json:"proofs"`
+
+	// The serialized BUD proof of each budlet, carrying both values as hashes, in budlet order.
+	HashedProofs []string `json:"hashedProofs"`
 }
 
 // budGoldenBudlet is one recorded budlet. Byte fields are lowercase hex.
@@ -177,6 +180,18 @@ func verifyBUDGoldenRecord(
 		require.Equal(t, record.BUDHash, hex.EncodeToString(budHash[:]), "record %d budlet %d", index, i)
 	}
 
+	require.Len(t, record.HashedProofs, len(budlets), "record %d", index)
+	for i, budlet := range budlets {
+		serialized, err := hex.DecodeString(record.HashedProofs[i])
+		require.NoError(t, err, "record %d budlet %d", index, i)
+		deserialized, err := DeserializeBUDProof(serialized)
+		require.NoError(t, err, "record %d budlet %d", index, i)
+		requireHashedBudlet(t, budlet, deserialized.Budlet())
+		budHash, err := deserialized.ComputeBUDHash()
+		require.NoError(t, err, "record %d budlet %d", index, i)
+		require.Equal(t, record.BUDHash, hex.EncodeToString(budHash[:]), "record %d budlet %d", index, i)
+	}
+
 	if !current {
 		return
 	}
@@ -186,7 +201,41 @@ func verifyBUDGoldenRecord(
 		proof := mustNewBUDProof(t, budlets, budlet.Key())
 		require.Equal(t, record.Proofs[i], hex.EncodeToString(proof.Serialize()),
 			"record %d budlet %d", index, i)
+		hashedProof := mustNewHashedBUDProof(t, budlets, budlet.Key())
+		require.Equal(t, record.HashedProofs[i], hex.EncodeToString(hashedProof.Serialize()),
+			"record %d budlet %d", index, i)
 	}
+}
+
+// requireHashedBudlet requires hashed to be budlet carrying both of its values as hashes only.
+func requireHashedBudlet(
+	t *testing.T,
+	// The budlet carrying both of its values as payloads.
+	budlet *Budlet,
+	// The budlet to check.
+	hashed *Budlet,
+) {
+	t.Helper()
+
+	require.Equal(t, budlet.Key(), hashed.Key())
+	require.Equal(t, budlet.NotModifiedSince(), hashed.NotModifiedSince())
+	require.Equal(t, budlet.ValueHash(), hashed.ValueHash())
+	require.Equal(t, budlet.PreviousValueHash(), hashed.PreviousValueHash())
+	_, raw := hashed.Value()
+	require.False(t, raw)
+	_, raw = hashed.PreviousValue()
+	require.False(t, raw)
+}
+
+// mustNewHashedBUDProof returns the BUD proof of the budlet with key that carries both of its values as hashes,
+// failing the test if the budlets are invalid or none has that key.
+func mustNewHashedBUDProof(t *testing.T, budlets []*Budlet, key []byte) *BUDProof {
+	t.Helper()
+
+	proof, found, err := NewBUDProof(budlets, key, HashedValue, HashedValue)
+	require.NoError(t, err)
+	require.True(t, found, "key %x", key)
+	return proof
 }
 
 // verifyBUDGoldenStateProof requires a recorded BUD state proof to deserialize and give the recorded key, chain ID,
@@ -354,19 +403,24 @@ func newBUDGoldenRecord(t *testing.T, budlets []*Budlet) budGoldenRecord {
 
 	budHash := budHashOf(t, budlets)
 	record := budGoldenRecord{
-		Budlets: make([]budGoldenBudlet, 0, len(budlets)),
-		BUDHash: hex.EncodeToString(budHash[:]),
-		Proofs:  make([]string, 0, len(budlets)),
+		Budlets:      make([]budGoldenBudlet, 0, len(budlets)),
+		BUDHash:      hex.EncodeToString(budHash[:]),
+		Proofs:       make([]string, 0, len(budlets)),
+		HashedProofs: make([]string, 0, len(budlets)),
 	}
 	for _, budlet := range budlets {
+		value, _ := budlet.Value()
+		previousValue, _ := budlet.PreviousValue()
 		record.Budlets = append(record.Budlets, budGoldenBudlet{
 			Key:              hex.EncodeToString(budlet.Key()),
-			Value:            hex.EncodeToString(budlet.Value()),
-			PreviousValue:    hex.EncodeToString(budlet.PreviousValue()),
+			Value:            hex.EncodeToString(value),
+			PreviousValue:    hex.EncodeToString(previousValue),
 			NotModifiedSince: strconv.FormatUint(budlet.NotModifiedSince(), 10),
 		})
 		proof := mustNewBUDProof(t, budlets, budlet.Key())
 		record.Proofs = append(record.Proofs, hex.EncodeToString(proof.Serialize()))
+		hashedProof := mustNewHashedBUDProof(t, budlets, budlet.Key())
+		record.HashedProofs = append(record.HashedProofs, hex.EncodeToString(hashedProof.Serialize()))
 	}
 	return record
 }

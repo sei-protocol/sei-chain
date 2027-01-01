@@ -77,7 +77,15 @@ func GenStateSyncProofFixture(rng utils.Rng, height int64) (StateSyncProofFixtur
 // stateHash. Intended for use in tests only.
 func (f StateSyncProofFixture) AppHashData(evmChainID uint64, stateHash [32]byte) *apphash.AppHashData {
 	return apphash.NewAppHashData(
-		evmChainID, uint64(f.block.QC().Height()), f.blockHash, stateHash, f.budHash, f.receiptHash, f.previousAppHash)
+		evmChainID,
+		uint64(f.block.QC().Height()),
+		uint64(f.block.QC().QC().View().EpochIndex),
+		f.blockHash,
+		stateHash,
+		f.budHash,
+		f.receiptHash,
+		f.previousAppHash,
+	)
 }
 
 // Proof returns the state sync proof file of the road of f that carries record, whose app hash the committee

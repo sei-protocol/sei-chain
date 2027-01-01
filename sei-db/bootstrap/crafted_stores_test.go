@@ -273,7 +273,7 @@ func appendAppHashes(t *testing.T, cfg *config.GigaStorageConfig, stateHashes []
 	var previous [32]byte
 	for i, stateHash := range stateHashes {
 		height := uint64(i) + 1 //nolint:gosec // small test heights
-		record := apphash.NewAppHashData(appHashConfig.ChainID, height, testBlockHash(height), stateHash,
+		record := apphash.NewAppHashData(appHashConfig.ChainID, height, 0, testBlockHash(height), stateHash,
 			apphash.BUDHash(budHashes[i]), noReceipts, previous)
 		records = append(records, record)
 		previous = record.AppHash()

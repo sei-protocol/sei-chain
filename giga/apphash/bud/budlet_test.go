@@ -97,3 +97,70 @@ func TestDeserializeBudletRejectsMalformedInput(t *testing.T) {
 		})
 	}
 }
+
+func TestBudletLeafIsTheSameInEveryValueForm(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	forms := []ValueForm{RawValue, HashedValue}
+	for _, budlet := range randomBudlets(t, rng, 32) {
+		want, _ := budLeafHash(budlet, nil)
+		for _, valueForm := range forms {
+			for _, previousValueForm := range forms {
+				carried, err := budlet.withValueForms(valueForm, previousValueForm)
+				require.NoError(t, err)
+				got, _ := budLeafHash(carried, nil)
+				require.Equal(t, want, got, "forms %d %d", valueForm, previousValueForm)
+
+				deserialized, err := DeserializeBudlet(carried.Serialize())
+				require.NoError(t, err)
+				require.Equal(t, carried, deserialized)
+			}
+		}
+	}
+}
+
+func TestBudletInHashedFormHidesItsPayload(t *testing.T) {
+	budlet := newTestBudlet(t, "evm/a", []byte{0xaa, 0xbb}, []byte{0xcc}, 7)
+	hashed, err := budlet.withValueForms(HashedValue, RawValue)
+	require.NoError(t, err)
+
+	_, raw := hashed.Value()
+	require.False(t, raw)
+	require.Equal(t, budlet.ValueHash(), hashed.ValueHash())
+	previousValue, raw := hashed.PreviousValue()
+	require.True(t, raw)
+	require.Equal(t, []byte{0xcc}, previousValue)
+}
+
+func TestWithValueFormsRejectsUnavailableOrUnknownForms(t *testing.T) {
+	budlet := newTestBudlet(t, "evm/a", []byte{0xaa}, []byte{0xbb}, 7)
+	hashed, err := budlet.withValueForms(HashedValue, HashedValue)
+	require.NoError(t, err)
+
+	_, err = hashed.withValueForms(RawValue, HashedValue)
+	require.Error(t, err)
+	_, err = hashed.withValueForms(HashedValue, RawValue)
+	require.Error(t, err)
+	_, err = budlet.withValueForms(2, RawValue)
+	require.Error(t, err)
+	_, err = budlet.withValueForms(RawValue, 2)
+	require.Error(t, err)
+	_, _, err = NewBUDProof([]*Budlet{hashed}, []byte("evm/a"), RawValue, RawValue)
+	require.Error(t, err)
+}
+
+func TestDeserializeBudletRejectsMalformedValueForms(t *testing.T) {
+	hashed, err := newTestBudlet(t, "evm/a", []byte{0xaa}, []byte{0xbb}, 7).withValueForms(HashedValue, HashedValue)
+	require.NoError(t, err)
+	valid := hashed.Serialize()
+	valueFormOffset := 4 + len("evm/a")
+
+	unknownForm := bytes.Clone(valid)
+	unknownForm[valueFormOffset] = 2
+	_, err = DeserializeBudlet(unknownForm)
+	require.Error(t, err)
+
+	for length := valueFormOffset; length < len(valid); length++ {
+		_, err := DeserializeBudlet(valid[:length])
+		require.Error(t, err, "truncated to %d bytes", length)
+	}
+}

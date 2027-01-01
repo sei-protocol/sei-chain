@@ -245,8 +245,12 @@ func TestBudletFromMutation(t *testing.T) {
 			budlet, err := budletFromMutation(&tt.mutation)
 			require.NoError(t, err)
 			require.Equal(t, tt.mutation.Key, budlet.Key())
-			require.Equal(t, string(tt.expectedValue), string(budlet.Value()))
-			require.Equal(t, string(tt.expectedPreviousValue), string(budlet.PreviousValue()))
+			value, raw := budlet.Value()
+			require.True(t, raw)
+			require.Equal(t, string(tt.expectedValue), string(value))
+			previousValue, raw := budlet.PreviousValue()
+			require.True(t, raw)
+			require.Equal(t, string(tt.expectedPreviousValue), string(previousValue))
 			require.Equal(t, tt.expectedNotModifiedSince, budlet.NotModifiedSince())
 		})
 	}
@@ -293,8 +297,8 @@ func TestBudletFromMutationMatchesSpecVector(t *testing.T) {
 				PreviousValue: vtype.SerializeMisc(0, []byte{0xaa}),
 				NewValue:      vtype.SerializeMisc(9, []byte{0xaa, 0xbb}),
 			},
-			expectedSerialized: "00000005" + "65766d2f61" + "00000003" + "00aabb" + "00000002" + "00aa" +
-				"0000000000000000",
+			expectedSerialized: "00000005" + "65766d2f61" + "00" + "00000003" + "00aabb" +
+				"00" + "00000002" + "00aa" + "0000000000000000",
 		},
 		{
 			name: "b[1]",
@@ -303,8 +307,8 @@ func TestBudletFromMutationMatchesSpecVector(t *testing.T) {
 				PreviousValue: vtype.SerializeMisc(7, []byte{0xbb}),
 				NewValue:      vtype.SerializeMisc(9, []byte{0xbb, 0xcc}),
 			},
-			expectedSerialized: "00000005" + "65766d2f62" + "00000003" + "00bbcc" + "00000002" + "00bb" +
-				"0000000000000007",
+			expectedSerialized: "00000005" + "65766d2f62" + "00" + "00000003" + "00bbcc" +
+				"00" + "00000002" + "00bb" + "0000000000000007",
 		},
 	}
 	for _, tt := range tests {

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/giga/apphash"
+	"github.com/sei-protocol/sei-chain/giga/apphash/validatorset"
 )
 
 // budFuzzSeeds holds serialized objects of each kind, built from the bud_spec.md test vectors.
@@ -19,6 +20,9 @@ type budFuzzSeeds struct {
 
 	// Serialized BUD state proofs.
 	stateProofs [][]byte
+
+	// Serialized signed state proofs.
+	signedStateProofs [][]byte
 }
 
 // newBUDFuzzSeeds returns the serialized budlets, BUD proofs, and BUD state proofs of the bud_spec.md
@@ -32,7 +36,7 @@ func newBUDFuzzSeeds(f *testing.F) budFuzzSeeds {
 		return budlet
 	}
 	buildProof := func(budlets []*Budlet, key string) *BUDProof {
-		proof, found, err := NewBUDProof(budlets, []byte(key))
+		proof, found, err := NewBUDProof(budlets, []byte(key), RawValue, RawValue)
 		require.NoError(f, err)
 		require.True(f, found)
 		return proof
@@ -50,7 +54,7 @@ func newBUDFuzzSeeds(f *testing.F) budFuzzSeeds {
 	require.NoError(f, err)
 	budHash := ComputeBUDHash(uint64(len(budlets)), treeHash)
 	appHashData := apphash.NewAppHashData(
-		0x1112131415161718, 9, filled(0xa9), filled(0xb9), budHash, filled(0xd9), filled(0xe9))
+		0x1112131415161718, 9, 4, filled(0xa9), filled(0xb9), budHash, filled(0xd9), filled(0xe9))
 	stateProof, err := NewBUDStateProof(appHashData, buildProof(budlets, "evm/b"))
 	require.NoError(f, err)
 
@@ -60,6 +64,23 @@ func newBUDFuzzSeeds(f *testing.F) budFuzzSeeds {
 		seeds.proofs = append(seeds.proofs, buildProof(budlets, string(budlet.Key())).Serialize())
 	}
 	seeds.stateProofs = [][]byte{mustSerializeBUDStateProof(f, stateProof)}
+
+	hashedProof, found, err := NewBUDProof(budlets, []byte("evm/b"), RawValue, HashedValue)
+	require.NoError(f, err)
+	require.True(f, found)
+	seeds.proofs = append(seeds.proofs, hashedProof.Serialize())
+	seeds.budlets = append(seeds.budlets, hashedProof.Budlet().Serialize())
+	hashedStateProof, err := NewBUDStateProof(appHashData, hashedProof)
+	require.NoError(f, err)
+	seeds.stateProofs = append(seeds.stateProofs, mustSerializeBUDStateProof(f, hashedStateProof))
+
+	digest := AppVoteDigest(appHashData)
+	signature := validatorset.NewTestSigner(1).Sign(digest[:])
+	signedStateProof, err := NewSignedStateProof(stateProof, []validatorset.Signature{signature})
+	require.NoError(f, err)
+	serializedSignedStateProof, err := signedStateProof.Serialize()
+	require.NoError(f, err)
+	seeds.signedStateProofs = [][]byte{serializedSignedStateProof}
 	return seeds
 }
 
@@ -108,9 +129,32 @@ func FuzzDeserializeBUDStateProof(f *testing.F) {
 		}
 		require.Equal(t, data, mustSerializeBUDStateProof(t, stateProof))
 		_ = stateProof.AppHash()
-		for _, height := range []uint64{stateProof.StartHeight(), stateProof.EndHeight()} {
-			_, covered := stateProof.ValueAt(height)
-			require.True(t, covered, "height %d", height)
+		_, covered := stateProof.ValueAt(stateProof.EndHeight())
+		_, raw := stateProof.budProof.budlet.Value()
+		require.Equal(t, raw, covered)
+		_, covered = stateProof.ValueAt(stateProof.StartHeight())
+		_, raw = stateProof.budProof.budlet.PreviousValue()
+		require.Equal(t, raw, covered)
+	})
+}
+
+// FuzzDeserializeSignedStateProof requires DeserializeSignedStateProof() never to panic, and every signed state proof
+// it accepts to serialize back to the same bytes and to verify, or fail to, without panicking.
+func FuzzDeserializeSignedStateProof(f *testing.F) {
+	for _, seed := range newBUDFuzzSeeds(f).signedStateProofs {
+		f.Add(seed)
+	}
+	signer := validatorset.NewTestSigner(1)
+	validators, err := validatorset.NewValidatorSet(4, []validatorset.Validator{signer.Validator(1)})
+	require.NoError(f, err)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		proof, err := DeserializeSignedStateProof(data)
+		if err != nil {
+			return
 		}
+		serialized, err := proof.Serialize()
+		require.NoError(t, err)
+		require.Equal(t, data, serialized)
+		_ = proof.Verify(validators)
 	})
 }

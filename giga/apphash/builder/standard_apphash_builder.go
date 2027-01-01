@@ -888,6 +888,8 @@ func (b *StandardAppHashBuilder) buildRecord(blockHeight uint64, block *pendingB
 	record := apphash.NewAppHashData(
 		b.chainID,
 		blockHeight,
+		// TODO: report the block's Autobahn epoch; every record holds epoch 0 until execution supplies it.
+		0,
 		block.values[blockHashInput],
 		block.values[stateHashInput],
 		block.values[budHashInput],

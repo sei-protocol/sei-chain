@@ -125,8 +125,8 @@ func (p *BUDStateProof) EndHeight() uint64 {
 	return appHashData.BlockHeight()
 }
 
-// ValueAt returns the payload the key held at height, or false when the proof does not cover height. The caller
-// must not mutate the payload.
+// ValueAt returns the payload the key held at height, or false when the proof does not cover height or carries
+// only the hash of the payload held there. The caller must not mutate the payload.
 func (p *BUDStateProof) ValueAt(
 	// The block height to look up.
 	height uint64,
@@ -135,9 +135,15 @@ func (p *BUDStateProof) ValueAt(
 		return nil, false
 	}
 	if height == p.EndHeight() {
-		return p.budProof.budlet.value, true
+		return p.budProof.budlet.Value()
 	}
-	return p.budProof.budlet.previousValue, true
+	return p.budProof.budlet.PreviousValue()
+}
+
+// AppHashData returns the app hash data of the block that wrote the key.
+func (p *BUDStateProof) AppHashData() *apphash.AppHashData {
+	appHashData, _ := p.parts()
+	return appHashData
 }
 
 // AppHash returns the app hash of the block that wrote the key. The caller must authenticate it before trusting

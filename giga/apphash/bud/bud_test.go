@@ -23,7 +23,7 @@ func budHashOf(t *testing.T, budlets []*Budlet) apphash.BUDHash {
 func mustNewBUDProof(t *testing.T, budlets []*Budlet, key []byte) *BUDProof {
 	t.Helper()
 
-	proof, found, err := NewBUDProof(budlets, key)
+	proof, found, err := NewBUDProof(budlets, key, RawValue, RawValue)
 	require.NoError(t, err)
 	require.True(t, found, "key %x", key)
 	return proof
@@ -59,13 +59,15 @@ func TestBUDHashCommitsToEveryField(t *testing.T) {
 func TestZeroValuesDoNotPanic(t *testing.T) {
 	var budlet Budlet
 	require.Nil(t, budlet.Key())
-	require.Nil(t, budlet.Value())
-	require.Nil(t, budlet.PreviousValue())
+	value, _ := budlet.Value()
+	require.Nil(t, value)
+	previousValue, _ := budlet.PreviousValue()
+	require.Nil(t, previousValue)
 	require.Zero(t, budlet.NotModifiedSince())
 	_, err := DeserializeBudlet(budlet.Serialize())
 	require.Error(t, err)
 
-	_, found, err := NewBUDProof(nil, []byte("evm/a"))
+	_, found, err := NewBUDProof(nil, []byte("evm/a"), RawValue, RawValue)
 	require.NoError(t, err)
 	require.False(t, found)
 

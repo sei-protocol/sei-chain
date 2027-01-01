@@ -22,15 +22,15 @@ func ComputeBUDTreeHash(
 	return merkle.MerkleRoot(budLeafHashes(budlets)), nil
 }
 
-// budLeafHash returns the hash of the BUD tree leaf holding budlet, and scratch reused to hold the budlet's
-// serialization, for the caller to pass to the next call.
+// budLeafHash returns the hash of the BUD tree leaf holding budlet, and scratch reused to hold the leaf's preimage,
+// for the caller to pass to the next call.
 func budLeafHash(
 	// The budlet the leaf holds.
 	budlet *Budlet,
 	// A buffer whose contents are discarded and whose capacity is reused. May be nil.
 	scratch []byte,
 ) ([32]byte, []byte) {
-	scratch = budlet.appendSerialized(scratch[:0])
+	scratch = budlet.appendLeafPreimage(scratch[:0])
 	return merkle.MerkleLeafHash(scratch), scratch
 }
 

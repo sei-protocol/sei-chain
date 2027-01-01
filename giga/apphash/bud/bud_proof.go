@@ -40,13 +40,19 @@ type BUDProof struct {
 }
 
 // NewBUDProof returns the BUD proof of the budlet with key in the BUD tree over one block's budlets, or false when
-// no budlet has that key. It returns an error unless every budlet is one NewBudlet() would accept and the budlets
-// are strictly sorted by key.
+// no budlet has that key. The proof carries the budlet's value and previous value in the forms given. It returns
+// an error unless every budlet is one NewBudlet() would accept, the budlets are strictly sorted by key, and each
+// form is known and available.
 func NewBUDProof(
 	// The block's budlets. Must be strictly sorted by key.
 	budlets []*Budlet,
 	// The key of the budlet to prove.
 	key []byte,
+	// The form the proof carries the budlet's value in. RawValue requires the budlet to hold the payload.
+	valueForm ValueForm,
+	// The form the proof carries the budlet's previous value in. RawValue requires the budlet to hold the
+	// payload.
+	previousValueForm ValueForm,
 ) (*BUDProof, bool, error) {
 	if err := checkBudletsValid(budlets); err != nil {
 		return nil, false, fmt.Errorf("building BUD proof: %w", err)
@@ -60,8 +66,12 @@ func NewBUDProof(
 	if !found {
 		return nil, false, nil
 	}
+	budlet, err := budlets[index].withValueForms(valueForm, previousValueForm)
+	if err != nil {
+		return nil, false, fmt.Errorf("building BUD proof: %w", err)
+	}
 	return &BUDProof{
-		budlet:   *budlets[index],
+		budlet:   *budlet,
 		count:    uint64(len(budlets)),
 		index:    uint64(index), //nolint:gosec // G115 - a slice index is never negative
 		siblings: merkle.MerkleSiblings(budLeafHashes(budlets), index),
