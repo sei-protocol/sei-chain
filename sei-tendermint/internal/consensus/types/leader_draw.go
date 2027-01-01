@@ -62,19 +62,18 @@ func (d leaderDraw) beats(o leaderDraw) bool {
 // negLog2 returns -log2(h / 2^256) in units of 2^-logFracBits, rounded up, for h read as a big
 // endian integer. It returns the maximum uint64 for 0 and 1, whose exact results do not fit.
 func negLog2(h [sha256.Size]byte) uint64 {
+	if isZeroOrOne(h) {
+		return math.MaxUint64
+	}
 	var words [sha256.Size / 8]uint64
 	for i := range words {
 		words[i] = binary.BigEndian.Uint64(h[8*i:])
 	}
 	last := len(words) - 1
-	first := 0 // index of the word that holds the highest set bit
-	for first < last && words[first] == 0 {
+	first := 0              // index of the word that holds the highest set bit
+	for words[first] == 0 { // ends, because h is not 0
 		first++
 	}
-	if first == last && words[last] <= 1 {
-		return math.MaxUint64
-	}
-
 	zeros := bits.LeadingZeros64(words[first])
 	// m holds the 64 bits of h from the highest set bit on, and stands for m / 2^63, in [1, 2).
 	m := words[first] << zeros
@@ -93,4 +92,9 @@ func negLog2(h [sha256.Size]byte) uint64 {
 	}
 	leading := uint64(64*first + zeros) //nolint:gosec // at most 254
 	return (leading+1)<<logFracBits - frac
+}
+
+// isZeroOrOne reports whether h, read as a big endian integer, is 0 or 1.
+func isZeroOrOne(h [sha256.Size]byte) bool {
+	return h == [sha256.Size]byte{} || h == [sha256.Size]byte{sha256.Size - 1: 1}
 }
