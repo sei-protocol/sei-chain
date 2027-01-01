@@ -59,8 +59,9 @@ func (d leaderDraw) beats(o leaderDraw) bool {
 	return d.val.PubKey.Compare(o.val.PubKey) < 0
 }
 
-// negLog2 returns -log2(h / 2^256) in units of 2^-logFracBits, rounded up, for h read as a big
-// endian integer. It returns the maximum uint64 for 0 and 1, whose exact results do not fit.
+// negLog2 returns -log2(h / 2^256) in units of 2^-logFracBits, for h read as a big endian
+// integer. The result is never below the exact value and less than 2 units above it. It returns
+// the maximum uint64 for 0 and 1, whose exact results do not fit.
 func negLog2(h [sha256.Size]byte) uint64 {
 	if isZeroOrOne(h) {
 		return math.MaxUint64
