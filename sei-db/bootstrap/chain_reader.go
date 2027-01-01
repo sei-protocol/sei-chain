@@ -29,6 +29,8 @@ import (
 
 // ChainReader serves the blocks, transactions, receipts and logs of the blocks this node has executed: from its
 // block and receipt stores, and from the archive what those no longer hold.
+//
+// Deprecated: new readers use a StorageReadView from GigaStorageManager.GetReadView() or GetReadViewRange().
 type ChainReader struct {
 	blocks   *blockstore.Store
 	receipts receiptdb.GigaReceiptStore

@@ -770,6 +770,7 @@ func (n *nodeImpl) OnStart(ctx context.Context) (err error) {
 		if !ok {
 			return errors.New("autobahn rpc requires giga storage")
 		}
+		//nolint:staticcheck // SA1019: moves to StorageReadView with the RPC wiring
 		if chain := storage.ChainReader(); chain != nil {
 			evmEnv := n.gigaRPCEnv.OrPanic("Autobahn RPC requires a Giga environment")
 			evmEnv.ChainReader = chain

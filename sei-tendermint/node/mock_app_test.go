@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/sha256"
 	"encoding/binary"
 	"math"
 	"math/big"
@@ -192,34 +191,6 @@ func TestMockAppForwardsInitChainAndIgnoresRestoreBlockTime(t *testing.T) {
 	require.Equal(t, int64(6), app.LastBlockHeight())
 }
 
-func TestMockAppAppHashRollsBlockHashes(t *testing.T) {
-	app := NewMockApp(mockAppFixture{})
-	err := app.InitChain(abevm.InitConfig{InitialHeight: 1})
-	require.NoError(t, err)
-	require.Empty(t, app.Info().LastBlockAppHash)
-
-	blockHash1 := common.BytesToHash([]byte("block-1"))
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Height: 1,
-		Hash:   blockHash1})
-	require.NoError(t, err)
-	wantHash1 := sha256.Sum256(blockHash1[:])
-	require.Equal(t, wantHash1[:], app.Info().LastBlockAppHash)
-
-	blockHash2 := common.BytesToHash([]byte("block-2"))
-	_, err = app.FinalizeBlock(t.Context(), abevm.FinalizeBlockReq{
-		Height: 2,
-		Hash:   blockHash2})
-	require.NoError(t, err)
-	h := sha256.New()
-	_, _ = h.Write(wantHash1[:])
-	_, _ = h.Write(blockHash2[:])
-	require.Equal(t, h.Sum(nil), app.Info().LastBlockAppHash)
-
-	app.RestoreBlockTime(time.Unix(5, 0))
-	require.Equal(t, int64(2), app.LastBlockHeight())
-}
-
 func TestMockAppInfoReportsMockState(t *testing.T) {
 	app := NewMockApp(mockAppFixture{})
 	err := app.InitChain(abevm.InitConfig{InitialHeight: 9})
@@ -227,7 +198,6 @@ func TestMockAppInfoReportsMockState(t *testing.T) {
 
 	info := app.Info()
 	require.Equal(t, int64(8), info.LastBlockHeight)
-	require.Empty(t, info.LastBlockAppHash)
 }
 
 func TestMockAppEvmBalanceReturns100ETH(t *testing.T) {

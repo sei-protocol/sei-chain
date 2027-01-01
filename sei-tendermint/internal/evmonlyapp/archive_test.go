@@ -647,7 +647,7 @@ func openLittIdx(t *testing.T, blocks []archive.ExecutedBlock) receiptdb.GigaRec
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := testutil.DefaultContext(storetypes.NewKVStoreKey("evm"), storetypes.NewTransientStoreKey("evm_transient"))

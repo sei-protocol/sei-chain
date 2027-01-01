@@ -34,12 +34,12 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-var _ gigatypes.StateView = emptyStateView{}
+var _ gigatypes.RawStateView = emptyStateView{}
 
-// emptyStateView is a StateView holding no keys. Only the raw reads are supported.
+// emptyStateView is a RawStateView holding no keys. Only BatchGetRaw() is supported.
 type emptyStateView struct {
-	// Left nil, so every read other than the raw reads panics.
-	gigatypes.StateView
+	// Left nil, so every read other than BatchGetRaw() panics.
+	gigatypes.RawStateView
 
 	// The block height the view reports.
 	height int64
@@ -200,7 +200,7 @@ func truncateWAL(t *testing.T, cfg *config.GigaStorageConfig, last uint64) {
 // receipts back has to write bodies rather than only stamp a head.
 func writeReceipts(t *testing.T, cfg *config.GigaStorageConfig, through uint64) {
 	t.Helper()
-	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig)
+	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig, 0)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, receiptDB.Close()) }()
 	storeKey := storetypes.NewKVStoreKey("evm")

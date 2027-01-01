@@ -578,19 +578,21 @@ func (a *evmOnlyApplication) EvmHoldState() (height int64, release func()) {
 
 // stateReader returns the reader of the committed EVM state, which reads a state this application
 // holds from its held view.
+//
+//nolint:staticcheck // SA1019: moves to StorageReadView with the RPC wiring
 func (a *evmOnlyApplication) stateReader() *bootstrap.StateReader {
 	return a.storage.StateReader().WithHeld(a.held.open)
 }
 
 // evmStateAt opens the committed EVM state after height, as bootstrap.StateReader's ViewAt does.
-func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
+func (a *evmOnlyApplication) evmStateAt(ctx context.Context, height int64) (gigatypes.StateView, error) {
 	a.settle()
 	return a.stateReader().ViewAt(ctx, height)
 }
 
 // blockStartView opens the committed EVM state block number executed against, as bootstrap.StateReader's
 // BlockStartView does.
-func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
+func (a *evmOnlyApplication) blockStartView(ctx context.Context, number int64) (gigatypes.StateView, error) {
 	a.settle()
 	if number == a.alloc.InitialHeight {
 		// Replay applies the genesis allocation and protocol accounts to empty state.
@@ -834,7 +836,11 @@ func (a *evmOnlyApplication) EvmEstimateGasAt(ctx context.Context, msg *ethcore.
 // pastExecutionContext returns the executor, the committed EVM state after block, which the
 // caller must close, and the context that block executed at, for a read-only execution. action names
 // the caller for its error messages.
-func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action string, block abevm.BlockRef) (*evmonly.Executor, gigatypes.EVMStateView, evmonly.BlockContext, error) {
+func (a *evmOnlyApplication) pastExecutionContext(
+	ctx context.Context,
+	action string,
+	block abevm.BlockRef,
+) (*evmonly.Executor, gigatypes.StateView, evmonly.BlockContext, error) {
 	executor, err := a.loadedExecutor(action)
 	if err != nil {
 		return nil, nil, evmonly.BlockContext{}, err
@@ -852,7 +858,7 @@ func (a *evmOnlyApplication) pastExecutionContext(ctx context.Context, action st
 
 // recoverPastExecution turns a panic of a read-only execution against view, such as a failed read of
 // the state, into *err. It must be deferred.
-func recoverPastExecution(view gigatypes.EVMStateView, action string, err *error) {
+func recoverPastExecution(view gigatypes.StateView, action string, err *error) {
 	if r := recover(); r != nil {
 		*err = recoveredReadError(fmt.Sprintf("EVM-only %s against the state after block %d", action, view.GetBlockHeight()), r)
 	}
@@ -1178,7 +1184,7 @@ func (g GenesisAlloc) balancesOnly() bool {
 func (g GenesisAlloc) miscChange() gigatypes.MiscChange {
 	digest := g.digest()
 	return gigatypes.MiscChange{
-		Module: evmOnlyCursorModule,
+		Module: evmOnlyModule,
 		Key:    []byte(evmOnlyGenesisAllocKey),
 		Value:  digest[:],
 	}
@@ -1187,7 +1193,7 @@ func (g GenesisAlloc) miscChange() gigatypes.MiscChange {
 // checkStartedWithAlloc refuses to resume a chain with an alloc other than the one it started with,
 // which would change the balance of every account the chain has not written.
 func (a *evmOnlyApplication) checkStartedWithAlloc(store gigatypes.LiveStateStore) error {
-	started, found := store.Get(evmOnlyCursorModule, []byte(evmOnlyGenesisAllocKey))
+	started, found := store.Get(evmOnlyModule, []byte(evmOnlyGenesisAllocKey))
 	switch {
 	case !found:
 		return errors.New("EVM-only chain started without a genesis alloc; reset it onto one")
@@ -1202,7 +1208,7 @@ const evmOnlyChainIDKey = "chain_id"
 
 func (a *evmOnlyApplication) chainIDMiscChange() gigatypes.MiscChange {
 	return gigatypes.MiscChange{
-		Module: evmOnlyCursorModule,
+		Module: evmOnlyModule,
 		Key:    []byte(evmOnlyChainIDKey),
 		Value:  binary.BigEndian.AppendUint64(nil, a.chainID.Uint64()),
 	}
@@ -1211,7 +1217,7 @@ func (a *evmOnlyApplication) chainIDMiscChange() gigatypes.MiscChange {
 // checkStartedWithChainID refuses to resume a chain on a chain ID other than the one it ran on, which
 // would reject its transactions and change what CHAINID returns.
 func (a *evmOnlyApplication) checkStartedWithChainID(store gigatypes.LiveStateStore) error {
-	raw, found := store.Get(evmOnlyCursorModule, []byte(evmOnlyChainIDKey))
+	raw, found := store.Get(evmOnlyModule, []byte(evmOnlyChainIDKey))
 	if !found {
 		return errors.New("EVM-only chain has no recorded chain ID; reset it onto a new evm_chain_id")
 	}

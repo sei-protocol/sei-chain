@@ -343,11 +343,15 @@ func catchUpHistoricalStateDB(
 }
 
 // openReceiptStore opens the receipt store, returning nil when receipts are disabled.
-func openReceiptStore(cfg *config.GigaStorageConfig) (receiptdb.GigaReceiptStore, error) {
+func openReceiptStore(
+	cfg *config.GigaStorageConfig,
+	// The block an empty receipt store starts at.
+	firstBlock uint64,
+) (receiptdb.GigaReceiptStore, error) {
 	if !cfg.ReceiptDBConfig.Enable {
 		return nil, nil
 	}
-	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig)
+	receiptDB, err := littidx.NewReceiptStore(cfg.ReceiptDBConfig, firstBlock)
 	if err != nil {
 		return nil, fmt.Errorf("open the receipt store's files under %s: %w",
 			cfg.ReceiptDBConfig.DBDirectory, err)

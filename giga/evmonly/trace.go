@@ -17,7 +17,7 @@ import (
 // ViewState returns the state view holds, with no block applied. The result is in memory only,
 // reads through view, and belongs to the caller; it must not be used once view is closed. Its Error
 // reports the first read of view that failed, even after a reverted snapshot.
-func (e *Executor) ViewState(view gigatypes.EVMStateView) vm.SeiStateDB {
+func (e *Executor) ViewState(view gigatypes.StateView) vm.SeiStateDB {
 	source, reads := e.recordingReader(view)
 	return &replayedStateDB{nativeStateDB: newNativeStateDB(source), reads: reads}
 }
@@ -25,7 +25,7 @@ func (e *Executor) ViewState(view gigatypes.EVMStateView) vm.SeiStateDB {
 // ReplayState returns the in-memory state after req's begin blockers and transactions,
 // applying canonical ordering unless TxsOrdered is true. The caller owns the result and
 // must keep view open while using it; Error reports the first failed read, even after a revert.
-func (e *Executor) ReplayState(ctx context.Context, view gigatypes.EVMStateView, req BlockRequest) (vm.SeiStateDB, error) {
+func (e *Executor) ReplayState(ctx context.Context, view gigatypes.StateView, req BlockRequest) (vm.SeiStateDB, error) {
 	source, reads := e.recordingReader(view)
 	base := e.replayBase(req.Context, source)
 	begin, err := e.runBlockStart(req.Context, base, true)
@@ -85,7 +85,7 @@ func (e *Executor) replayBase(block BlockContext, source StateReader) StateReade
 
 // recordingReader returns a reader of view that records the first read that fails in the returned
 // failedRead.
-func (e *Executor) recordingReader(view gigatypes.EVMStateView) (failedReadRecorder, *failedRead) {
+func (e *Executor) recordingReader(view gigatypes.StateView) (failedReadRecorder, *failedRead) {
 	reads := &failedRead{}
 	return failedReadRecorder{
 		reader:  gigaSnapshotStateReader{snapshot: view, missingState: e.missingState},

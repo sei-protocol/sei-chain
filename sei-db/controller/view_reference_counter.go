@@ -15,7 +15,7 @@ type ViewReferenceCounter struct {
 	// How long a view may stay open before GetStaleViews() reports it.
 	staleThreshold time.Duration
 
-	// The highest height passed to RequestPrune(). No new view may start below it. It equals firstRequiredBlock
+	// The highest height passed to RequestPrune(). No new reservation starts below it. It equals firstRequiredBlock
 	// once every block below it is free, and runs ahead of it while open views hold blocks below it. Only ever
 	// rises.
 	pruneIntent uint64
@@ -49,7 +49,7 @@ type viewRecord struct {
 	// The view's serial number.
 	serial uint64
 
-	// The first block of the view.
+	// The first block of the view's reservation.
 	firstBlockHeight uint64
 
 	// When the view was opened.
@@ -79,7 +79,8 @@ type StaleView struct {
 func NewViewReferenceCounter(
 	// How long a view may stay open before GetStaleViews() reports it.
 	staleThreshold time.Duration,
-	// The lowest block the stores hold, or 0 when they hold none. No view may start below it.
+	// The lowest block held by every store the views read, or 0 when they hold none. No reservation starts
+	// below it.
 	firstBlockHeight uint64,
 ) *ViewReferenceCounter {
 	return &ViewReferenceCounter{
@@ -91,31 +92,27 @@ func NewViewReferenceCounter(
 	}
 }
 
-// Reserve records an open view whose first block is firstBlockHeight, so that the block and those above it are not
-// pruned until the view is released. It returns the view's serial number, or false when firstBlockHeight is already
-// scheduled for pruning.
+// Reserve records an open view and reserves every block from the lowest block not yet scheduled for pruning, so that
+// none of them is pruned until the view is released. It returns the view's serial number and the first reserved
+// block.
 func (c *ViewReferenceCounter) Reserve(
 	// Names the caller that opens the view, for reports of stale views.
 	name string,
-	// The first block of the view.
-	firstBlockHeight uint64,
 	// The current time.
 	now time.Time,
-) (serial uint64, ok bool) {
+) (serial uint64, reservedFirstBlockHeight uint64) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
-	if firstBlockHeight < c.pruneIntent {
-		return 0, false
-	}
+	reservedFirstBlockHeight = c.pruneIntent
 	serial = c.nextSerial
 	c.nextSerial++
-	c.reservationsByBlock[firstBlockHeight]++
+	c.reservationsByBlock[reservedFirstBlockHeight]++
 
 	view := &viewRecord{
 		name:             name,
 		serial:           serial,
-		firstBlockHeight: firstBlockHeight,
+		firstBlockHeight: reservedFirstBlockHeight,
 		openedAt:         now,
 		previous:         c.newestOpen,
 	}
@@ -126,7 +123,7 @@ func (c *ViewReferenceCounter) Reserve(
 	}
 	c.newestOpen = view
 	c.openViews[serial] = view
-	return serial, true
+	return serial, reservedFirstBlockHeight
 }
 
 // Release ends the view with the provided serial number. It panics when no open view has that serial number.
@@ -161,8 +158,8 @@ func (c *ViewReferenceCounter) Release(
 }
 
 // RequestPrune returns the height below which blocks may be deleted now, which is never above blockHeight. From
-// this call on, no new view may start below blockHeight, so once the views already open below it are released, a
-// repeated request is granted in full.
+// this call on, no new reservation starts below blockHeight, so once the views already open below it are released,
+// a repeated request is granted in full.
 func (c *ViewReferenceCounter) RequestPrune(
 	// The height below which the caller wants to delete blocks.
 	blockHeight uint64,
@@ -171,7 +168,7 @@ func (c *ViewReferenceCounter) RequestPrune(
 	defer c.lock.Unlock()
 
 	c.pruneIntent = max(c.pruneIntent, blockHeight)
-	// No new view can start below pruneIntent, so a block passed here with no open views stays free for good.
+	// No new reservation starts below pruneIntent, so a block passed here with no open views stays free for good.
 	c.firstRequiredBlock = c.findFirstRequiredBlock(blockHeight)
 	return min(c.firstRequiredBlock, blockHeight)
 }

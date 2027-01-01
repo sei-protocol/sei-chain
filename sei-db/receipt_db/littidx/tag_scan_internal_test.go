@@ -66,7 +66,7 @@ func setupScanTestStore(t *testing.T, rng *rand.Rand) *littReceiptStore {
 	cfg.DBDirectory = t.TempDir()
 	cfg.KeepRecent = 0
 	cfg.AsyncWriteBuffer = 0
-	store, err := NewReceiptStore(cfg)
+	store, err := NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 	s, ok := store.(*littReceiptStore)
 	require.True(t, ok)

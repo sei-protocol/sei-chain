@@ -298,7 +298,7 @@ func requireSameStateChanges(t *testing.T, want StateChangeSet, got StateChangeS
 
 // emptyPriorState is the state before block 1, holding no rows.
 type emptyPriorState struct {
-	gigatypes.StateView
+	gigatypes.RawStateView
 }
 
 func (emptyPriorState) GetBlockHeight() int64 { return 0 }

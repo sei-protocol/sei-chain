@@ -2,13 +2,11 @@ package node
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"runtime"
-	"slices"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -58,10 +56,9 @@ func (t mockAppTransition) String() string {
 }
 
 type mockAppState struct {
-	nextNonce        map[common.Address]uint64
-	lastBlockHeight  int64
-	lastBlockAppHash []byte
-	nextTransition   mockAppTransition
+	nextNonce       map[common.Address]uint64
+	lastBlockHeight int64
+	nextTransition  mockAppTransition
 	// finalized is the height of the last block whose FinalizeBlock has finished.
 	finalized utils.AtomicSend[uint64]
 }
@@ -109,7 +106,6 @@ func (app *MockApp) InitChain(req abevm.InitConfig) error {
 			return err
 		}
 		state.lastBlockHeight = initialHeight - 1
-		state.lastBlockAppHash = nil
 		state.nextTransition = mockAppTransitionFinalize
 		state.finalized.Store(utils.Clamp[uint64](state.lastBlockHeight))
 		return nil
@@ -133,10 +129,7 @@ func (app *MockApp) EvmBlockNumber() utils.AtomicRecv[uint64] {
 
 func (app *MockApp) Info() *abevm.ResponseInfo {
 	for state := range app.state.RLock() {
-		return &abevm.ResponseInfo{
-			LastBlockHeight:  state.lastBlockHeight,
-			LastBlockAppHash: slices.Clone(state.lastBlockAppHash),
-		}
+		return &abevm.ResponseInfo{LastBlockHeight: state.lastBlockHeight}
 	}
 	panic("unreachable")
 }
@@ -372,7 +365,6 @@ func (state *mockAppState) finalizeBlock(req abevm.FinalizeBlockReq, txs []mockA
 		}
 	}
 	state.lastBlockHeight = height
-	state.lastBlockAppHash = mockAppHash(state.lastBlockAppHash, req.Hash[:])
 	state.nextTransition = mockAppTransitionReportHashes
 	return abevm.FinalizeBlockResp{GasUsed: gasUsed}, nil
 }
@@ -409,13 +401,6 @@ func parseMockAppTxs(txs []abevm.EvmTx) ([]mockAppTx, error) {
 		return nil, err
 	}
 	return parsed, nil
-}
-
-func mockAppHash(prevAppHash []byte, blockHash []byte) []byte {
-	h := sha256.New()
-	_, _ = h.Write(prevAppHash)
-	_, _ = h.Write(blockHash)
-	return h.Sum(nil)
 }
 
 func checkMockTx(ethTx abevm.EvmTx) (abevm.CheckTxResp, error) {

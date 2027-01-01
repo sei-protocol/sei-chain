@@ -17,7 +17,7 @@ import (
 // fakeLiveView is the live state store's view of one block: its values by physical key. Methods it does not
 // override panic.
 type fakeLiveView struct {
-	gigatypes.StateView
+	gigatypes.RawStateView
 	values map[string][]byte
 }
 

@@ -12,9 +12,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
-// evmOnlyCursorModule is the state module of the application's own records outside the EVM: the chain ID and the
+// evmOnlyModule is the state module of the application's own records outside the EVM: the chain ID and the
 // genesis alloc a chain started with.
-const evmOnlyCursorModule = "evmonly"
+const evmOnlyModule = "evmonly"
 
 // evmOnlyBaseFees are the base fee a block ran at, then those set for the blocks after it, in
 // height order. At least one and at most chainparams.MaxBaseFeeLag follow the first.

@@ -18,6 +18,8 @@ import (
 
 // StateReader serves the EVM state after a committed block: from a view held of it, this node's state DB, and from
 // the archive the blocks this node no longer holds.
+//
+// Deprecated: new readers use a StorageReadView from GigaStorageManager.GetReadView() or GetReadViewRange().
 type StateReader struct {
 	stateDB *giga.StateDB
 	// archive is nil when no archive is configured.
@@ -40,18 +42,18 @@ func (r *StateReader) WithHeld(held func(height int64) (gigatypes.StateView, boo
 
 // ViewAt opens the local or archived state after height, or returns abevm.ErrPruned.
 // The caller must close the view.
-func (r *StateReader) ViewAt(ctx context.Context, height int64) (gigatypes.EVMStateView, error) {
+func (r *StateReader) ViewAt(ctx context.Context, height int64) (gigatypes.StateView, error) {
 	return r.openView(ctx, height, false)
 }
 
 // BlockStartView opens the state before block number and preloads recent changes for replay.
 // The caller must close the view.
-func (r *StateReader) BlockStartView(ctx context.Context, number int64) (gigatypes.EVMStateView, error) {
+func (r *StateReader) BlockStartView(ctx context.Context, number int64) (gigatypes.StateView, error) {
 	return r.openView(ctx, number-1, true)
 }
 
-func (r *StateReader) openView(ctx context.Context, height int64, preload bool) (gigatypes.EVMStateView, error) {
-	view, err := r.localViewAt(height)
+func (r *StateReader) openView(ctx context.Context, height int64, preload bool) (gigatypes.StateView, error) {
+	view, err := r.LocalViewAt(height)
 	if err == nil || r.archive == nil || !errors.Is(err, abevm.ErrPruned) {
 		return view, err
 	}
@@ -59,7 +61,7 @@ func (r *StateReader) openView(ctx context.Context, height int64, preload bool) 
 	if block < r.archive.FirstBlock() || block > r.archive.LatestBlock() {
 		return nil, heldNeither(height, abevm.ErrPruned)
 	}
-	archived := &archiveView{ctx: ctx, reader: r, height: height}
+	archived := newArchiveView(ctx, r.archive, r, height)
 	if !preload {
 		return archived, nil
 	}
@@ -79,28 +81,34 @@ func (r *StateReader) openView(ctx context.Context, height int64, preload bool) 
 
 // NonceAt returns address's nonce in the EVM state after height.
 func (r *StateReader) NonceAt(ctx context.Context, address common.Address, height int64) (uint64, error) {
-	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) uint64 { return view.GetNonce(address) })
+	return readAt(ctx, r, height, func(view gigatypes.StateView) uint64 { return view.GetNonce(address) })
 }
 
 // BalanceAt returns address's balance in the EVM state after height.
 func (r *StateReader) BalanceAt(ctx context.Context, address common.Address, height int64) (uint256.Int, error) {
-	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) uint256.Int { return balanceOf(view.GetBalance(address)) })
+	return readAt(ctx, r, height, func(view gigatypes.StateView) uint256.Int {
+		return balanceOf(view.GetBalance(address))
+	})
 }
 
 // CodeAt returns the contract code at address in the EVM state after height, or nil when the account held none.
 func (r *StateReader) CodeAt(ctx context.Context, address common.Address, height int64) ([]byte, error) {
-	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) []byte { return slices.Clone(view.GetCode(address)) })
+	return readAt(ctx, r, height, func(view gigatypes.StateView) []byte {
+		return slices.Clone(view.GetCode(address))
+	})
 }
 
 // StorageAt returns the value at key in address's storage in the EVM state after height, or the zero hash when the
 // slot was unset.
 func (r *StateReader) StorageAt(ctx context.Context, address common.Address, key common.Hash, height int64) (common.Hash, error) {
-	return readAt(ctx, r, height, func(view gigatypes.EVMStateView) common.Hash { return view.GetStorage(address, key) })
+	return readAt(ctx, r, height, func(view gigatypes.StateView) common.Hash {
+		return view.GetStorage(address, key)
+	})
 }
 
-// localViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
+// LocalViewAt opens this node's view of the EVM state after height. It fails with abevm.ErrPruned when this node no
 // longer holds height.
-func (r *StateReader) localViewAt(height int64) (gigatypes.StateView, error) {
+func (r *StateReader) LocalViewAt(height int64) (gigatypes.StateView, error) {
 	if r.held != nil {
 		if view, ok := r.held(height); ok {
 			return view, nil
@@ -119,9 +127,19 @@ func (r *StateReader) localViewAt(height int64) (gigatypes.StateView, error) {
 	return view, nil
 }
 
+// LatestLocalView opens this node's view of the EVM state after its latest committed block.
+func (r *StateReader) LatestLocalView() gigatypes.StateView {
+	return r.stateDB.OpenView()
+}
+
 // readAt returns what read reads from the view of the EVM state after height, or the error the view's read failed
 // with.
-func readAt[T any](ctx context.Context, r *StateReader, height int64, read func(gigatypes.EVMStateView) T) (_ T, err error) {
+func readAt[T any](
+	ctx context.Context,
+	r *StateReader,
+	height int64,
+	read func(gigatypes.StateView) T,
+) (_ T, err error) {
 	view, err := r.ViewAt(ctx, height)
 	if err != nil {
 		var zero T

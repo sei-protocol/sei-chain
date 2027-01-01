@@ -28,8 +28,11 @@ func (a *evmOnlyApplication) EvmBlockContext(block abevm.BlockRef, state vm.Stat
 
 // EvmStateAt returns the committed state after height. The caller must close the returned handle.
 func (a *evmOnlyApplication) EvmStateAt(ctx context.Context, height int64) (*abevm.StateHandle, error) {
-	open := func() (gigatypes.EVMStateView, error) { return a.evmStateAt(ctx, height) }
-	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
+	open := func() (gigatypes.StateView, error) { return a.evmStateAt(ctx, height) }
+	return a.openTraceState(open, func(
+		executor *evmonly.Executor,
+		view gigatypes.StateView,
+	) (vm.SeiStateDB, error) {
 		return executor.ViewState(view), nil
 	})
 }
@@ -44,11 +47,14 @@ func (a *evmOnlyApplication) EvmStateBeforeTx(ctx context.Context, block abevm.B
 	if number == 0 {
 		return nil, errTraceGenesis
 	}
-	open := func() (gigatypes.EVMStateView, error) {
+	open := func() (gigatypes.StateView, error) {
 		return a.blockStartView(ctx, int64(number)) //nolint:gosec // G115: blockNumber bounds number to int64.
 	}
 	req := evmonly.BlockRequest{Context: a.traceBlockContext(number, block), Txs: txs, TxsOrdered: true}
-	return a.openTraceState(open, func(executor *evmonly.Executor, view gigatypes.EVMStateView) (vm.SeiStateDB, error) {
+	return a.openTraceState(open, func(
+		executor *evmonly.Executor,
+		view gigatypes.StateView,
+	) (vm.SeiStateDB, error) {
 		return executor.ReplayState(ctx, view, req)
 	})
 }
@@ -63,8 +69,8 @@ func (a *evmOnlyApplication) traceBlockContext(number uint64, block abevm.BlockR
 // openTraceState returns the state build makes of the committed EVM state that open opens. A read
 // of the state that fails, such as one at a height pruned mid-replay, is returned as an error.
 func (a *evmOnlyApplication) openTraceState(
-	open func() (gigatypes.EVMStateView, error),
-	build func(*evmonly.Executor, gigatypes.EVMStateView) (vm.SeiStateDB, error),
+	open func() (gigatypes.StateView, error),
+	build func(*evmonly.Executor, gigatypes.StateView) (vm.SeiStateDB, error),
 ) (_ *abevm.StateHandle, err error) {
 	executor, err := a.loadedExecutor("trace")
 	if err != nil {

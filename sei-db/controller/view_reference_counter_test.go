@@ -15,40 +15,29 @@ var testStart = time.Unix(1_000_000, 0)
 func TestViewReferenceCounterReservesHeightZeroOnAFreshCounter(t *testing.T) {
 	counter := NewViewReferenceCounter(testStaleThreshold, 0)
 
-	_, ok := counter.Reserve("view", 0, testStart)
-	require.True(t, ok)
+	_, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(0), reserved)
 }
 
 func TestViewReferenceCounterAssignsUniqueSerials(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
 
 	seen := map[uint64]bool{}
 	for i := 0; i < 100; i++ {
-		serial, ok := counter.Reserve("view", 5, testStart)
-		require.True(t, ok)
+		serial, reserved := counter.Reserve("view", testStart)
+		require.Equal(t, uint64(5), reserved)
 		require.False(t, seen[serial], "serial %d assigned twice", serial)
 		seen[serial] = true
 	}
 }
 
-func TestViewReferenceCounterRefusesReservationsBelowARequestedHeight(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	require.Equal(t, uint64(10), counter.RequestPrune(10))
-
-	_, ok := counter.Reserve("view", 9, testStart)
-	require.False(t, ok)
-
-	_, ok = counter.Reserve("view", 10, testStart)
-	require.True(t, ok)
-}
-
-func TestViewReferenceCounterLowerRequestDoesNotLowerTheRefusalHeight(t *testing.T) {
+func TestViewReferenceCounterLowerPruneRequestDoesNotLowerWhereReservationsStart(t *testing.T) {
 	counter := NewViewReferenceCounter(testStaleThreshold, 0)
 	counter.RequestPrune(10)
 	counter.RequestPrune(5)
 
-	_, ok := counter.Reserve("view", 7, testStart)
-	require.False(t, ok)
+	_, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(10), reserved)
 }
 
 func TestViewReferenceCounterGrantsRequestInFullWhenNoViewIsOpen(t *testing.T) {
@@ -66,9 +55,9 @@ func TestViewReferenceCounterNeverGrantsAboveTheRequestedHeight(t *testing.T) {
 }
 
 func TestViewReferenceCounterOpenViewBelowRequestedHeightLimitsTheGrant(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	serial, ok := counter.Reserve("view", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	serial, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(5), reserved)
 
 	require.Equal(t, uint64(5), counter.RequestPrune(10))
 	require.Equal(t, uint64(5), counter.RequestPrune(10))
@@ -79,20 +68,22 @@ func TestViewReferenceCounterOpenViewBelowRequestedHeightLimitsTheGrant(t *testi
 
 func TestViewReferenceCounterOpenViewAtOrAboveRequestedHeightDoesNotLimitTheGrant(t *testing.T) {
 	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	_, ok := counter.Reserve("at", 10, testStart)
-	require.True(t, ok)
-	_, ok = counter.Reserve("above", 20, testStart)
-	require.True(t, ok)
+	counter.RequestPrune(10)
+	_, reserved := counter.Reserve("at", testStart)
+	require.Equal(t, uint64(10), reserved)
+	counter.RequestPrune(20)
+	_, reserved = counter.Reserve("above", testStart)
+	require.Equal(t, uint64(20), reserved)
 
 	require.Equal(t, uint64(10), counter.RequestPrune(10))
 }
 
 func TestViewReferenceCounterTwoViewsOnOneBlockNeedTwoReleases(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	first, ok := counter.Reserve("first", 5, testStart)
-	require.True(t, ok)
-	second, ok := counter.Reserve("second", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	first, reserved := counter.Reserve("first", testStart)
+	require.Equal(t, uint64(5), reserved)
+	second, reserved := counter.Reserve("second", testStart)
+	require.Equal(t, uint64(5), reserved)
 	require.Equal(t, uint64(5), counter.RequestPrune(10))
 
 	counter.Release(first)
@@ -106,8 +97,9 @@ func TestViewReferenceCounterSmallAdvancePastManyOpenHeightsStopsAtLowest(t *tes
 	counter := NewViewReferenceCounter(testStaleThreshold, 0)
 	serials := map[uint64]uint64{}
 	for height := uint64(10); height < 20; height++ {
-		serial, ok := counter.Reserve("view", height, testStart)
-		require.True(t, ok)
+		counter.RequestPrune(height)
+		serial, reserved := counter.Reserve("view", testStart)
+		require.Equal(t, height, reserved)
 		serials[height] = serial
 	}
 	require.Equal(t, uint64(10), counter.RequestPrune(10))
@@ -121,10 +113,12 @@ func TestViewReferenceCounterSmallAdvancePastManyOpenHeightsStopsAtLowest(t *tes
 
 func TestViewReferenceCounterLargeJumpStopsAtLowestOpenHeight(t *testing.T) {
 	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	serial, ok := counter.Reserve("view", 500_000_000_000, testStart)
-	require.True(t, ok)
-	_, ok = counter.Reserve("above", 2_000_000_000_000, testStart)
-	require.True(t, ok)
+	counter.RequestPrune(500_000_000_000)
+	serial, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(500_000_000_000), reserved)
+	counter.RequestPrune(2_000_000_000_000)
+	_, reserved = counter.Reserve("above", testStart)
+	require.Equal(t, uint64(2_000_000_000_000), reserved)
 
 	require.Equal(t, uint64(500_000_000_000), counter.RequestPrune(1_000_000_000_000))
 
@@ -135,10 +129,8 @@ func TestViewReferenceCounterLargeJumpStopsAtLowestOpenHeight(t *testing.T) {
 func TestViewReferenceCounterStartingHeightIsAlreadyPrunable(t *testing.T) {
 	counter := NewViewReferenceCounter(testStaleThreshold, 200_000_000)
 
-	_, ok := counter.Reserve("below", 199_999_999, testStart)
-	require.False(t, ok)
-	_, ok = counter.Reserve("at", 200_000_000, testStart)
-	require.True(t, ok)
+	_, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(200_000_000), reserved)
 
 	require.Equal(t, uint64(200_000_000), counter.RequestPrune(200_000_000))
 	require.Equal(t, uint64(200_000_000), counter.RequestPrune(200_000_001))
@@ -151,20 +143,20 @@ func TestViewReferenceCounterReleaseOfUnknownSerialPanics(t *testing.T) {
 }
 
 func TestViewReferenceCounterDoubleReleasePanics(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	serial, ok := counter.Reserve("view", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	serial, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(5), reserved)
 	counter.Release(serial)
 
 	require.Panics(t, func() { counter.Release(serial) })
 }
 
 func TestViewReferenceCounterReleasingAnyViewKeepsOpeningOrder(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
 	serials := make([]uint64, 5)
 	for i := range serials {
-		serial, ok := counter.Reserve("view", 5, testStart.Add(time.Duration(i)*time.Second))
-		require.True(t, ok)
+		serial, reserved := counter.Reserve("view", testStart.Add(time.Duration(i)*time.Second))
+		require.Equal(t, uint64(5), reserved)
 		serials[i] = serial
 	}
 
@@ -181,18 +173,18 @@ func TestViewReferenceCounterReleasingAnyViewKeepsOpeningOrder(t *testing.T) {
 }
 
 func TestViewReferenceCounterViewReleasedBeforeThresholdIsNeverReported(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	serial, ok := counter.Reserve("view", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	serial, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(5), reserved)
 	counter.Release(serial)
 
 	require.Empty(t, counter.GetStaleViews(testStart.Add(time.Hour)))
 }
 
 func TestViewReferenceCounterReportsStaleViewUntilReleased(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	serial, ok := counter.Reserve("eth_getBlockByNumber", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	serial, reserved := counter.Reserve("eth_getBlockByNumber", testStart)
+	require.Equal(t, uint64(5), reserved)
 
 	require.Empty(t, counter.GetStaleViews(testStart.Add(testStaleThreshold-time.Second)))
 
@@ -215,11 +207,11 @@ func TestViewReferenceCounterReportsStaleViewUntilReleased(t *testing.T) {
 }
 
 func TestViewReferenceCounterGetStaleViewsStopsAtFirstViewUnderThreshold(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	old, ok := counter.Reserve("old", 5, testStart)
-	require.True(t, ok)
-	young, ok := counter.Reserve("young", 5, testStart.Add(testStaleThreshold))
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	old, reserved := counter.Reserve("old", testStart)
+	require.Equal(t, uint64(5), reserved)
+	young, reserved := counter.Reserve("young", testStart.Add(testStaleThreshold))
+	require.Equal(t, uint64(5), reserved)
 
 	now := testStart.Add(testStaleThreshold + time.Second)
 	require.Equal(t, []StaleView{{
@@ -237,9 +229,9 @@ func TestViewReferenceCounterGetStaleViewsStopsAtFirstViewUnderThreshold(t *test
 }
 
 func TestViewReferenceCounterLeakedViewKeepsBlockingPruning(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	_, ok := counter.Reserve("leaked", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	_, reserved := counter.Reserve("leaked", testStart)
+	require.Equal(t, uint64(5), reserved)
 	require.Equal(t, uint64(5), counter.RequestPrune(10))
 
 	counter.GetStaleViews(testStart.Add(2 * testStaleThreshold))
@@ -250,9 +242,9 @@ func TestViewReferenceCounterLeakedViewKeepsBlockingPruning(t *testing.T) {
 }
 
 func TestViewReferenceCounterReleasedStaleViewStopsBlockingPruning(t *testing.T) {
-	counter := NewViewReferenceCounter(testStaleThreshold, 0)
-	serial, ok := counter.Reserve("view", 5, testStart)
-	require.True(t, ok)
+	counter := NewViewReferenceCounter(testStaleThreshold, 5)
+	serial, reserved := counter.Reserve("view", testStart)
+	require.Equal(t, uint64(5), reserved)
 	require.Equal(t, uint64(5), counter.RequestPrune(10))
 	counter.GetStaleViews(testStart.Add(2 * testStaleThreshold))
 
@@ -265,7 +257,7 @@ func TestViewReferenceCounterConcurrentUse(t *testing.T) {
 	var wg sync.WaitGroup
 	for worker := 0; worker < 8; worker++ {
 		wg.Add(1)
-		go runViewReferenceCounterWorker(counter, uint64(worker), &wg)
+		go runViewReferenceCounterWorker(counter, &wg)
 	}
 	wg.Wait()
 
@@ -276,15 +268,12 @@ func TestViewReferenceCounterConcurrentUse(t *testing.T) {
 
 // runViewReferenceCounterWorker reserves and releases views on counter while requesting pruning and checking
 // for stale views, then marks wg done.
-func runViewReferenceCounterWorker(counter *ViewReferenceCounter, worker uint64, wg *sync.WaitGroup) {
+func runViewReferenceCounterWorker(counter *ViewReferenceCounter, wg *sync.WaitGroup) {
 	defer wg.Done()
 	for i := uint64(0); i < 500; i++ {
-		height := worker*1_000 + i
-		serial, ok := counter.Reserve("worker", height, time.Now())
-		if ok {
-			counter.GetStaleViews(time.Now())
-			counter.Release(serial)
-		}
+		serial, _ := counter.Reserve("worker", time.Now())
+		counter.GetStaleViews(time.Now())
+		counter.Release(serial)
 		counter.RequestPrune(i)
 	}
 }

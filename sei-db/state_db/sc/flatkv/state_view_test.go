@@ -1,7 +1,6 @@
 package flatkv
 
 import (
-	"encoding/binary"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -296,91 +295,4 @@ func TestStateViewBalanceDeletionRemovesAccount(t *testing.T) {
 
 	require.False(t, stateView.AccountExists(gigaAddr(addr)))
 	require.Equal(t, gigatypes.Hash{}, stateView.GetBalance(gigaAddr(addr)))
-}
-
-// Get answers with the value alone. Each row is stored as version||blockHeight||value, so returning
-// the row would hand every caller the height the key was last modified at — a separate question with
-// no accessor here. Each case therefore asserts the exact bytes, length included, since a header
-// creeping back in would still deserialize.
-func TestStateViewGetReturnsValues(t *testing.T) {
-	s := setupTestStore(t)
-	defer func() { require.NoError(t, s.Close()) }()
-
-	addr := addrN(1)
-	eoa := addrN(2)
-	slot := slotN(1)
-	bytecode := []byte{0x60, 0x80}
-	codeHash := codeHashN(0xAB)
-	balance := balanceN(0x77)
-
-	require.NoError(t, commitChangeSets(s, 1, []*proto.NamedChangeSet{
-		namedCS(
-			noncePair(addr, 5),
-			codeHashPair(addr, codeHash),
-			codePair(addr, bytecode),
-			storagePair(addr, slot, []byte{0xEE}),
-			balancePair(addr, balance),
-			noncePair(eoa, 9),
-		),
-		{
-			Name:      "bank",
-			Changeset: proto.ChangeSet{Pairs: []*proto.KVPair{{Key: []byte("balances/x"), Value: []byte("v")}}},
-		},
-	}))
-
-	stateView := openStateView(s)
-	defer stateView.Close()
-
-	t.Run("nonce", func(t *testing.T) {
-		value, found := stateView.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyNonce, addr[:]))
-		require.True(t, found)
-		require.Len(t, value, vtype.NonceLen, "a nonce is 8 bytes; anything longer is row header")
-		require.Equal(t, uint64(5), binary.BigEndian.Uint64(value))
-	})
-
-	t.Run("code hash", func(t *testing.T) {
-		value, found := stateView.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyCodeHash, addr[:]))
-		require.True(t, found)
-		require.Equal(t, codeHash[:], value,
-			"a code-hash key reads the account row but answers with that one field")
-	})
-
-	t.Run("balance", func(t *testing.T) {
-		value, found := stateView.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyBalance, addr[:]))
-		require.True(t, found)
-		require.Equal(t, balance[:], value,
-			"a balance key reads the account row but answers with that one field")
-	})
-
-	t.Run("storage", func(t *testing.T) {
-		value, found := stateView.Get(keys.EVMStoreKey,
-			keys.BuildEVMKey(keys.EVMKeyStorage, ktype.StorageKey(addr, slot)))
-		require.True(t, found)
-		require.Equal(t, padLeft32(0xEE), value)
-	})
-
-	t.Run("code", func(t *testing.T) {
-		value, found := stateView.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyCode, addr[:]))
-		require.True(t, found)
-		require.Equal(t, bytecode, value)
-	})
-
-	t.Run("non-EVM module", func(t *testing.T) {
-		value, found := stateView.Get("bank", []byte("balances/x"))
-		require.True(t, found)
-		require.Equal(t, []byte("v"), value,
-			"a one-byte value must arrive one byte long, not with a header in front of it")
-	})
-
-	t.Run("absent key", func(t *testing.T) {
-		absent := addrN(9)
-		_, found := stateView.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyNonce, absent[:]))
-		require.False(t, found)
-	})
-
-	t.Run("code hash of an account with no code", func(t *testing.T) {
-		_, found := stateView.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyCodeHash, eoa[:]))
-		require.False(t, found,
-			"Get reports what is stored; substituting EmptyCodeHash here is GetCodeHash's job")
-	})
 }

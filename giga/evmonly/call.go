@@ -29,7 +29,13 @@ func (e *Executor) Call(ctx context.Context, blockCtx BlockContext, msg *core.Me
 // CallAt executes msg as a read-only EVM message call against the state view
 // holds, with overrides applied, and returns the execution result. It persists
 // no state change.
-func (e *Executor) CallAt(ctx context.Context, view gigatypes.EVMStateView, blockCtx BlockContext, msg *core.Message, overrides abevm.CallOverrides) (*core.ExecutionResult, error) {
+func (e *Executor) CallAt(
+	ctx context.Context,
+	view gigatypes.StateView,
+	blockCtx BlockContext,
+	msg *core.Message,
+	overrides abevm.CallOverrides,
+) (*core.ExecutionResult, error) {
 	chainConfig := e.chainConfig(blockCtx)
 	if err := validateBlockContext(chainConfig, blockCtx); err != nil {
 		return nil, err

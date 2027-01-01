@@ -1,6 +1,8 @@
 package types
 
 import (
+	"math/big"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 )
@@ -57,18 +59,9 @@ type RawStateView interface {
 	Close()
 }
 
-// StateView is a RawStateView that also decodes module keys and EVM state.
+// StateView is a read-only, point-in-time view of the state as of one block, with the same lifetime, thread
+// safety and error guarantees as RawStateView.
 type StateView interface {
-	RawStateView
-	EVMStateView
-
-	// Get returns the value stored under module's key, and whether it was found. The code-hash key of an
-	// account with no code is not found.
-	Get(module string, key []byte) ([]byte, bool)
-}
-
-// EVMStateView is a read-only snapshot of EVM state with the same lifetime and read guarantees as RawStateView.
-type EVMStateView interface {
 	// GetBlockHeight returns the block height of this view.
 	GetBlockHeight() int64
 
@@ -109,6 +102,24 @@ type EVMStateView interface {
 	// ReadAccount returns addr's balance, nonce and code hash in one lookup, or false when
 	// AccountExists would. CodeHash is EmptyCodeHash for an account with no code, matching GetCodeHash.
 	ReadAccount(addr Address) (Account, bool)
+
+	//////////////////////////////////////////////////////////////////////////////////////////////////////////////
+	// Accessors for miscellaneous state that has no 1-1 mapping to a pure EVM implementation. Each describes the //
+	// block at the view's height. At height 0, the empty state, each returns zero or empty.                      //
+	//////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+	// BaseFee returns the base fee the block ran at.
+	BaseFee() *big.Int
+
+	// GasUsed returns the gas the block used.
+	GasUsed() uint64
+
+	// GasLimit returns the block's gas limit.
+	GasLimit() uint64
+
+	// ScheduledBaseFees returns the base fees set for the blocks after this one, in height order, starting with
+	// the next block.
+	ScheduledBaseFees() []*big.Int
 }
 
 // Account is an account's balance, nonce and code hash, as returned by ReadAccount.

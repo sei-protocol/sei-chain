@@ -171,75 +171,6 @@ func EncodeMemoryStoreChangeSet(changes StateChangeSet) ([]*proto.NamedChangeSet
 	}}, nil
 }
 
-// StreamMemoryStoreChangeSet validates changes and passes each encoded pair in
-// canonical order (balances, nonces, code, storage) to visit without allocating
-// intermediate proto.NamedChangeSet slices. Slices passed to visit are reused
-// across calls and must not be retained.
-func StreamMemoryStoreChangeSet(changes StateChangeSet, visit func(key []byte, delete bool, value []byte)) error {
-	if err := validateMemoryStoreChangeSet(changes); err != nil {
-		return err
-	}
-
-	var accountKey [memoryStoreAccountKeyLen]byte
-	var balanceVal [common.HashLength]byte
-	var zeroVal [common.HashLength]byte
-	accountKey[0] = memoryStoreBalanceKey
-	for i := range changes.Accounts {
-		change := &changes.Accounts[i]
-		if !change.BalanceChanged() {
-			continue
-		}
-		copy(accountKey[1:], change.Address[:])
-		if change.Account.Balance != nil {
-			change.Account.Balance.FillBytes(balanceVal[:])
-			visit(accountKey[:], false, balanceVal[:])
-		} else {
-			visit(accountKey[:], false, zeroVal[:])
-		}
-	}
-
-	var nonceVal [8]byte
-	accountKey[0] = memoryStoreNonceKey
-	for i := range changes.Accounts {
-		change := &changes.Accounts[i]
-		if !change.NonceChanged() {
-			continue
-		}
-		copy(accountKey[1:], change.Address[:])
-		binary.BigEndian.PutUint64(nonceVal[:], change.Account.Nonce)
-		visit(accountKey[:], false, nonceVal[:])
-	}
-
-	accountKey[0] = memoryStoreCodeKey
-	for i := range changes.Accounts {
-		change := &changes.Accounts[i]
-		if !change.CodeChanged() {
-			continue
-		}
-		copy(accountKey[1:], change.Address[:])
-		code := change.Account.Code
-		if len(code) == 0 {
-			visit(accountKey[:], true, nil)
-		} else {
-			visit(accountKey[:], false, code)
-		}
-	}
-
-	var storageKey [memoryStoreStorageKeyLen]byte
-	storageKey[0] = memoryStoreStorageKeyKind
-	for i := range changes.Storage {
-		change := &changes.Storage[i]
-		copy(storageKey[1:memoryStoreAccountKeyLen], change.Address[:])
-		copy(storageKey[memoryStoreAccountKeyLen:], change.Key[:])
-		if change.Delete {
-			visit(storageKey[:], true, nil)
-		} else {
-			visit(storageKey[:], false, change.Value[:])
-		}
-	}
-	return nil
-}
-
 type memoryStoreChangeSetBuilder struct {
 	pairs       []proto.KVPair
 	pairPtrs    []*proto.KVPair
@@ -577,72 +508,35 @@ func (s *memoryStoreSnapshot) GetBlockHeight() int64 {
 	return s.height
 }
 
-func (s *memoryStoreSnapshot) Get(module string, key []byte) ([]byte, bool) {
-	s.requireOpen()
-	if module != MemoryStoreChangeSetName || len(key) == 0 {
-		return nil, false
-	}
+// BaseFee returns zero at height 0 and panics above it: a memory store holds no block info.
+func (s *memoryStoreSnapshot) BaseFee() *big.Int {
+	s.requireNoBlockInfo()
+	return new(big.Int)
+}
 
-	switch key[0] {
-	case memoryStoreBalanceKey:
-		if len(key) != memoryStoreAccountKeyLen {
-			return nil, false
-		}
-		address := common.Address(key[1:])
-		s.store.mu.RLock()
-		value, ok := latestMemoryStoreValue(s.store.balances[address], s.height)
-		s.store.mu.RUnlock()
-		if !ok {
-			return nil, false
-		}
-		encoded := make([]byte, common.HashLength)
-		copy(encoded, value.value[:])
-		return encoded, true
-	case memoryStoreNonceKey:
-		if len(key) != memoryStoreAccountKeyLen {
-			return nil, false
-		}
-		address := common.Address(key[1:])
-		s.store.mu.RLock()
-		value, ok := latestMemoryStoreValue(s.store.nonces[address], s.height)
-		s.store.mu.RUnlock()
-		if !ok {
-			return nil, false
-		}
-		encoded := make([]byte, 8)
-		binary.BigEndian.PutUint64(encoded, value.value)
-		return encoded, true
-	case memoryStoreCodeKey:
-		if len(key) != memoryStoreAccountKeyLen {
-			return nil, false
-		}
-		address := common.Address(key[1:])
-		s.store.mu.RLock()
-		value, ok := latestMemoryStoreValue(s.store.code[address], s.height)
-		s.store.mu.RUnlock()
-		if !ok || value.delete {
-			return nil, false
-		}
-		return cloneBytes(value.value), true
-	case memoryStoreStorageKeyKind:
-		if len(key) != memoryStoreStorageKeyLen {
-			return nil, false
-		}
-		storageKey := memoryStoreStorageKey{
-			address: common.Address(key[1:memoryStoreAccountKeyLen]),
-			slot:    common.Hash(key[memoryStoreAccountKeyLen:]),
-		}
-		s.store.mu.RLock()
-		value, valueOK := latestMemoryStoreValue(s.store.storage[storageKey], s.height)
-		s.store.mu.RUnlock()
-		if !valueOK || value.delete {
-			return nil, false
-		}
-		encoded := make([]byte, common.HashLength)
-		copy(encoded, value.value[:])
-		return encoded, true
-	default:
-		return nil, false
+// GasUsed returns zero at height 0 and panics above it: a memory store holds no block info.
+func (s *memoryStoreSnapshot) GasUsed() uint64 {
+	s.requireNoBlockInfo()
+	return 0
+}
+
+// GasLimit returns zero at height 0 and panics above it: a memory store holds no block info.
+func (s *memoryStoreSnapshot) GasLimit() uint64 {
+	s.requireNoBlockInfo()
+	return 0
+}
+
+// ScheduledBaseFees returns none at height 0 and panics above it: a memory store holds no block info.
+func (s *memoryStoreSnapshot) ScheduledBaseFees() []*big.Int {
+	s.requireNoBlockInfo()
+	return nil
+}
+
+// requireNoBlockInfo panics unless the snapshot is at height 0, the only height whose block info a memory store
+// can answer.
+func (s *memoryStoreSnapshot) requireNoBlockInfo() {
+	if s.GetBlockHeight() != 0 {
+		panic(fmt.Sprintf("memory store holds no block info for height %d", s.height))
 	}
 }
 

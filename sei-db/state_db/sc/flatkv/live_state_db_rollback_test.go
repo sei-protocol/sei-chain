@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
 	seidbconfig "github.com/sei-protocol/sei-chain/sei-db/config"
 	"github.com/sei-protocol/sei-chain/sei-db/controller"
 	gigatypes "github.com/sei-protocol/sei-chain/sei-db/state_db/giga/types"
@@ -19,12 +18,12 @@ import (
 // rollbackTestCheckpointConfig is the snapshot schedule the live state DBs in these tests commit and roll back on.
 var rollbackTestCheckpointConfig = seidbconfig.CheckpointConfig{BlockInterval: 1_000}
 
-var _ gigatypes.StateView = emptyStateView{}
+var _ gigatypes.RawStateView = emptyStateView{}
 
-// emptyStateView is a StateView holding no keys. Only the raw reads are supported.
+// emptyStateView is a RawStateView holding no keys. Only BatchGetRaw() is supported.
 type emptyStateView struct {
-	// Left nil, so every read other than the raw reads panics.
-	gigatypes.StateView
+	// Left nil, so every read other than BatchGetRaw() panics.
+	gigatypes.RawStateView
 
 	// The block height the view reports.
 	height int64
@@ -155,8 +154,7 @@ func TestRollBackLiveStateDBToZero(t *testing.T) {
 	require.Zero(t, rolledBack.Version())
 	view := openStateView(rolledBack)
 	defer view.Close()
-	_, ok := view.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyNonce, gigatypes.Address{1}.Bytes()))
-	require.False(t, ok, "block 1's state must be gone")
+	require.False(t, view.AccountExists(gigatypes.Address{1}), "block 1's state must be gone")
 }
 
 // An empty state WAL stands at any height, so a live state DB holding state with no WAL to replay rolls back to
@@ -202,9 +200,8 @@ func TestRollBackLiveStateDBReplaysForwardFromItsOwnHeight(t *testing.T) {
 	require.DirExists(t, filepath.Join(cfg.DataDir, snapshotName(1)))
 	view := openStateView(rolledBack)
 	defer view.Close()
-	got, ok := view.Get(keys.EVMStoreKey, keys.BuildEVMKey(keys.EVMKeyNonce, gigatypes.Address{108}.Bytes()))
-	require.True(t, ok, "the live state DB replayed forward from 8, so the working copy it held there is kept")
-	require.NotEmpty(t, got)
+	require.True(t, view.AccountExists(gigatypes.Address{108}),
+		"the live state DB replayed forward from 8, so the working copy it held there is kept")
 }
 
 // The live state DB comes up on the version its own files hold, which a commit whose WAL write outlived the crash

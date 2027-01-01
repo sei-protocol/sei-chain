@@ -83,16 +83,28 @@ func (s *executionState) drainSetupWrites(counters identifierCounters) blockWrit
 	return s.setupWrites.drainToChangeSet(counters)
 }
 
-// Get reads a key from the newest committed block.
+// Read reads a key from the newest committed block, discarding the value: the read is the work being measured.
 //
 // Every read goes to the state DB. There is deliberately nothing in memory in front of it: the read
 // throughput of the DB is what this benchmark exists to measure, so a read answered from a map is a
 // read that did not get measured. Answering from the block being executed cost most of that
 // measurement, because every transaction reads the fee account and every transaction writes it.
 //
-// Safe to call concurrently with other calls to Get, but not with commitBlock.
-func (s *executionState) Get(key []byte) ([]byte, bool) {
-	return s.view.Get(keys.EVMStoreKey, key)
+// Safe to call concurrently with other calls to Read, but not with commitBlock.
+func (s *executionState) Read(key []byte) {
+	kind, keyBytes := keys.ParseEVMKey(key)
+	switch kind {
+	case keys.EVMKeyNonce, keys.EVMKeyCodeHash, keys.EVMKeyBalance:
+		s.view.ReadAccount(gigatypes.Address(keyBytes))
+	case keys.EVMKeyStorage:
+		s.view.GetStorage(
+			gigatypes.Address(keyBytes[:keys.AddressLen]),
+			gigatypes.Hash(keyBytes[keys.AddressLen:]))
+	case keys.EVMKeyCode:
+		s.view.GetCode(gigatypes.Address(keyBytes))
+	default:
+		panic(fmt.Sprintf("gigasim: read of unsupported key %x", key))
+	}
 }
 
 // commitBlock writes a block's changeset to the state DB as blockNum, reopens the read view over it,
@@ -101,7 +113,7 @@ func (s *executionState) Get(key []byte) ([]byte, bool) {
 // The changeset arrives already assembled — by the generator during a run, by setup before one — so
 // this performs no work of its own ahead of the commit.
 //
-// Must not run concurrently with Put or Get.
+// Must not run concurrently with Put() or Read().
 func (s *executionState) commitBlock(blockNum int64, writes blockWrites) error {
 	// SC and SS are handed the same changeset, so the volume they take in is the same. SS is reported
 	// only when it is open, which is what makes it fall to zero on a validator's stack rather than

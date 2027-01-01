@@ -17,9 +17,19 @@ type readCountingView struct {
 	reads int
 }
 
-func (v *readCountingView) Get(_ string, _ []byte) ([]byte, bool) {
+func (v *readCountingView) ReadAccount(gigatypes.Address) (gigatypes.Account, bool) {
 	v.reads++
-	return nil, false
+	return gigatypes.Account{}, false
+}
+
+func (v *readCountingView) GetStorage(gigatypes.Address, gigatypes.Hash) gigatypes.Hash {
+	v.reads++
+	return gigatypes.Hash{}
+}
+
+func (v *readCountingView) GetCode(gigatypes.Address) []byte {
+	v.reads++
+	return nil
 }
 
 func (v *readCountingView) GetBlockHeight() int64 { return 0 }
@@ -36,7 +46,7 @@ func newTestState() (*executionState, *readCountingView) {
 // TestReadsAlwaysReachTheStateDB pins the property the benchmark's fidelity rests on: no read is
 // served from memory, not even one whose key this block writes.
 //
-// The regression it guards against is real and shipped once: Get answered from the block being
+// The regression it guards against is real and shipped once: Read() answered from the block being
 // executed, and because every transaction reads the fee account while every transaction writes it,
 // roughly a sixth of a run's reads never reached the DB at all.
 func TestReadsAlwaysReachTheStateDB(t *testing.T) {
@@ -46,9 +56,7 @@ func TestReadsAlwaysReachTheStateDB(t *testing.T) {
 	key := testAccountKey(1)
 	state.Put(key, []byte("staged"))
 
-	value, found := state.Get(key)
-	require.Nil(t, value)
-	require.False(t, found, "the view serves no reads, so a read that reached it cannot have found one")
+	state.Read(key)
 	require.Equal(t, 1, view.reads, "the read must have reached the view")
 }
 

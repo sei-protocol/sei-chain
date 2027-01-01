@@ -180,6 +180,8 @@ func (a *testApp) SigningKey(addr common.Address) [32]byte {
 type accountApp interface {
 	abevm.Application
 	SigningKey(common.Address) [32]byte
+	// Returns the app hash after the latest finalized block.
+	AppHash() types.AppHash
 }
 
 func (a *testApp) Cfg() *Config {
@@ -326,7 +328,7 @@ func (env *testEnv) Run(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("app.FinalizeBlock(): %w", err)
 			}
-			appHash := env.app.Info().LastBlockAppHash
+			appHash := env.accounts.AppHash()
 			if err := env.data.PushAppHash(ctx, i, appHash); err != nil {
 				return err
 			}
@@ -1455,8 +1457,12 @@ func TestInsertTx_AdmissionAfterExecution(t *testing.T) {
 }
 
 func (a *testApp) Info() *abevm.ResponseInfo {
+	return &abevm.ResponseInfo{}
+}
+
+func (a *testApp) AppHash() types.AppHash {
 	for inner := range a.inner.Lock() {
-		return &abevm.ResponseInfo{LastBlockAppHash: slices.Clone(inner.appHash)}
+		return slices.Clone(inner.appHash)
 	}
 	panic("unreachable")
 }

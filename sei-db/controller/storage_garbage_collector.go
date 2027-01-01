@@ -38,31 +38,40 @@ type StorageGarbageCollector struct {
 	stores GigaPrunableStores
 	// runnableStores holds the non-nil stores, which together set the rollback floor.
 	runnableStores []controllertypes.PrunableStore
-	ctx            context.Context
-	stopCh         chan struct{}
-	wg             sync.WaitGroup
+	// Grants how far the local stores that read views use may be pruned, and reports views held too long.
+	localViewReferenceCounter *ViewReferenceCounter
+	ctx                       context.Context
+	stopCh                    chan struct{}
+	wg                        sync.WaitGroup
 }
 
 // NewStorageGarbageCollector starts a collector that prunes stores every cfg.PruneInterval until
-// Close is called or ctx is cancelled. Both ctx and cfg are required.
+// Close is called or ctx is cancelled.
 func NewStorageGarbageCollector(
 	ctx context.Context,
 	cfg *config.StorageGarbageCollectorConfig,
 	stores GigaPrunableStores,
+	// Holds the local reservations of the open read views. The local historical state, receipt and block stores
+	// are never pruned past what it grants.
+	localViewReferenceCounter *ViewReferenceCounter,
 ) (*StorageGarbageCollector, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("context is required")
+	}
+	if localViewReferenceCounter == nil {
+		return nil, fmt.Errorf("local view reference counter is required")
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid storage garbage collector config: %w", err)
 	}
 
 	s := &StorageGarbageCollector{
-		config:         cfg,
-		stores:         stores,
-		runnableStores: stores.runnableStores(),
-		ctx:            ctx,
-		stopCh:         make(chan struct{}),
+		config:                    cfg,
+		stores:                    stores,
+		runnableStores:            stores.runnableStores(),
+		localViewReferenceCounter: localViewReferenceCounter,
+		ctx:                       ctx,
+		stopCh:                    make(chan struct{}),
 	}
 	s.wg.Add(1)
 	go s.run()
@@ -92,6 +101,7 @@ func (s *StorageGarbageCollector) run() {
 			if err := s.prune(); err != nil {
 				logger.Error("prune cycle failed", "err", err)
 			}
+			s.reportStaleViews()
 		}
 	}
 }
@@ -118,20 +128,40 @@ func (s *StorageGarbageCollector) prune() error {
 
 	cfg := s.config
 	defaultLookback := cfg.LookbackWindow
+	historicalStateHeight := pruneHeight(rollbackFloor, cfg.HistoricalStateLookbackWindow.Or(defaultLookback))
+	receiptHeight := pruneHeight(rollbackFloor, cfg.ReceiptDBLookbackWindow.Or(defaultLookback))
+	blockHeight := pruneHeight(rollbackFloor, cfg.BlockDBLookbackWindow.Or(defaultLookback))
+	// Read views use these three stores, so open views can hold back their pruning.
+	readViewPruneLimit := s.localViewReferenceCounter.RequestPrune(
+		max(historicalStateHeight, receiptHeight, blockHeight))
+
 	return errors.Join(
 		setPruningHeight("LiveStateStore", s.stores.LiveStateStore, rollbackFloor),
 		setPruningHeight("StateWAL", s.stores.StateWAL,
 			pruneHeight(rollbackFloor, cfg.StateWALLookbackWindow.Or(defaultLookback))),
 		setPruningHeight("HistoricalStateStore", s.stores.HistoricalStateStore,
-			pruneHeight(rollbackFloor, cfg.HistoricalStateLookbackWindow.Or(defaultLookback))),
+			min(historicalStateHeight, readViewPruneLimit)),
 		// ReceiptDB precedes BlockDB: the EVM RPC serves a receipt only together with its block.
-		setPruningHeight("ReceiptDB", s.stores.ReceiptStore,
-			pruneHeight(rollbackFloor, cfg.ReceiptDBLookbackWindow.Or(defaultLookback))),
-		setPruningHeight("BlockDB", s.stores.BlockStore,
-			pruneHeight(rollbackFloor, cfg.BlockDBLookbackWindow.Or(defaultLookback))),
+		setPruningHeight("ReceiptDB", s.stores.ReceiptStore, min(receiptHeight, readViewPruneLimit)),
+		setPruningHeight("BlockDB", s.stores.BlockStore, min(blockHeight, readViewPruneLimit)),
 		setPruningHeight("AppHashVault", s.stores.HashVault,
 			pruneHeight(rollbackFloor, cfg.AppHashVaultLookbackWindow.Or(defaultLookback))),
 	)
+}
+
+// reportStaleViews logs every read view held longer than the stale threshold, and records how many there are and
+// how old the oldest is.
+func (s *StorageGarbageCollector) reportStaleViews() {
+	staleViews := s.localViewReferenceCounter.GetStaleViews(time.Now())
+	for _, view := range staleViews {
+		logger.Warn("read view held longer than the stale threshold",
+			"name", view.Name, "serial", view.Serial, "age", view.Age)
+	}
+	var oldestAge time.Duration
+	if len(staleViews) > 0 {
+		oldestAge = staleViews[0].Age
+	}
+	recordStaleViews(len(staleViews), oldestAge)
 }
 
 // setPruningHeight sets store's pruning height, doing nothing for a nil store or a height of 0.

@@ -207,7 +207,7 @@ func TestOfflinePruneAfterBelowRetentionFloor(t *testing.T) {
 
 	cfg := offlineCfg(dir)
 	cfg.ExternalPruning = true // drive SetPruningHeight directly, no jittered background pruner racing the test
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 
 	addr := common.HexToAddress("0xc0de")
@@ -244,7 +244,7 @@ func TestOfflinePruneAfterToZero(t *testing.T) {
 
 	cfg := offlineCfg(dir)
 	cfg.ExternalPruning = true // drive SetPruningHeight directly, no jittered background pruner racing the test
-	store, err := littidx.NewReceiptStore(cfg)
+	store, err := littidx.NewReceiptStore(cfg, 0)
 	require.NoError(t, err)
 
 	addr := common.HexToAddress("0xc0de")

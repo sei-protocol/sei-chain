@@ -121,7 +121,11 @@ type Block struct {
 	// UnixNano is the block's unix time in nanoseconds.
 	UnixNano uint64
 	GasUsed  uint64
+	GasLimit uint64
 	BaseFee  *big.Int
+	// ScheduledBaseFees holds the base fees set for the blocks after this one, in height order, starting with the
+	// next block. It is empty for a block whose state records none.
+	ScheduledBaseFees []*big.Int
 	// Txs holds the canonical encoding of each of the block's transactions, in the block's order.
 	Txs [][]byte
 }

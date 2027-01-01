@@ -302,7 +302,7 @@ func (s flatKVStateDB) OpenView() gigatypes.StateView { return stateview.New(s.C
 func (flatKVStateDB) OpenViewAt(int64) (gigatypes.StateView, bool) { return nil, false }
 
 func (s flatKVStateDB) CommitStateChanges(blockNum int64, changes *gigatypes.StateChangeSet) error {
-	prior := s.OpenView()
+	prior := s.OpenView().(gigatypes.RawStateView)
 	mutations, err := flatkv.MutationsFromStateChangeSet(changes, uint64(blockNum), prior, s.cfg)
 	prior.Close()
 	if err != nil {
