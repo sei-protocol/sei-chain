@@ -120,7 +120,7 @@ func (blockExec *BlockExecutor) CreateProposalBlock(
 	// Fetch a limited amount of valid txs
 	maxDataBytes := types.MaxDataBytes(maxBytes, evSize, state.Validators.Size())
 
-	txs, _ := blockExec.mempool.ReapTxs(mempool.ReapLimits{
+	txs, _ := blockExec.mempool.ReapTxs(height, mempool.ReapLimits{
 		MaxBytes:        utils.Some(maxDataBytes),
 		MaxGasWanted:    utils.Some(maxGasWanted),
 		MaxGasEstimated: utils.Some(maxGas),

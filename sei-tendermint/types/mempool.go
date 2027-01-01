@@ -24,6 +24,8 @@ var (
 	// ErrTxInsufficientFunds is returned when the tx would replace a ready tx with the same nonce
 	// but the sender cannot afford it.
 	ErrTxInsufficientFunds = fmt.Errorf("%w: insufficient funds", ErrTxInCache)
+	// ErrTxPastTimeout is returned when no later block can execute the tx because of its timeout height.
+	ErrTxPastTimeout = errors.New("tx is past its timeout height")
 )
 
 // TxHash is the fixed length array hash used as an index.

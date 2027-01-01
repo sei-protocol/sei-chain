@@ -26,6 +26,9 @@ var ErrTxInCache = types.ErrTxInCache
 // ErrTxTooLarge defines an error when a transaction is too big to be sent to peers.
 var ErrTxTooLarge = errors.New("tx too large")
 
+// ErrTxPastTimeout is returned when no later block can execute the transaction because of its timeout height.
+var ErrTxPastTimeout = types.ErrTxPastTimeout
+
 // MinTxsPerBlock is how many txs we will attempt to have in a block if there's still space.
 // MinGasEVMTx is the minimum the gas estimate can be for an EVM tx to be considered valid.
 const (
@@ -364,12 +367,13 @@ func (txmp *TxMempool) CheckTx(ctx context.Context, tx types.Tx) (*abci.Response
 		estimatedGas = res.GasWanted
 	}
 	wtx := &WrappedTx{
-		hashedTx:     hTx,
-		timestamp:    time.Now().UTC(),
-		height:       txmp.height,
-		priority:     res.Priority,
-		estimatedGas: estimatedGas,
-		gasWanted:    res.GasWanted,
+		hashedTx:      hTx,
+		timestamp:     time.Now().UTC(),
+		height:        txmp.height,
+		priority:      res.Priority,
+		estimatedGas:  estimatedGas,
+		gasWanted:     res.GasWanted,
+		timeoutHeight: res.TimeoutHeight,
 	}
 	if res.IsEVM {
 		wtx.evm = utils.Some(evmTx{
@@ -387,6 +391,14 @@ func (txmp *TxMempool) CheckTx(ctx context.Context, tx types.Tx) (*abci.Response
 		txmp.txStore.MarkInvalid(hTx.Hash())
 		Global.FailedTxsAt().Add(1)
 		return nil, err
+	}
+
+	// The app checks the timeout against the last committed height, but the next block is the
+	// earliest one that can include wtx.
+	if nextHeight := txmp.height + 1; wtx.pastTimeout(nextHeight) {
+		txmp.txStore.MarkInvalid(hTx.Hash())
+		Global.FailedTxsAt().Add(1)
+		return nil, fmt.Errorf("%w: next block height is %d", ErrTxPastTimeout, nextHeight)
 	}
 
 	if err := txmp.txStore.Insert(wtx); err != nil {
@@ -416,7 +428,8 @@ func (txmp *TxMempool) Flush() {
 	Global.TotalTxsSizeBytesAt().Set(0)
 }
 
-// ReapTxs returns a list of transactions within the provided constraints and their total gas estimate.
+// ReapTxs returns a list of transactions that are not past their timeout height in a block at height,
+// within the provided constraints, and their total gas estimate.
 // The returned list starts with EVM transactions (in priority order),
 // followed by non-EVM transactions (in priority order).
 // There are 4 types of constraints.
@@ -428,8 +441,8 @@ func (txmp *TxMempool) Flush() {
 //
 // NOTE: Transactions are removed from the mempool iff remove == true.
 // Either way, the transactions stay in the LRU cache.
-func (txmp *TxMempool) ReapTxs(limits ReapLimits, remove bool) (types.Txs, int64) {
-	txs, gasEstimate := txmp.txStore.Reap(limits, remove)
+func (txmp *TxMempool) ReapTxs(height int64, limits ReapLimits, remove bool) (types.Txs, int64) {
+	txs, gasEstimate := txmp.txStore.Reap(height, limits, remove)
 	if remove {
 		Global.SizeAt().Set(int64(txmp.NumTxsNotPending()))
 		Global.PendingSizeAt().Set(int64(txmp.PendingSize()))

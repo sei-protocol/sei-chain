@@ -220,7 +220,7 @@ func (e *testEnv) assertState(t *testing.T) {
 	readyTxs := e.txStore.ReadyTxs()
 	require.ElementsMatch(t, toTxs(expectedReady), toTxs(readyTxs))
 
-	reaped, _ := e.txStore.Reap(ReapLimits{MaxTxs: utils.Some(uint64(len(e.byHash)))}, false)
+	reaped, _ := e.txStore.Reap(1, ReapLimits{MaxTxs: utils.Some(uint64(len(e.byHash)))}, false)
 	require.ElementsMatch(t, toTxs(expectedReady), reaped)
 
 	var listedTxs types.Txs

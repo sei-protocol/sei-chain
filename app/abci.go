@@ -19,6 +19,7 @@ import (
 	sdkerrors "github.com/sei-protocol/sei-chain/sei-cosmos/types/errors"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/types/legacytm"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	tmutils "github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 func (app *App) BeginBlock(
@@ -182,9 +183,19 @@ func (app *App) CheckTx(ctx context.Context, req *abci.RequestCheckTxV2) *abci.R
 		SeiSenderAddress:   txCtx.SeiSenderAddress(),
 		IsEVM:              txCtx.IsEVM(),
 		EVMRequiredBalance: bigIntToUint256(txCtx.EVMRequiredBalance()),
+		TimeoutHeight:      txTimeoutHeight(tx),
 	}
 
 	return res
+}
+
+// txTimeoutHeight returns the last block height at which tx may execute, if tx sets one.
+func txTimeoutHeight(tx sdk.Tx) tmutils.Option[uint64] {
+	timeoutTx, ok := tx.(sdk.TxWithTimeoutHeight)
+	if !ok || timeoutTx.GetTimeoutHeight() == 0 {
+		return tmutils.None[uint64]()
+	}
+	return tmutils.Some(timeoutTx.GetTimeoutHeight())
 }
 
 func (app *App) EvmNonce(evmAddr common.Address) uint64 {

@@ -110,6 +110,13 @@ func CheckTendermintError(err error, tx tmtypes.Tx) *sdk.TxResponse {
 			TxHash:    txHash,
 		}
 
+	case strings.Contains(errStr, strings.ToLower(tmtypes.ErrTxPastTimeout.Error())):
+		return &sdk.TxResponse{
+			Code:      sdkerrors.ErrTxTimeoutHeight.ABCICode(),
+			Codespace: sdkerrors.ErrTxTimeoutHeight.Codespace(),
+			TxHash:    txHash,
+		}
+
 	default:
 		return nil
 	}
