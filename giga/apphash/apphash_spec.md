@@ -63,35 +63,42 @@ The EVM chain ID of the chain the block belongs to.
 
 ### `blockHeight`
 
-The Autobahn global block number of the block.
+The Autobahn road height of the block: the `height` of its road block header. Execution runs each road block as
+one EVM block, so this is also the EVM block number.
 
 ### `blockHash`
 
-The hash Autobahn assigns to the block's lane header, and the block hash execution exposes to the EVM.
+The hash Autobahn assigns to the block's road block header, and the block hash execution exposes to the EVM.
 
 ```
 blockHash(N) = SHA-256(encodeHeader(header(N)))
 ```
 
-The header contains these fields, in the order they are encoded:
+The header is the `RoadBlockHeader` message of the
+[Autobahn schema](../../sei-tendermint/internal/autobahn/autobahn.proto). It contains these fields, in the order
+they are encoded:
 
-| Field          | Encoding      | Meaning                                                                                                |
-|----------------|---------------|--------------------------------------------------------------------------------------------------------|
-| `block_number` | `varint(u64)` | The block's number within its lane, from 0. It is not `blockHeight`, which is the global block number. |
-| `parent_hash`  | 32 bytes      | Hash of the previous header in the same lane, or 32 zero bytes when `block_number` is 0.               |
-| `payload_hash` | 32 bytes      | SHA-256 over the encoding of the block's payload, defined below.                                       |
-| `validator`    | 32 bytes      | Ed25519 public key of the validator whose lane produced the block.                                     |
-| `joined`       | `varint(u64)` | Epoch in which that validator most recently joined the committee.                                      |
+| Field         | Encoding         | Meaning                                                                                                                              |
+|---------------|------------------|--------------------------------------------------------------------------------------------------------------------------------------|
+| `timestamp`   | message          | Time of the road block, split into `seconds`, the Unix seconds, and `nanos`, the sub-second part in nanoseconds (`0 … 999,999,999`). |
+| `lane_ranges` | repeated message | The lane blocks the road block commits, as one range per lane, defined below.                                                        |
+| `epoch_index` | `varint(u64)`    | Epoch the road block belongs to.                                                                                                     |
+| `height`      | `varint(u64)`    | Road height of the road block. It is `blockHeight`.                                                                                  |
+| `parent_hash` | 32 bytes         | Hash of the previous road block header. Absent only in the header of the first road block of the chain.                              |
+| `chain_id`    | `varint(u64)`    | EVM chain ID. It is `chainID`.                                                                                                       |
 
-`validator` and `joined` together are `laneID`, the lane that produced the block. They are encoded last.
+Each lane range contains these fields, in the order they are encoded:
 
-The payload holds:
+| Field       | Encoding      | Meaning                                                                                              |
+|-------------|---------------|------------------------------------------------------------------------------------------------------|
+| `first`     | `varint(u64)` | Number, within the lane and from 0, of the first lane block in the range.                            |
+| `next`      | `varint(u64)` | Number of the lane block after the last one in the range. It equals `first` when the range is empty. |
+| `last_hash` | 32 bytes      | Hash of the header of the last lane block in the range, or 32 zero bytes when the range is empty.    |
+| `validator` | 32 bytes      | Ed25519 public key of the validator that owns the lane.                                              |
+| `joined`    | `varint(u64)` | Epoch in which that validator most recently joined the committee.                                    |
 
-- `createdAt`: the time the producer created the block, split into `seconds`, the Unix seconds, and `nanos`,
-  the sub-second part in nanoseconds (`0 … 999,999,999`).
-- `txs`: the block's transactions in block order, each as its raw bytes.
-- `totalGasWanted`: the total gas the transactions want.
-- `totalGasEstimated`: the total gas the producer estimated they would use.
+`validator` and `joined` together are `laneID`, the lane. They are encoded last. Lane ranges are encoded in
+increasing order of `validator`, then of `joined`.
 
 **Encoding.** Each field starts with a tag byte `(field_number << 3) | wire_type`, and fields are written in
 field-number order. Wire type `0` is a `varint`. Wire type `2` is length-delimited: the tag is followed by
@@ -100,63 +107,69 @@ field-number order. Wire type `0` is a `varint`. Wire type `2` is length-delimit
 | Tag    | Computed as     | Fields                                                          |
 |--------|-----------------|-----------------------------------------------------------------|
 | `0x08` | `(1 << 3) \| 0` | `seconds`                                                       |
-| `0x0a` | `(1 << 3) \| 2` | `createdAt`, `validator`, and the key inside `validator`        |
-| `0x10` | `(2 << 3) \| 0` | `block_number`, `joined`, `nanos`                               |
-| `0x1a` | `(3 << 3) \| 2` | `parent_hash`                                                   |
-| `0x22` | `(4 << 3) \| 2` | `payload_hash`                                                  |
+| `0x0a` | `(1 << 3) \| 2` | `timestamp`, `validator`, and the key inside `validator`        |
+| `0x10` | `(2 << 3) \| 0` | `nanos`, `first`, `joined`                                      |
+| `0x12` | `(2 << 3) \| 2` | each lane range                                                 |
+| `0x18` | `(3 << 3) \| 0` | `epoch_index`, `next`                                           |
+| `0x22` | `(4 << 3) \| 2` | `last_hash`                                                     |
+| `0x28` | `(5 << 3) \| 0` | `height`                                                        |
 | `0x2a` | `(5 << 3) \| 2` | `laneID`                                                        |
-| `0x32` | `(6 << 3) \| 2` | each transaction                                                |
-| `0x38` | `(7 << 3) \| 0` | `totalGasWanted`                                                |
-| `0x40` | `(8 << 3) \| 0` | `totalGasEstimated`                                             |
+| `0x32` | `(6 << 3) \| 2` | `parent_hash`                                                   |
+| `0x38` | `(7 << 3) \| 0` | `chain_id`                                                      |
 
 `0x20` is the length 32, not a tag. The `0x22` after the first `0x0a` in `laneID` is the length 34, the size of
-the key message, not the `payload_hash` tag.
+the key message, not the `last_hash` tag.
 
 ```
-encodeHeader(h) = 0x10 ‖ varint(h.block_number)
-                ‖ 0x1a ‖ 0x20 ‖ h.parent_hash
-                ‖ 0x22 ‖ 0x20 ‖ h.payload_hash
-                ‖ 0x2a ‖ varint(len(laneID(h))) ‖ laneID(h)
+encodeHeader(h) = 0x0a ‖ varint(len(timestamp(h))) ‖ timestamp(h)
+                ‖ 0x12 ‖ varint(len(laneRange(r))) ‖ laneRange(r)    for each r in h.lane_ranges, in order
+                ‖ 0x18 ‖ varint(h.epoch_index)
+                ‖ 0x28 ‖ varint(h.height)
+                ‖ 0x32 ‖ 0x20 ‖ h.parent_hash                        if h.parent_hash is present
+                ‖ 0x38 ‖ varint(h.chain_id)
 
-laneID(h)       = 0x0a ‖ 0x22 ‖ 0x0a ‖ 0x20 ‖ h.validator
-                ‖ 0x10 ‖ varint(h.joined)
+timestamp(h)    = 0x08 ‖ varint(h.seconds) ‖ 0x10 ‖ varint(h.nanos)
+
+laneRange(r)    = 0x10 ‖ varint(r.first)
+                ‖ 0x18 ‖ varint(r.next)
+                ‖ 0x22 ‖ 0x20 ‖ r.last_hash
+                ‖ 0x2a ‖ varint(len(laneID(r))) ‖ laneID(r)
+
+laneID(r)       = 0x0a ‖ 0x22 ‖ 0x0a ‖ 0x20 ‖ r.validator
+                ‖ 0x10 ‖ varint(r.joined)
 ```
 
-`len(laneID(h))` is `37 + len(varint(h.joined))`.
+`len(laneID(r))` is `37 + len(varint(r.joined))`.
+
+Every field that is present is encoded, including when its value is zero; a header with no lane ranges
+contributes no `lane_ranges` bytes. `seconds` is encoded as `varint` of its 64-bit two's-complement value and
+`nanos` as `varint` of its 32-bit two's-complement value, so a negative `seconds` encodes to 10 bytes.
+
+`last_hash` commits to every lane block in its range: a lane block header holds the hash of the previous header
+in its lane and the hash of its payload, which holds the transactions. Both are messages of the Autobahn schema,
+hashed over the same encoding.
+
+**Test vector.** `chain_id` is 1329, `epoch_index` is 7, `height` is 300, `parent_hash` is 32 bytes of `0x22`,
+and the time is `2024-01-01T00:00:00Z` (`seconds` 1704067200, `nanos` 0). The first lane range has `validator`
+32 bytes of `0x11`, `joined` 7, `first` 5, `next` 7, and `last_hash` 32 bytes of `0x33`. The second is empty and
+has `validator` 32 bytes of `0x44`, `joined` 0, and `first` and `next` 300.
 
 ```
-payload_hash     = SHA-256(encodePayload(p))
-
-encodePayload(p) = 0x0a ‖ varint(len(createdAt(p))) ‖ createdAt(p)
-                 ‖ 0x32 ‖ varint(len(tx)) ‖ tx          for each tx in p.txs, in order
-                 ‖ 0x38 ‖ varint(p.totalGasWanted)
-                 ‖ 0x40 ‖ varint(p.totalGasEstimated)
-
-createdAt(p)     = 0x08 ‖ varint(p.seconds) ‖ 0x10 ‖ varint(p.nanos)
+encodeHeader  = 0a08 088081c8ac06 1000
+                124e 1005 1807
+                     2220 3333333333333333333333333333333333333333333333333333333333333333
+                     2a26 0a220a20 1111111111111111111111111111111111111111111111111111111111111111 1007
+                1250 10ac02 18ac02
+                     2220 0000000000000000000000000000000000000000000000000000000000000000
+                     2a26 0a220a20 4444444444444444444444444444444444444444444444444444444444444444 1000
+                1807
+                28ac02
+                3220 2222222222222222222222222222222222222222222222222222222222222222
+                38b10a
+blockHash     = cd802b1e376b6acd7891b2727ddaa64c8141662318508cdfaa49a8291032e8bd
 ```
 
-Every field other than `txs` is encoded, including when its value is zero; a payload with no transactions
-contributes no `txs` bytes. `seconds` is encoded as `varint` of its 64-bit two's-complement value and `nanos`
-as `varint` of its 32-bit two's-complement value, so a negative `seconds` encodes to 10 bytes.
-
-**Test vector.** `validator` is 32 bytes of `0x11`, `joined` is 7, `block_number` is 300, `parent_hash` is 32
-bytes of `0x22`, and the payload was created at `2024-01-01T00:00:00Z` (`seconds` 1704067200, `nanos` 0) with
-transactions `01` and `0203`, `totalGasWanted` 21000, and `totalGasEstimated` 300.
-
-```
-encodePayload = 0a08 088081c8ac06 1000
-                320101
-                32020203
-                3888a401
-                40ac02
-payload_hash  = c5d7b958f7f6968694dc5b56438ec14a76dca8872c4d18fcfad4ee250805583a
-
-encodeHeader  = 10ac02
-                1a20 2222222222222222222222222222222222222222222222222222222222222222
-                2220 c5d7b958f7f6968694dc5b56438ec14a76dca8872c4d18fcfad4ee250805583a
-                2a26 0a220a20 1111111111111111111111111111111111111111111111111111111111111111 1007
-blockHash     = e94492a4ef3a399de10a1a2e06da1a224ecc91860e10be9b875fd9fee38bc31d
-```
+Verified by [`TestRoadBlockHeaderSpecVector`](../../sei-tendermint/autobahn/types/road_block_test.go).
 
 ### `stateHash`
 

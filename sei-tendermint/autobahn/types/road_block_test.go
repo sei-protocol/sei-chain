@@ -1,9 +1,11 @@
 package types
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"testing"
@@ -333,6 +335,44 @@ func TestRoadBlockHeaderVerifyWithParent(t *testing.T) {
 		require.Error(t, err)
 		require.False(t, errors.Is(err, ErrParentMismatch))
 	})
+}
+
+// The test vector of blockHash in giga/apphash/apphash_spec.md.
+func TestRoadBlockHeaderSpecVector(t *testing.T) {
+	laneRange := func(validator byte, joined, first, next uint64, lastHash byte) *pb.LaneRange {
+		return &pb.LaneRange{
+			LaneId: &pb.LaneID{
+				Validator: &pb.PublicKey{Ed25519: bytes.Repeat([]byte{validator}, 32)},
+				Joined:    new(joined),
+			},
+			First:    new(first),
+			Next:     new(next),
+			LastHash: bytes.Repeat([]byte{lastHash}, 32),
+		}
+	}
+	h, err := RoadBlockHeaderConv.Decode(&pb.RoadBlockHeader{
+		Timestamp: TimeConv.Encode(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)),
+		// In reverse order, because the encoding sorts the lane ranges by lane.
+		LaneRanges: []*pb.LaneRange{laneRange(0x44, 0, 300, 300, 0x00), laneRange(0x11, 7, 5, 7, 0x33)},
+		EpochIndex: new(uint64(7)),
+		Height:     new(uint64(300)),
+		ParentHash: bytes.Repeat([]byte{0x22}, 32),
+		ChainId:    new(uint64(1329)),
+	})
+	require.NoError(t, err)
+	want := "0a08088081c8ac061000" +
+		"124e10051807" +
+		"2220" + strings.Repeat("33", 32) +
+		"2a260a220a20" + strings.Repeat("11", 32) + "1007" +
+		"125010ac0218ac02" +
+		"2220" + strings.Repeat("00", 32) +
+		"2a260a220a20" + strings.Repeat("44", 32) + "1000" +
+		"1807" +
+		"28ac02" +
+		"3220" + strings.Repeat("22", 32) +
+		"38b10a"
+	require.Equal(t, want, hex.EncodeToString(hashable.MarshalCanonical(RoadBlockHeaderConv.Encode(h))))
+	require.Equal(t, "cd802b1e376b6acd7891b2727ddaa64c8141662318508cdfaa49a8291032e8bd", h.Hash().String())
 }
 
 // A header with no parent omits field 6 from its canonical encoding.
