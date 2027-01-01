@@ -33,6 +33,7 @@ func TestGetFinalizeBlockResponsePropagatesFullConsensusParams(t *testing.T) {
 		},
 		Validator: &tmproto.ValidatorParams{
 			PubKeyTypes: []string{"ed25519"},
+			LeaderRule:  1,
 		},
 		Version: &tmproto.VersionParams{
 			AppVersion: 1,

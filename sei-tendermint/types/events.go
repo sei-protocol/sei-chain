@@ -221,6 +221,7 @@ func (e EventDataNewBlock) ToLegacy() LegacyEventData {
 		if e.ResultFinalizeBlock.ConsensusParamUpdates.Validator != nil {
 			consensusParamUpdates.Validator = &types.ValidatorParams{
 				PubKeyTypes: e.ResultFinalizeBlock.ConsensusParamUpdates.Validator.PubKeyTypes,
+				LeaderRule:  e.ResultFinalizeBlock.ConsensusParamUpdates.Validator.LeaderRule,
 			}
 		}
 		if e.ResultFinalizeBlock.ConsensusParamUpdates.Version != nil {

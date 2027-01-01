@@ -17,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/sei-protocol/sei-chain/app/migration"
 	"github.com/sei-protocol/sei-chain/app/retiredauthz"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
 	sdk "github.com/sei-protocol/sei-chain/sei-cosmos/types"
@@ -45,6 +46,7 @@ const (
 )
 
 var (
+	v610OfflineValidatorParamsKey     = []byte(baseapp.Paramspace + "/" + string(baseapp.ParamStoreKeyValidatorParams))
 	v610OfflineDisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/" + string(paramstypes.ParamStoreKeyDisabledMsgTypeURLs))
 	v610OfflineMigrationRateKey       = []byte(migration.SubspaceName + "/" + string(migration.KeyNumKeysToMigratePerBlock))
 	v610OfflineUpgradeBlockTime       = time.Unix(1_700_000_000, 0).UTC()
@@ -150,9 +152,9 @@ func applyV610OfflineUpgradeCrashReplay(t *testing.T, root string, artifact offl
 // requireV610OfflineMigrated checks a reopened migrated database: the upgrade is
 // recorded, the authz version-map entry and store are gone, params is at
 // consensus version 3 with the disabled message type URLs stored as an empty
-// list, the EVM forks activate at the upgrade block's time, the CW pointers are
-// gone while the native pointer remains, and nothing else in the retained stores
-// changed.
+// list, the leader rule is set, the EVM forks activate at the upgrade block's time,
+// the CW pointers are gone while the native pointer remains, and nothing else in
+// the retained stores changed.
 func requireV610OfflineMigrated(t *testing.T, testApp *App, artifact offlineUpgradeArtifact) {
 	t.Helper()
 	requireV610OfflineAppliedName(t, testApp, artifact)
@@ -216,17 +218,18 @@ func requireV610OfflineReverseRegistryNamesNoContract(t *testing.T, store sdk.KV
 
 // requireV610OfflineParamsStore requires the committed params store to hold the
 // entries the source phase recorded, the disabled message type URLs as an empty
-// list, the migration rate, and nothing else.
+// list, the leader rule, the migration rate, and nothing else.
 func requireV610OfflineParamsStore(t *testing.T, testApp *App, before map[string]string) {
 	t.Helper()
 	require.Empty(t, testApp.ParamsKeeper.GetDisabledMsgTypeURLs(offlineUpgradeReadContext(testApp, testApp.LastBlockHeight())))
 	want := maps.Clone(before)
 	want[encodeOfflineUpgradeKey(v610OfflineDisabledMsgTypeURLsKey)] = base64.StdEncoding.EncodeToString([]byte("[]"))
+	want[encodeOfflineUpgradeKey(v610OfflineValidatorParamsKey)] = base64.StdEncoding.EncodeToString([]byte(`{"pub_key_types":["ed25519"],"leader_rule":1}`))
 	// BeginBlock stores the migration rate the first time it finds it unset. The source
 	// phase commits without running a block, so here that is the upgrade block.
 	want[encodeOfflineUpgradeKey(v610OfflineMigrationRateKey)] = base64.StdEncoding.EncodeToString([]byte(`"0"`))
 	require.Equal(t, want, snapshotCommittedOfflineUpgradeStore(t, testApp, paramstypes.StoreKey),
-		"v6.10 changed the params store beyond storing the disabled message type URLs")
+		"v6.10 changed the params store beyond storing the disabled message type URLs and the leader rule")
 }
 
 // requireV610OfflineEVMForksActivated requires every recorded EVM fork to activate
@@ -242,8 +245,9 @@ func requireV610OfflineEVMForksActivated(t *testing.T, testApp *App) {
 // v610OfflineTouchedKey reports the retained-store keys the v6.10 upgrade block is
 // specified to change: the plan and done entries of the upgrade store and the
 // authz and params entries of its module version map, the EVM fork activation
-// times, the bank entries block rewards move every block, and the
-// block time gov records every block for proposal deadlines.
+// times, the bank entries block rewards move every block, the block time gov
+// records every block for proposal deadlines, and the validator consensus
+// parameters, which hold the leader rule.
 func v610OfflineTouchedKey(storeName string, key []byte) bool {
 	switch storeName {
 	case upgradetypes.StoreKey:
@@ -256,6 +260,8 @@ func v610OfflineTouchedKey(storeName string, key []byte) bool {
 		return v610OfflineBlockRewardKey(key)
 	case govtypes.StoreKey:
 		return bytes.Equal(key, govtypes.DeadlineBoundaryBlockTimeKey)
+	case paramstypes.StoreKey:
+		return bytes.Equal(key, v610OfflineValidatorParamsKey)
 	}
 	return false
 }

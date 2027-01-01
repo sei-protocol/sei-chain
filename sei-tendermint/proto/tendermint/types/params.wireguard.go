@@ -36,7 +36,9 @@ func init() {
 	})
 
 	// Register the wireguard.Schema generated for tendermint.types.ValidatorParams.
-	runtime.MustRegister[*ValidatorParams](runtime.Schema{})
+	runtime.MustRegister[*ValidatorParams](runtime.Schema{
+		2: {MaxCount: 1},
+	})
 
 	// Register the wireguard.Schema generated for tendermint.types.VersionParams.
 	runtime.MustRegister[*VersionParams](runtime.Schema{

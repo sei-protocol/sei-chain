@@ -181,6 +181,26 @@ func TestConsensusParamsValidation(t *testing.T) {
 				messageDelay: 1}),
 			valid: false,
 		},
+		{
+			name: "highest leader rule",
+			params: makeParams(makeParamsArgs{
+				blockBytes:   1,
+				evidenceAge:  2,
+				precision:    1,
+				messageDelay: 1,
+				leaderRule:   LeaderRuleValidatorDraws}),
+			valid: true,
+		},
+		{
+			name: "unknown leader rule",
+			params: makeParams(makeParamsArgs{
+				blockBytes:   1,
+				evidenceAge:  2,
+				precision:    1,
+				messageDelay: 1,
+				leaderRule:   LeaderRuleValidatorDraws + 1}),
+			valid: false,
+		},
 	}
 	for i, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -200,6 +220,7 @@ type makeParamsArgs struct {
 	evidenceAge         int64
 	maxEvidenceBytes    int64
 	pubkeyTypes         []string
+	leaderRule          LeaderRule
 	precision           time.Duration
 	messageDelay        time.Duration
 	bypassCommitTimeout bool
@@ -245,6 +266,7 @@ func makeParams(args makeParamsArgs) ConsensusParams {
 		},
 		Validator: ValidatorParams{
 			PubKeyTypes: args.pubkeyTypes,
+			LeaderRule:  args.leaderRule,
 		},
 		Synchrony: SynchronyParams{
 			Precision:    args.precision,
@@ -357,6 +379,14 @@ func TestConsensusParamsUpdate(t *testing.T) {
 				commit:              durationPtr(time.Minute),
 				bypassCommitTimeout: true,
 			}),
+		},
+		{
+			// update the leader rule
+			initialParams: makeParams(makeParamsArgs{}),
+			updates: &tmproto.ConsensusParams{
+				Validator: &tmproto.ValidatorParams{PubKeyTypes: valEd25519, LeaderRule: 1},
+			},
+			updatedParams: makeParams(makeParamsArgs{leaderRule: LeaderRuleValidatorDraws}),
 		},
 		// fine updates
 	}
@@ -546,6 +576,7 @@ func TestProto(t *testing.T) {
 			commit:              durationPtr(time.Minute),
 			bypassCommitTimeout: true,
 		}),
+		makeParams(makeParamsArgs{leaderRule: LeaderRuleValidatorDraws}),
 	}
 
 	for i := range params {
@@ -556,6 +587,12 @@ func TestProto(t *testing.T) {
 		assert.Equal(t, params[i], oriParams)
 
 	}
+}
+
+func TestConsensusParamsEqualsComparesLeaderRule(t *testing.T) {
+	params, other := makeParams(makeParamsArgs{}), makeParams(makeParamsArgs{leaderRule: LeaderRuleValidatorDraws})
+	require.True(t, params.Equals(&params))
+	require.False(t, params.Equals(&other))
 }
 
 func durationPtr(t time.Duration) *time.Duration {

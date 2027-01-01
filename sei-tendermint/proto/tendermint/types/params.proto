@@ -59,10 +59,15 @@ message EvidenceParams {
   int64 max_bytes = 3;
 }
 
-// ValidatorParams restrict the public key types validators can use.
-// NOTE: uses ABCI pubkey naming, not Amino names.
+// ValidatorParams restrict the public key types validators can use, and name
+// the rule that picks the leader among the validators.
 message ValidatorParams {
+  // NOTE: uses ABCI pubkey naming, not Amino names.
   repeated string pub_key_types = 1;
+  // The rule that picks the leader of each height and round:
+  // 0 makes one draw over the total voting power,
+  // 1 makes one draw per validator, weighted by its voting power.
+  uint32 leader_rule = 2;
 }
 
 // VersionParams contains the ABCI application version.

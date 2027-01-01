@@ -203,6 +203,12 @@ func (s *SafeRoundState) SetValidators(v *types.ValidatorSet) {
 	s.internal.Validators = v
 }
 
+func (s *SafeRoundState) SetLeaderRule(r types.LeaderRule) {
+	s.mtx.Lock()
+	defer s.mtx.Unlock()
+	s.internal.LeaderRule = r
+}
+
 func (s *SafeRoundState) Proposal() *types.Proposal {
 	s.mtx.RLock()
 	defer s.mtx.RUnlock()
@@ -377,6 +383,7 @@ type RoundState struct {
 	// Subjective time when +2/3 precommits for Block at Round were found
 	CommitTime          time.Time
 	Validators          *types.ValidatorSet
+	LeaderRule          types.LeaderRule // Rule that picks the leader at Height
 	Proposal            *types.Proposal
 	ProposalReceiveTime time.Time
 	ProposalBlock       *types.Block
@@ -411,23 +418,35 @@ var leaderElectionSeed = [32]byte(utils.OrPanic1(hex.DecodeString(
 	"3793f16d412703e5805755e5282f681c70e771f151c8864c656c6c259243f85f",
 )))
 
+// leaderElectionInput returns the seed, the height and the round, which start the hash input of every
+// leader rule.
+func leaderElectionInput(height int64, round int32) []byte {
+	// sha256 does not support seed natively, so we add it by hand.
+	d := slices.Clone(leaderElectionSeed[:])
+	d = binary.BigEndian.AppendUint64(d, uint64(height))   //nolint:gosec
+	return binary.BigEndian.AppendUint64(d, uint64(round)) //nolint:gosec
+}
+
 // Leader for each round is drawn at random from the validator set with
 // probabilities proportional to the voting powers.
 //
-// The following pseudorandom function is used to select the leader:
+// Under types.LeaderRuleValidatorDraws, each validator gets its own draw, and the validator
+// whose draw beats all others leads.
+//
+// Under types.LeaderRuleSingleDraw, the following pseudorandom function is used to select the leader:
 // pos(height,round) := hash(height ++ round)
 // Validators are assigned subintervals of [0,TotalVotingPower) of length
 // equal to their voting poser.
 // Validator i is the leader of (height,round) <=> pos(height,round)%TotalVotingPower \in validator_interval[i]
 //
-// Leader must not be called with an empty validator set: it divides by the
-// set's total voting power.
+// Leader panics if the total voting power of the validator set is 0.
 func (rs *RoundState) Leader() crypto.PubKey {
-	// sha256 does not support seed natively, so we add it by hand.
-	d := slices.Clone(leaderElectionSeed[:])
-	d = binary.BigEndian.AppendUint64(d, uint64(rs.Height)) //nolint:gosec
-	d = binary.BigEndian.AppendUint64(d, uint64(rs.Round))  //nolint:gosec
-	h := sha256.Sum256(d)
+	// An unknown rule falls through to LeaderRuleSingleDraw. The next executed block
+	// replaces it.
+	if rs.LeaderRule == types.LeaderRuleValidatorDraws {
+		return leaderByValidatorDraws(rs.Height, rs.Round, rs.Validators)
+	}
+	h := sha256.Sum256(leaderElectionInput(rs.Height, rs.Round))
 	x := (&big.Int{}).SetBytes(h[:])
 	pos := x.Mod(x, big.NewInt(rs.Validators.TotalVotingPower())).Int64()
 	for val := range rs.Validators.Ordered() {

@@ -138,6 +138,33 @@ func TestBasicGenesisDoc(t *testing.T) {
 	}
 }
 
+func TestGenesisDocLeaderRule(t *testing.T) {
+	testCases := map[string]struct {
+		json string
+		want LeaderRule
+	}{
+		"no consensus params": {
+			json: `{"chain_id":"mychain"}`,
+			want: LeaderRuleValidatorDraws,
+		},
+		"consensus params without a leader rule": {
+			json: `{"chain_id":"mychain","consensus_params":{
+				"validator":{"pub_key_types":["ed25519"]},
+				"block":{"max_bytes":"100"},
+				"evidence":{"max_age_num_blocks":"100","max_age_duration":"10"}
+			}}`,
+			want: LeaderRuleSingleDraw,
+		},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			genDoc, err := GenesisDocFromJSON([]byte(tc.json))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, genDoc.ConsensusParams.Validator.LeaderRule)
+		})
+	}
+}
+
 func TestGenesisSaveAs(t *testing.T) {
 	tmpfile, err := os.CreateTemp(t.TempDir(), "genesis")
 	require.NoError(t, err)

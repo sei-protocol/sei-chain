@@ -21,6 +21,7 @@ import (
 	"github.com/sei-protocol/sei-chain/precompiles/p256"
 	"github.com/sei-protocol/sei-chain/precompiles/pointerview"
 	putils "github.com/sei-protocol/sei-chain/precompiles/utils"
+	"github.com/sei-protocol/sei-chain/sei-cosmos/baseapp"
 	codectypes "github.com/sei-protocol/sei-chain/sei-cosmos/codec/types"
 	kmultisig "github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/multisig"
 	"github.com/sei-protocol/sei-chain/sei-cosmos/crypto/keys/secp256k1"
@@ -36,6 +37,9 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-cosmos/x/params/types/proposal"
 	upgradetypes "github.com/sei-protocol/sei-chain/sei-cosmos/x/upgrade/types"
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
+	tmjson "github.com/sei-protocol/sei-chain/sei-tendermint/libs/json"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/rpc/coretypes"
+	tmtypes "github.com/sei-protocol/sei-chain/sei-tendermint/types"
 	"github.com/sei-protocol/sei-chain/testutil/processblock"
 	"github.com/sei-protocol/sei-chain/upgradetest"
 	artifactsutils "github.com/sei-protocol/sei-chain/x/evm/artifacts/utils"
@@ -55,6 +59,12 @@ import (
 // refusal of every authz message after the upgrade, the stored parameter, a
 // proposal that disables MsgSend once v6.10 has run, and the upgrade on a live
 // chain that holds a grant.
+//
+// The handler also sets the leader rule of the validator consensus parameters to
+// LeaderRuleValidatorDraws and keeps every other consensus parameter. Consensus
+// applies the parameters that a block returns from the next height, so the upgrade
+// block itself still uses LeaderRuleSingleDraw. The cross-version test reads the
+// rule at the upgrade height and at the height after it.
 //
 // The handler also activates Sei's Amsterdam subset, and Osaka with it, by
 // recording the upgrade block's time as its EVM fork activation time. v6.8
@@ -225,6 +235,9 @@ func v610PushZeros(n int) []byte {
 // v610DisabledMsgTypeURLsKey is the params-store key of the disabled message type URLs.
 var v610DisabledMsgTypeURLsKey = []byte(paramstypes.ModuleName + "/" + string(paramstypes.ParamStoreKeyDisabledMsgTypeURLs))
 
+// v610ValidatorParamsKey is the params-store key of the validator consensus parameters.
+var v610ValidatorParamsKey = []byte(baseapp.Paramspace + "/" + string(baseapp.ParamStoreKeyValidatorParams))
+
 var v610PostUpgradeBankReceiver = sdk.AccAddress{
 	0x69, 0x69, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -274,12 +287,16 @@ func seedV68VersionMap(t *testing.T, a *processblock.App) {
 }
 
 // seedV68Params records the v6.8 version map and removes the disabled message
-// type URLs from the params store, which v6.8 does not store. Like every write
-// through the harness context, it must happen before the chain's first block.
+// type URLs and the leader rule from the params store, which v6.8 does not store.
+// Like every write through the harness context, it must happen before the chain's
+// first block.
 func seedV68Params(t *testing.T, a *processblock.App) {
 	t.Helper()
 	seedV68VersionMap(t, a)
 	a.Ctx().KVStore(a.GetKey(paramstypes.StoreKey)).Delete(v610DisabledMsgTypeURLsKey)
+	cp := a.GetConsensusParams(a.Ctx())
+	cp.Validator.LeaderRule = 0
+	a.StoreConsensusParams(a.Ctx(), cp)
 }
 
 // seedV68EVMForks removes the EVM fork activation times genesis records, which v6.8
@@ -624,19 +641,34 @@ func TestV610RejectsAuthzTxsWithoutCharging(t *testing.T) {
 
 // TestV610StoresTheDisabledMsgTypeURLs requires v6.10 to store the disabled
 // message type URLs as an empty list in a params store that lacks them, as v6.8
-// left it, and to change nothing else in the params store.
+// left it, and to change nothing else in the params store but the leader rule.
 func TestV610StoresTheDisabledMsgTypeURLs(t *testing.T) {
 	a := newV610Chain(t)
 	seedV68Params(t, a)
 	store := a.Ctx().KVStore(a.GetKey(paramstypes.StoreKey))
 	want := v610StoreEntries(t, store)
 	want[string(v610DisabledMsgTypeURLsKey)] = []byte("[]")
+	want[string(v610ValidatorParamsKey)] = []byte(`{"pub_key_types":["ed25519"],"leader_rule":1}`)
 
 	applyV610(t, a)
 
 	require.Equal(t, want, v610StoreEntries(t, store),
-		"v6.10 changed the params store beyond storing the disabled message type URLs")
+		"v6.10 changed the params store beyond storing the disabled message type URLs and the leader rule")
 	require.Empty(t, a.ParamsKeeper.GetDisabledMsgTypeURLs(a.Ctx()))
+}
+
+// TestV610SetsTheLeaderRule requires v6.10 to set the leader rule and to keep
+// every other consensus parameter.
+func TestV610SetsTheLeaderRule(t *testing.T) {
+	a := newV610Chain(t)
+	seedV68Params(t, a)
+	want := a.GetConsensusParams(a.Ctx())
+	require.Equal(t, uint32(tmtypes.LeaderRuleSingleDraw), want.Validator.LeaderRule)
+
+	applyV610(t, a)
+
+	want.Validator.LeaderRule = uint32(tmtypes.LeaderRuleValidatorDraws)
+	require.Equal(t, want, a.GetConsensusParams(a.Ctx()))
 }
 
 // TestV610LetsGovernanceDisableMessageTypes submits a parameter change proposal
@@ -772,13 +804,13 @@ func TestV610CrossVersion(t *testing.T) {
 
 // seedV68State records the v6.8 version map, which carries authz and params at
 // consensus version 2, requires v6.8 not to store the disabled message type
-// URLs, requires v6.8 to refuse CLZ and DUPN, to verify a P256 signature at
-// 0x…1011, to serve nothing at 0x…100, to parse a JSON document at 0x…1003, to
-// report a CW contract without a CW20 pointer at 0x…100A and an ERC contract
-// without a CW20 wrapper to the pointer query, has the admin account grant
-// node_admin a send authorization that v6.8 serves,
-// funds the registered and unregistered multisigs, and has the registered one
-// send its first transaction, which stores its key.
+// URLs or a leader rule, requires v6.8 to refuse CLZ and DUPN, to verify a P256
+// signature at 0x…1011, to serve nothing at 0x…100, to parse a JSON document at
+// 0x…1003, to report a CW contract without a CW20 pointer at 0x…100A and an ERC
+// contract without a CW20 wrapper to the pointer query, has the admin account grant
+// node_admin a send authorization that v6.8 serves, funds the registered and
+// unregistered multisigs, and has the registered one send its first transaction,
+// which stores its key.
 func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v610UpgradeName, chain.UpgradeName(t))
 
@@ -788,6 +820,8 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v610ParamsVersionBefore, versions[paramstypes.ModuleName])
 	require.Empty(t, chain.QueryStore(t, paramstypes.StoreKey, v610DisabledMsgTypeURLsKey),
 		"v6.8 already stores the disabled message type URLs")
+	require.NotContains(t, string(chain.QueryStore(t, paramstypes.StoreKey, v610ValidatorParamsKey)), "leader_rule",
+		"v6.8 already stores a leader rule")
 	chain.Record(t, "module_versions", versions)
 
 	for name, code := range map[string][]byte{"CLZ": v610ClzCode, "DUPN": v610DupnCode} {
@@ -858,13 +892,13 @@ func seedV68State(t *testing.T, chain *upgradetest.CrossVersion) {
 // verifyV610State requires the upgrade to have applied at the planned height on
 // every validator, the authz version-map entry, store, and query command to be
 // gone, params to be at consensus version 3 with nothing else in the version map
-// changed, the disabled message type URLs to be stored as an empty list, CLZ and
-// DUPN to run, 0x…1011 to revert the P256 signature with the retirement reason
-// while 0x…100 verifies it, 0x…1003 to revert the JSON call and 0x…100A the CW20
-// pointer lookup with their retirement reasons, the pointer query to refuse the CW20
-// wrapper lookup with the same reason as 0x…100A, a bank send to succeed, the
-// registered multisig to send again, and CheckTx to refuse the unregistered
-// multisig's first transaction.
+// changed, the disabled message type URLs to be stored as an empty list, the leader
+// rule to change at the height after the upgrade, CLZ and DUPN to run, 0x…1011 to
+// revert the P256 signature with the retirement reason while 0x…100 verifies it,
+// 0x…1003 to revert the JSON call and 0x…100A the CW20 pointer lookup with their
+// retirement reasons, the pointer query to refuse the CW20 wrapper lookup with the
+// same reason as 0x…100A, a bank send to succeed, the registered multisig to send
+// again, and CheckTx to refuse the unregistered multisig's first transaction.
 func verifyV610State(t *testing.T, chain *upgradetest.CrossVersion) {
 	require.Equal(t, v610UpgradeName, chain.UpgradeName(t))
 
@@ -891,6 +925,10 @@ func verifyV610State(t *testing.T, chain *upgradetest.CrossVersion) {
 		"v6.10 upgrade store still carries the authz version-map entry")
 	require.Equal(t, []byte("[]"), chain.QueryStore(t, paramstypes.StoreKey, v610DisabledMsgTypeURLsKey),
 		"v6.10 did not store the disabled message type URLs as an empty list")
+	require.Equal(t, tmtypes.LeaderRuleSingleDraw, v610LeaderRule(t, chain, appliedHeight),
+		"v6.10 changed the leader rule of the upgrade height")
+	require.Equal(t, tmtypes.LeaderRuleValidatorDraws, v610LeaderRule(t, chain, appliedHeight+1),
+		"v6.10 did not change the leader rule from the height after the upgrade")
 
 	var granter, grantee string
 	chain.Replay(t, "authz_granter", &granter)
@@ -1002,6 +1040,18 @@ func v610AppliedHeight(t *testing.T, chain *upgradetest.CrossVersion) int64 {
 	height, err := strconv.ParseInt(strings.Trim(string(applied.Header.Height), `"`), 10, 64)
 	require.NoError(t, err, "applied height %s", applied.Header.Height)
 	return height
+}
+
+// v610LeaderRule returns the leader rule consensus used at height.
+func v610LeaderRule(t *testing.T, chain *upgradetest.CrossVersion, height int64) tmtypes.LeaderRule {
+	t.Helper()
+	response := chain.Binary("", "curl", "-sf", fmt.Sprintf("http://127.0.0.1:26657/consensus_params?height=%d", height))
+	require.NoError(t, response.Err, response.Combined())
+	var result coretypes.ResultConsensusParams
+	// The RPC server encodes with this package, which writes an int64 as a string.
+	require.NoError(t, tmjson.Unmarshal([]byte(response.Stdout), &result), response.Stdout)
+	require.Equal(t, height, result.BlockHeight, response.Stdout)
+	return result.ConsensusParams.Validator.LeaderRule
 }
 
 func v610UseiBalance(t *testing.T, chain *upgradetest.CrossVersion, address string) sdk.Int {

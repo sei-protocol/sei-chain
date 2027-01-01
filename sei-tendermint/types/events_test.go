@@ -7,6 +7,7 @@ import (
 
 	"github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
+	tmproto "github.com/sei-protocol/sei-chain/sei-tendermint/proto/tendermint/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -63,4 +64,15 @@ func TestTryUnmarshalForEvent(t *testing.T) {
 
 	_, err = TryUnmarshalEventData(garbage)
 	require.Error(t, err)
+}
+
+func TestEventDataNewBlockToLegacyKeepsValidatorParams(t *testing.T) {
+	params := &tmproto.ValidatorParams{PubKeyTypes: []string{ABCIPubKeyTypeEd25519}, LeaderRule: 1}
+	event := EventDataNewBlock{ResultFinalizeBlock: types.ResponseFinalizeBlock{
+		ConsensusParamUpdates: &tmproto.ConsensusParams{Validator: params},
+	}}
+
+	legacy, ok := event.ToLegacy().(*LegacyEventDataNewBlock)
+	require.True(t, ok)
+	require.Equal(t, params, legacy.ResultEndBlock.ConsensusParamUpdates.Validator)
 }

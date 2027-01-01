@@ -22,6 +22,7 @@ import (
 	abci "github.com/sei-protocol/sei-chain/sei-tendermint/abci/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/config"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto/ed25519"
 	cstypes "github.com/sei-protocol/sei-chain/sei-tendermint/internal/consensus/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/eventbus"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/mempool"
@@ -602,7 +603,7 @@ func makeState(ctx context.Context, t *testing.T, args makeStateArgs) (*testStat
 		c = args.consensusParams
 	}
 
-	state, privVals := makeGenesisState(ctx, t, args.config, genesisStateArgs{
+	state, privVals := makeGenesisStateWithLeaders(ctx, t, args.config, genesisStateArgs{
 		Params:     c,
 		Validators: validators,
 	})
@@ -616,6 +617,7 @@ func makeState(ctx context.Context, t *testing.T, args makeStateArgs) (*testStat
 				Round:  0,
 			},
 			Validators: state.Validators.Copy(),
+			LeaderRule: state.ConsensusParams.Validator.LeaderRule,
 		}
 		leaderAddr := rs.Leader().Address()
 		found := false
@@ -671,6 +673,7 @@ func (cs *testState) leaderAddressAtRound(height int64, round int32) []byte {
 			Round:  round,
 		},
 		Validators: rs.Validators.Copy(),
+		LeaderRule: rs.LeaderRule,
 	}).Leader().Address()
 }
 
@@ -1086,6 +1089,7 @@ type genesisStateArgs struct {
 	Power      int64
 	Params     *types.ConsensusParams
 	Time       time.Time
+	KeySeed    utils.Option[string] // Derives the validator keys, which are random without it.
 }
 
 func makeGenesisState(ctx context.Context, t *testing.T, cfg *config.Config, args genesisStateArgs) (sm.State, []types.PrivValidator) {
@@ -1097,6 +1101,9 @@ func makeGenesisState(ctx context.Context, t *testing.T, cfg *config.Config, arg
 		args.Power = 4
 	}
 	valSet, privValidators := factory.ValidatorSet(ctx, args.Validators, args.Power)
+	if seed, ok := args.KeySeed.Get(); ok {
+		valSet, privValidators = seededValidatorSet(seed, args.Validators, args.Power)
+	}
 	if args.Params == nil {
 		args.Params = types.DefaultConsensusParams()
 	}
@@ -1107,6 +1114,51 @@ func makeGenesisState(ctx context.Context, t *testing.T, cfg *config.Config, arg
 	s0, err := sm.MakeGenesisState(genDoc)
 	require.NoError(t, err)
 	return s0, privValidators
+}
+
+// seededValidatorSet returns the same validators for the same arguments.
+func seededValidatorSet(seed string, validators int, power int64) (*types.ValidatorSet, []types.PrivValidator) {
+	vals := make([]*types.Validator, validators)
+	privVals := make([]types.PrivValidator, validators)
+	for i := range vals {
+		key := ed25519.TestSecretKey(fmt.Appendf(nil, "%s/%d", seed, i))
+		vals[i] = types.NewValidator(key.Public(), power)
+		privVals[i] = types.NewMockPVWithParams(key, false, false)
+	}
+	sort.Sort(types.PrivValidatorsByAddress(privVals))
+	return types.NewValidatorSet(vals), privVals
+}
+
+// makeGenesisStateWithLeaders returns the same validators in every run. Validator 0 leads round 0 of
+// the first height, and validator 1, if there is one, leads round 1.
+func makeGenesisStateWithLeaders(ctx context.Context, t *testing.T, cfg *config.Config, args genesisStateArgs) (sm.State, []types.PrivValidator) {
+	t.Helper()
+	for attempt := range 1000 {
+		args.KeySeed = utils.Some(fmt.Sprintf("validators-%d", attempt))
+		state, privVals := makeGenesisState(ctx, t, cfg, args)
+		if hasLeadersInOrder(state, min(args.Validators, 2)) {
+			return state, privVals
+		}
+	}
+	t.Fatal("no generated validator set has the leaders in order")
+	return sm.State{}, nil
+}
+
+// hasLeadersInOrder reports whether validator i leads round i of the first height, for the given
+// number of rounds.
+func hasLeadersInOrder(state sm.State, rounds int) bool {
+	rs := cstypes.RoundState{
+		HRS:        cstypes.HRS{Height: state.InitialHeight},
+		Validators: state.Validators,
+		LeaderRule: state.ConsensusParams.Validator.LeaderRule,
+	}
+	for i := range rounds {
+		rs.Round = int32(i)
+		if rs.Leader() != state.Validators.Validators[i].PubKey {
+			return false
+		}
+	}
+	return true
 }
 
 func newMockTickerFunc(onlyOnce bool) func() TimeoutTicker {

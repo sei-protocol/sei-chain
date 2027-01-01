@@ -99,6 +99,10 @@ func ValidateValidatorParams(i interface{}) error {
 		return errors.New("validator allowed pubkey types must not be empty")
 	}
 
+	if err := tmtypes.LeaderRule(v.LeaderRule).Validate(); err != nil {
+		return err
+	}
+
 	return nil
 }
 
