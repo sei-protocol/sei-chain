@@ -2819,14 +2819,11 @@ func (x *EpochParams) GetMaxTxs() uint64 {
 	return 0
 }
 
-// StateSyncProof is the packed BlockDB row of the proof road: the three
-// records a restored node writes into its empty BlockDB. The fourth record,
-// AppProposal, is app_qc's proposal. app_hash_data is the serialized giga app
-// hash record of the proof road, whose app hash app_qc signs.
+// StateSyncProof holds the CommitQC, AppQC, and serialized giga app hash record
+// of the proof road that a restored node uses to verify and seed its BlockDB.
 type StateSyncProof struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	CommitQc      *FullCommitQC          `protobuf:"bytes,1,opt,name=commit_qc,json=commitQc,proto3,oneof" json:"commit_qc,omitempty"` // required
-	Blocks        []*LaneBlock           `protobuf:"bytes,4,rep,name=blocks,proto3" json:"blocks,omitempty"`
+	CommitQcV2    *CommitQC              `protobuf:"bytes,6,opt,name=commit_qc_v2,json=commitQcV2,proto3,oneof" json:"commit_qc_v2,omitempty"`    // required
 	AppQc         *AppQC                 `protobuf:"bytes,3,opt,name=app_qc,json=appQc,proto3,oneof" json:"app_qc,omitempty"`                     // required
 	AppHashData   []byte                 `protobuf:"bytes,5,opt,name=app_hash_data,json=appHashData,proto3,oneof" json:"app_hash_data,omitempty"` // required
 	unknownFields protoimpl.UnknownFields
@@ -2863,16 +2860,9 @@ func (*StateSyncProof) Descriptor() ([]byte, []int) {
 	return file_autobahn_autobahn_proto_rawDescGZIP(), []int{44}
 }
 
-func (x *StateSyncProof) GetCommitQc() *FullCommitQC {
+func (x *StateSyncProof) GetCommitQcV2() *CommitQC {
 	if x != nil {
-		return x.CommitQc
-	}
-	return nil
-}
-
-func (x *StateSyncProof) GetBlocks() []*LaneBlock {
-	if x != nil {
-		return x.Blocks
+		return x.CommitQcV2
 	}
 	return nil
 }
@@ -3623,16 +3613,15 @@ const file_autobahn_autobahn_proto_rawDesc = "" +
 	"\b_max_gasB\x11\n" +
 	"\x0f_max_gas_wantedB\n" +
 	"\n" +
-	"\b_max_txs\"\xa5\x02\n" +
-	"\x0eStateSyncProof\x128\n" +
-	"\tcommit_qc\x18\x01 \x01(\v2\x16.autobahn.FullCommitQCH\x00R\bcommitQc\x88\x01\x01\x124\n" +
-	"\x06blocks\x18\x04 \x03(\v2\x13.autobahn.LaneBlockB\aЈ\xe2\xab\f\xd0\x0fR\x06blocks\x12+\n" +
+	"\b_max_txs\"\x92\x02\n" +
+	"\x0eStateSyncProof\x129\n" +
+	"\fcommit_qc_v2\x18\x06 \x01(\v2\x12.autobahn.CommitQCH\x00R\n" +
+	"commitQcV2\x88\x01\x01\x12+\n" +
 	"\x06app_qc\x18\x03 \x01(\v2\x0f.autobahn.AppQCH\x01R\x05appQc\x88\x01\x01\x120\n" +
-	"\rapp_hash_data\x18\x05 \x01(\fB\a؈\xe2\xab\f\x80\x02H\x02R\vappHashData\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\f\n" +
-	"\n" +
-	"_commit_qcB\t\n" +
+	"\rapp_hash_data\x18\x05 \x01(\fB\a؈\xe2\xab\f\x80\x02H\x02R\vappHashData\x88\x01\x01:\x06\xe8\x88\xe2\xab\f\x01B\x0f\n" +
+	"\r_commit_qc_v2B\t\n" +
 	"\a_app_qcB\x10\n" +
-	"\x0e_app_hash_dataJ\x04\b\x02\x10\x03R\vlane_blocks\"@\n" +
+	"\x0e_app_hash_dataJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x04\x10\x05R\tcommit_qcR\vlane_blocksR\x06blocks\"@\n" +
 	"\rEpochRegistry\x12'\n" +
 	"\x06epochs\x18\x01 \x03(\v2\x0f.autobahn.EpochR\x06epochs:\x06Ȉ\xe2\xab\f\x01\"\x7f\n" +
 	"\vEpochMember\x12.\n" +
@@ -3824,23 +3813,22 @@ var file_autobahn_autobahn_proto_depIdxs = []int32{
 	46, // 70: autobahn.Committee.members:type_name -> autobahn.EpochMember
 	41, // 71: autobahn.Epoch.committee:type_name -> autobahn.Committee
 	43, // 72: autobahn.Epoch.params:type_name -> autobahn.EpochParams
-	24, // 73: autobahn.StateSyncProof.commit_qc:type_name -> autobahn.FullCommitQC
-	12, // 74: autobahn.StateSyncProof.blocks:type_name -> autobahn.LaneBlock
-	29, // 75: autobahn.StateSyncProof.app_qc:type_name -> autobahn.AppQC
-	42, // 76: autobahn.EpochRegistry.epochs:type_name -> autobahn.Epoch
-	8,  // 77: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
-	48, // 78: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
-	9,  // 79: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
-	6,  // 80: autobahn.ValidatorAddr.node_key:type_name -> autobahn.NodePublicKey
-	54, // 81: autobahn.ValidatorAddr.host_port:type_name -> tcp.HostPort
-	50, // 82: autobahn.ValidatorAddrAnnouncement.addr:type_name -> autobahn.ValidatorAddr
-	51, // 83: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
-	9,  // 84: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
-	85, // [85:85] is the sub-list for method output_type
-	85, // [85:85] is the sub-list for method input_type
-	85, // [85:85] is the sub-list for extension type_name
-	85, // [85:85] is the sub-list for extension extendee
-	0,  // [0:85] is the sub-list for field type_name
+	23, // 73: autobahn.StateSyncProof.commit_qc_v2:type_name -> autobahn.CommitQC
+	29, // 74: autobahn.StateSyncProof.app_qc:type_name -> autobahn.AppQC
+	42, // 75: autobahn.EpochRegistry.epochs:type_name -> autobahn.Epoch
+	8,  // 76: autobahn.EpochMember.lane_id:type_name -> autobahn.LaneID
+	48, // 77: autobahn.SignedChallenge.msg:type_name -> autobahn.Challenge
+	9,  // 78: autobahn.SignedChallenge.sig:type_name -> autobahn.Signature
+	6,  // 79: autobahn.ValidatorAddr.node_key:type_name -> autobahn.NodePublicKey
+	54, // 80: autobahn.ValidatorAddr.host_port:type_name -> tcp.HostPort
+	50, // 81: autobahn.ValidatorAddrAnnouncement.addr:type_name -> autobahn.ValidatorAddr
+	51, // 82: autobahn.SignedValidatorAddrAnnouncement.msg:type_name -> autobahn.ValidatorAddrAnnouncement
+	9,  // 83: autobahn.SignedValidatorAddrAnnouncement.sig:type_name -> autobahn.Signature
+	84, // [84:84] is the sub-list for method output_type
+	84, // [84:84] is the sub-list for method input_type
+	84, // [84:84] is the sub-list for extension type_name
+	84, // [84:84] is the sub-list for extension extendee
+	0,  // [0:84] is the sub-list for field type_name
 }
 
 func init() { file_autobahn_autobahn_proto_init() }

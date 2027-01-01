@@ -218,11 +218,16 @@ func populateLake(
 ) *blockstore.Store {
 	store := blockstore.NewTestStore(t)
 	writeRoads(t, utils.TestRng(), store, from, to)
+	uploadRecords(t, config, store)
+	return store
+}
+
+// uploadRecords uploads the blocks and AppQCs of store to the bucket config names, as a node does.
+func uploadRecords(t *testing.T, config cdkdatalake.DataLakeConfig, store *blockstore.Store) {
 	lake, err := blocklake.NewBlockDataLake(t.Context(), config, config, utils.None[threading.Pool]())
 	require.NoError(t, err)
 	require.NoError(t, datalake.WriteMissingBlockRecords(t.Context(), lake, store))
 	require.NoError(t, lake.Close())
-	return store
 }
 
 // openBlockStore opens the block store in dir. The caller closes it.

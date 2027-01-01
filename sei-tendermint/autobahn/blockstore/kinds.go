@@ -28,4 +28,5 @@ var (
 	kindBlockHash = kinds.register(3)
 	kindAppProp   = kinds.register(4)
 	kindQC        = kinds.register(5)
+	kindCommitQC  = kinds.register(6)
 )

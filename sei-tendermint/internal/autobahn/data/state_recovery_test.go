@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/blockstore"
 	abevm "github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/evm"
-
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/autobahn/epoch"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
@@ -451,4 +451,92 @@ func TestRecoveryAfterGenesisEpochsPruned(t *testing.T) {
 	require.Equal(t, qc.Height(), state.First())
 	require.Equal(t, qc.Height()+1, state.NextQC())
 	require.Equal(t, types.EpochIndex(2), state.Anchor().Load().NextHeightEpoch().EpochIndex())
+}
+
+// TestSeededStateAdvancesAndReopens verifies that a data State loaded from a header-only seeded
+// BlockStore serves its anchor at H, reports First() == H+1, verifies and persists H+1 across a
+// restart before AppQC(H+1), and advances its anchor to H+1 once AppQC(H+1) persists.
+func TestSeededStateAdvancesAndReopens(t *testing.T) {
+	ctx := t.Context()
+	rng := utils.TestRng()
+	registry, keys := epoch.GenRegistry(rng, 3)
+	ep := registry.MustEpoch(0)
+	dir := t.TempDir()
+
+	qc1, _ := TestCommitQC(rng, ep, keys, utils.None[*types.CommitQC]())
+	qc2, blocks2 := TestCommitQC(rng, ep, keys, utils.Some(qc1.QC()))
+	qc3, blocks3 := TestCommitQC(rng, ep, keys, utils.Some(qc2.QC()))
+	appProposal1 := types.NewAppProposal(types.TestChainID, qc1.QC().View(), types.GenAppHash(rng))
+	appQC1 := TestAppQC(keys, appProposal1)
+
+	cfg, err := blockstore.DefaultConfig(dir)
+	require.NoError(t, err)
+	cfg.Litt.Fsync = false
+	cfg.Seed = utils.Some(blockstore.Seed{CommitQC: qc1.QC(), AppQC: appQC1})
+	db, err := blockstore.New(cfg)
+	require.NoError(t, err)
+
+	state, err := NewState(&Config{App: abevm.TestEpochApp(registry)}, db)
+	require.NoError(t, err)
+	h := qc1.Height()
+	require.Equal(t, h+1, state.First())
+	require.Equal(t, h+1, state.NextQC())
+	anchor1 := state.Anchor().Load().First.OrPanic("seeded anchor")
+	require.Equal(t, qc1.Header().Hash(), anchor1.CommitQC.Header().Hash())
+	require.Equal(t, appQC1.Proposal().AppHash(), anchor1.AppQC.Proposal().AppHash())
+
+	// Full block reads at the seeded road return ErrPruned; AppQC(H) stays readable.
+	_, err = state.TryQC(h)
+	require.ErrorIs(t, err, types.ErrPruned)
+	_, err = state.TryBlock(types.LaneBlockPos{Height: h, Offset: 0})
+	require.ErrorIs(t, err, types.ErrPruned)
+	gotAppQC1, err := state.AppQC(ctx, h)
+	require.NoError(t, err)
+	require.Equal(t, appQC1.Proposal().AppHash(), gotAppQC1.Proposal().AppHash())
+
+	// Lane execution watermark starts from the seed's lane ranges.
+	for lane := range ep.Committee().Lanes().All() {
+		if want := qc1.QC().LaneRange(lane).Next(); want > 0 {
+			got, err := state.WaitUntilExecuted(ctx, lane, want-1)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		}
+	}
+
+	// Push and execute H+1, persist it without AppQC(H+1), and reopen across a simulated crash.
+	appHash2 := types.GenAppHash(rng)
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(state.Run(ctx)) })
+		if err := state.PushPartialBlock(ctx, qc2, TestBlockMap(blocks2)); err != nil {
+			return err
+		}
+		return state.PushAppHash(ctx, qc2.Height(), appHash2)
+	}))
+	require.NoError(t, db.Close())
+
+	reopenedDB := newTestBlockStore(t, dir)
+	reopenedState := newTestState(t, &Config{App: abevm.TestEpochApp(registry)}, reopenedDB)
+	require.Equal(t, h+1, reopenedState.First())
+	require.Equal(t, h+2, reopenedState.NextQC())
+	require.Equal(t, qc1.Header().Hash(), reopenedState.Anchor().Load().First.OrPanic("anchor at seed").CommitQC.Header().Hash())
+
+	// Certify H+1 and confirm the anchor advances to H+1 and H+2 verifies against H+1.
+	appQC2 := TestAppQC(keys, types.NewAppProposal(types.TestChainID, qc2.QC().View(), appHash2))
+	require.NoError(t, scope.Run(ctx, func(ctx context.Context, s scope.Scope) error {
+		s.SpawnBgNamed("state.Run", func() error { return utils.IgnoreCancel(reopenedState.Run(ctx)) })
+		if err := reopenedState.PushAppQC(ctx, appQC2); err != nil {
+			return err
+		}
+		if _, err := reopenedState.Anchor().Wait(ctx, func(a Anchor) bool {
+			first, ok := a.First.Get()
+			return ok && first.CommitQC.Height() == qc2.Height()
+		}); err != nil {
+			return err
+		}
+		return reopenedState.PushPartialBlock(ctx, qc3, TestBlockMap(blocks3))
+	}))
+	require.Equal(t, qc2.Header().Hash(), reopenedState.Anchor().Load().First.OrPanic("anchor at H+1").CommitQC.Header().Hash())
+	gotQC3, err := reopenedState.QC(ctx, qc3.Height())
+	require.NoError(t, err)
+	require.Equal(t, qc3.Header().Hash(), gotQC3.Header().Hash())
 }

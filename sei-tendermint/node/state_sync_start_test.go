@@ -156,7 +156,7 @@ func TestReadStateSyncStartReadsTheSeedOfAPendingRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, utils.Some[atypes.RoadHeight](1), start.pendingRestore)
 	seed := start.seed.OrPanic("the seed of the pending restore")
-	require.Equal(t, atypes.RoadHeight(1), seed.Block.QC().Height())
+	require.Equal(t, atypes.RoadHeight(1), seed.CommitQC.Height())
 	appHash := record.AppHash()
 	require.Equal(t, atypes.AppHash(appHash[:]), seed.AppQC.Proposal().AppHash())
 }
@@ -182,7 +182,7 @@ func TestReadStateSyncStartRefusesAProofOfAnotherCommittee(t *testing.T) {
 	s.writeProof(t, proofOf(t, other, other.AppHashData(testEVMChainID, record.StateHash())))
 
 	_, err := s.readStart(t)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "run seid statesync import again")
 	require.FileExists(t, s.layout.RestoreMarkerFile)
 }
 

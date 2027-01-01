@@ -16,16 +16,15 @@ import (
 )
 
 func TestEncodeDecodeRoundTrip(t *testing.T) {
-	block, appQC, record := testProof(t, utils.TestRng())
+	commitQC, appQC, record := testProof(t, utils.TestRng())
 
-	encoded, err := Encode(block, appQC, record)
+	encoded, err := Encode(commitQC, appQC, record)
 	require.NoError(t, err)
 
-	decoded, err := Decode(encoded, block.QC().Height())
+	decoded, err := Decode(encoded, commitQC.Height())
 	require.NoError(t, err)
-	require.Equal(t, block.QC().Height(), decoded.Height())
-	require.Equal(t, block.Header().Hash(), decoded.RoadBlock().Header().Hash())
-	require.Equal(t, len(block.LaneBlocks()), len(decoded.RoadBlock().LaneBlocks()))
+	require.Equal(t, commitQC.Height(), decoded.Height())
+	require.Equal(t, commitQC.Header().Hash(), decoded.CommitQC().Header().Hash())
 	require.Equal(t, appQC.Proposal().Height(), decoded.AppQC().Proposal().Height())
 	require.Equal(t, []byte(appQC.Proposal().AppHash()), []byte(decoded.AppQC().Proposal().AppHash()))
 	require.Equal(t, record, decoded.AppHashData())
@@ -45,7 +44,7 @@ func TestVerifyAcceptsAProofOfTheEpochCommittee(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
-	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, genAppHashData(rng, epoch.RoadRange().First))
+	encoded, _, err := EncodeWithKeysForTesting(rng, epoch, keys)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
@@ -58,9 +57,9 @@ func TestVerifyAcceptsAProofAboveTheFirstRoad(t *testing.T) {
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
 	parent, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.Some(parent.QC()))
-	record := genAppHashData(rng, qc.Height())
-	encoded, err := Encode(types.NewRoadBlock(qc, blocks), testAppQC(keys, qc.QC().View(), record), record)
+	qc, _ := data.TestCommitQC(rng, epoch, keys, utils.Some(parent.QC()))
+	record := genAppHashData(rng, qc.Height(), [32]byte(qc.Header().Hash()))
+	encoded, err := Encode(qc.QC(), testAppQC(keys, qc.QC().View(), record), record)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, qc.Height())
 	require.NoError(t, err)
@@ -72,7 +71,7 @@ func TestVerifyRejectsAProofOfAnotherChain(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
-	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, genAppHashData(rng, epoch.RoadRange().First))
+	encoded, _, err := EncodeWithKeysForTesting(rng, epoch, keys)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
@@ -84,7 +83,7 @@ func TestVerifyRejectsAProofOfAnotherCommittee(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
-	encoded, err := EncodeWithKeysForTesting(rng, epoch, keys, genAppHashData(rng, epoch.RoadRange().First))
+	encoded, _, err := EncodeWithKeysForTesting(rng, epoch, keys)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
@@ -97,9 +96,9 @@ func TestVerifyRejectsAnAppQCBelowQuorum(t *testing.T) {
 	rng := utils.TestRng()
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
-	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-	record := genAppHashData(rng, qc.Height())
-	encoded, err := Encode(types.NewRoadBlock(qc, blocks), testAppQC(keys[:1], qc.QC().View(), record), record)
+	qc, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+	record := genAppHashData(rng, qc.Height(), [32]byte(qc.Header().Hash()))
+	encoded, err := Encode(qc.QC(), testAppQC(keys[:1], qc.QC().View(), record), record)
 	require.NoError(t, err)
 	proof, err := Decode(encoded, epoch.RoadRange().First)
 	require.NoError(t, err)
@@ -113,12 +112,12 @@ func TestVerifyRejectsAnAppQCOfAnotherView(t *testing.T) {
 			rng := utils.TestRng()
 			committee, keys := types.GenCommittee(rng, 4)
 			epoch := types.GenEpochWithCommittee(rng, committee)
-			qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+			qc, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
 			appQC := data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, otherView(qc.QC().View()), []byte{1, 2, 3}))
 			// Decode rejects this file, so the proof is built directly.
-			proof := &Proof{block: types.NewRoadBlock(qc, blocks), appQC: appQC}
+			proof := &Proof{commitQC: qc.QC(), appQC: appQC}
 
-			require.ErrorContains(t, proof.Verify(epoch), "AppQC does not match road block")
+			require.ErrorContains(t, proof.Verify(epoch), "AppQC does not match CommitQC")
 		})
 	}
 }
@@ -140,31 +139,30 @@ func TestDecodeRejectsMalformedFiles(t *testing.T) {
 }
 
 func TestDecodeAcceptsUnknownFields(t *testing.T) {
-	block, appQC, record := testProof(t, utils.TestRng())
-	encoded, err := Encode(block, appQC, record)
+	commitQC, appQC, record := testProof(t, utils.TestRng())
+	encoded, err := Encode(commitQC, appQC, record)
 	require.NoError(t, err)
 	encoded = protowire.AppendTag(encoded, 99, protowire.BytesType)
 	encoded = protowire.AppendBytes(encoded, []byte("future field"))
 
-	decoded, err := Decode(encoded, block.QC().Height())
+	decoded, err := Decode(encoded, commitQC.Height())
 	require.NoError(t, err)
-	require.Equal(t, block.Header().Hash(), decoded.RoadBlock().Header().Hash())
+	require.Equal(t, commitQC.Header().Hash(), decoded.CommitQC().Header().Hash())
 }
 
-func TestDecodeRejectsTooManyLaneBlocks(t *testing.T) {
-	laneBlocks := func(n int) *pb.StateSyncProof {
-		msg := &pb.StateSyncProof{}
-		for range n {
-			msg.Blocks = append(msg.Blocks, &pb.LaneBlock{})
-		}
-		return msg
-	}
-
-	_, err := protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators * types.MaxLaneRangeCap)))
+func TestDecodeRejectsLegacyCommitQCField(t *testing.T) {
+	commitQC, appQC, record := testProof(t, utils.TestRng())
+	recordBytes, err := record.Serialize()
 	require.NoError(t, err)
-	_, err = protoutils.Unmarshal[*pb.StateSyncProof](protoutils.Marshal(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap + 1)))
-	require.Error(t, err)
-	_, err = Decode(frame(laneBlocks(types.MaxValidators*types.MaxLaneRangeCap+1)), 0)
+	encoded := frame(&pb.StateSyncProof{
+		AppQc:       types.AppQCConv.Encode(appQC),
+		AppHashData: recordBytes,
+	})
+	// Field 1 was the legacy FullCommitQC field; without commit_qc_v2, Decode rejects the file.
+	encoded = protowire.AppendTag(encoded, 1, protowire.BytesType)
+	encoded = protowire.AppendBytes(encoded, protoutils.Marshal(types.CommitQCConv.Encode(commitQC)))
+
+	_, err = Decode(encoded, commitQC.Height())
 	require.Error(t, err)
 }
 
@@ -172,39 +170,38 @@ func TestDecodeRejectsAppQCOfAnotherView(t *testing.T) {
 	for name, otherView := range mismatchedViews() {
 		t.Run(name, func(t *testing.T) {
 			rng := utils.TestRng()
-			block, _, _ := testProof(t, rng)
-			view := otherView(block.QC().QC().View())
-			record := genAppHashData(rng, view.Height)
+			commitQC, _, _ := testProof(t, rng)
+			view := otherView(commitQC.View())
+			record := genAppHashData(rng, view.Height, [32]byte(commitQC.Header().Hash()))
 
-			_, err := Decode(testFile(t, block, testAppQC(testKeys(t, rng), view, record), record), block.QC().Height())
+			_, err := Decode(testFile(t, commitQC, testAppQC(testKeys(t, rng), view, record), record), commitQC.Height())
 			require.Error(t, err)
 		})
 	}
 }
 
 func TestDecodeRejectsUnexpectedHeight(t *testing.T) {
-	block, appQC, record := testProof(t, utils.TestRng())
-	encoded, err := Encode(block, appQC, record)
+	commitQC, appQC, record := testProof(t, utils.TestRng())
+	encoded, err := Encode(commitQC, appQC, record)
 	require.NoError(t, err)
 
-	_, err = Decode(encoded, block.QC().Height()+1)
+	_, err = Decode(encoded, commitQC.Height()+1)
 	require.Error(t, err)
 }
 
 func TestDecodeRejectsMissingAppHashData(t *testing.T) {
-	block, appQC, _ := testProof(t, utils.TestRng())
+	commitQC, appQC, _ := testProof(t, utils.TestRng())
 	encoded := frame(&pb.StateSyncProof{
-		CommitQc: types.FullCommitQCConv.Encode(block.QC()),
-		Blocks:   types.LaneBlockConv.EncodeSlice(block.LaneBlocks()),
-		AppQc:    types.AppQCConv.Encode(appQC),
+		CommitQcV2: types.CommitQCConv.Encode(commitQC),
+		AppQc:      types.AppQCConv.Encode(appQC),
 	})
 
-	_, err := Decode(encoded, block.QC().Height())
+	_, err := Decode(encoded, commitQC.Height())
 	require.Error(t, err)
 }
 
 func TestDecodeRejectsMalformedAppHashData(t *testing.T) {
-	block, appQC, record := testProof(t, utils.TestRng())
+	commitQC, appQC, record := testProof(t, utils.TestRng())
 	recordBytes, err := record.Serialize()
 	require.NoError(t, err)
 	cases := map[string][]byte{
@@ -215,12 +212,11 @@ func TestDecodeRejectsMalformedAppHashData(t *testing.T) {
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {
 			encoded := frame(&pb.StateSyncProof{
-				CommitQc:    types.FullCommitQCConv.Encode(block.QC()),
-				Blocks:      types.LaneBlockConv.EncodeSlice(block.LaneBlocks()),
+				CommitQcV2:  types.CommitQCConv.Encode(commitQC),
 				AppQc:       types.AppQCConv.Encode(appQC),
 				AppHashData: input,
 			})
-			_, err := Decode(encoded, block.QC().Height())
+			_, err := Decode(encoded, commitQC.Height())
 			require.Error(t, err)
 		})
 	}
@@ -228,10 +224,10 @@ func TestDecodeRejectsMalformedAppHashData(t *testing.T) {
 
 func TestDecodeRejectsAppHashDataTheAppQCDoesNotSign(t *testing.T) {
 	rng := utils.TestRng()
-	block, _, _ := testProof(t, rng)
-	for name, c := range mismatchedAppHashData(t, rng, block) {
+	commitQC, _, _ := testProof(t, rng)
+	for name, c := range mismatchedAppHashData(t, rng, commitQC) {
 		t.Run(name, func(t *testing.T) {
-			_, err := Decode(testFile(t, block, c.appQC, c.record), block.QC().Height())
+			_, err := Decode(testFile(t, commitQC, c.appQC, c.record), commitQC.Height())
 			require.Error(t, err)
 		})
 	}
@@ -241,11 +237,11 @@ func TestEncodeRejectsAppQCOfAnotherView(t *testing.T) {
 	for name, otherView := range mismatchedViews() {
 		t.Run(name, func(t *testing.T) {
 			rng := utils.TestRng()
-			block, _, _ := testProof(t, rng)
-			view := otherView(block.QC().QC().View())
-			record := genAppHashData(rng, view.Height)
+			commitQC, _, _ := testProof(t, rng)
+			view := otherView(commitQC.View())
+			record := genAppHashData(rng, view.Height, [32]byte(commitQC.Header().Hash()))
 
-			_, err := Encode(block, testAppQC(testKeys(t, rng), view, record), record)
+			_, err := Encode(commitQC, testAppQC(testKeys(t, rng), view, record), record)
 			require.Error(t, err)
 		})
 	}
@@ -253,10 +249,10 @@ func TestEncodeRejectsAppQCOfAnotherView(t *testing.T) {
 
 func TestEncodeRejectsAppHashDataTheAppQCDoesNotSign(t *testing.T) {
 	rng := utils.TestRng()
-	block, _, _ := testProof(t, rng)
-	for name, c := range mismatchedAppHashData(t, rng, block) {
+	commitQC, _, _ := testProof(t, rng)
+	for name, c := range mismatchedAppHashData(t, rng, commitQC) {
 		t.Run(name, func(t *testing.T) {
-			_, err := Encode(block, c.appQC, c.record)
+			_, err := Encode(commitQC, c.appQC, c.record)
 			require.Error(t, err)
 		})
 	}
@@ -264,11 +260,11 @@ func TestEncodeRejectsAppHashDataTheAppQCDoesNotSign(t *testing.T) {
 
 func TestEncodeRejectsZeroAppHashData(t *testing.T) {
 	rng := utils.TestRng()
-	block, _, _ := testProof(t, rng)
-	view := block.QC().QC().View()
+	commitQC, _, _ := testProof(t, rng)
+	view := commitQC.View()
 	record := apphash.NewZeroAppHashData(rng.Uint64(), uint64(view.Height)+1)
 
-	_, err := Encode(block, testAppQC(testKeys(t, rng), view, record), record)
+	_, err := Encode(commitQC, testAppQC(testKeys(t, rng), view, record), record)
 	require.Error(t, err)
 }
 
@@ -287,24 +283,30 @@ func mismatchedViews() map[string]func(types.View) types.View {
 	}
 }
 
-// signedAppHashData is an AppQC and an app hash record to encode with a road block.
+// signedAppHashData is an AppQC and an app hash record to encode with a CommitQC.
 type signedAppHashData struct {
 	appQC  *types.AppQC
 	record *apphash.AppHashData
 }
 
-// mismatchedAppHashData returns, by case name, an AppQC of the road of block and an app hash
-// record that is not the record of the chain and road of the AppQC whose app hash the AppQC signs.
-func mismatchedAppHashData(t *testing.T, rng utils.Rng, block *types.RoadBlock) map[string]signedAppHashData {
+// mismatchedAppHashData returns, by case name, an AppQC of the road of commitQC and an app hash
+// record that is not the record of the chain, road and block hash of commitQC whose app hash the
+// AppQC signs.
+func mismatchedAppHashData(t *testing.T, rng utils.Rng, commitQC *types.CommitQC) map[string]signedAppHashData {
 	t.Helper()
-	view := block.QC().QC().View()
+	view := commitQC.View()
+	blockHash := [32]byte(commitQC.Header().Hash())
+	otherBlockHash := blockHash
+	otherBlockHash[0] ^= 1
 	keys := testKeys(t, rng)
-	anotherRoad := genAppHashData(rng, view.Height+1)
-	anotherChain := genAppHashDataOnChain(rng, types.OtherTestChainID, view.Height)
+	anotherRoad := genAppHashData(rng, view.Height+1, blockHash)
+	anotherChain := genAppHashDataOnChain(rng, types.OtherTestChainID, view.Height, blockHash)
+	anotherBlockHash := genAppHashData(rng, view.Height, otherBlockHash)
 	return map[string]signedAppHashData{
-		"record of another road":  {testAppQC(keys, view, anotherRoad), anotherRoad},
-		"record of another chain": {testAppQC(keys, view, anotherChain), anotherChain},
-		"app hash not signed":     {testAppQC(keys, view, genAppHashData(rng, view.Height)), genAppHashData(rng, view.Height)},
+		"record of another road":       {testAppQC(keys, view, anotherRoad), anotherRoad},
+		"record of another chain":      {testAppQC(keys, view, anotherChain), anotherChain},
+		"record of another block hash": {testAppQC(keys, view, anotherBlockHash), anotherBlockHash},
+		"app hash not signed":          {testAppQC(keys, view, genAppHashData(rng, view.Height, blockHash)), genAppHashData(rng, view.Height, blockHash)},
 	}
 }
 
@@ -333,13 +335,14 @@ func TestParseFileNameRejectsNonCanonicalNames(t *testing.T) {
 	}
 }
 
-func testProof(t *testing.T, rng utils.Rng) (*types.RoadBlock, *types.AppQC, *apphash.AppHashData) {
+func testProof(t *testing.T, rng utils.Rng) (*types.CommitQC, *types.AppQC, *apphash.AppHashData) {
 	t.Helper()
 	committee, keys := types.GenCommittee(rng, 4)
 	epoch := types.GenEpochWithCommittee(rng, committee)
-	qc, blocks := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
-	record := genAppHashData(rng, qc.Height())
-	return types.NewRoadBlock(qc, blocks), testAppQC(keys, qc.QC().View(), record), record
+	qc, _ := data.TestCommitQC(rng, epoch, keys, utils.None[*types.CommitQC]())
+	commitQC := qc.QC()
+	record := genAppHashData(rng, commitQC.Height(), [32]byte(commitQC.Header().Hash()))
+	return commitQC, testAppQC(keys, commitQC.View(), record), record
 }
 
 // testAppQC returns an AppQC of view on the test chain, signed by keys, over the app hash of record.
@@ -348,14 +351,13 @@ func testAppQC(keys []types.SecretKey, view types.View, record *apphash.AppHashD
 	return data.TestAppQC(keys, types.NewAppProposal(types.TestChainID, view, appHash[:]))
 }
 
-// testFile returns a state sync proof file of block, appQC and record without the checks of Encode.
-func testFile(t *testing.T, block *types.RoadBlock, appQC *types.AppQC, record *apphash.AppHashData) []byte {
+// testFile returns a state sync proof file of commitQC, appQC and record without the checks of Encode.
+func testFile(t *testing.T, commitQC *types.CommitQC, appQC *types.AppQC, record *apphash.AppHashData) []byte {
 	t.Helper()
 	recordBytes, err := record.Serialize()
 	require.NoError(t, err)
 	return frame(&pb.StateSyncProof{
-		CommitQc:    types.FullCommitQCConv.Encode(block.QC()),
-		Blocks:      types.LaneBlockConv.EncodeSlice(block.LaneBlocks()),
+		CommitQcV2:  types.CommitQCConv.Encode(commitQC),
 		AppQc:       types.AppQCConv.Encode(appQC),
 		AppHashData: recordBytes,
 	})

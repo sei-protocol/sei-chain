@@ -7,10 +7,10 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-tendermint/autobahn/types"
 )
 
-// Seed is the records of one road for a store to start at.
+// Seed is the records of one road for a store to start at, without lane blocks.
 type Seed struct {
-	// Block is the road block of the road.
-	Block *types.RoadBlock
+	// CommitQC is the CommitQC of the road.
+	CommitQC *types.CommitQC
 	// AppQC is the AppQC of the road. Its proposal is the AppProposal of the road.
 	AppQC *types.AppQC
 }
@@ -18,7 +18,7 @@ type Seed struct {
 // seed writes each record of seed that the store does not hold, and makes them durable. It
 // returns ErrUnexpectedHeight when the store holds a record of another road.
 func (s *Store) seed(seed Seed) error {
-	road := seed.Block.QC().Height()
+	road := seed.CommitQC.Height()
 	status := s.Status().Or(SuffixRange{First: road, NextBlock: road, NextAppProposal: road, NextAppQC: road})
 	// NextBlock bounds NextAppProposal and NextAppQC.
 	if status.First != road || status.NextBlock > road+1 {
@@ -30,8 +30,8 @@ func (s *Store) seed(seed Seed) error {
 	// No data lake is set while the store opens, so the writes never wait on one.
 	ctx := context.Background()
 	if status.NextBlock == road {
-		if err := s.WriteBlock(ctx, seed.Block); err != nil {
-			return fmt.Errorf("s.WriteBlock(): %w", err)
+		if err := s.writeSeedCommitQC(seed.CommitQC); err != nil {
+			return fmt.Errorf("s.writeSeedCommitQC(): %w", err)
 		}
 	}
 	if status.NextAppProposal == road {

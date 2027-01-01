@@ -25,7 +25,7 @@ type ExportConfig struct {
 	Dir string
 	// CheckpointRoads returns the road heights of the FlatKV checkpoints retained locally.
 	CheckpointRoads func() ([]types.RoadHeight, error)
-	// BlockStore provides the road blocks, AppProposals and AppQCs to export.
+	// BlockStore provides the CommitQCs, AppProposals and AppQCs to export.
 	BlockStore BlockStore
 	// LastAppQC returns the road of the latest AppQC in BlockStore, or None when it holds none.
 	// Proofs are written only at or below it.
@@ -37,7 +37,7 @@ type ExportConfig struct {
 
 // BlockStore is the part of the Autobahn BlockStore that Exporter reads.
 type BlockStore interface {
-	ReadBlock(types.RoadHeight) (utils.Option[*types.RoadBlock], error)
+	ReadCommitQC(types.RoadHeight) (utils.Option[*types.CommitQC], error)
 	ReadAppProposal(types.RoadHeight) (utils.Option[*types.AppProposal], error)
 	ReadAppQC(types.RoadHeight) (utils.Option[*types.AppQC], error)
 }
@@ -249,7 +249,7 @@ func (e *Exporter) exportProof(height types.RoadHeight) error {
 // records are the records of one road that a proof file is built from: the BlockStore records and
 // the app hash record.
 type records struct {
-	block       *types.RoadBlock
+	commitQC    *types.CommitQC
 	appProposal *types.AppProposal
 	appQC       *types.AppQC
 	appHashData *apphash.AppHashData
@@ -266,16 +266,16 @@ func (r records) encode(height types.RoadHeight) ([]byte, error) {
 	if r.appQC.Proposal().Height() != height {
 		return nil, fmt.Errorf("AppQC index %d does not match checkpoint index %d", r.appQC.Proposal().Height(), height)
 	}
-	return Encode(r.block, r.appQC, r.appHashData)
+	return Encode(r.commitQC, r.appQC, r.appHashData)
 }
 
 // readRecords reads the BlockStore records of road height. It returns None when any record is
 // missing, and an error wrapping types.ErrPruned when any record is pruned.
 func (e *Exporter) readRecords(height types.RoadHeight) (utils.Option[records], error) {
 	none := utils.None[records]()
-	roadBlock, err := e.cfg.BlockStore.ReadBlock(height)
+	commitQC, err := e.cfg.BlockStore.ReadCommitQC(height)
 	if err != nil {
-		return none, fmt.Errorf("read road block %d: %w", height, err)
+		return none, fmt.Errorf("read CommitQC %d: %w", height, err)
 	}
 	appProposal, err := e.cfg.BlockStore.ReadAppProposal(height)
 	if err != nil {
@@ -287,7 +287,7 @@ func (e *Exporter) readRecords(height types.RoadHeight) (utils.Option[records], 
 	}
 	var r records
 	var ok bool
-	if r.block, ok = roadBlock.Get(); !ok {
+	if r.commitQC, ok = commitQC.Get(); !ok {
 		return none, nil
 	}
 	if r.appProposal, ok = appProposal.Get(); !ok {

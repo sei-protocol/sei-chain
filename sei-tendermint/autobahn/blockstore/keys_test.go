@@ -20,6 +20,10 @@ func TestKeyRoundTrip(t *testing.T) {
 		gotQC, err := parseTestKey(t, qc.encode()).decodeQC()
 		require.NoError(t, err)
 		require.Equal(t, qc, gotQC)
+		commitQC := commitQCKey{Height: n}
+		gotCommitQC, err := parseTestKey(t, commitQC.encode()).decodeCommitQC()
+		require.NoError(t, err)
+		require.Equal(t, commitQC, gotCommitQC)
 		appQC := appQCKey{Height: n}
 		gotAppQC, err := parseTestKey(t, appQC.encode()).decodeAppQC()
 		require.NoError(t, err)
@@ -69,6 +73,7 @@ func TestKeyLayouts(t *testing.T) {
 		{(blockHashKey{Hash: hash}).encode(), append([]byte{3}, hash[:]...)},
 		{(appProposalKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{4}, 42)},
 		{(qcKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{5}, 42)},
+		{(commitQCKey{Height: 42}).encode(), binary.BigEndian.AppendUint64([]byte{6}, 42)},
 	}
 	for _, tc := range cases {
 		require.Equal(t, tc.want, tc.key.bytes())
@@ -82,6 +87,7 @@ func TestKeyDecodersRejectInvalidKeys(t *testing.T) {
 	}{
 		{(blockKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeBlock(); return err }},
 		{(qcKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeQC(); return err }},
+		{(commitQCKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeCommitQC(); return err }},
 		{(appQCKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeAppQC(); return err }},
 		{(appProposalKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeAppProposal(); return err }},
 		{(laneBlockKey{}).encode(), func(k ledgerKey) error { _, err := k.decodeLaneBlock(); return err }},

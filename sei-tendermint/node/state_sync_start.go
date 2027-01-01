@@ -95,7 +95,7 @@ func readStateSyncStart(
 	checkpoint := filepath.Join(storageConfig.FlatKVConfig.DataDir, flatkv.SnapshotDirName(int64(road))) //nolint:gosec // a marked road fits in int64.
 	seed, err := readRestoreSeed(atypes.ChainID(evmChainID), p2p.RestoreProofFile(psd), checkpoint, road)
 	if err != nil {
-		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d: %w", road, err)
+		return stateSyncStart{}, fmt.Errorf("read the BlockDB seed of the pending giga state sync restore of %d; run seid statesync import again: %w", road, err)
 	}
 	start.pendingRestore = marked
 	start.seed = seed
@@ -143,7 +143,7 @@ func requireStoresAtRoad(storageConfig *seidbconfig.GigaStorageConfig, road atyp
 	return nil
 }
 
-// readRestoreSeed returns the road block and the AppQC of road from the state sync proof file at
+// readRestoreSeed returns the CommitQC and the AppQC of road from the state sync proof file at
 // proofPath, or None when that file does not exist. It returns the error of verifyRestoreProof for
 // a proof that the FlatKV checkpoint in checkpointDir and chainID do not accept.
 func readRestoreSeed(chainID atypes.ChainID, proofPath, checkpointDir string, road atypes.RoadHeight) (utils.Option[ablockstore.Seed], error) {
@@ -161,7 +161,7 @@ func readRestoreSeed(chainID atypes.ChainID, proofPath, checkpointDir string, ro
 	if err != nil {
 		return none, err
 	}
-	return utils.Some(ablockstore.Seed{Block: proof.RoadBlock(), AppQC: proof.AppQC()}), nil
+	return utils.Some(ablockstore.Seed{CommitQC: proof.CommitQC(), AppQC: proof.AppQC()}), nil
 }
 
 // buildFullnodeDataState returns the data state of the fullnode of cfg over blockStore. When start
