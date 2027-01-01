@@ -434,7 +434,7 @@ func TestClientMethodCalls(t *testing.T) {
 
 				require.Equal(t, initMempoolSize+1, pool.Size())
 
-				txs, _ := pool.ReapTxs(mempool.ReapLimits{MaxTxs: utils.Some(uint64(len(tx)))}, false)
+				txs, _ := pool.ReapTxs(1, mempool.ReapLimits{MaxTxs: utils.Some(uint64(len(tx)))}, false)
 				require.Equal(t, tx, txs[0])
 				pool.Flush()
 			})
@@ -789,7 +789,7 @@ func TestMempoolRPCOnFullNode(t *testing.T) {
 
 		// UnconfirmedTxs reads from the mempool's recent snapshot, so force a
 		// snapshot recomputation after inserting the test transactions.
-		pool.ReapTxs(mempool.ReapLimits{}, false)
+		pool.ReapTxs(1, mempool.ReapLimits{}, false)
 
 		for _, c := range GetClients(t, n, conf) {
 			mc, ok := c.(client.MempoolClient)

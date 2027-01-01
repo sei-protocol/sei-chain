@@ -422,6 +422,51 @@ func TestUpdateValidators(t *testing.T) {
 	}
 }
 
+// timeoutApp reports timeoutHeight for every tx.
+type timeoutApp struct {
+	testApp
+	timeoutHeight uint64
+}
+
+func (app *timeoutApp) CheckTx(ctx context.Context, req *abci.RequestCheckTxV2) *abci.ResponseCheckTxV2 {
+	res := app.testApp.CheckTx(ctx, req)
+	res.TimeoutHeight = utils.Some(app.timeoutHeight)
+	return res
+}
+
+// TestCreateProposalBlockLeavesOutTxsPastTimeout proposes a block at the timeout height of a tx,
+// and a block one height later.
+func TestCreateProposalBlockLeavesOutTxsPastTimeout(t *testing.T) {
+	ctx := t.Context()
+	const timeoutHeight = 5
+	state, stateDB, _ := makeState(t, 1, 1)
+	proxyApp := proxy.New(&timeoutApp{timeoutHeight: timeoutHeight})
+	mp := makeTxMempool(t, proxyApp)
+	eventBus := eventbus.NewDefault()
+	require.NoError(t, eventBus.Start(ctx))
+	blockExec := sm.NewBlockExecutor(
+		sm.NewStore(stateDB),
+		proxyApp,
+		mp,
+		sm.EmptyEvidencePool{},
+		store.NewBlockStore(dbm.NewMemDB()),
+		eventBus,
+		types.DefaultConsensusPolicy(),
+	)
+	tx := types.Tx("tx")
+	_, err := mp.CheckTx(ctx, tx)
+	require.NoError(t, err)
+	proposer := state.Validators.Validators[0].Address
+
+	block, err := blockExec.CreateProposalBlock(ctx, timeoutHeight, state, new(types.Commit), proposer)
+	require.NoError(t, err)
+	require.Equal(t, types.Txs{tx}, block.Txs)
+
+	block, err = blockExec.CreateProposalBlock(ctx, timeoutHeight+1, state, new(types.Commit), proposer)
+	require.NoError(t, err)
+	require.Empty(t, block.Txs)
+}
+
 // TestFinalizeBlockValidatorUpdates ensures we update validator set and send an event.
 func TestFinalizeBlockValidatorUpdates(t *testing.T) {
 	ctx := t.Context()

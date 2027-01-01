@@ -109,8 +109,14 @@ func (app *application) CheckTx(_ context.Context, req *abci.RequestCheckTxV2) *
 		return res
 	}
 
-	// infer the priority from the raw transaction value (sender=key=value)
+	// infer the priority from the raw transaction value (sender=key=value),
+	// and the timeout height from an optional fourth part (sender=key=value=timeout)
+	timeoutHeight := utils.None[uint64]()
 	parts := bytes.Split(req.Tx, []byte("="))
+	if len(parts) == 4 {
+		timeoutHeight = utils.Some(utils.OrPanic1(strconv.ParseUint(string(parts[3]), 10, 64)))
+		parts = parts[:3]
+	}
 	if len(parts) == 3 {
 		v, err := strconv.ParseInt(string(parts[2]), 10, 64)
 		if err != nil {
@@ -131,12 +137,15 @@ func (app *application) CheckTx(_ context.Context, req *abci.RequestCheckTxV2) *
 			GasEstimated: gasEstimated,
 		}}
 	}
-	return &abci.ResponseCheckTxV2{ResponseCheckTx: &abci.ResponseCheckTx{
-		Priority:     priority,
-		Code:         code.CodeTypeOK,
-		GasWanted:    gasWanted,
-		GasEstimated: gasEstimated,
-	}}
+	return &abci.ResponseCheckTxV2{
+		ResponseCheckTx: &abci.ResponseCheckTx{
+			Priority:     priority,
+			Code:         code.CodeTypeOK,
+			GasWanted:    gasWanted,
+			GasEstimated: gasEstimated,
+		},
+		TimeoutHeight: timeoutHeight,
+	}
 }
 
 func (app *application) GetTxPriorityHint(context.Context, *abci.RequestGetTxPriorityHintV2) (*abci.ResponseGetTxPriorityHint, error) {
@@ -365,7 +374,7 @@ func TestTxMempool_ReapMaxBytesMaxGas(t *testing.T) {
 
 	// reap by gas capacity only
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxGasWanted: utils.Some(int64(50))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxGasWanted: utils.Some(int64(50))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Equal(t, totalTxSizeBytes(tTxs), txmp.SizeBytes())
@@ -374,7 +383,7 @@ func TestTxMempool_ReapMaxBytesMaxGas(t *testing.T) {
 
 	// reap by transaction bytes only
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxBytes: utils.Some(int64(1000))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxBytes: utils.Some(int64(1000))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Equal(t, totalTxSizeBytes(tTxs), txmp.SizeBytes())
@@ -384,7 +393,7 @@ func TestTxMempool_ReapMaxBytesMaxGas(t *testing.T) {
 	// Reap by both transaction bytes and gas, where the size yields 31 reaped
 	// transactions and the gas limit reaps 25 transactions.
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{
 			MaxBytes:     utils.Some(int64(1500)),
 			MaxGasWanted: utils.Some(int64(30)),
 		}, false)
@@ -396,7 +405,7 @@ func TestTxMempool_ReapMaxBytesMaxGas(t *testing.T) {
 
 	// Reap by min transactions in block regardless of gas limit.
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxGasWanted: utils.Some(int64(2))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxGasWanted: utils.Some(int64(2))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Len(t, reapedTxs, 2)
@@ -404,7 +413,7 @@ func TestTxMempool_ReapMaxBytesMaxGas(t *testing.T) {
 
 	// Reap by max gas estimated
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxGasEstimated: utils.Some(int64(50))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxGasEstimated: utils.Some(int64(50))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Len(t, reapedTxs, 50)
@@ -447,7 +456,7 @@ func TestTxMempool_ReapMaxBytesMaxGas_FallbackToGasWanted(t *testing.T) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxGasEstimated: utils.Some(int64(50))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxGasEstimated: utils.Some(int64(50))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Len(t, reapedTxs, 50)
@@ -492,7 +501,7 @@ func TestTxMempool_ReapMaxTxs(t *testing.T) {
 
 	// reap all transactions
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Equal(t, totalTxSizeBytes(tTxs), txmp.SizeBytes())
@@ -501,7 +510,7 @@ func TestTxMempool_ReapMaxTxs(t *testing.T) {
 
 	// reap a single transaction
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxTxs: utils.Some(uint64(1))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxTxs: utils.Some(uint64(1))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Equal(t, totalTxSizeBytes(tTxs), txmp.SizeBytes())
@@ -510,7 +519,7 @@ func TestTxMempool_ReapMaxTxs(t *testing.T) {
 
 	// reap half of the transactions
 	wg.Go(func() {
-		reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxTxs: utils.Some(uint64(len(tTxs) / 2))}, false)
+		reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxTxs: utils.Some(uint64(len(tTxs) / 2))}, false)
 		ensurePrioritized(reapedTxs)
 		require.Equal(t, len(tTxs), txmp.Size())
 		require.Equal(t, totalTxSizeBytes(tTxs), txmp.SizeBytes())
@@ -539,7 +548,7 @@ func TestTxMempool_ReapMaxBytesMaxGas_MinGasEVMTxThreshold(t *testing.T) {
 
 	// With MinGasEVMTx=21000, estimatedGas (10000) is ignored and we fallback to gasWanted (50000).
 	// Setting maxGasEstimated below gasWanted should therefore result in 0 reaped txs.
-	reaped, _ := txmp.ReapTxs(ReapLimits{MaxGasEstimated: utils.Some(int64(40000))}, false)
+	reaped, _ := txmp.ReapTxs(1, ReapLimits{MaxGasEstimated: utils.Some(int64(40000))}, false)
 	require.Len(t, reaped, 0)
 
 	// Note: If MinGasEVMTx is changed to 0, the same scenario would use estimatedGas (10000)
@@ -621,7 +630,7 @@ func TestTxMempool_Prioritization(t *testing.T) {
 		[]byte(fmt.Sprintf("sender-3-1=peer=%d", 4)),
 	}
 
-	reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxTxs: utils.Some(uint64(len(expectedReapedTxs)))}, false)
+	reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxTxs: utils.Some(uint64(len(expectedReapedTxs)))}, false)
 	require.Equal(t, expectedReapedTxs, reapedTxs)
 }
 
@@ -711,7 +720,7 @@ func TestTxMempool_ConcurrentTxs(t *testing.T) {
 		var height int64 = 1
 
 		for range ticker.C {
-			reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxTxs: utils.Some(uint64(200))}, false)
+			reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxTxs: utils.Some(uint64(200))}, false)
 			if len(reapedTxs) > 0 {
 				responses := make([]*abci.ExecTxResult, len(reapedTxs))
 				for i := 0; i < len(responses); i++ {
@@ -762,7 +771,7 @@ func TestTxMempool_ExpiredTxs_NumBlocks(t *testing.T) {
 	require.Equal(t, len(tTxs), txmp.Size())
 
 	// reap 5 txs at the next height -- no txs should expire
-	reapedTxs, _ := txmp.ReapTxs(ReapLimits{MaxTxs: utils.Some(uint64(5))}, false)
+	reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{MaxTxs: utils.Some(uint64(5))}, false)
 	responses := make([]*abci.ExecTxResult, len(reapedTxs))
 	for i := 0; i < len(responses); i++ {
 		responses[i] = &abci.ExecTxResult{Code: abci.CodeTypeOK}
@@ -786,7 +795,7 @@ func TestTxMempool_ExpiredTxs_NumBlocks(t *testing.T) {
 	// cannot guarantee that all 95 txs are remaining that should be expired and
 	// removed. However, we do know that that at most 95 txs can be expired and
 	// removed.
-	reapedTxs, _ = txmp.ReapTxs(ReapLimits{MaxTxs: utils.Some(uint64(5))}, false)
+	reapedTxs, _ = txmp.ReapTxs(1, ReapLimits{MaxTxs: utils.Some(uint64(5))}, false)
 	responses = make([]*abci.ExecTxResult, len(reapedTxs))
 	for i := 0; i < len(responses); i++ {
 		responses[i] = &abci.ExecTxResult{Code: abci.CodeTypeOK}
@@ -853,7 +862,7 @@ func TestTxMempool_ReapTxs_EVMFirst(t *testing.T) {
 	require.Equal(t, 5, txmp.Size())
 
 	// Reap all transactions
-	reapedTxs, _ := txmp.ReapTxs(ReapLimits{}, false)
+	reapedTxs, _ := txmp.ReapTxs(1, ReapLimits{}, false)
 	require.Len(t, reapedTxs, 5)
 
 	// Verify EVM transactions come first, then non-EVM

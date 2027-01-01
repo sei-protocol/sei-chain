@@ -38,6 +38,8 @@ func TestBroadcastError(t *testing.T) {
 		ErrTxInCache:       sdkerrors.ErrTxInMempoolCache.ABCICode(),
 		ErrTxTooLarge{}:    sdkerrors.ErrTxTooLarge.ABCICode(),
 		ErrMempoolIsFull{}: sdkerrors.ErrMempoolIsFull.ABCICode(),
+		// The RPC client returns the mempool error inside a longer message.
+		fmt.Errorf("RPC error: %w: next block height is 11", tmtypes.ErrTxPastTimeout): sdkerrors.ErrTxTimeoutHeight.ABCICode(),
 	}
 
 	modes := []string{

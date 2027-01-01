@@ -16,22 +16,28 @@ var Marshaler = codec.NewProtoCodec(InterfaceReg)
 var TxConfig = tx.NewTxConfig(Marshaler, tx.DefaultSignModes)
 
 func (a *App) Sign(account sdk.AccAddress, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
-	return a.sign(account, nil, fee, msgs...)
+	return a.sign(account, nil, 0, fee, msgs...)
+}
+
+// SignWithTimeoutHeight signs a transaction whose last valid block height is timeoutHeight.
+func (a *App) SignWithTimeoutHeight(account sdk.AccAddress, timeoutHeight uint64, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
+	return a.sign(account, nil, timeoutHeight, fee, msgs...)
 }
 
 // SignWithFeeGranter signs a transaction that nominates feeGranter to pay its
 // fee. Passing a feeGranter other than account produces the wire shape a
 // feegrant-using client sent before the module was removed.
 func (a *App) SignWithFeeGranter(account, feeGranter sdk.AccAddress, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
-	return a.sign(account, feeGranter, fee, msgs...)
+	return a.sign(account, feeGranter, 0, fee, msgs...)
 }
 
-func (a *App) sign(account, feeGranter sdk.AccAddress, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
+func (a *App) sign(account, feeGranter sdk.AccAddress, timeoutHeight uint64, fee int64, msgs ...sdk.Msg) xauthsigning.Tx {
 	txBuilder := TxConfig.NewTxBuilder()
 	if err := txBuilder.SetMsgs(msgs...); err != nil {
 		panic(err)
 	}
 	txBuilder.SetGasLimit(1000000)
+	txBuilder.SetTimeoutHeight(timeoutHeight)
 	txBuilder.SetFeeAmount([]sdk.Coin{
 		sdk.NewCoin("usei", sdk.NewInt(fee)),
 	})

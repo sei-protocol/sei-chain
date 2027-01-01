@@ -252,6 +252,7 @@ func TestMempoolRmBadTx(t *testing.T) {
 		// check for the tx
 		for {
 			txs, _ := cs.txMempool.ReapTxs(
+				1,
 				mempool.ReapLimits{MaxBytes: utils.Some(int64(len(txBytes)))},
 				false,
 			)

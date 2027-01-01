@@ -10,6 +10,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/crypto"
 	"github.com/sei-protocol/sei-chain/sei-tendermint/internal/jsontypes"
+	"github.com/sei-protocol/sei-chain/sei-tendermint/libs/utils"
 )
 
 const (
@@ -240,6 +241,9 @@ type ResponseCheckTxV2 struct {
 	EVMSenderAddress   common.Address
 	SeiSenderAddress   []byte
 	EVMRequiredBalance uint256.Int
+
+	// TimeoutHeight is the last block height at which the tx may execute, if the tx sets one.
+	TimeoutHeight utils.Option[uint64]
 }
 
 type CheckTxTypeV2 int32
