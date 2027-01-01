@@ -430,7 +430,8 @@ func leaderElectionInput(height int64, round int32) []byte {
 // Leader for each round is drawn at random from the validator set with
 // probabilities proportional to the voting powers.
 //
-// Under types.LeaderRuleValidatorDraws, each validator gets its own draw and the best one leads.
+// Under types.LeaderRuleValidatorDraws, each validator gets its own draw, and the validator
+// whose draw beats all others leads.
 //
 // Under types.LeaderRuleSingleDraw, the following pseudorandom function is used to select the leader:
 // pos(height,round) := hash(height ++ round)

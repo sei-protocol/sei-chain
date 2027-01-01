@@ -19,19 +19,19 @@ type leaderDraw struct {
 	logUnits uint64 // negLog2 of the hash of val
 }
 
-// leaderByValidatorDraws returns the public key of the validator with the best draw for the
-// given height and round. It panics if the total voting power is 0.
+// leaderByValidatorDraws returns the public key of the validator whose draw beats the draws of
+// all other validators for the given height and round. It panics if the total voting power is 0.
 func leaderByValidatorDraws(height int64, round int32, vals *types.ValidatorSet) crypto.PubKey {
 	if vals.TotalVotingPower() == 0 {
 		panic("no validator can lead: the total voting power is 0")
 	}
-	best := newLeaderDraw(height, round, vals.Validators[0])
+	leader := newLeaderDraw(height, round, vals.Validators[0])
 	for _, val := range vals.Validators[1:] {
-		if d := newLeaderDraw(height, round, val); d.beats(best) {
-			best = d
+		if d := newLeaderDraw(height, round, val); d.beats(leader) {
+			leader = d
 		}
 	}
-	return best.val.PubKey
+	return leader.val.PubKey
 }
 
 // newLeaderDraw returns the draw of val for the given height and round.
