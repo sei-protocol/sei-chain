@@ -135,6 +135,7 @@ func TestNewHeadsSubscriptionStreamsHeadersOverWebsocket(t *testing.T) {
 		require.Equal(t, uint64(35_000_000), header.GasLimit)
 		require.Equal(t, uint64(1_700_000_000), header.Time)
 		require.Equal(t, ethtypes.DeriveSha(ethtypes.Transactions{tx1, tx2}, trie.NewStackTrie(nil)), header.TxHash)
+		require.Equal(t, common.Hash(receipthash.ComputeReceiptHash(records)), header.ReceiptHash)
 	case err := <-sub.Err():
 		t.Fatalf("subscription failed: %v", err)
 	}

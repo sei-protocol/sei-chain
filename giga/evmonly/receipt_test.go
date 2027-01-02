@@ -180,6 +180,53 @@ func TestExecutorSubmitsTheReceiptsOfNonceConsumingTransactions(t *testing.T) {
 	require.Equal(t, report{blockHeight: 1, receiptHash: want}, <-reported)
 }
 
+// The receipts stored for a block reproduce the receipt hash submitted for it, so the hash can be recomputed from the
+// receipt store.
+func TestStoredReceiptsReproduceTheSubmittedReceiptHash(t *testing.T) {
+	chainID := big.NewInt(testChainID)
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	sender := crypto.PubkeyToAddress(key.PublicKey)
+	recipient := testAddress(0xa6)
+	state := NewMemoryState()
+	state.SetBalance(sender, big.NewInt(testFundedBalanceWei))
+
+	reported := make(chan apphash.ReceiptHash, 1)
+	hasher, err := receipthash.NewReceiptHasher(t.Context(), receipthash.DefaultReceiptHasherConfig(),
+		func(_ context.Context, _ uint64, receiptHash apphash.ReceiptHash) error {
+			reported <- receiptHash
+			return nil
+		})
+	require.NoError(t, err)
+	store := NewMemoryReceiptStore()
+	executor := NewExecutor(Config{}, withTestState(state))
+	executor.receiptHasher = hasher
+	executor.receiptStore = store
+
+	result, err := executor.ExecuteBlock(t.Context(), BlockRequest{
+		Context:    blockContext(chainID),
+		TxsOrdered: true,
+		Txs: []abevm.RawTx{
+			signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(5), nil),
+			signLegacyTx(t, key, chainID, 0, &recipient, big.NewInt(9), nil),
+			signLegacyTx(t, key, chainID, 1, &recipient, big.NewInt(6), nil),
+		},
+	})
+	require.NoError(t, err)
+	defer result.Release()
+	require.NoError(t, hasher.Close())
+
+	found, err := store.GetBlockReceipts(1)
+	require.NoError(t, err)
+	stored := found.OrPanic("block 1 receipts")
+	require.Len(t, stored, 2, "the rejected transaction stores no receipt")
+	receipts := make([]receipthash.HashableReceipt, len(stored))
+	for i := range stored {
+		receipts[i] = stored[i].Receipt
+	}
+	require.Equal(t, <-reported, receipthash.ComputeReceiptHash(receipts))
+}
+
 func finalizeReceiptTestBlock(t *testing.T, number uint64, result *BlockResult) finalizedBlock {
 	t.Helper()
 	input := OrderedBlock{Context: BlockContext{Number: number}}

@@ -235,9 +235,9 @@ func (api *subscribeAPI) header(ctx context.Context, height int64) (map[string]a
 // renderHeader renders the header of block: its totals, read from the receipt store, and its Ethereum header
 // fields, which commit to every transaction the block executed.
 func (api *subscribeAPI) renderHeader(ctx context.Context, block *abevm.EvmBlock) (map[string]any, error) {
-	gasUsed, logsBloom, err := blockTotals(ctx, api.backend, block)
+	totals, err := blockTotals(ctx, api.backend, block)
 	if err != nil {
 		return nil, err
 	}
-	return encodeHeader(ctx, api.backend, block, gasUsed, logsBloom)
+	return encodeHeader(ctx, api.backend, block, totals)
 }
