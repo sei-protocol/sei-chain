@@ -1,5 +1,5 @@
 // Package chstore is the ClickHouse implementation of archive.ArchivalStore. It stores blocks,
-// transactions with their receipts, logs, and every account and storage change.
+// transactions with their receipts, logs, and an undo log of every account and storage change.
 package chstore
 
 import (
@@ -28,9 +28,9 @@ const (
 	tableBlockLocator   = "block_hash_locator"
 	tableTxLocator      = "transaction_hash_locator"
 	tableLogs           = "logs"
-	tableAccountChanges = "account_changes"
+	tableAccountUndo    = "account_undo"
 	tableAccountHistory = "account_history"
-	tableStorageChanges = "storage_changes"
+	tableStorageUndo    = "storage_undo"
 	tableStorageHistory = "storage_history"
 	tableCode           = "contract_code"
 )
@@ -180,39 +180,57 @@ func (b *batch) addTx(number uint64, blockHash common.Hash, i int, tx *archive.T
 	}
 }
 
-// addStateChanges appends the post-block state of every account and slot the block changed, and
-// the bytecode it deployed.
+// addStateChanges appends the state of every account and slot the block changed as it was before the block, and
+// the bytecode the block deployed or removed.
 func (b *batch) addStateChanges(number uint64, cs *gigatypes.StateChangeSet) {
 	for i := range cs.Accounts {
 		c := &cs.Accounts[i]
-		codeHash := ethtypes.EmptyCodeHash
-		if len(c.Account.Code) > 0 {
-			codeHash = b.keccak(c.Account.Code)
-			if c.CodeChanged() {
-				b.codeRows.hash.Append(codeHash)
-				b.codeRows.code.AppendBytes(c.Account.Code)
-				b.bytes += len(c.Account.Code)
-			}
-		}
 		r := &b.accountRows
 		r.address.Append(c.Address[:])
 		r.number.Append(number)
-		r.nonce.Append(c.Account.Nonce)
-		r.balance.Append(u256(c.Account.Balance))
-		r.codeHash.Append(codeHash)
+		r.nonce.Append(c.Prior.Nonce)
+		r.balance.Append(u256(c.Prior.Balance))
+		r.codeHash.Append(b.addCode(c))
 	}
 	for i := range cs.Storage {
 		s := &cs.Storage[i]
-		value := s.Value
-		if s.Delete {
-			value = common.Hash{}
-		}
 		r := &b.storageRows
 		r.address.Append(s.Address[:])
 		r.slot.Append(s.Key)
 		r.number.Append(number)
-		r.value.Append(value)
+		r.value.Append(s.PriorValue)
 	}
+}
+
+// addCode appends the bytecode c deploys and the bytecode it removes, when its code changed, and returns the hash
+// of the code its account held before the block.
+func (b *batch) addCode(c *gigatypes.AccountChange) common.Hash {
+	prior := b.codeHash(c.Prior.Code)
+	if !c.CodeChanged() {
+		return prior
+	}
+	// The removed code is stored too, for an account whose code predates the archive.
+	b.appendCode(prior, c.Prior.Code)
+	b.appendCode(b.codeHash(c.Account.Code), c.Account.Code)
+	return prior
+}
+
+// appendCode appends code, whose hash is hash, to the bytecode rows. Empty code is not stored.
+func (b *batch) appendCode(hash common.Hash, code []byte) {
+	if len(code) == 0 {
+		return
+	}
+	b.codeRows.hash.Append(hash)
+	b.codeRows.code.AppendBytes(code)
+	b.bytes += len(code)
+}
+
+// codeHash returns the hash of code, ethtypes.EmptyCodeHash for none.
+func (b *batch) codeHash(code []byte) common.Hash {
+	if len(code) == 0 {
+		return ethtypes.EmptyCodeHash
+	}
+	return b.keccak(code)
 }
 
 func (b *batch) keccak(data []byte) common.Hash {
@@ -226,7 +244,7 @@ func (b *batch) keccak(data []byte) common.Hash {
 // maxRows is the row count of the batch's largest table.
 func (b *batch) maxRows() int {
 	return max(b.txRows.number.Rows(), b.txLocatorRows.prefix.Rows(), b.logRows.number.Rows(),
-		b.accountRows.number.Rows(), b.storageRows.number.Rows())
+		b.accountRows.number.Rows(), b.storageRows.number.Rows(), b.codeRows.hash.Rows())
 }
 
 // tableRows is one table's rows in a batch.
@@ -243,9 +261,9 @@ func (b *batch) tables() []tableRows {
 		{tableBlockLocator, b.blockLocatorRows.input("block_number")},
 		{tableTxLocator, b.txLocatorRows.input("location")},
 		{tableLogs, b.logRows.input()},
-		{tableAccountChanges, b.accountRows.input()},
+		{tableAccountUndo, b.accountRows.input()},
 		{tableAccountHistory, b.accountRows.historyInput()},
-		{tableStorageChanges, b.storageRows.input()},
+		{tableStorageUndo, b.storageRows.input()},
 		{tableStorageHistory, b.storageRows.historyInput()},
 		{tableCode, b.codeRows.input()},
 	}
@@ -350,6 +368,7 @@ func (c *logColumns) input() proto.Input {
 	}
 }
 
+// accountColumns holds account_undo's rows, each account's state before a block, and account_history's.
 type accountColumns struct {
 	address       *proto.ColFixedStr
 	number, nonce proto.ColUInt64
@@ -377,6 +396,7 @@ func (c *accountColumns) historyInput() proto.Input {
 	}
 }
 
+// storageColumns holds storage_undo's rows, each slot's value before a block, and storage_history's.
 type storageColumns struct {
 	address     *proto.ColFixedStr
 	slot, value proto.ColFixedStr32

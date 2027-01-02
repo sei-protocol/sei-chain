@@ -38,30 +38,33 @@ func (a *stateArchive) LatestBlock() uint64 {
 	return a.newest
 }
 
-func (a *stateArchive) AccountAt(_ context.Context, _ common.Address, block uint64) (gigatypes.Account, uint64, error) {
-	return heldAt(a, a.accounts, block)
+func (a *stateArchive) AccountAt(_ context.Context, _ common.Address, block, through uint64) (gigatypes.Account, error) {
+	return heldAt(a, a.accounts, block, through)
 }
 
-func (a *stateArchive) StorageAt(_ context.Context, _ common.Address, _ common.Hash, block uint64) (common.Hash, uint64, error) {
-	return heldAt(a, a.slots, block)
+func (a *stateArchive) StorageAt(_ context.Context, _ common.Address, _ common.Hash, block, through uint64) (common.Hash, error) {
+	return heldAt(a, a.slots, block, through)
 }
 
-func (a *stateArchive) Code(context.Context, common.Hash) ([]byte, error) {
+func (a *stateArchive) Code(context.Context, common.Hash, uint64) ([]byte, error) {
 	return a.code, a.codeErr
 }
 
 // heldAt returns the record held for block, counting the read against a.
-func heldAt[T any](a *stateArchive, held map[uint64]T, block uint64) (T, uint64, error) {
+func heldAt[T any](a *stateArchive, held map[uint64]T, block, through uint64) (T, error) {
 	a.reads++
 	var zero T
+	if through > a.LatestBlock() {
+		return zero, archive.ErrNotFound
+	}
 	if a.err != nil {
-		return zero, a.newest, a.err
+		return zero, a.err
 	}
 	record, ok := held[block]
 	if !ok {
-		return zero, a.newest, archive.ErrNotFound
+		return zero, archive.ErrNotFound
 	}
-	return record, a.newest, nil
+	return record, nil
 }
 
 // newHeadOnlyStateDB returns a state DB that has committed blocks 1 through 3 and holds the state after block 3

@@ -43,7 +43,7 @@ func testBlock(number uint64) archive.ExecutedBlock {
 		Changes: gigatypes.StateChangeSet{
 			Accounts: []gigatypes.AccountChange{
 				{Address: sender, Account: gigatypes.AccountState{Balance: big.NewInt(900), Nonce: 2*number + 2},
-					Prior: gigatypes.AccountState{Balance: big.NewInt(1000), Nonce: 2 * number}},
+					Prior: gigatypes.AccountState{Balance: big.NewInt(900), Nonce: 2 * number}},
 				{Address: contract, Account: gigatypes.AccountState{Code: code}},
 			},
 			Storage: []gigatypes.StorageChange{
@@ -56,6 +56,8 @@ func testBlock(number uint64) archive.ExecutedBlock {
 
 func TestBatchAdd(t *testing.T) {
 	block := testBlock(3)
+	block.Changes.Accounts[0].Prior.Balance = big.NewInt(777)
+	block.Changes.Storage[1].PriorValue = common.Hash{0xba}
 	b := newBatch()
 	require.NoError(t, b.add(&block))
 	require.Equal(t, uint64(3), b.first)
@@ -97,15 +99,36 @@ func TestBatchAdd(t *testing.T) {
 
 	code := []byte{0x60, 0x00, 3}
 	accounts := &b.accountRows
-	require.Equal(t, proto.ColUInt64{8, 0}, accounts.nonce)
-	require.Equal(t, proto.ColUInt256{u256(big.NewInt(900)), {}}, accounts.balance)
-	require.Equal(t, proto.ColFixedStr32{ethtypes.EmptyCodeHash, crypto.Keccak256Hash(code)}, accounts.codeHash)
+	require.Equal(t, proto.ColUInt64{6, 0}, accounts.nonce)
+	require.Equal(t, proto.ColUInt256{u256(big.NewInt(777)), {}}, accounts.balance)
+	require.Equal(t, proto.ColFixedStr32{ethtypes.EmptyCodeHash, ethtypes.EmptyCodeHash}, accounts.codeHash)
 	require.Equal(t, proto.ColFixedStr32{crypto.Keccak256Hash(code)}, b.codeRows.hash)
 	require.Equal(t, string(code), b.codeRows.code.Row(0))
 
-	// A deleted slot is stored as zero.
+	// A deletion records the value it cleared.
 	require.Equal(t, proto.ColFixedStr32{{0x51}, {0x52}}, b.storageRows.slot)
-	require.Equal(t, proto.ColFixedStr32{{0x7a, 3}, {}}, b.storageRows.value)
+	require.Equal(t, proto.ColFixedStr32{{}, {0xba}}, b.storageRows.value)
+}
+
+func TestBatchStoresTheCodeABlockReplacesAndRemoves(t *testing.T) {
+	old, replacement := []byte{0x60, 0x01}, []byte{0x60, 0x02}
+	block := testBlock(3)
+	block.Txs = nil
+	block.Changes = gigatypes.StateChangeSet{Accounts: []gigatypes.AccountChange{
+		{Address: common.Address{1}, Prior: gigatypes.AccountState{Code: old}, Account: gigatypes.AccountState{Code: replacement}},
+		{Address: common.Address{2}, Prior: gigatypes.AccountState{Code: old}},
+		{Address: common.Address{3}, Prior: gigatypes.AccountState{Code: old, Nonce: 1}, Account: gigatypes.AccountState{Code: old, Nonce: 2}},
+	}}
+	b := newBatch()
+	require.NoError(t, b.add(&block))
+
+	oldHash, replacementHash := crypto.Keccak256Hash(old), crypto.Keccak256Hash(replacement)
+	require.Equal(t, proto.ColFixedStr32{oldHash, oldHash, oldHash}, b.accountRows.codeHash, "the code each account held before")
+	require.Equal(t, proto.ColFixedStr32{oldHash, replacementHash, oldHash}, b.codeRows.hash,
+		"the replaced account stores both codes, the removed one its old code, the unchanged one none")
+	require.Equal(t, []string{string(old), string(replacement), string(old)}, []string{
+		b.codeRows.code.Row(0), b.codeRows.code.Row(1), b.codeRows.code.Row(2)})
+	require.Equal(t, 3*len(old), b.bytes, "the three bytecodes the block stores")
 }
 
 func TestBatchOwnsItsRows(t *testing.T) {
