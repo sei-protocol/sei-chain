@@ -14,6 +14,7 @@ import (
 	"github.com/sei-protocol/sei-chain/sei-db/common/utils"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/types"
 	"github.com/sei-protocol/sei-chain/sei-db/db_engine/litt/util"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 )
 
 var _ Keymap = &PebbleDBKeymap{}
@@ -75,7 +76,7 @@ func newPebbleDBKeymap(
 	}
 	requiresReload = !exists
 
-	db, err := pebble.Open(keymapPath, keymapPebbleOptions())
+	db, err := pebble.Open(keymapPath, keymapPebbleOptions(logger))
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to open PebbleDB: %w", err)
 	}
@@ -98,13 +99,16 @@ func newPebbleDBKeymap(
 // batches and read back as point lookups. Stock pebble options (4MB
 // memtable, single compaction, no filters) collapse under high key rates —
 // the memtable rotates every second and L0 backs up, stalling every writer.
-func keymapPebbleOptions() *pebble.Options {
+// Pebble writes its log messages to logger.
+func keymapPebbleOptions(logger *slog.Logger) *pebble.Options {
 	opts := &pebble.Options{
 		MemTableSize:                64 * unit.MB,
 		MemTableStopWritesThreshold: 4,
 		L0CompactionThreshold:       4,
 		L0StopWritesThreshold:       1000,
 		LBaseMaxBytes:               64 * unit.MB,
+		// Set before EnsureDefaults, which binds the default background error handler to Logger.
+		Logger: pebbledb.NewLogger(logger),
 	}
 	opts.CompactionConcurrencyRange = func() (lower, upper int) { return 1, 8 }
 	opts.EnsureDefaults()

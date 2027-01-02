@@ -158,7 +158,7 @@ func openReplayedDB(dir string, readOnly bool) (*offlineDB, error) {
 func openOfflineDB(dir string, readOnly bool) (*offlineDB, error) {
 	cache := pebble.NewCache(32 << 20)
 	defer cache.Unref()
-	opts := newPebbleOptions(config.DefaultStateStoreConfig(), cache)
+	opts := newPebbleOptions(dir, config.DefaultStateStoreConfig(), cache)
 	opts.ErrorIfNotExists = true
 	opts.ReadOnly = readOnly
 	db, err := pebble.Open(dir, opts)

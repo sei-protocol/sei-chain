@@ -424,3 +424,9 @@ func storageDeletePair(addr ktype.Address, slot ktype.Slot) *proto.KVPair {
 func storagePhysKey(addr ktype.Address, slot ktype.Slot) []byte {
 	return ktype.BuildPhysicalEVMKey(keys.EVMKeyStorage, ktype.StorageKey(addr, slot))
 }
+
+func TestReadOnlyPebbleOptionsWriteToTheSeiDBLogger(t *testing.T) {
+	opts := readOnlyPebbleOptions(t.TempDir())
+
+	require.IsType(t, pebbledb.Logger{}, opts.Logger)
+}

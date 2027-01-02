@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/sei-protocol/sei-chain/sei-db/common/keys"
+	"github.com/sei-protocol/sei-chain/sei-db/db_engine/pebbledb"
 	"github.com/sei-protocol/sei-chain/sei-db/proto"
 )
 
@@ -67,4 +68,10 @@ func TestOpenPebbleReadOnlyKeepsAnOlderFormat(t *testing.T) {
 	desc, err := pebble.Peek(dir, vfs.Default)
 	require.NoError(t, err)
 	require.Equal(t, pebble.FormatMinSupported, desc.FormatMajorVersion)
+}
+
+func TestReadOnlyPebbleOptionsWriteToTheSeiDBLogger(t *testing.T) {
+	opts := readOnlyPebbleOptions(t.TempDir())
+
+	require.IsType(t, pebbledb.Logger{}, opts.Logger)
 }

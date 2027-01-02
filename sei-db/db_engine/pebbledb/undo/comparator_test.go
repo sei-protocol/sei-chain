@@ -59,7 +59,7 @@ func requirePrefixOrder(t *testing.T, a, b []byte) {
 func TestComparerPrefixAndSuffixOrder(t *testing.T) {
 	// CheckComparer also removes arbitrary leading bytes to test synthetic prefixes.
 	// Our bucket/length offsets require the pinned format without that feature.
-	opts := newPebbleOptions(nil)
+	opts := newPebbleOptions(t.TempDir(), nil)
 	require.Less(t, opts.FormatMajorVersion, pebble.FormatSyntheticPrefixSuffix)
 
 	var keys [][]byte
